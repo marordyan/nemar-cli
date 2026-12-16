@@ -250,6 +250,9 @@ export interface AccountInfo {
 interface StoreSchema {
   activeAccount?: string;
   accounts?: Record<string, Config>;
+  /** Machine-wide root for downloaded Zarr copies (ADR 0185). Top level on purpose: switching
+   *  accounts never changes where the data lives. */
+  zarrDataRoot?: string;
   // Legacy flat fields (read by migrateConfig, not used at runtime)
   apiKey?: string;
   apiUrl?: string;
@@ -423,6 +426,7 @@ function openStore(dir: string): Conf<StoreSchema> {
       schema: {
         activeAccount: { type: "string" },
         accounts: { type: "object" },
+        zarrDataRoot: { type: "string" },
         apiKey: { type: "string" },
         // Top-level apiUrl is a legacy flat field consumed only by migrateConfig()
         // when converting pre-multi-account configs. No schema default: with one,
@@ -629,6 +633,16 @@ export function migrateApiUrl(): void {
       console.error("API URL migration failed (config file unchanged):", error);
     }
   }
+}
+
+/** The saved Zarr data root (top-level `zarrDataRoot`, not per account), if any. */
+export function getZarrDataRoot(): string | undefined {
+  return getStore().get("zarrDataRoot") as string | undefined;
+}
+
+/** Save the Zarr data root. The caller has already validated and normalized it. */
+export function setZarrDataRoot(dir: string): void {
+  getStore().set("zarrDataRoot", dir);
 }
 
 /**

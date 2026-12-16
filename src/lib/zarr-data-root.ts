@@ -1,0 +1,71 @@
+/**
+ * Where downloaded Zarr copies live (ADR 0185): `--data-root` flag, then the
+ * `NEMAR_ZARR_DATA_ROOT` environment variable, then the machine-wide
+ * `zarrDataRoot` in config.json. A flag or the variable never writes config;
+ * only `nemar zarr data-root <dir>` does.
+ */
+
+import { constants, accessSync, mkdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+
+export const NEMAR_ZARR_DATA_ROOT_ENV = "NEMAR_ZARR_DATA_ROOT";
+
+export type DataRootSource = "flag" | "env" | "config";
+export interface ResolvedDataRoot {
+  path: string;
+  source: DataRootSource;
+}
+
+export class DataRootError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DataRootError";
+  }
+}
+
+/** Expand a leading `~` and require an absolute path; throws {@link DataRootError}. */
+export function normalizeDataRoot(raw: string): string {
+  const trimmed = raw.trim();
+  const expanded =
+    trimmed === "~"
+      ? homedir()
+      : trimmed.startsWith("~/")
+        ? join(homedir(), trimmed.slice(2))
+        : trimmed;
+  if (!isAbsolute(expanded)) {
+    throw new DataRootError(`The data root must be an absolute path (got "${raw}").`);
+  }
+  return resolve(expanded);
+}
+
+/** The root in effect, or null when none is set anywhere. Empty values count as unset. */
+export function resolveDataRoot(sources: {
+  flag?: string;
+  env?: string;
+  config?: string;
+}): ResolvedDataRoot | null {
+  const ordered: [DataRootSource, string | undefined][] = [
+    ["flag", sources.flag],
+    ["env", sources.env],
+    ["config", sources.config],
+  ];
+  for (const [source, value] of ordered) {
+    if (value?.trim()) return { path: normalizeDataRoot(value), source };
+  }
+  return null;
+}
+
+/** Create the directory if needed and check it is writable; throws {@link DataRootError}. */
+export function ensureWritableDataRoot(path: string): void {
+  try {
+    mkdirSync(path, { recursive: true });
+    if (!statSync(path).isDirectory()) throw new DataRootError(`${path} is not a directory.`);
+    accessSync(path, constants.W_OK);
+  } catch (err) {
+    if (err instanceof DataRootError) throw err;
+    throw new DataRootError(
+      `Cannot use ${path} as the data root: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}

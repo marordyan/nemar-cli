@@ -10,17 +10,38 @@
  * Convention (see `shared/contract/dataset.ts`): schemas are `.passthrough()`, and no
  * schema here is strict (an old CLI must read a newer writer's manifest). The writer
  * builds its documents from the inferred types, so a misspelled field is a compile error.
+ *
+ * Versioning rule: the enums in the manifest are closed and an unknown value is a hard
+ * refusal. Therefore adding ANY enum value, or changing what a field means, bumps
+ * `format_version`; `parseDownloadManifest` / `parseStoreRecords` check the version before
+ * anything else and refuse a newer one with "upgrade nemar" rather than a zod issue list.
  */
 
 import { z } from "zod";
 import { SOURCE_COMMIT_RE, zarrArrayMetadataSchema } from "./zarr-index.js";
 
+/** Base of every refusal this module raises, so a caller can catch one class. */
+export class ZarrDownloadContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ZarrDownloadContractError";
+  }
+}
+
 /** A key derivation input that is not what the converter publishes. Named so a
  *  caller can refuse the store rather than download a guessed key set. */
-export class ZarrKeyDerivationError extends Error {
+export class ZarrKeyDerivationError extends ZarrDownloadContractError {
   constructor(message: string) {
     super(message);
     this.name = "ZarrKeyDerivationError";
+  }
+}
+
+/** A manifest document written by a newer nemar than this one. */
+export class ZarrManifestVersionError extends ZarrDownloadContractError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ZarrManifestVersionError";
   }
 }
 
@@ -92,6 +113,9 @@ export function arrayKeysFromGroup(zarr: string, group: string, groupDoc: unknow
   ];
 }
 
+/** The most chunk keys one array may derive; the largest published array has far fewer. */
+export const MAX_CHUNK_KEYS_PER_ARRAY = 1_000_000;
+
 /**
  * Every chunk object key of one array, by the generic Zarr v3 rule:
  * `ceil(shape / chunk_shape)` chunks per dimension under the `default` key
@@ -131,6 +155,13 @@ export function chunkKeysForArray(arrayPath: string, arrayDoc: unknown): string[
   const counts = doc.shape.map((n, i) => Math.ceil(n / (chunkShape[i] as number)));
   if (counts.some((n) => n === 0)) return [];
   if (doc.shape.length === 0) return [`${arrayPath}/c`];
+  // Compare before allocating: a hostile or corrupt shape must not exhaust memory.
+  const total = counts.reduce((a, b) => a * b, 1);
+  if (total > MAX_CHUNK_KEYS_PER_ARRAY) {
+    throw new ZarrKeyDerivationError(
+      `${arrayPath}: ${total} chunks exceeds the limit of ${MAX_CHUNK_KEYS_PER_ARRAY}`,
+    );
+  }
   let indices: string[] = [""];
   for (const n of counts) {
     const next: string[] = [];
@@ -150,22 +181,64 @@ export function chunkKeysForArray(arrayPath: string, arrayDoc: unknown): string[
 export const CHUNK_DIGESTS_ATTRIBUTE = "chunk_digests";
 
 /** The per-chunk digests the converter published on this array, keyed by chunk
- *  key, or null when absent (every store today). PROVISIONAL, see
+ *  key, or null when the attribute is absent (every store today). A present
+ *  attribute that is not a string-to-string record, or an array document that
+ *  does not parse, throws {@link ZarrKeyDerivationError}. PROVISIONAL, see
  *  {@link CHUNK_DIGESTS_ATTRIBUTE}. */
 export function chunkDigestsFromArray(arrayDoc: unknown): Record<string, string> | null {
   const parsed = zarrArrayMetadataSchema.safeParse(arrayDoc);
-  if (!parsed.success) return null;
-  const digests = z
-    .record(z.string(), z.string())
-    .safeParse(parsed.data.attributes?.[CHUNK_DIGESTS_ATTRIBUTE]);
-  return digests.success ? digests.data : null;
+  if (!parsed.success)
+    throw new ZarrKeyDerivationError("array zarr.json is not Zarr v3 array metadata");
+  const value = parsed.data.attributes?.[CHUNK_DIGESTS_ATTRIBUTE];
+  if (value === undefined) return null;
+  const digests = z.record(z.string(), z.string()).safeParse(value);
+  if (!digests.success) {
+    throw new ZarrKeyDerivationError(
+      `attributes.${CHUNK_DIGESTS_ATTRIBUTE} is present but not a map of chunk key to digest string`,
+    );
+  }
+  return digests.data;
+}
+
+/**
+ * Every object key of one store (metadata documents and chunks), walking the
+ * documents the way a downloader fetches them: root group, channel groups,
+ * arrays, chunks. `docs` looks up an already fetched document by its full key
+ * (`<zarr>/<g>/0/zarr.json`); a missing one throws, so the caller fetches in
+ * rounds or all up front. Keys are returned in derivation order, metadata
+ * first.
+ */
+export function deriveStoreKeys(
+  zarr: string,
+  docs: (key: string) => unknown,
+): { metadata: string[]; chunks: string[] } {
+  const need = (key: string): unknown => {
+    const doc = docs(key);
+    if (doc === undefined) throw new ZarrKeyDerivationError(`document ${key} was not fetched`);
+    return doc;
+  };
+  const metadata = [...storeMetadataKeys(zarr)];
+  const arrays: string[] = [];
+  for (const groupKey of groupKeysFromStoreRoot(zarr, need(metadata[0] as string))) {
+    metadata.push(groupKey);
+    const group = groupKey.slice(zarr.length + 1, -"/zarr.json".length);
+    for (const key of arrayKeysFromGroup(zarr, group, need(groupKey))) {
+      metadata.push(key);
+      // `<g>/view/zarr.json` is a group; the other documents are arrays.
+      if ((need(key) as { node_type?: unknown } | null)?.node_type === "array") {
+        arrays.push(key.slice(0, -"/zarr.json".length));
+      }
+    }
+  }
+  const chunks = arrays.flatMap((path) => chunkKeysForArray(path, need(`${path}/zarr.json`)));
+  return { metadata, chunks };
 }
 
 // ---------------------------------------------------------------------------
 // Version identifier
 // ---------------------------------------------------------------------------
 
-const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+export const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /**
  * The directory-name version of a downloaded copy: the index `updated_utc` with
@@ -175,13 +248,18 @@ const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
  */
 export function zarrVersionId(index: { updated_utc: string; source_commit: string }): string {
   if (!ISO_UTC_RE.test(index.updated_utc) || Number.isNaN(Date.parse(index.updated_utc))) {
-    throw new Error(`index updated_utc is not an ISO-8601 UTC timestamp: ${index.updated_utc}`);
+    throw new ZarrDownloadContractError(
+      `index updated_utc is not an ISO-8601 UTC timestamp: ${index.updated_utc}`,
+    );
   }
   if (!SOURCE_COMMIT_RE.test(index.source_commit)) {
-    throw new Error("index source_commit is not a full 40-hex SHA");
+    throw new ZarrDownloadContractError("index source_commit is not a full 40-hex SHA");
   }
   return `${index.updated_utc.replaceAll(":", "")}-${index.source_commit.slice(0, 12)}`;
 }
+
+/** The shape `zarrVersionId` produces. */
+export const VERSION_ID_RE = /^\d{4}-\d{2}-\d{2}T\d{6}Z-[0-9a-f]{12}$/;
 
 // ---------------------------------------------------------------------------
 // Download manifest (split layout)
@@ -192,6 +270,7 @@ export function zarrVersionId(index: { updated_utc: string; source_commit: strin
 // ---------------------------------------------------------------------------
 
 export const MANIFEST_FORMAT = "nemar-zarr-download";
+export const STORE_RECORDS_FORMAT = "nemar-zarr-download-store";
 export const MANIFEST_FORMAT_VERSION = 1;
 
 export const manifestAlgorithmSchema = z.enum(["md5-producer", "md5-etag", "sha256", "size"]);
@@ -200,34 +279,50 @@ export type ManifestAlgorithm = z.infer<typeof manifestAlgorithmSchema>;
 export const manifestStatusSchema = z.enum(["complete", "partial", "in_progress", "inconsistent"]);
 export type ManifestStatus = z.infer<typeof manifestStatusSchema>;
 
+/** A store path from a manifest: safe as a local path and ending in `.zarr`. */
+const storePathSchema = z
+  .string()
+  .regex(/\.zarr$/, "must end in .zarr")
+  .superRefine((value, ctx) => {
+    try {
+      assertSafeStorePath(value);
+    } catch (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: (err as Error).message });
+    }
+  });
+const isoUtcSchema = z.string().regex(ISO_UTC_RE, "must be an ISO-8601 UTC timestamp");
+
 const selectionShape = {
   /** Filters the user passed (free-form, recorded for display and resume). */
   filters: z.record(z.string(), z.unknown()),
   /** Store paths (`<...>.zarr`) the selection resolved to. */
-  stores: z.array(z.string()),
+  stores: z.array(storePathSchema),
   level0_only: z.boolean(),
-  links: z.boolean(),
+  /** The links as the user gave them, kept so `--update` can re-resolve them against a
+   *  newer index (a subject-folder link may then cover new stores). */
+  links: z.array(z.string()).optional(),
 };
 
 const storeSummaryShape = {
-  zarr: z.string().regex(/\.zarr$/, "must end in .zarr"),
-  updated_utc: z.string().optional(),
+  zarr: storePathSchema,
+  updated_utc: isoUtcSchema.optional(),
   object_count: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
-  state: z.enum(["pending", "in_progress", "complete", "failed"]),
+  state: z.enum(["pending", "in_progress", "complete", "failed", "inconsistent"]),
 };
 
 const manifestShape = {
   format: z.literal(MANIFEST_FORMAT),
   format_version: z.literal(MANIFEST_FORMAT_VERSION),
   dataset_id: z.string(),
-  version_id: z.string(),
-  updated_utc: z.string(),
+  version_id: z.string().regex(VERSION_ID_RE, "must be a zarrVersionId"),
+  updated_utc: isoUtcSchema,
   source_commit: z.string().regex(SOURCE_COMMIT_RE, "must be a full 40-hex SHA"),
   status: manifestStatusSchema,
 };
 
-/** Read side: lower bound, a newer writer's extra fields pass through. */
+/** Read side: lower bound, a newer writer's extra fields pass through. Prefer
+ *  {@link parseDownloadManifest}, which checks the version first. */
 export const downloadManifestSchema = z
   .object({
     ...manifestShape,
@@ -249,9 +344,54 @@ export const storeObjectRecordSchema = z.object(objectRecordShape).passthrough()
 export type StoreObjectRecord = z.infer<typeof storeObjectRecordSchema>;
 
 export const storeRecordsSchema = z
-  .object({ zarr: z.string(), objects: z.array(storeObjectRecordSchema) })
+  .object({
+    format: z.literal(STORE_RECORDS_FORMAT),
+    format_version: z.literal(MANIFEST_FORMAT_VERSION),
+    zarr: storePathSchema,
+    objects: z.array(storeObjectRecordSchema),
+  })
   .passthrough();
 export type StoreRecords = z.infer<typeof storeRecordsSchema>;
+
+/** Check `format` and `format_version` before zod sees the rest. */
+function checkFormat(doc: unknown, format: string, what: string): void {
+  const head = (typeof doc === "object" && doc !== null ? doc : {}) as Record<string, unknown>;
+  if (head.format !== format) {
+    throw new ZarrDownloadContractError(`${what} is not a ${format} document`);
+  }
+  const version = head.format_version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new ZarrDownloadContractError(`${what} has no valid format_version`);
+  }
+  if (version > MANIFEST_FORMAT_VERSION) {
+    throw new ZarrManifestVersionError(
+      `${what} was written by a newer nemar (format_version ${version}); upgrade nemar`,
+    );
+  }
+}
+
+function parseChecked<T>(schema: z.ZodType<T>, doc: unknown, what: string): T {
+  const parsed = schema.safeParse(doc);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ZarrDownloadContractError(
+      `${what} is not valid: ${issue?.path.join(".") || "(root)"}: ${issue?.message ?? "unknown"}`,
+    );
+  }
+  return parsed.data;
+}
+
+/** Parse `.nemar/manifest.json`: version first, then the whole document. */
+export function parseDownloadManifest(doc: unknown): DownloadManifest {
+  checkFormat(doc, MANIFEST_FORMAT, "manifest");
+  return parseChecked(downloadManifestSchema, doc, "manifest");
+}
+
+/** Parse one `.nemar/stores/<zarr>.json`: version first, then the whole document. */
+export function parseStoreRecords(doc: unknown): StoreRecords {
+  checkFormat(doc, STORE_RECORDS_FORMAT, "store records");
+  return parseChecked(storeRecordsSchema, doc, "store records");
+}
 
 /** Manifest paths relative to the version directory. */
 export const MANIFEST_PATH = ".nemar/manifest.json";

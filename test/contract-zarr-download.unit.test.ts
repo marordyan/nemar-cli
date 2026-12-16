@@ -6,19 +6,23 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   CHUNK_DIGESTS_ATTRIBUTE,
+  MAX_CHUNK_KEYS_PER_ARRAY,
+  ZarrDownloadContractError,
   ZarrKeyDerivationError,
+  ZarrManifestVersionError,
   arrayKeysFromGroup,
   chunkDigestsFromArray,
   chunkKeysForArray,
-  downloadManifestSchema,
+  deriveStoreKeys,
   groupKeysFromStoreRoot,
+  parseDownloadManifest,
+  parseStoreRecords,
   storeMetadataKeys,
   storeRecordsPath,
-  storeRecordsSchema,
   zarrVersionId,
 } from "../shared/contract/zarr-download.js";
 import { parseZarrIndex } from "../shared/contract/zarr-index.js";
@@ -27,24 +31,13 @@ import v3Fixture from "./fixtures/zarr-index-v3.json";
 const ROOT = join(import.meta.dir, "fixtures", "zarr-download");
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
-/** Run the whole derivation chain the way a downloader would, from the committed documents. */
+/** Run the shared walk over the committed documents of one store. */
 function deriveAll(dir: string, zarr: string): string[] {
-  const doc = (rel: string) => readJson(join(dir, rel));
-  const keys = [...storeMetadataKeys(zarr)];
-  const arrays: string[] = [];
-  for (const groupKey of groupKeysFromStoreRoot(zarr, doc("zarr.json"))) {
-    keys.push(groupKey);
-    const group = groupKey.slice(zarr.length + 1, -"/zarr.json".length);
-    for (const key of arrayKeysFromGroup(zarr, group, doc(`${group}/zarr.json`))) {
-      keys.push(key);
-      const rel = key.slice(zarr.length + 1);
-      if (doc(rel).node_type === "array") arrays.push(key.slice(0, -"/zarr.json".length));
-    }
-  }
-  const chunks = arrays.flatMap((path) =>
-    chunkKeysForArray(path, doc(`${path.slice(zarr.length + 1)}/zarr.json`)),
-  );
-  return [...keys, ...chunks].map((k) => k.slice(zarr.length + 1)).sort();
+  const { metadata, chunks } = deriveStoreKeys(zarr, (key) => {
+    const path = join(dir, key.slice(zarr.length + 1));
+    return existsSync(path) ? readJson(path) : undefined;
+  });
+  return [...metadata, ...chunks].map((k) => k.slice(zarr.length + 1)).sort();
 }
 
 const fixtures = readdirSync(ROOT, { withFileTypes: true }).filter((e) => e.isDirectory());
@@ -146,6 +139,79 @@ describe("refusals", () => {
   });
 });
 
+describe("derivation branches", () => {
+  const dir = join(ROOT, "nm000329-calibration");
+  const level0 = readJson(join(dir, "eeg_250hz", "0", "zarr.json"));
+  const root = readJson(join(dir, "zarr.json"));
+  const group = readJson(join(dir, "eeg_250hz", "zarr.json"));
+  const withChunks = (shape: unknown, chunk: unknown) => ({
+    ...level0,
+    shape,
+    chunk_grid: { name: "regular", configuration: { chunk_shape: chunk } },
+  });
+
+  test("a scalar array is a single chunk at <path>/c", () => {
+    expect(chunkKeysForArray("a", withChunks([], []))).toEqual(["a/c"]);
+  });
+  test("a zero-size dimension has no chunks", () => {
+    expect(chunkKeysForArray("a", withChunks([0, 10], [1, 5]))).toEqual([]);
+  });
+  test("a chunk_shape of the wrong length, zero or non-integer is refused", () => {
+    for (const chunk of [[63], [63, 0], [63, 1.5], [63, "x"], undefined]) {
+      expect(() => chunkKeysForArray("a", withChunks([63, 100], chunk))).toThrow(
+        ZarrKeyDerivationError,
+      );
+    }
+  });
+  test("an absent chunk_key_encoding is refused", () => {
+    const { chunk_key_encoding: _drop, ...rest } = level0;
+    expect(() => chunkKeysForArray("a", rest)).toThrow(ZarrKeyDerivationError);
+  });
+  test("view_levels of 0, 1.5 or a string is refused", () => {
+    for (const bad of [[0], [1.5], ["1"], [1, 2, -1]]) {
+      expect(() =>
+        arrayKeysFromGroup("s.zarr", "g", {
+          ...group,
+          attributes: { ...group.attributes, view_levels: bad },
+        }),
+      ).toThrow(ZarrKeyDerivationError);
+    }
+  });
+  test("channel_groups that is not a list of strings is refused", () => {
+    for (const bad of ["eeg_250hz", { a: 1 }, [1], [null], undefined]) {
+      expect(() =>
+        groupKeysFromStoreRoot("s.zarr", {
+          ...root,
+          attributes: { ...root.attributes, channel_groups: bad },
+        }),
+      ).toThrow(ZarrKeyDerivationError);
+    }
+  });
+  test("a document that is not an object is refused", () => {
+    expect(() => groupKeysFromStoreRoot("s.zarr", 5)).toThrow(ZarrKeyDerivationError);
+  });
+  test("an array with more than the limit of chunks is refused before allocation", () => {
+    const side = Math.ceil(Math.sqrt(MAX_CHUNK_KEYS_PER_ARRAY)) + 1;
+    expect(() => chunkKeysForArray("a", withChunks([side, side], [1, 1]))).toThrow(
+      ZarrKeyDerivationError,
+    );
+    // Absurdly large shape: still a refusal, not an out-of-memory.
+    expect(() => chunkKeysForArray("a", withChunks([1e9, 1e9, 1e9], [1, 1, 1]))).toThrow(
+      ZarrKeyDerivationError,
+    );
+  });
+  test("deriveStoreKeys names a document that was not fetched", () => {
+    expect(() => deriveStoreKeys("s.zarr", () => undefined)).toThrow(/was not fetched/);
+  });
+  test("every refusal is a ZarrDownloadContractError", () => {
+    expect(new ZarrKeyDerivationError("x")).toBeInstanceOf(ZarrDownloadContractError);
+    expect(new ZarrManifestVersionError("x")).toBeInstanceOf(ZarrDownloadContractError);
+    expect(() => zarrVersionId({ updated_utc: "x", source_commit: "y" })).toThrow(
+      ZarrDownloadContractError,
+    );
+  });
+});
+
 describe("chunk digests (provisional, #3020)", () => {
   const level0 = readJson(join(ROOT, "nm000329-calibration", "eeg_250hz", "0", "zarr.json"));
   test("absent on today's stores", () => {
@@ -158,6 +224,18 @@ describe("chunk digests (provisional, #3020)", () => {
       attributes: { ...level0.attributes, [CHUNK_DIGESTS_ATTRIBUTE]: digests },
     };
     expect(chunkDigestsFromArray(doc)).toEqual(digests);
+  });
+  test("present but malformed throws", () => {
+    for (const bad of [["x"], { a: 1 }, "abc", null]) {
+      const doc = {
+        ...level0,
+        attributes: { ...level0.attributes, [CHUNK_DIGESTS_ATTRIBUTE]: bad },
+      };
+      expect(() => chunkDigestsFromArray(doc)).toThrow(ZarrKeyDerivationError);
+    }
+  });
+  test("an unparseable array document throws", () => {
+    expect(() => chunkDigestsFromArray({ node_type: "group" })).toThrow(ZarrKeyDerivationError);
   });
 });
 
@@ -195,10 +273,10 @@ describe("manifest", () => {
       filters: { subject: "sub-1" },
       stores: ["a.zarr"],
       level0_only: false,
-      links: true,
+      links: ["sub-1/"],
     },
     status: "partial",
-    stores: [{ zarr: "a.zarr", object_count: 59, bytes: 1234, state: "complete" }],
+    stores: [{ zarr: "a.zarr", object_count: 59, bytes: 1234, state: "inconsistent" }],
   };
   const keys = readJson(join(ROOT, "nm000329-calibration", "keys.json")) as {
     key: string;
@@ -206,6 +284,8 @@ describe("manifest", () => {
     etag: string;
   }[];
   const records = {
+    format: "nemar-zarr-download-store",
+    format_version: 1,
     zarr: "a.zarr",
     objects: keys.map((k) => ({
       key: k.key,
@@ -215,26 +295,82 @@ describe("manifest", () => {
       mtime: "2026-11-30T06:51:13Z",
     })),
   };
+  const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
-  test("round-trips through JSON through the read schemas", () => {
-    const m = JSON.parse(JSON.stringify(manifest));
-    expect(downloadManifestSchema.parse(m)).toEqual(manifest);
-    const r = JSON.parse(JSON.stringify(records));
-    expect(storeRecordsSchema.parse(r).objects).toHaveLength(keys.length);
+  test("round-trips through JSON", () => {
+    expect(parseDownloadManifest(clone(manifest))).toEqual(manifest);
+    expect(parseStoreRecords(clone(records)).objects).toHaveLength(keys.length);
+  });
+
+  test("links is optional", () => {
+    const { links: _l, ...selection } = manifest.selection;
+    expect(parseDownloadManifest({ ...manifest, selection }).selection.links).toBeUndefined();
   });
 
   test("read tolerates a newer writer's field", () => {
-    const extra = { ...manifest, future: 1 };
-    expect(downloadManifestSchema.parse(extra)).toMatchObject({ future: 1 });
+    expect(parseDownloadManifest({ ...manifest, future: 1 })).toMatchObject({ future: 1 });
   });
 
-  test("a bad algorithm is rejected", () => {
+  test("a newer format_version is refused with an upgrade message, before the rest is parsed", () => {
+    for (const parse of [parseDownloadManifest, parseStoreRecords]) {
+      const doc = parse === parseDownloadManifest ? manifest : records;
+      // A value this version's enums do not know, as a newer writer would add.
+      const newer = { ...doc, format_version: 2, status: "paused", algorithm: "blake3" };
+      expect(() => parse(newer)).toThrow(ZarrManifestVersionError);
+      expect(() => parse(newer)).toThrow(
+        /written by a newer nemar \(format_version 2\); upgrade nemar/,
+      );
+    }
+  });
+
+  test("a wrong format or a missing version is refused", () => {
+    expect(() => parseDownloadManifest({ ...manifest, format: "other" })).toThrow(
+      ZarrDownloadContractError,
+    );
+    expect(() => parseDownloadManifest(records)).toThrow(ZarrDownloadContractError);
+    expect(() => parseStoreRecords({ ...records, format: "nemar-zarr-download" })).toThrow(
+      ZarrDownloadContractError,
+    );
+    const { format_version: _v, ...noVersion } = manifest;
+    expect(() => parseDownloadManifest(noVersion)).toThrow(ZarrDownloadContractError);
+    expect(() => parseDownloadManifest(null)).toThrow(ZarrDownloadContractError);
+  });
+
+  test("a bad algorithm or status is rejected", () => {
     const bad = { ...records, objects: [{ ...records.objects[0], algorithm: "crc32" }] };
-    expect(() => storeRecordsSchema.parse(bad)).toThrow();
+    expect(() => parseStoreRecords(bad)).toThrow(ZarrDownloadContractError);
+    expect(() => parseDownloadManifest({ ...manifest, status: "done" })).toThrow(
+      ZarrDownloadContractError,
+    );
   });
 
-  test("a bad status is rejected", () => {
-    expect(() => downloadManifestSchema.parse({ ...manifest, status: "done" })).toThrow();
+  test("a store path that could leave the version directory is refused everywhere", () => {
+    for (const bad of ["../x.zarr", "/abs/x.zarr", "a/../b.zarr", "a\\b.zarr", "x"]) {
+      expect(() =>
+        parseDownloadManifest({ ...manifest, selection: { ...manifest.selection, stores: [bad] } }),
+      ).toThrow(ZarrDownloadContractError);
+      expect(() =>
+        parseDownloadManifest({ ...manifest, stores: [{ ...manifest.stores[0], zarr: bad }] }),
+      ).toThrow(ZarrDownloadContractError);
+      expect(() => parseStoreRecords({ ...records, zarr: bad })).toThrow(ZarrDownloadContractError);
+    }
+  });
+
+  test("a version_id or timestamp of the wrong shape is refused", () => {
+    for (const version_id of ["../../x", "2026-11-30T06:51:13Z-fa8340e0760e", "latest"]) {
+      expect(() => parseDownloadManifest({ ...manifest, version_id })).toThrow(
+        ZarrDownloadContractError,
+      );
+    }
+    expect(() => parseDownloadManifest({ ...manifest, updated_utc: "yesterday" })).toThrow(
+      ZarrDownloadContractError,
+    );
+    expect(() =>
+      parseDownloadManifest({
+        ...manifest,
+        stores: [{ ...manifest.stores[0], updated_utc: "yesterday" }],
+      }),
+    ).toThrow(ZarrDownloadContractError);
   });
 
   test("store records live beside the manifest under .nemar/stores", () => {

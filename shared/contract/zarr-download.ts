@@ -224,10 +224,15 @@ export function deriveStoreKeys(
     const group = groupKey.slice(zarr.length + 1, -"/zarr.json".length);
     for (const key of arrayKeysFromGroup(zarr, group, need(groupKey))) {
       metadata.push(key);
-      // `<g>/view/zarr.json` is a group; the other documents are arrays.
-      if ((need(key) as { node_type?: unknown } | null)?.node_type === "array") {
-        arrays.push(key.slice(0, -"/zarr.json".length));
+      const path = key.slice(0, -"/zarr.json".length);
+      // `<g>/view` is the one group among these; level 0 and every view level are arrays by
+      // layout, so a document there that does not say so is refused, never skipped (skipping
+      // would silently drop that array's chunks from the download).
+      if (path === `${zarr}/${group}/view`) continue;
+      if ((need(key) as { node_type?: unknown } | null)?.node_type !== "array") {
+        throw new ZarrKeyDerivationError(`${key} should be array metadata (node_type "array")`);
       }
+      arrays.push(path);
     }
   }
   const chunks = arrays.flatMap((path) => chunkKeysForArray(path, need(`${path}/zarr.json`)));
@@ -333,7 +338,11 @@ export const downloadManifestSchema = z
 export type DownloadManifest = z.infer<typeof downloadManifestSchema>;
 
 const objectRecordShape = {
-  key: z.string().min(1),
+  /** Store-relative object key; every segment must be safe to join under the store. */
+  key: z
+    .string()
+    .min(1)
+    .refine((k) => !k.startsWith("/") && k.split("/").every(isSafeSegment), "unsafe object key"),
   size: z.number().int().nonnegative(),
   digest: z.string().min(1),
   algorithm: manifestAlgorithmSchema,

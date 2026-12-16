@@ -200,6 +200,18 @@ describe("derivation branches", () => {
       ZarrKeyDerivationError,
     );
   });
+  test("deriveStoreKeys refuses a level whose document is not array metadata", () => {
+    const dir = join(ROOT, "nm000329-calibration");
+    const store = readJson(join(dir, "store.json")) as { zarr: string };
+    const level0 = `${store.zarr}/eeg_250hz/0/zarr.json`;
+    expect(() =>
+      deriveStoreKeys(store.zarr, (key) => {
+        const doc = readJson(join(dir, key.slice(store.zarr.length + 1)));
+        return key === level0 ? { ...(doc as object), node_type: "group" } : doc;
+      }),
+    ).toThrow(ZarrKeyDerivationError);
+  });
+
   test("deriveStoreKeys names a document that was not fetched", () => {
     expect(() => deriveStoreKeys("s.zarr", () => undefined)).toThrow(/was not fetched/);
   });
@@ -300,6 +312,14 @@ describe("manifest", () => {
   test("round-trips through JSON", () => {
     expect(parseDownloadManifest(clone(manifest))).toEqual(manifest);
     expect(parseStoreRecords(clone(records)).objects).toHaveLength(keys.length);
+  });
+
+  test("an object key that could leave the store is refused", () => {
+    for (const bad of ["../x", "/abs", "g/../../x", "g//c"]) {
+      const r = clone(records);
+      (r.objects[0] as { key: string }).key = bad;
+      expect(() => parseStoreRecords(r)).toThrow(ZarrDownloadContractError);
+    }
   });
 
   test("links is optional", () => {

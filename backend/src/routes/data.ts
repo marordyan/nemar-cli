@@ -1206,7 +1206,7 @@ async function serveGitTrackedFile(args: {
  *
  * What bounds the MEMORY is this ceiling, not that average, and the budget is
  * shared: 128 MB is per ISOLATE across every concurrent request (see
- * `mcp/taste.ts`), and the read below holds the chunks and then the joined
+ * `shared/mcp/taste.ts`), and the read below holds the chunks and then the joined
  * copy, so a worst-case brokered file costs about twice the ceiling while it
  * is being assembled. That puts the worst case near six simultaneous
  * ceiling-sized files, not sixteen. Real traffic is three orders of magnitude

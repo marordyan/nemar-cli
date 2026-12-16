@@ -42,7 +42,7 @@
  *     `n_channels`. They are the physical conversion, applied per channel.
  *  7. Every `events.parquet` column is ZSTD-compressed, and every file carries
  *     the columns `eventRowSchema` requires. `get_events`
- *     (`backend/src/mcp/tools/get-events.ts`) builds a ONE-ENTRY compressors
+ *     (`shared/mcp/tools/get-events.ts`) builds a ONE-ENTRY compressors
  *     map (`{ ZSTD }`) because `hyparquet-compressors` cannot load under
  *     workerd -- it compiles SNAPPY's WASM at import. So a single non-ZSTD
  *     column anywhere would make `get_events` throw for that dataset, and a

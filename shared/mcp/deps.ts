@@ -2,8 +2,8 @@
  * The seams the recording tools (`list_recordings`, `get_events`,
  * `render_overview`, `read_window`) talk through (ADR 0185 decision 1), so the
  * same tool code runs in the Worker and in the CLI's local MCP server without
- * either host's APIs (D1, the Cache API, `waitUntil`, `MCP_HOSTNAME`) leaking
- * in. The Worker implements these in `backend/src/mcp/`; the CLI will in
+ * either host's APIs (D1, the Cache API, `waitUntil`, the MCP hostname) leaking
+ * in. The Worker implements these in the Worker's `mcp/` directory; the CLI will in
  * phase 2.
  *
  * `search_datasets` and `describe_dataset` stay in the Worker; when they move,
@@ -76,7 +76,7 @@ export interface RecordingToolDeps {
 
 /**
  * What a tool callback returns instead of a bare `CallToolResult`, so the host's
- * metrics wrapper (`withToolMetrics`, `backend/src/mcp/server.ts`) can read the
+ * metrics wrapper (`withToolMetrics`, the Worker's `mcp/server.ts`) can read the
  * optional `metrics` facts without special-casing per tool. The dataset id for
  * the metrics point does NOT travel through this type: the wrapper reads it from
  * the REQUEST ARGS before the tool runs, so a thrown error is still attributed

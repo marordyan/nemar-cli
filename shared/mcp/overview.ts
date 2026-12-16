@@ -1,7 +1,7 @@
 /**
  * Pure helpers for `render_overview` (epic #1065 phase 3, issue #1295):
  * view-level selection, chunk planning, chunk reassembly, and PNG
- * rendering. No I/O here at all -- `backend/src/mcp/tools/render-overview.ts`
+ * rendering. No I/O here at all -- the former Worker `render-overview.ts`
  * does the fetching (straight from `data_base`, never `zarr.json`: the
  * geometry is entirely known from `index.json`) and calls into this file for
  * every computation, so the computation itself is unit-testable without a

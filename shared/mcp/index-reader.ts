@@ -1,6 +1,6 @@
 /**
  * What an `index.json` read answers, and the size bound every reader enforces
- * (moved from `backend/src/mcp/index-reader.ts` to `shared/mcp/` by ADR 0185
+ * (moved from the Worker's `mcp/index-reader.ts` to `shared/mcp/` by ADR 0185
  * phase 1). The reading itself stays host-side behind {@link IndexSource}
  * (`deps.ts`): the Worker reads through the zarr sub-app, the CLI engine will
  * read from disk or S3.
@@ -42,7 +42,7 @@ export type IndexReadResult =
  *
  * The document's size is not bounded by anything this code controls: it grows
  * with a dataset's store count and with the length of its keys (the recorded
- * figures are `INDEX_SIZE_SURVEY` (`backend/src/mcp/index-reader.ts`)). Parsing costs a `JSON.parse` plus a
+ * figures are `INDEX_SIZE_SURVEY` (the Worker's `mcp/index-reader.ts`)). Parsing costs a `JSON.parse` plus a
  * full zod validation, and up to four copies are alive at peak (raw text,
  * parsed document, validated clone, and the projection about to be
  * serialized). The warm path is not free either: the cached projection is

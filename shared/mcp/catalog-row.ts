@@ -2,7 +2,7 @@
  * The pure half of the public catalog row every MCP tool starts from (epic
  * #1065 phase 3, issue #1295; moved to `shared/mcp/` by ADR 0185 phase 1).
  *
- * The row's SQL and the D1 read stay in the Worker (`backend/src/mcp/
+ * The row's SQL and the D1 read stay in the Worker (`mcp/
  * catalog-row.ts`, which implements {@link CatalogSource}); what lives here is
  * the row's shape, the not-found / not-ready wording shared by every tool, and
  * the narrowing of `zarr_verify_status`, so the tools read the same fields and
@@ -38,7 +38,7 @@ export interface PublicDatasetRow {
    *  it: `zarr_source_commit` is the dataset repo's HEAD and an engine bump
    *  re-converts without changing it (ADR 0033), so a commit-only key served
    *  stale byte offsets and quantization constants. See
-   *  `backend/src/mcp/projection-cache.ts`'s module doc. */
+   *  the Worker's `mcp/projection-cache.ts`'s module doc. */
   zarr_converted_at: string | null;
   recording_count: number | null;
   total_recording_duration: number | null;

@@ -26,7 +26,7 @@ export function loadLevel0ArrayMetadata(
   sourceCommit: string,
   /** D1's `zarr_converted_at`, part of the cache key: this entry holds the
    *  `scale[]`/`offset[]` a taste multiplies by, and a re-conversion can
-   *  re-quantize at an unchanged commit. See `backend/src/mcp/projection-cache.ts`. */
+   *  re-quantize at an unchanged commit. See the Worker's `mcp/projection-cache.ts`. */
   convertedAt: string | null,
   dataBase: string,
   zarr: string,

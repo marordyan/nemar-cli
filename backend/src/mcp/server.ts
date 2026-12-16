@@ -19,12 +19,21 @@ import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import pkg from "../../../package.json" with { type: "json" };
 import { type McpToolName, SEARCH_DATASETS_MAX_FILTERS } from "../../../shared/contract/mcp.js";
 import { FACETS } from "../../../shared/facets.js";
+import type { RecordingToolDeps, ToolOutcome } from "../../../shared/mcp/deps.js";
+import { indexReadLimitNote } from "../../../shared/mcp/index-reader.js";
+import { getEventsTool } from "../../../shared/mcp/tools/get-events.js";
+import { listRecordingsTool } from "../../../shared/mcp/tools/list-recordings.js";
+import { readWindowTool } from "../../../shared/mcp/tools/read-window.js";
+import { renderOverviewTool } from "../../../shared/mcp/tools/render-overview.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../shared/modality-filter.js";
 import type { CacheLike } from "../routes/zarr-data.js";
 import { GITHUB_RAW_ORIGIN } from "../services/github/shared.js";
+import { ORG_NAME } from "../services/github/shared.js";
 import { recordMcpToolCall } from "../services/mcp-metrics.js";
 import type { Bindings } from "../types/bindings.js";
-import { type ZarrRoutesLike, indexReadLimitNote } from "./index-reader.js";
+import { d1CatalogSource } from "./catalog-row.js";
+import { type ZarrRoutesLike, zarrRoutesIndexSource } from "./index-reader.js";
+import { edgeProjectionStore } from "./projection-cache.js";
 import {
   describeDatasetInputSchema4,
   describeDatasetOutputSchema4,
@@ -39,12 +48,7 @@ import {
   searchDatasetsInputSchema4,
   searchDatasetsOutputSchema4,
 } from "./schemas.js";
-import type { RecordingToolDeps, ToolOutcome } from "./tool-types.js";
 import { describeDatasetTool } from "./tools/describe-dataset.js";
-import { getEventsTool } from "./tools/get-events.js";
-import { listRecordingsTool } from "./tools/list-recordings.js";
-import { readWindowTool } from "./tools/read-window.js";
-import { renderOverviewTool } from "./tools/render-overview.js";
 import { searchDatasetsTool } from "./tools/search-datasets.js";
 
 /** What `createMcpHandler`'s factory is called with per request (routes/mcp.ts):
@@ -195,16 +199,22 @@ export function buildMcpServer(deps: BuildMcpServerDeps): McpServer {
     ),
   );
 
-  // Bundled once per request for the three recording-level tools
-  // (`RecordingToolDeps`, `tool-types.ts`) -- one shape so every tool reads
-  // env/executionCtx/cache/fetch/zarrRoutes/rawGithubBase the same way.
+  // Bundled once per request for the four recording tools
+  // (`RecordingToolDeps`, `shared/mcp/deps.ts`): the Worker's D1 catalog, the
+  // zarr sub-app index read and the edge projection cache behind the shared
+  // interfaces, plus the fetch, the raw-content host and the dataset org.
   const recordingDeps: RecordingToolDeps = {
-    env: deps.env,
-    executionCtx: deps.executionCtx,
-    cache: deps.cache,
+    catalog: d1CatalogSource(deps.env.DB),
+    index: zarrRoutesIndexSource({ zarrRoutes: deps.zarrRoutes }, deps.env, deps.executionCtx),
+    projections: edgeProjectionStore({
+      env: deps.env,
+      executionCtx: deps.executionCtx,
+      cache: deps.cache,
+    }),
     fetch: deps.fetch,
-    zarrRoutes: deps.zarrRoutes,
+    background: (task) => deps.executionCtx.waitUntil(task),
     rawGithubBase: deps.rawGithubBase,
+    datasetOrg: ORG_NAME,
   };
 
   server.registerTool(

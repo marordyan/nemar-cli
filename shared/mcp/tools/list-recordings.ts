@@ -37,16 +37,16 @@ import {
   type RecordingSummary,
   listRecordingsOutputSchema,
   recordingSummarySchema,
-} from "../../../../shared/contract/mcp.js";
-import { SOURCE_COMMIT_RE, type ZarrGroup } from "../../../../shared/contract/zarr-index.js";
-import { isV3Index } from "../../../../shared/zarr/index.js";
+} from "../../contract/mcp.js";
+import { SOURCE_COMMIT_RE, type ZarrGroup } from "../../contract/zarr-index.js";
+import { isV3Index } from "../../zarr/index.js";
 import {
   type PublicDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
-  loadPublicDatasetRow,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import {
   type EnvelopeIndexFacts,
   LEGACY_ENVELOPE_NOTE,
@@ -54,9 +54,7 @@ import {
   buildEnvelopeForStore,
   isLegacyNonRawPath,
 } from "../envelope.js";
-import { type ZarrIndexDocument, readZarrIndex } from "../index-reader.js";
-import { projectionUrl, readJsonProjection, writeJsonProjection } from "../projection-cache.js";
-import type { RecordingToolDeps, ToolOutcome } from "../tool-types.js";
+import type { ZarrIndexDocument } from "../index-reader.js";
 
 /** Zod mirror of {@link EnvelopeIndexFacts} (`envelope.ts`) -- kept here
  *  rather than importing a schema from `envelope.ts` (which stays a plain
@@ -291,20 +289,19 @@ export async function loadRecordingsProjection(
   );
 
   if (commitUsable) {
-    const cacheKey = projectionUrl({
-      env: deps.env,
+    const cacheKey = {
       datasetId,
       sourceCommit: row.zarr_source_commit as string,
       convertedAt: row.zarr_converted_at,
       projection: "recordings",
-    });
-    const cached = await readJsonProjection(deps.cache(), cacheKey, recordingsProjectionSchema);
+    };
+    const cached = await deps.projections.readJson(cacheKey, recordingsProjectionSchema);
     if (cached.status === "hit") {
       return { ok: true, projection: cached.value, cacheStatus: "hit", upstreamBytes: 0 };
     }
   }
 
-  const indexResult = await readZarrIndex(deps, deps.env, deps.executionCtx, datasetId);
+  const indexResult = await deps.index.read(datasetId);
   if (indexResult.status === "not_found") {
     return { ok: false, result: indexMissingResult(datasetId, row) };
   }
@@ -341,14 +338,13 @@ export async function loadRecordingsProjection(
     indexResult.sourceCommit ?? "",
   );
   if (commitUsable && indexResult.sourceCommit) {
-    const cacheKey = projectionUrl({
-      env: deps.env,
+    const cacheKey = {
       datasetId,
       sourceCommit: indexResult.sourceCommit,
       convertedAt: row.zarr_converted_at,
       projection: "recordings",
-    });
-    writeJsonProjection(deps.executionCtx, deps.cache(), cacheKey, projection);
+    };
+    deps.projections.writeJson(cacheKey, projection);
   }
   return { ok: true, projection, cacheStatus: "miss", upstreamBytes: indexResult.bytes };
 }
@@ -414,7 +410,7 @@ export async function listRecordingsTool(
   deps: RecordingToolDeps,
   args: ListRecordingsInput,
 ): Promise<ToolOutcome> {
-  const row = await loadPublicDatasetRow(deps.env.DB, args.dataset_id);
+  const row = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }

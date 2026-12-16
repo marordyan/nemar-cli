@@ -7,11 +7,7 @@
  * handed and holds the taste caps.
  */
 
-import {
-  type DecodedSegment,
-  type FilledRange,
-  assembleWindow,
-} from "../../../shared/zarr/assemble.js";
+import { type DecodedSegment, type FilledRange, assembleWindow } from "../zarr/assemble.js";
 
 export type { DecodedSegment, FilledRange };
 

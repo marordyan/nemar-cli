@@ -30,7 +30,7 @@ import {
   exceedsDecodeBudget,
   maxTasteDurationS,
   roundToSignificantDigits,
-} from "../src/mcp/taste.js";
+} from "../../shared/mcp/taste.js";
 import { type McpRoutesDeps, createMcpRoutes } from "../src/routes/mcp.js";
 import { createZarrDataRoutes } from "../src/routes/zarr-data.js";
 import type { Bindings } from "../src/types/bindings.js";

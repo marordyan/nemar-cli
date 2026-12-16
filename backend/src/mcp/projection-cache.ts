@@ -60,9 +60,14 @@
  * never as a request failure.
  */
 
+import type { ProjectionStore } from "../../../shared/mcp/deps.js";
+import type {
+  BinaryProjectionReadResult,
+  ProjectionPayloadSchema,
+  ProjectionReadResult,
+} from "../../../shared/mcp/projection-cache.js";
 import type { CacheKey, JsonCache } from "../../../shared/zarr/interfaces.js";
 import type { CacheLike } from "../routes/zarr-data.js";
-import type { RecordingToolDeps } from "./tool-types.js";
 
 /** 7 days: sound because the key carries a conversion identity (see module
  *  doc), not because a commit is immutable -- it is not. */
@@ -128,18 +133,6 @@ async function safeCachePutEntry(cache: CacheLike, url: string, entry: Response)
   }
 }
 
-export type ProjectionReadResult<T> = { status: "hit"; value: T } | { status: "miss" };
-
-/** The minimal Standard-Schema-shaped validator every payload schema this
- *  file accepts must implement -- zod's own `.safeParse` already is one, so
- *  callers pass a real zod schema (`recordingsProjectionSchema`,
- *  `eventRowsProjectionSchema`) with no adapter. (The shard-footer and
- *  level-0 array schemas moved into `shared/zarr/`, which validates the
- *  values the `JsonCache` adapter hands back.) */
-export interface ProjectionPayloadSchema<T> {
-  safeParse: (input: unknown) => { success: boolean; data?: T };
-}
-
 /** Read a JSON projection, validated against `schema` (decision: every
  *  cached payload has a declared shape, checked on every hit, not just
  *  trusted because it round-tripped through `JSON.parse`). A cache miss, a
@@ -188,12 +181,20 @@ export function writeJsonProjection(
   executionCtx.waitUntil(safeCachePutEntry(cache, url, entry));
 }
 
+/** What the edge store needs from a request: `env` for `MCP_HOSTNAME`, the lazy
+ *  Cache API handle, and the execution context that outlives the response. */
+export interface EdgeCacheDeps {
+  env: { MCP_HOSTNAME?: string };
+  executionCtx: ExecutionContext;
+  cache: () => CacheLike;
+}
+
 /** The Worker's {@link JsonCache} for the shared Zarr read core: keys go
  *  through {@link projectionUrl} (so cache URLs are exactly what the tools
  *  wrote before the core existed) and entries through the Cache API. Values
  *  come back UNVALIDATED -- the core owns the schemas and treats an invalid
  *  entry as a miss. */
-export function mcpJsonCache(deps: RecordingToolDeps): JsonCache {
+export function mcpJsonCache(deps: EdgeCacheDeps): JsonCache {
   return {
     async get(key: CacheKey): Promise<unknown | undefined> {
       const url = projectionUrl({ env: deps.env, ...key });
@@ -212,10 +213,6 @@ export function mcpJsonCache(deps: RecordingToolDeps): JsonCache {
     },
   };
 }
-
-export type BinaryProjectionReadResult =
-  | { status: "hit"; bytes: Uint8Array; contentType: string | null }
-  | { status: "miss" };
 
 /** Read a binary projection (the `render_overview` PNG). */
 export async function readBinaryProjection(
@@ -249,4 +246,21 @@ export function writeBinaryProjection(
     headers: { "Content-Type": contentType, "Cache-Control": PROJECTION_CACHE_CONTROL },
   });
   executionCtx.waitUntil(safeCachePutEntry(cache, url, entry));
+}
+
+/** The Worker's {@link ProjectionStore}: every key goes through
+ *  {@link projectionUrl} and every entry through the Cache API, with writes on
+ *  `executionCtx.waitUntil`. `cache` stays a thunk -- `caches.default` must be
+ *  read lazily per request. */
+export function edgeProjectionStore(deps: EdgeCacheDeps): ProjectionStore {
+  const urlOf = (key: CacheKey) => projectionUrl({ env: deps.env, ...key });
+  return {
+    readJson: (key, schema) => readJsonProjection(deps.cache(), urlOf(key), schema),
+    writeJson: (key, value) =>
+      writeJsonProjection(deps.executionCtx, deps.cache(), urlOf(key), value),
+    readBinary: (key) => readBinaryProjection(deps.cache(), urlOf(key)),
+    writeBinary: (key, bytes, contentType) =>
+      writeBinaryProjection(deps.executionCtx, deps.cache(), urlOf(key), bytes, contentType),
+    jsonCache: () => mcpJsonCache(deps),
+  };
 }

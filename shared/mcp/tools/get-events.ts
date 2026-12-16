@@ -104,18 +104,12 @@ import {
   type GetEventsOutput,
   eventRowSchema,
   getEventsOutputSchema,
-} from "../../../../shared/contract/mcp.js";
-import { SOURCE_COMMIT_RE } from "../../../../shared/contract/zarr-index.js";
-import { rawContentUrl } from "../../services/github/shared.js";
-import {
-  datasetNotFoundResult,
-  isZarrReady,
-  loadPublicDatasetRow,
-  zarrNotReadyResult,
-} from "../catalog-row.js";
+} from "../../contract/mcp.js";
+import { SOURCE_COMMIT_RE } from "../../contract/zarr-index.js";
+import { datasetNotFoundResult, isZarrReady, zarrNotReadyResult } from "../catalog-row.js";
+import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { NO_COMMIT_NOTE, buildEnvelopeForStore } from "../envelope.js";
-import { projectionUrl, readJsonProjection, writeJsonProjection } from "../projection-cache.js";
-import type { RecordingToolDeps, ToolOutcome } from "../tool-types.js";
+import { rawContentUrl } from "../raw-content-url.js";
 import {
   groupNotFoundResult,
   loadRecordingsProjection,
@@ -344,7 +338,10 @@ async function readEventsParquet(
   scope: "file" | "store";
 }> {
   let bytesFetched = 0;
-  const countingFetch: typeof fetch = async (input, init) => {
+  const countCall = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ): Promise<Response> => {
     const res = await deps.fetch(input, init);
     // `content-length` first, but fall back to the body's own byte length when
     // the header is absent or unparseable -- the same thing `array-metadata.ts`
@@ -359,6 +356,10 @@ async function readEventsParquet(
     bytesFetched += buf.byteLength;
     return res;
   };
+  // hyparquet types `fetch` as the global `typeof fetch`, which under Bun's
+  // types also carries `preconnect`; `Object.assign` takes that (and any other
+  // property) from `deps.fetch` instead of casting the wrapper to it.
+  const countingFetch = Object.assign(countCall, deps.fetch);
   const file = await asyncBufferFromUrl({
     url: eventsParquetUrl,
     fetch: countingFetch,
@@ -479,14 +480,13 @@ async function loadEventsFromParquet(
   invalidRowCount: number;
 }> {
   if (sourceCommit) {
-    const cacheKey = projectionUrl({
-      env: deps.env,
+    const cacheKey = {
       datasetId,
       sourceCommit,
       convertedAt,
       projection: `events/${storeZarr}`,
-    });
-    const cached = await readJsonProjection(deps.cache(), cacheKey, eventRowsProjectionSchema);
+    };
+    const cached = await deps.projections.readJson(cacheKey, eventRowsProjectionSchema);
     if (cached.status === "hit") {
       return {
         rows: cached.value.rows,
@@ -526,16 +526,8 @@ async function loadEventsFromParquet(
     const fanOut = byStore.size <= MAX_STORE_FANOUT_ENTRIES;
     for (const [zarr, rows] of byStore.entries()) {
       if (fanOut || zarr === storeZarr) {
-        writeJsonProjection(
-          deps.executionCtx,
-          deps.cache(),
-          projectionUrl({
-            env: deps.env,
-            datasetId,
-            sourceCommit,
-            convertedAt,
-            projection: `events/${zarr}`,
-          }),
+        deps.projections.writeJson(
+          { datasetId, sourceCommit, convertedAt, projection: `events/${zarr}` },
           { rows, invalidRowCount: invalidRowCountByStore.get(zarr) ?? 0 },
         );
       }
@@ -604,7 +596,7 @@ async function loadEventsFromTsvFallback(
     return { kind: "rows", rows: [], note: NO_RATE_NOTE, bytesFetched: 0 };
   }
   const tsvPath = siblingEventsTsvPath(storePath);
-  const url = rawContentUrl(deps.rawGithubBase, datasetId, ref, tsvPath);
+  const url = rawContentUrl(deps.rawGithubBase, datasetId, ref, tsvPath, deps.datasetOrg);
 
   let response: Response;
   try {
@@ -759,7 +751,7 @@ export async function getEventsTool(
   deps: RecordingToolDeps,
   args: GetEventsInput,
 ): Promise<ToolOutcome> {
-  const row = await loadPublicDatasetRow(deps.env.DB, args.dataset_id);
+  const row = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }

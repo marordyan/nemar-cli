@@ -23,8 +23,6 @@ import { join } from "node:path";
 import { decode as decodePng } from "fast-png";
 import type { Hono } from "hono";
 import pkg from "../../package.json" with { type: "json" };
-import { decodeBloscZstdInt16 } from "../../shared/zarr/codecs/blosc.js";
-import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
 import {
   buildChunkPlan,
   computeRowPx,
@@ -32,7 +30,9 @@ import {
   pickViewLevel,
   reassembleViewChunks,
   renderOverviewPng,
-} from "../src/mcp/overview.js";
+} from "../../shared/mcp/overview.js";
+import { decodeBloscZstdInt16 } from "../../shared/zarr/codecs/blosc.js";
+import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
 import { type McpRoutesDeps, createMcpRoutes } from "../src/routes/mcp.js";
 import { createZarrDataRoutes } from "../src/routes/zarr-data.js";
 import type { Bindings } from "../src/types/bindings.js";

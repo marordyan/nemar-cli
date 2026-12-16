@@ -31,16 +31,16 @@ import {
   type RenderOverviewInput,
   type RenderOverviewOutput,
   renderOverviewOutputSchema,
-} from "../../../../shared/contract/mcp.js";
-import type { RecordingGroupSummary } from "../../../../shared/contract/mcp.js";
-import { decodeBloscZstdInt16 } from "../../../../shared/zarr/codecs/blosc.js";
+} from "../../contract/mcp.js";
+import type { RecordingGroupSummary } from "../../contract/mcp.js";
+import { decodeBloscZstdInt16 } from "../../zarr/codecs/blosc.js";
 import {
   type PublicDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
-  loadPublicDatasetRow,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { buildEnvelopeForStore } from "../envelope.js";
 import {
   MAX_OVERVIEW_CHUNKS,
@@ -52,8 +52,6 @@ import {
   reassembleViewChunks,
   renderOverviewPng,
 } from "../overview.js";
-import { projectionUrl, readBinaryProjection, writeBinaryProjection } from "../projection-cache.js";
-import type { RecordingToolDeps, ToolOutcome } from "../tool-types.js";
 import {
   type RecordingsProjection,
   groupNotFoundResult,
@@ -128,7 +126,7 @@ export async function renderOverviewTool(
   deps: RecordingToolDeps,
   args: RenderOverviewInput,
 ): Promise<ToolOutcome> {
-  const row: PublicDatasetRow | null = await loadPublicDatasetRow(deps.env.DB, args.dataset_id);
+  const row: PublicDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }
@@ -196,14 +194,13 @@ export async function renderOverviewTool(
   // amplifier over the same bytes. The ladder bounds that to one entry per
   // (level, bucket). The level belongs in the key too: it is what determines
   // which chunks were read.
-  const cacheKey = projectionUrl({
-    env: deps.env,
+  const cacheKey = {
     datasetId: args.dataset_id,
     sourceCommit: sourceCommitFinal,
     convertedAt: row.zarr_converted_at,
     projection: `overview/${matched.zarr}/${targetGroup.name}/${level}/${servedWidthPx}`,
-  });
-  const cached = await readBinaryProjection(deps.cache(), cacheKey);
+  };
+  const cached = await deps.projections.readBinary(cacheKey);
 
   const rowPx = computeRowPx(nChannels);
   const heightPx = nChannels * rowPx + Math.max(0, nChannels - 1);
@@ -295,7 +292,7 @@ export async function renderOverviewTool(
     chunksRead = chunkPlan.chunkKeys.length;
     cacheStatus = "miss";
 
-    writeBinaryProjection(deps.executionCtx, deps.cache(), cacheKey, pngBytes, "image/png");
+    deps.projections.writeBinary(cacheKey, pngBytes, "image/png");
   }
 
   const built = buildEnvelopeForStore({

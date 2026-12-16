@@ -35,13 +35,13 @@ import {
   getEventsOutputSchema,
   listRecordingsOutputSchema,
 } from "../../shared/contract/mcp.js";
-import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
-import { projectionUrl } from "../src/mcp/projection-cache.js";
 import {
   MAX_STORE_FANOUT_ENTRIES,
   storeRowGroupSpan,
   summarizeEventColumns,
-} from "../src/mcp/tools/get-events.js";
+} from "../../shared/mcp/tools/get-events.js";
+import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
+import { projectionUrl } from "../src/mcp/projection-cache.js";
 import { type McpRoutesDeps, createMcpRoutes } from "../src/routes/mcp.js";
 import { type CacheLike, createZarrDataRoutes } from "../src/routes/zarr-data.js";
 import type { Bindings } from "../src/types/bindings.js";

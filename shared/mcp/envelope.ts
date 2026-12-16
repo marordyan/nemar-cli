@@ -49,11 +49,8 @@
  * instead.
  */
 
-import {
-  type ProvenanceEnvelope,
-  computeProvenanceEnvelope,
-} from "../../../shared/contract/mcp.js";
-import type { ZarrGroup, ZarrStore } from "../../../shared/contract/zarr-index.js";
+import { type ProvenanceEnvelope, computeProvenanceEnvelope } from "../contract/mcp.js";
+import type { ZarrGroup, ZarrStore } from "../contract/zarr-index.js";
 import { type PublicDatasetRow, narrowZarrVerifyStatus } from "./catalog-row.js";
 
 const LEGACY_NON_RAW_PREFIXES = ["derivatives/", "sourcedata/", "code/"];

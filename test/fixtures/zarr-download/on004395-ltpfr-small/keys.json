@@ -1,0 +1,232 @@
+[
+  {
+    "key": "eeg_250hz/0/c/0/0",
+    "size": 16447437,
+    "etag": "e0503d1530a1f51253f448499706c18f-2"
+  },
+  {
+    "key": "eeg_250hz/0/c/0/1",
+    "size": 6406709,
+    "etag": "37d4d6245e15b3a28c439720fe8dc8d7"
+  },
+  {
+    "key": "eeg_250hz/0/zarr.json",
+    "size": 8557,
+    "etag": "c7d29358a2b9e520aab270e13dfd4b1a"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/0",
+    "size": 483197,
+    "etag": "4289ecc8534c2838e86e5451c6585d24"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/1",
+    "size": 466903,
+    "etag": "358065c80062564311b78a57f44dbd80"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/10",
+    "size": 472640,
+    "etag": "fdd21d6663703c23850b07e1001700c5"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/11",
+    "size": 471372,
+    "etag": "0551cf089faa387fc00cfc1834e84173"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/12",
+    "size": 472434,
+    "etag": "e283e92c8927cc524a2481275168d55b"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/13",
+    "size": 481445,
+    "etag": "77456704a26efccec09525b6b9bb7f39"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/14",
+    "size": 471430,
+    "etag": "b3a48b51a08e865aa9d53c7cafbcb772"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/15",
+    "size": 467538,
+    "etag": "b2dcac15666b637a464dcdd911a18511"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/16",
+    "size": 456562,
+    "etag": "7a948a936eff822891011a58f9efa8e7"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/17",
+    "size": 465385,
+    "etag": "e2d0d6cb62d4f416b26bfaec6ef844cd"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/18",
+    "size": 465891,
+    "etag": "bcb120c0cdde5c7a5f7a3cd23cb23d8b"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/19",
+    "size": 466295,
+    "etag": "7d9dedc9632ee416a8e4b80eb38b485f"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/2",
+    "size": 468345,
+    "etag": "e7acb4d9d487c088793dcdcaedb08e3d"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/20",
+    "size": 456971,
+    "etag": "17ea82632844297a4c860843a40fc618"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/21",
+    "size": 456216,
+    "etag": "299a4b199a71aac0c9520d5bc46d7790"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/22",
+    "size": 460233,
+    "etag": "3c53752a2ef5c630ceedda9fd5114205"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/23",
+    "size": 462013,
+    "etag": "47e787fd297b7cd41eae86c87d2fbd48"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/24",
+    "size": 461504,
+    "etag": "faa8de39f3510c2a0e5e01e6e9fdc7f4"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/25",
+    "size": 182052,
+    "etag": "a95da249dfeefbcc115e5c62d1a272a0"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/3",
+    "size": 465886,
+    "etag": "0b32c1a3371df4c2d8d6675cd3088302"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/4",
+    "size": 459862,
+    "etag": "1d8a25dbcd8cd365924933b31343c5ed"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/5",
+    "size": 452299,
+    "etag": "c98796f162eaf26fcd2dad82721dbdd6"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/6",
+    "size": 467915,
+    "etag": "2dfbb288fd618e3ae9d7e3c20b718cc1"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/7",
+    "size": 459325,
+    "etag": "5d2e2f609362104cb55d4ac8a299e575"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/8",
+    "size": 455574,
+    "etag": "be725aaafa42fdad331dc0d43cb26086"
+  },
+  {
+    "key": "eeg_250hz/view/1/c/0/0/9",
+    "size": 462259,
+    "etag": "4b6eb020f1f698d4264d3262a948742d"
+  },
+  {
+    "key": "eeg_250hz/view/1/zarr.json",
+    "size": 951,
+    "etag": "45c64442dd795f5df2e1ffcb5ce714db"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/0",
+    "size": 486655,
+    "etag": "45af7ce26065e05a1d941a6a83926713"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/1",
+    "size": 475653,
+    "etag": "58f1f3487a871cd9aea9b4351a8beaae"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/2",
+    "size": 477172,
+    "etag": "108a8b940252b29cb8167077620aed6d"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/3",
+    "size": 490573,
+    "etag": "81c30f6c87d69553ff7d04f644964134"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/4",
+    "size": 481153,
+    "etag": "08ecd355bd8b005e723e2ac792bc0bbe"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/5",
+    "size": 472027,
+    "etag": "8214090eaa461a35f3793c3f228959c5"
+  },
+  {
+    "key": "eeg_250hz/view/2/c/0/0/6",
+    "size": 170269,
+    "etag": "3ef4288ce9507c5749ab66cfdccfebe0"
+  },
+  {
+    "key": "eeg_250hz/view/2/zarr.json",
+    "size": 953,
+    "etag": "011e294fcd97e0f463d5687ef0414d9a"
+  },
+  {
+    "key": "eeg_250hz/view/3/c/0/0/0",
+    "size": 497380,
+    "etag": "51d9ab8df75c757c4f1fa187104a43eb"
+  },
+  {
+    "key": "eeg_250hz/view/3/c/0/0/1",
+    "size": 289994,
+    "etag": "cf5b0267565cdda3d6cf1b25422a3290"
+  },
+  {
+    "key": "eeg_250hz/view/3/zarr.json",
+    "size": 954,
+    "etag": "9be3278f97ba88b2482e1beac7c15cbe"
+  },
+  {
+    "key": "eeg_250hz/view/4/c/0/0/0",
+    "size": 203805,
+    "etag": "722b595c68da5b19bea8a1b2167f4eaa"
+  },
+  {
+    "key": "eeg_250hz/view/4/zarr.json",
+    "size": 954,
+    "etag": "314c5729ad655de89ad91e1d8c74733c"
+  },
+  {
+    "key": "eeg_250hz/view/zarr.json",
+    "size": 66,
+    "etag": "457126c0639af2eba0140851c39c1aad"
+  },
+  {
+    "key": "eeg_250hz/zarr.json",
+    "size": 53343,
+    "etag": "dacf5da70e62eb2ebf784956a4d0f323"
+  },
+  {
+    "key": "zarr.json",
+    "size": 11646,
+    "etag": "2662476cf90f0eb38e5a327c45401cf7"
+  }
+]

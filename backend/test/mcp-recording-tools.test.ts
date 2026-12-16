@@ -20,10 +20,12 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Hono } from "hono";
 import { parquetMetadata } from "hyparquet";
 import type { FileMetaData } from "hyparquet";
+import pkg from "../../package.json" with { type: "json" };
 import {
   type EventRow,
   GET_EVENTS_SUMMARY_MAX_VALUES,
@@ -52,6 +54,7 @@ import { type FixtureServer, startFixtureServer } from "./helpers/fixture-server
 type App = Hono<{ Bindings: Bindings }>;
 
 const V3_ID = "nm000329";
+const FIRST_V3_STORE = (nm000329IndexRaw as { stores: Array<{ zarr: string }> }).stores[0].zarr;
 const V3_COMMIT = "7172d2d492dad63650f80cdb83352a0e9d4420f7";
 /** `datasets.zarr_converted_at` on every fixture: the CONVERSION identity in the
  *  projection cache key. A commit alone is not enough, because an engine bump
@@ -1574,5 +1577,201 @@ describe("list_recordings / get_events (epic #1065 phase 3)", () => {
         { value: "b", count: 1 },
       ]);
     });
+  });
+  // ---------------------------------------------------------------------
+  // Golden (G1): the whole tools/call result and the fixture-server request
+  // log for list_recordings, pinned before the read path moves into shared/. Written
+  // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
+  // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
+  // D1, a fresh cache and an empty request log (beforeEach), so cache status
+  // does not depend on test order.
+  // ---------------------------------------------------------------------
+
+  describe("list_recordings golden (G1)", () => {
+    const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/list-recordings.json");
+
+    // Capture only when asked AND the file is absent: never an overwrite. A
+    // capture run always fails (see below), and writes nothing unless every
+    // case was captured, so a partial or unverified baseline cannot go green.
+    const capture = process.env.NEMAR_WRITE_GOLDEN === "1" && !existsSync(GOLDEN_PATH);
+    const captured: Record<string, unknown> = {};
+
+    afterAll(() => {
+      if (capture && Object.keys(captured).length === GOLDEN_CASES.length) {
+        writeFileSync(GOLDEN_PATH, `${JSON.stringify(captured, null, 2)}\n`);
+      }
+    });
+
+    const GOLDEN_CASES: Array<{ name: string; tool: string; args: Record<string, unknown> }> = [
+      { name: "list-whole-v3", tool: "list_recordings", args: { dataset_id: V3_ID, limit: 500 } },
+      {
+        name: "list-filtered-v3",
+        tool: "list_recordings",
+        args: { dataset_id: V3_ID, modality: "EEG", min_duration_s: 3000, limit: 10, offset: 2 },
+      },
+      { name: "list-legacy-v1", tool: "list_recordings", args: { dataset_id: V1_ID, limit: 100 } },
+      { name: "list-pending", tool: "list_recordings", args: { dataset_id: PENDING_ID } },
+      { name: "list-zero-store", tool: "list_recordings", args: { dataset_id: ZERO_STORE_ID } },
+      { name: "list-not-found", tool: "list_recordings", args: { dataset_id: "nm599998" } },
+    ];
+
+    // The server stamps the CLI package version into every reply, and CI bumps
+    // it on each dev release. It says nothing about the read, so the golden
+    // holds a placeholder there; everything else is compared byte for byte.
+    const SERVER_VERSION_PLACEHOLDER = "<server version>";
+    const withServerVersionPlaceholder = (result: unknown): unknown => {
+      const copy = structuredClone(result) as {
+        _meta?: { "io.modelcontextprotocol/serverInfo"?: { version?: unknown } };
+      };
+      const info = copy?._meta?.["io.modelcontextprotocol/serverInfo"];
+      if (info && typeof info.version === "string") {
+        expect(info.version).toBe(pkg.version);
+        info.version = SERVER_VERSION_PLACEHOLDER;
+      }
+      return copy;
+    };
+
+    for (const { name, tool, args } of GOLDEN_CASES) {
+      test(`${name}: result and requests match the committed golden`, async () => {
+        const { body } = await callTool(app, env(db), 1, tool, args);
+        const actual = {
+          tool,
+          args,
+          result: withServerVersionPlaceholder(body.result),
+          requests: fixtureServer.requestLog.map((r) => ({
+            method: r.method,
+            url: r.url,
+            range: r.range,
+          })),
+        };
+
+        if (capture) {
+          captured[name] = actual;
+          throw new Error(
+            `golden captured for ${name}; re-run without NEMAR_WRITE_GOLDEN to verify it`,
+          );
+        }
+
+        const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, unknown>;
+        expect(actual).toEqual(golden[name] as typeof actual);
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(golden[name]));
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------------
+  // Golden (G1): the whole tools/call result and the fixture-server request
+  // log for get_events, pinned before the read path moves into shared/. Written
+  // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
+  // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
+  // D1, a fresh cache and an empty request log (beforeEach), so cache status
+  // does not depend on test order.
+  // ---------------------------------------------------------------------
+
+  describe("get_events golden (G1)", () => {
+    const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/get-events.json");
+
+    // Capture only when asked AND the file is absent: never an overwrite. A
+    // capture run always fails (see below), and writes nothing unless every
+    // case was captured, so a partial or unverified baseline cannot go green.
+    const capture = process.env.NEMAR_WRITE_GOLDEN === "1" && !existsSync(GOLDEN_PATH);
+    const captured: Record<string, unknown> = {};
+
+    afterAll(() => {
+      if (capture && Object.keys(captured).length === GOLDEN_CASES.length) {
+        writeFileSync(GOLDEN_PATH, `${JSON.stringify(captured, null, 2)}\n`);
+      }
+    });
+
+    const GOLDEN_CASES: Array<{ name: string; tool: string; args: Record<string, unknown> }> = [
+      {
+        name: "events-parquet-store",
+        tool: "get_events",
+        args: { dataset_id: V3_ID, recording: FIRST_V3_STORE, limit: 5 },
+      },
+      {
+        name: "events-columns-summary",
+        tool: "get_events",
+        args: {
+          dataset_id: V3_ID,
+          recording: FIRST_V3_STORE,
+          where: { trial_type: ["left_hand"] },
+          limit: 1,
+        },
+      },
+      {
+        name: "events-tsv-fallback",
+        tool: "get_events",
+        args: { dataset_id: V1_ID, recording: "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr" },
+      },
+      {
+        name: "events-tsv-missing-file",
+        tool: "get_events",
+        args: { dataset_id: V1_ID, recording: "sub-I004/eeg/sub-I004_task-sleep_eeg.zarr" },
+      },
+      {
+        name: "events-not-ready-pending",
+        tool: "get_events",
+        args: { dataset_id: PENDING_ID, recording: "x.zarr" },
+      },
+      {
+        name: "events-not-ready-zero-store",
+        tool: "get_events",
+        args: { dataset_id: ZERO_STORE_ID, recording: "x.zarr" },
+      },
+      {
+        name: "events-recording-not-found",
+        tool: "get_events",
+        args: { dataset_id: V3_ID, recording: "no/such/recording.zarr" },
+      },
+      {
+        name: "events-dataset-not-found",
+        tool: "get_events",
+        args: { dataset_id: "nm599998", recording: "x.zarr" },
+      },
+    ];
+
+    // The server stamps the CLI package version into every reply, and CI bumps
+    // it on each dev release. It says nothing about the read, so the golden
+    // holds a placeholder there; everything else is compared byte for byte.
+    const SERVER_VERSION_PLACEHOLDER = "<server version>";
+    const withServerVersionPlaceholder = (result: unknown): unknown => {
+      const copy = structuredClone(result) as {
+        _meta?: { "io.modelcontextprotocol/serverInfo"?: { version?: unknown } };
+      };
+      const info = copy?._meta?.["io.modelcontextprotocol/serverInfo"];
+      if (info && typeof info.version === "string") {
+        expect(info.version).toBe(pkg.version);
+        info.version = SERVER_VERSION_PLACEHOLDER;
+      }
+      return copy;
+    };
+
+    for (const { name, tool, args } of GOLDEN_CASES) {
+      test(`${name}: result and requests match the committed golden`, async () => {
+        const { body } = await callTool(app, env(db), 1, tool, args);
+        const actual = {
+          tool,
+          args,
+          result: withServerVersionPlaceholder(body.result),
+          requests: fixtureServer.requestLog.map((r) => ({
+            method: r.method,
+            url: r.url,
+            range: r.range,
+          })),
+        };
+
+        if (capture) {
+          captured[name] = actual;
+          throw new Error(
+            `golden captured for ${name}; re-run without NEMAR_WRITE_GOLDEN to verify it`,
+          );
+        }
+
+        const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, unknown>;
+        expect(actual).toEqual(golden[name] as typeof actual);
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(golden[name]));
+      });
+    }
   });
 });

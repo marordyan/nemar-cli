@@ -1,0 +1,777 @@
+{
+  "events-parquet-store": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm000329",
+      "recording": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+      "limit": 5
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"dataset_id\":\"nm000329\",\"recording\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"events\":[{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":4.057,\"duration_s\":4.5,\"sample_index\":1014,\"trial_type\":\"right_hand\",\"value\":\"2\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"4057\"},{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":11.103,\"duration_s\":4.5,\"sample_index\":2776,\"trial_type\":\"left_hand\",\"value\":\"1\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"11103\"},{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":18.153,\"duration_s\":4.5,\"sample_index\":4538,\"trial_type\":\"right_hand\",\"value\":\"2\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"18153\"},{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":25.201,\"duration_s\":4.5,\"sample_index\":6300,\"trial_type\":\"left_hand\",\"value\":\"1\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"25201\"},{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":32.251,\"duration_s\":4.5,\"sample_index\":8063,\"trial_type\":\"left_hand\",\"value\":\"1\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"32251\"}],\"source\":\"events_parquet\",\"estimated\":false,\"total_count\":72,\"limit\":5,\"offset\":0,\"truncated\":true,\"note\":null,\"columns_summary\":[{\"name\":\"duration_s\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"4.5\",\"count\":72}]},{\"name\":\"trial_type\",\"distinct_count\":2,\"null_count\":0,\"values\":[{\"value\":\"left_hand\",\"count\":36},{\"value\":\"right_hand\",\"count\":36}]},{\"name\":\"value\",\"distinct_count\":2,\"null_count\":0,\"values\":[{\"value\":\"1\",\"count\":36},{\"value\":\"2\",\"count\":36}]},{\"name\":\"hed\",\"distinct_count\":0,\"null_count\":72,\"values\":[]},{\"name\":\"subject\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"1\",\"count\":72}]},{\"name\":\"session\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"0\",\"count\":72}]},{\"name\":\"task\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"imagery\",\"count\":72}]},{\"name\":\"run\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"0\",\"count\":72}]},{\"name\":\"sample\",\"distinct_count\":72,\"null_count\":0,\"values\":null}],\"envelope\":{\"dataset_id\":\"nm000329\",\"doi\":\"10.82901/nemar.nm000329\",\"license\":\"CC-BY-NC-ND-4.0\",\"citation\":\"Stephanie Brandl, Benjamin Blankertz, Tobias Dahne (2026) Brandl et al. 2020 — Motor Imagery Under Distraction: An Open Access BCI Dataset (v1.0.7). NEMAR. https://doi.org/10.82901/nemar.nm000329\",\"source_commit\":\"7172d2d492dad63650f80cdb83352a0e9d4420f7\",\"index_etag\":\"\\\"fixture-24-87383\\\"\",\"engine_version\":\"3\",\"source_tree\":\"raw\",\"derived\":false,\"lossy\":true,\"dtype\":null,\"effective_rate_hz\":250,\"source_rate_hz\":null,\"units_report\":{\"converted\":63,\"relabelled\":0,\"kept_importer_unit\":0,\"units_column_present\":true,\"sidecar\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_channels.tsv\",\"sidecar_supplied\":true},\"zarr_verify_status\":null,\"note\":null}}"
+        }
+      ],
+      "structuredContent": {
+        "dataset_id": "nm000329",
+        "recording": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+        "events": [
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 4.057,
+            "duration_s": 4.5,
+            "sample_index": 1014,
+            "trial_type": "right_hand",
+            "value": "2",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "4057"
+          },
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 11.103,
+            "duration_s": 4.5,
+            "sample_index": 2776,
+            "trial_type": "left_hand",
+            "value": "1",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "11103"
+          },
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 18.153,
+            "duration_s": 4.5,
+            "sample_index": 4538,
+            "trial_type": "right_hand",
+            "value": "2",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "18153"
+          },
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 25.201,
+            "duration_s": 4.5,
+            "sample_index": 6300,
+            "trial_type": "left_hand",
+            "value": "1",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "25201"
+          },
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 32.251,
+            "duration_s": 4.5,
+            "sample_index": 8063,
+            "trial_type": "left_hand",
+            "value": "1",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "32251"
+          }
+        ],
+        "source": "events_parquet",
+        "estimated": false,
+        "total_count": 72,
+        "limit": 5,
+        "offset": 0,
+        "truncated": true,
+        "note": null,
+        "columns_summary": [
+          {
+            "name": "duration_s",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "4.5",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "trial_type",
+            "distinct_count": 2,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "left_hand",
+                "count": 36
+              },
+              {
+                "value": "right_hand",
+                "count": 36
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "distinct_count": 2,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "1",
+                "count": 36
+              },
+              {
+                "value": "2",
+                "count": 36
+              }
+            ]
+          },
+          {
+            "name": "hed",
+            "distinct_count": 0,
+            "null_count": 72,
+            "values": []
+          },
+          {
+            "name": "subject",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "1",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "session",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "0",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "task",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "imagery",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "run",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "0",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "sample",
+            "distinct_count": 72,
+            "null_count": 0,
+            "values": null
+          }
+        ],
+        "envelope": {
+          "dataset_id": "nm000329",
+          "doi": "10.82901/nemar.nm000329",
+          "license": "CC-BY-NC-ND-4.0",
+          "citation": "Stephanie Brandl, Benjamin Blankertz, Tobias Dahne (2026) Brandl et al. 2020 — Motor Imagery Under Distraction: An Open Access BCI Dataset (v1.0.7). NEMAR. https://doi.org/10.82901/nemar.nm000329",
+          "source_commit": "7172d2d492dad63650f80cdb83352a0e9d4420f7",
+          "index_etag": "\"fixture-24-87383\"",
+          "engine_version": "3",
+          "source_tree": "raw",
+          "derived": false,
+          "lossy": true,
+          "dtype": null,
+          "effective_rate_hz": 250,
+          "source_rate_hz": null,
+          "units_report": {
+            "converted": 63,
+            "relabelled": 0,
+            "kept_importer_unit": 0,
+            "units_column_present": true,
+            "sidecar": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_channels.tsv",
+            "sidecar_supplied": true
+          },
+          "zarr_verify_status": null,
+          "note": null
+        }
+      },
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/index.json",
+        "range": ""
+      },
+      {
+        "method": "HEAD",
+        "url": "nm000329/zarr/events.parquet",
+        "range": ""
+      },
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/events.parquet",
+        "range": "bytes=0-132863"
+      },
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/events.parquet",
+        "range": "bytes=4-129699"
+      }
+    ]
+  },
+  "events-columns-summary": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm000329",
+      "recording": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+      "where": {
+        "trial_type": [
+          "left_hand"
+        ]
+      },
+      "limit": 1
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"dataset_id\":\"nm000329\",\"recording\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"events\":[{\"store_path\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr\",\"group_name\":\"eeg_250hz\",\"onset_s\":11.103,\"duration_s\":4.5,\"sample_index\":2776,\"trial_type\":\"left_hand\",\"value\":\"1\",\"hed\":null,\"subject\":\"1\",\"session\":\"0\",\"task\":\"imagery\",\"run\":\"0\",\"sample\":\"11103\"}],\"source\":\"events_parquet\",\"estimated\":false,\"total_count\":36,\"limit\":1,\"offset\":0,\"truncated\":true,\"note\":null,\"columns_summary\":[{\"name\":\"duration_s\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"4.5\",\"count\":72}]},{\"name\":\"trial_type\",\"distinct_count\":2,\"null_count\":0,\"values\":[{\"value\":\"left_hand\",\"count\":36},{\"value\":\"right_hand\",\"count\":36}]},{\"name\":\"value\",\"distinct_count\":2,\"null_count\":0,\"values\":[{\"value\":\"1\",\"count\":36},{\"value\":\"2\",\"count\":36}]},{\"name\":\"hed\",\"distinct_count\":0,\"null_count\":72,\"values\":[]},{\"name\":\"subject\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"1\",\"count\":72}]},{\"name\":\"session\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"0\",\"count\":72}]},{\"name\":\"task\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"imagery\",\"count\":72}]},{\"name\":\"run\",\"distinct_count\":1,\"null_count\":0,\"values\":[{\"value\":\"0\",\"count\":72}]},{\"name\":\"sample\",\"distinct_count\":72,\"null_count\":0,\"values\":null}],\"envelope\":{\"dataset_id\":\"nm000329\",\"doi\":\"10.82901/nemar.nm000329\",\"license\":\"CC-BY-NC-ND-4.0\",\"citation\":\"Stephanie Brandl, Benjamin Blankertz, Tobias Dahne (2026) Brandl et al. 2020 — Motor Imagery Under Distraction: An Open Access BCI Dataset (v1.0.7). NEMAR. https://doi.org/10.82901/nemar.nm000329\",\"source_commit\":\"7172d2d492dad63650f80cdb83352a0e9d4420f7\",\"index_etag\":\"\\\"fixture-24-87383\\\"\",\"engine_version\":\"3\",\"source_tree\":\"raw\",\"derived\":false,\"lossy\":true,\"dtype\":null,\"effective_rate_hz\":250,\"source_rate_hz\":null,\"units_report\":{\"converted\":63,\"relabelled\":0,\"kept_importer_unit\":0,\"units_column_present\":true,\"sidecar\":\"sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_channels.tsv\",\"sidecar_supplied\":true},\"zarr_verify_status\":null,\"note\":null}}"
+        }
+      ],
+      "structuredContent": {
+        "dataset_id": "nm000329",
+        "recording": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+        "events": [
+          {
+            "store_path": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr",
+            "group_name": "eeg_250hz",
+            "onset_s": 11.103,
+            "duration_s": 4.5,
+            "sample_index": 2776,
+            "trial_type": "left_hand",
+            "value": "1",
+            "hed": null,
+            "subject": "1",
+            "session": "0",
+            "task": "imagery",
+            "run": "0",
+            "sample": "11103"
+          }
+        ],
+        "source": "events_parquet",
+        "estimated": false,
+        "total_count": 36,
+        "limit": 1,
+        "offset": 0,
+        "truncated": true,
+        "note": null,
+        "columns_summary": [
+          {
+            "name": "duration_s",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "4.5",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "trial_type",
+            "distinct_count": 2,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "left_hand",
+                "count": 36
+              },
+              {
+                "value": "right_hand",
+                "count": 36
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "distinct_count": 2,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "1",
+                "count": 36
+              },
+              {
+                "value": "2",
+                "count": 36
+              }
+            ]
+          },
+          {
+            "name": "hed",
+            "distinct_count": 0,
+            "null_count": 72,
+            "values": []
+          },
+          {
+            "name": "subject",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "1",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "session",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "0",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "task",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "imagery",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "run",
+            "distinct_count": 1,
+            "null_count": 0,
+            "values": [
+              {
+                "value": "0",
+                "count": 72
+              }
+            ]
+          },
+          {
+            "name": "sample",
+            "distinct_count": 72,
+            "null_count": 0,
+            "values": null
+          }
+        ],
+        "envelope": {
+          "dataset_id": "nm000329",
+          "doi": "10.82901/nemar.nm000329",
+          "license": "CC-BY-NC-ND-4.0",
+          "citation": "Stephanie Brandl, Benjamin Blankertz, Tobias Dahne (2026) Brandl et al. 2020 — Motor Imagery Under Distraction: An Open Access BCI Dataset (v1.0.7). NEMAR. https://doi.org/10.82901/nemar.nm000329",
+          "source_commit": "7172d2d492dad63650f80cdb83352a0e9d4420f7",
+          "index_etag": "\"fixture-24-87383\"",
+          "engine_version": "3",
+          "source_tree": "raw",
+          "derived": false,
+          "lossy": true,
+          "dtype": null,
+          "effective_rate_hz": 250,
+          "source_rate_hz": null,
+          "units_report": {
+            "converted": 63,
+            "relabelled": 0,
+            "kept_importer_unit": 0,
+            "units_column_present": true,
+            "sidecar": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_channels.tsv",
+            "sidecar_supplied": true
+          },
+          "zarr_verify_status": null,
+          "note": null
+        }
+      },
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/index.json",
+        "range": ""
+      },
+      {
+        "method": "HEAD",
+        "url": "nm000329/zarr/events.parquet",
+        "range": ""
+      },
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/events.parquet",
+        "range": "bytes=0-132863"
+      },
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/events.parquet",
+        "range": "bytes=4-129699"
+      }
+    ]
+  },
+  "events-tsv-fallback": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm000111",
+      "recording": "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"dataset_id\":\"nm000111\",\"recording\":\"sub-I003/eeg/sub-I003_task-sleep_eeg.zarr\",\"events\":[{\"store_path\":\"sub-I003/eeg/sub-I003_task-sleep_eeg.zarr\",\"group_name\":\"eeg_200hz\",\"onset_s\":1,\"duration_s\":0.5,\"sample_index\":200,\"trial_type\":\"sleep_stage_1\",\"value\":null,\"hed\":\"Sleep-stage/N1\"},{\"store_path\":\"sub-I003/eeg/sub-I003_task-sleep_eeg.zarr\",\"group_name\":\"eeg_200hz\",\"onset_s\":2.5,\"duration_s\":null,\"sample_index\":500,\"trial_type\":\"sleep_stage_2\",\"value\":\"7\",\"hed\":null},{\"store_path\":\"sub-I003/eeg/sub-I003_task-sleep_eeg.zarr\",\"group_name\":\"eeg_200hz\",\"onset_s\":4.25,\"duration_s\":0.25,\"sample_index\":850,\"trial_type\":null,\"value\":null,\"hed\":null}],\"source\":\"events_tsv_fallback\",\"estimated\":true,\"total_count\":3,\"limit\":1000,\"offset\":0,\"truncated\":false,\"note\":\"legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred\",\"columns_summary\":[{\"name\":\"duration_s\",\"distinct_count\":2,\"null_count\":1,\"values\":[{\"value\":\"0.25\",\"count\":1},{\"value\":\"0.5\",\"count\":1}]},{\"name\":\"trial_type\",\"distinct_count\":2,\"null_count\":1,\"values\":[{\"value\":\"sleep_stage_1\",\"count\":1},{\"value\":\"sleep_stage_2\",\"count\":1}]},{\"name\":\"value\",\"distinct_count\":1,\"null_count\":2,\"values\":[{\"value\":\"7\",\"count\":1}]},{\"name\":\"hed\",\"distinct_count\":1,\"null_count\":2,\"values\":[{\"value\":\"Sleep-stage/N1\",\"count\":1}]}],\"envelope\":{\"dataset_id\":\"nm000111\",\"doi\":null,\"license\":null,\"citation\":null,\"source_commit\":\"510a05377459cf857e60b861ab377bc53b5b5b29\",\"index_etag\":\"\\\"fixture-24-3434\\\"\",\"engine_version\":\"1\",\"source_tree\":\"raw\",\"derived\":false,\"lossy\":true,\"dtype\":null,\"effective_rate_hz\":200,\"source_rate_hz\":null,\"units_report\":null,\"zarr_verify_status\":null,\"note\":\"legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred\"}}"
+        }
+      ],
+      "structuredContent": {
+        "dataset_id": "nm000111",
+        "recording": "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr",
+        "events": [
+          {
+            "store_path": "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr",
+            "group_name": "eeg_200hz",
+            "onset_s": 1,
+            "duration_s": 0.5,
+            "sample_index": 200,
+            "trial_type": "sleep_stage_1",
+            "value": null,
+            "hed": "Sleep-stage/N1"
+          },
+          {
+            "store_path": "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr",
+            "group_name": "eeg_200hz",
+            "onset_s": 2.5,
+            "duration_s": null,
+            "sample_index": 500,
+            "trial_type": "sleep_stage_2",
+            "value": "7",
+            "hed": null
+          },
+          {
+            "store_path": "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr",
+            "group_name": "eeg_200hz",
+            "onset_s": 4.25,
+            "duration_s": 0.25,
+            "sample_index": 850,
+            "trial_type": null,
+            "value": null,
+            "hed": null
+          }
+        ],
+        "source": "events_tsv_fallback",
+        "estimated": true,
+        "total_count": 3,
+        "limit": 1000,
+        "offset": 0,
+        "truncated": false,
+        "note": "legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred",
+        "columns_summary": [
+          {
+            "name": "duration_s",
+            "distinct_count": 2,
+            "null_count": 1,
+            "values": [
+              {
+                "value": "0.25",
+                "count": 1
+              },
+              {
+                "value": "0.5",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "name": "trial_type",
+            "distinct_count": 2,
+            "null_count": 1,
+            "values": [
+              {
+                "value": "sleep_stage_1",
+                "count": 1
+              },
+              {
+                "value": "sleep_stage_2",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "name": "value",
+            "distinct_count": 1,
+            "null_count": 2,
+            "values": [
+              {
+                "value": "7",
+                "count": 1
+              }
+            ]
+          },
+          {
+            "name": "hed",
+            "distinct_count": 1,
+            "null_count": 2,
+            "values": [
+              {
+                "value": "Sleep-stage/N1",
+                "count": 1
+              }
+            ]
+          }
+        ],
+        "envelope": {
+          "dataset_id": "nm000111",
+          "doi": null,
+          "license": null,
+          "citation": null,
+          "source_commit": "510a05377459cf857e60b861ab377bc53b5b5b29",
+          "index_etag": "\"fixture-24-3434\"",
+          "engine_version": "1",
+          "source_tree": "raw",
+          "derived": false,
+          "lossy": true,
+          "dtype": null,
+          "effective_rate_hz": 200,
+          "source_rate_hz": null,
+          "units_report": null,
+          "zarr_verify_status": null,
+          "note": "legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred"
+        }
+      },
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "url": "nm000111/zarr/index.json",
+        "range": ""
+      },
+      {
+        "method": "GET",
+        "url": "nemarDatasets/nm000111/510a05377459cf857e60b861ab377bc53b5b5b29/sub-I003/eeg/sub-I003_task-sleep_events.tsv",
+        "range": ""
+      }
+    ]
+  },
+  "events-tsv-missing-file": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm000111",
+      "recording": "sub-I004/eeg/sub-I004_task-sleep_eeg.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"dataset_id\":\"nm000111\",\"recording\":\"sub-I004/eeg/sub-I004_task-sleep_eeg.zarr\",\"events\":[],\"source\":\"events_tsv_fallback\",\"estimated\":true,\"total_count\":0,\"limit\":1000,\"offset\":0,\"truncated\":false,\"note\":\"no events file was found next to this recording (BIDS inheritance -- walking up to a session/subject/root-level events.tsv -- is out of scope; only the exact sibling path was tried) no events.tsv rows resolved for this recording (group \\\"eeg_200hz\\\")\",\"columns_summary\":[],\"envelope\":{\"dataset_id\":\"nm000111\",\"doi\":null,\"license\":null,\"citation\":null,\"source_commit\":\"510a05377459cf857e60b861ab377bc53b5b5b29\",\"index_etag\":\"\\\"fixture-24-3434\\\"\",\"engine_version\":\"1\",\"source_tree\":\"raw\",\"derived\":false,\"lossy\":true,\"dtype\":null,\"effective_rate_hz\":200,\"source_rate_hz\":null,\"units_report\":null,\"zarr_verify_status\":null,\"note\":\"legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred\"}}"
+        }
+      ],
+      "structuredContent": {
+        "dataset_id": "nm000111",
+        "recording": "sub-I004/eeg/sub-I004_task-sleep_eeg.zarr",
+        "events": [],
+        "source": "events_tsv_fallback",
+        "estimated": true,
+        "total_count": 0,
+        "limit": 1000,
+        "offset": 0,
+        "truncated": false,
+        "note": "no events file was found next to this recording (BIDS inheritance -- walking up to a session/subject/root-level events.tsv -- is out of scope; only the exact sibling path was tried) no events.tsv rows resolved for this recording (group \"eeg_200hz\")",
+        "columns_summary": [],
+        "envelope": {
+          "dataset_id": "nm000111",
+          "doi": null,
+          "license": null,
+          "citation": null,
+          "source_commit": "510a05377459cf857e60b861ab377bc53b5b5b29",
+          "index_etag": "\"fixture-24-3434\"",
+          "engine_version": "1",
+          "source_tree": "raw",
+          "derived": false,
+          "lossy": true,
+          "dtype": null,
+          "effective_rate_hz": 200,
+          "source_rate_hz": null,
+          "units_report": null,
+          "zarr_verify_status": null,
+          "note": "legacy index v1: re-conversion pending; source_tree, derived and engine stamp are inferred"
+        }
+      },
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "url": "nm000111/zarr/index.json",
+        "range": ""
+      },
+      {
+        "method": "GET",
+        "url": "nemarDatasets/nm000111/510a05377459cf857e60b861ab377bc53b5b5b29/sub-I004/eeg/sub-I004_task-sleep_events.tsv",
+        "range": ""
+      }
+    ]
+  },
+  "events-not-ready-pending": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm500601",
+      "recording": "x.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Dataset \"nm500601\" has no converted recordings to read yet (zarr_status: pending). Try describe_dataset for the dataset's current status."
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": []
+  },
+  "events-not-ready-zero-store": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm500602",
+      "recording": "x.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Dataset \"nm500602\" has no converted recordings to read yet (zarr_status: ready, zarr_store_count: 0). Try describe_dataset for the dataset's current status."
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": []
+  },
+  "events-recording-not-found": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm000329",
+      "recording": "no/such/recording.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Recording \"no/such/recording.zarr\" was not found in dataset \"nm000329\" (matched against each recording's path or zarr field). Known recordings: sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-clean_run-1_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-eyesclosed_run-2_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-flicker_run-5_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-news_run-3_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-numbers_run-4_eeg.zarr, sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-stimulation_run-6_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-clean_run-1_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-eyesclosed_run-2_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-flicker_run-5_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-news_run-3_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-numbers_run-4_eeg.zarr, sub-10/ses-0/eeg/sub-10_ses-0_task-imagery_acq-stimulation_run-6_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-clean_run-1_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-eyesclosed_run-2_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-flicker_run-5_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-news_run-3_eeg.zarr, sub-11/ses-0/eeg/sub-11_ses-0_task-imagery_acq-numbers_run-4_eeg.zarr (and 92 more)."
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "url": "nm000329/zarr/index.json",
+        "range": ""
+      }
+    ]
+  },
+  "events-dataset-not-found": {
+    "tool": "get_events",
+    "args": {
+      "dataset_id": "nm599998",
+      "recording": "x.zarr"
+    },
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Dataset \"nm599998\" was not found in the public catalog (unknown id, private, or sandbox). Try search_datasets with a query to find the dataset you mean."
+        }
+      ],
+      "isError": true,
+      "resultType": "complete",
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": {
+          "name": "nemar",
+          "version": "<server version>"
+        }
+      }
+    },
+    "requests": []
+  }
+}

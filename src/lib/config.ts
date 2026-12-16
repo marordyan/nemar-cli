@@ -646,6 +646,18 @@ export function setZarrDataRoot(dir: string): void {
 }
 
 /**
+ * Empty the store but keep the settings that describe this machine rather than an account
+ * (today only `zarrDataRoot`, ADR 0185): logging out must not change where downloaded Zarr
+ * copies are read from.
+ */
+function clearAccountState(): void {
+  const config = getStore();
+  const dataRoot = config.get("zarrDataRoot") as string | undefined;
+  config.clear();
+  if (dataRoot !== undefined) config.set("zarrDataRoot", dataRoot);
+}
+
+/**
  * Get the active account name
  */
 function getActiveAccountName(): string | undefined {
@@ -706,7 +718,7 @@ export function clearConfig(): void {
   const config = getStore();
   const active = getActiveAccountName();
   if (!active) {
-    config.clear();
+    clearAccountState();
     return;
   }
 
@@ -717,15 +729,15 @@ export function clearConfig(): void {
   if (remaining.length > 0) {
     config.store = { ...config.store, accounts, activeAccount: remaining[0] };
   } else {
-    config.clear();
+    clearAccountState();
   }
 }
 
 /**
- * Clear all accounts and reset config entirely
+ * Clear all accounts and reset config, keeping machine settings (`clearAccountState`).
  */
 export function clearAllConfig(): void {
-  getStore().clear();
+  clearAccountState();
 }
 
 /**

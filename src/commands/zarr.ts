@@ -24,7 +24,15 @@ import {
   isZarrRepresentation,
 } from "../../shared/contract/zarr-engine-protocol.js";
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
+import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
 import { plain } from "../lib/terminal-text.js";
+import {
+  DataRootError,
+  NEMAR_ZARR_DATA_ROOT_ENV,
+  ensureWritableDataRoot,
+  normalizeDataRoot,
+  resolveDataRoot,
+} from "../lib/zarr-data-root.js";
 import {
   EngineClient,
   EngineClientError,
@@ -415,3 +423,111 @@ zarrCommand
   .option("--json", "Print the window's description as JSON instead of a summary")
   .addHelpText("after", READ_HELP)
   .action(zarrReadAction);
+
+const DATA_ROOT_HELP = `
+Where downloaded Zarr copies are kept. In order of precedence:
+  1. the --data-root flag (of a download command; here it shows what a flag would give)
+  2. the ${NEMAR_ZARR_DATA_ROOT_ENV} environment variable
+  3. the root saved in your config file (set with \`nemar zarr data-root <dir>\`)
+A flag or the variable never changes the saved root.
+
+Examples:
+  $ nemar zarr data-root
+  $ nemar zarr data-root ~/nemar-data`;
+
+interface DataRootOptions {
+  dataRoot?: string;
+  json?: boolean;
+}
+
+function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
+  const json = opts.json;
+  try {
+    if (dir !== undefined) {
+      if (opts.dataRoot !== undefined) {
+        failMessage("Give the directory or --data-root, not both.", { json, answered: true });
+        return;
+      }
+      const path = normalizeDataRoot(dir);
+      ensureWritableDataRoot(path);
+      setZarrDataRoot(path);
+      if (json) console.log(JSON.stringify({ saved: path }));
+      else console.log(`Saved the data root: ${path}`);
+      const override = process.env[NEMAR_ZARR_DATA_ROOT_ENV]?.trim();
+      if (override && !json) {
+        console.log(
+          `Note: ${NEMAR_ZARR_DATA_ROOT_ENV} is set to ${override} and overrides the saved root.`,
+        );
+      }
+      return;
+    }
+    const saved = getZarrDataRoot();
+    let effective: ReturnType<typeof resolveDataRoot>;
+    try {
+      effective = resolveDataRoot({
+        flag: opts.dataRoot,
+        env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
+        config: saved,
+        configPath: getConfigPath(),
+      });
+    } catch (err) {
+      if (!(err instanceof DataRootError)) throw err;
+      // Show the raw saved value so the user can see what to fix.
+      if (saved !== undefined && !json) console.log(`Saved in config: ${saved}`);
+      throw err;
+    }
+    if (!effective) {
+      failMessage("No data root is set.", {
+        json,
+        answered: true,
+        hint: `Choose one with \`nemar zarr data-root <dir>\`, or set ${NEMAR_ZARR_DATA_ROOT_ENV}.`,
+      });
+      return;
+    }
+    const savedDiffers = saved !== undefined && savedPath(saved) !== effective.path;
+    if (json) {
+      console.log(
+        JSON.stringify({
+          path: effective.path,
+          source: effective.source,
+          ...(savedDiffers ? { saved } : {}),
+        }),
+      );
+      return;
+    }
+    console.log(`Data root: ${effective.path} (from ${sourceLabel(effective.source)})`);
+    if (savedDiffers) console.log(`Saved in config: ${saved}`);
+  } catch (err) {
+    if (err instanceof DataRootError) {
+      failMessage(err.message, { json, answered: true });
+      return;
+    }
+    throw err;
+  }
+}
+
+/** The saved value normalized, or null when it is not a usable path (so it differs). */
+function savedPath(saved: string): string | null {
+  try {
+    return normalizeDataRoot(saved);
+  } catch {
+    return null;
+  }
+}
+
+function sourceLabel(source: "flag" | "env" | "config"): string {
+  return source === "flag"
+    ? "the --data-root flag"
+    : source === "env"
+      ? `the ${NEMAR_ZARR_DATA_ROOT_ENV} environment variable`
+      : "your config file";
+}
+
+zarrCommand
+  .command("data-root")
+  .description("Show or set where downloaded Zarr copies are kept")
+  .argument("[dir]", "Absolute directory to save as the data root")
+  .option("--data-root <dir>", "Show the root a --data-root flag would give")
+  .option("--json", "Print JSON")
+  .addHelpText("after", DATA_ROOT_HELP)
+  .action(dataRootAction);

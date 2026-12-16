@@ -81,6 +81,14 @@ describe("catalog item schema", () => {
     expect(parsed.latest_version).toBe("v1.0.0");
   });
 
+  test("is_sandbox and is_exemplar are optional 0/1/null and refuse other values", () => {
+    expect(catalogItemSchema.parse(row)).not.toHaveProperty("is_sandbox");
+    const set = catalogItemSchema.parse({ ...row, is_sandbox: 1, is_exemplar: null });
+    expect(set.is_sandbox).toBe(1);
+    expect(set.is_exemplar).toBeNull();
+    expect(() => catalogItemSchema.parse({ ...row, is_exemplar: 2 })).toThrow();
+  });
+
   test("tolerates additive unknown fields (passthrough)", () => {
     const parsed = catalogItemSchema.parse({ ...row, some_future_field: 1 });
     expect((parsed as Record<string, unknown>).some_future_field).toBe(1);

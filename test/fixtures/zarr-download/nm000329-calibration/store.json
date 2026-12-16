@@ -1,0 +1,4 @@
+{
+  "dataset_id": "nm000329",
+  "zarr": "sub-1/ses-0/eeg/sub-1_ses-0_task-imagery_acq-calibration_run-0_eeg.zarr"
+}

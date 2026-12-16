@@ -250,6 +250,9 @@ export interface AccountInfo {
 interface StoreSchema {
   activeAccount?: string;
   accounts?: Record<string, Config>;
+  /** Machine-wide root for downloaded Zarr copies (ADR 0185). Top level on purpose: switching
+   *  accounts never changes where the data lives. */
+  zarrDataRoot?: string;
   // Legacy flat fields (read by migrateConfig, not used at runtime)
   apiKey?: string;
   apiUrl?: string;
@@ -423,6 +426,7 @@ function openStore(dir: string): Conf<StoreSchema> {
       schema: {
         activeAccount: { type: "string" },
         accounts: { type: "object" },
+        zarrDataRoot: { type: "string" },
         apiKey: { type: "string" },
         // Top-level apiUrl is a legacy flat field consumed only by migrateConfig()
         // when converting pre-multi-account configs. No schema default: with one,
@@ -631,6 +635,28 @@ export function migrateApiUrl(): void {
   }
 }
 
+/** The saved Zarr data root (top-level `zarrDataRoot`, not per account), if any. */
+export function getZarrDataRoot(): string | undefined {
+  return getStore().get("zarrDataRoot") as string | undefined;
+}
+
+/** Save the Zarr data root. The caller has already validated and normalized it. */
+export function setZarrDataRoot(dir: string): void {
+  getStore().set("zarrDataRoot", dir);
+}
+
+/**
+ * Empty the store but keep the settings that describe this machine rather than an account
+ * (today only `zarrDataRoot`, ADR 0185): logging out must not change where downloaded Zarr
+ * copies are read from.
+ */
+function clearAccountState(): void {
+  const config = getStore();
+  const dataRoot = config.get("zarrDataRoot") as string | undefined;
+  config.clear();
+  if (dataRoot !== undefined) config.set("zarrDataRoot", dataRoot);
+}
+
 /**
  * Get the active account name
  */
@@ -692,7 +718,7 @@ export function clearConfig(): void {
   const config = getStore();
   const active = getActiveAccountName();
   if (!active) {
-    config.clear();
+    clearAccountState();
     return;
   }
 
@@ -703,15 +729,15 @@ export function clearConfig(): void {
   if (remaining.length > 0) {
     config.store = { ...config.store, accounts, activeAccount: remaining[0] };
   } else {
-    config.clear();
+    clearAccountState();
   }
 }
 
 /**
- * Clear all accounts and reset config entirely
+ * Clear all accounts and reset config, keeping machine settings (`clearAccountState`).
  */
 export function clearAllConfig(): void {
-  getStore().clear();
+  clearAccountState();
 }
 
 /**

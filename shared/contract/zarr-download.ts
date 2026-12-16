@@ -34,17 +34,36 @@ function attributesOf(doc: unknown, what: string): Record<string, unknown> {
   return parsed.data.attributes ?? {};
 }
 
+/** One path segment the downloader may turn into a directory or file name: not empty,
+ *  not `.` or `..`, no `/`, `\\` or NUL. */
+function isSafeSegment(seg: string): boolean {
+  return seg !== "" && seg !== "." && seg !== ".." && !/[/\\\0]/.test(seg);
+}
+
+/**
+ * Refuse a store path from `index.json` that could escape the version directory once it
+ * becomes a local path: absolute, empty segments, `.`/`..`, backslashes or NUL. Every
+ * function here that builds a key from a store path calls this first.
+ */
+export function assertSafeStorePath(zarr: string): void {
+  if (zarr.startsWith("/") || !zarr.split("/").every(isSafeSegment)) {
+    throw new ZarrKeyDerivationError(`unsafe store path in index.json: ${JSON.stringify(zarr)}`);
+  }
+}
+
 /** The store root's own metadata key: `<zarr>/zarr.json`. */
 export function storeMetadataKeys(zarr: string): string[] {
+  assertSafeStorePath(zarr);
   return [`${zarr}/zarr.json`];
 }
 
 /** `<zarr>/<g>/zarr.json` for each `attributes.channel_groups` of the store root group. */
 export function groupKeysFromStoreRoot(zarr: string, rootDoc: unknown): string[] {
+  assertSafeStorePath(zarr);
   const groups = attributesOf(rootDoc, `${zarr}/zarr.json`).channel_groups;
-  if (!Array.isArray(groups) || groups.some((g) => typeof g !== "string" || g === "")) {
+  if (!Array.isArray(groups) || groups.some((g) => typeof g !== "string" || !isSafeSegment(g))) {
     throw new ZarrKeyDerivationError(
-      `${zarr}/zarr.json attributes.channel_groups must be a list of non-empty strings`,
+      `${zarr}/zarr.json attributes.channel_groups must be a list of plain names (no "/", ".", "..")`,
     );
   }
   return (groups as string[]).map((g) => `${zarr}/${g}/zarr.json`);
@@ -53,6 +72,10 @@ export function groupKeysFromStoreRoot(zarr: string, rootDoc: unknown): string[]
 /** The array metadata keys of one channel group: level 0, the `view` group, and
  *  one per `attributes.view_levels`. */
 export function arrayKeysFromGroup(zarr: string, group: string, groupDoc: unknown): string[] {
+  assertSafeStorePath(zarr);
+  if (!isSafeSegment(group)) {
+    throw new ZarrKeyDerivationError(`unsafe channel group name: ${JSON.stringify(group)}`);
+  }
   const levels = attributesOf(groupDoc, `${zarr}/${group}/zarr.json`).view_levels;
   if (
     !Array.isArray(levels) ||
@@ -233,5 +256,6 @@ export type StoreRecords = z.infer<typeof storeRecordsSchema>;
 /** Manifest paths relative to the version directory. */
 export const MANIFEST_PATH = ".nemar/manifest.json";
 export function storeRecordsPath(zarr: string): string {
+  assertSafeStorePath(zarr);
   return `.nemar/stores/${zarr}.json`;
 }

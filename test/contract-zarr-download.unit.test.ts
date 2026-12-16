@@ -118,6 +118,27 @@ describe("refusals", () => {
     );
   });
 
+  test("a store path or group name that could leave the version directory is refused", () => {
+    const root = readJson(join(ROOT, "nm000329-calibration", "zarr.json")) as {
+      attributes: Record<string, unknown>;
+    };
+    for (const bad of ["../x.zarr", "/abs/x.zarr", "a//b.zarr", "a/./b.zarr", "a\\b.zarr"]) {
+      expect(() => storeMetadataKeys(bad)).toThrow(ZarrKeyDerivationError);
+      expect(() => storeRecordsPath(bad)).toThrow(ZarrKeyDerivationError);
+    }
+    for (const bad of ["..", "a/b", ""]) {
+      expect(() =>
+        groupKeysFromStoreRoot("s.zarr", {
+          ...root,
+          attributes: { ...root.attributes, channel_groups: [bad] },
+        }),
+      ).toThrow(ZarrKeyDerivationError);
+      expect(() => arrayKeysFromGroup("s.zarr", bad, { attributes: { view_levels: [1] } })).toThrow(
+        ZarrKeyDerivationError,
+      );
+    }
+  });
+
   test("a group without view_levels is refused", () => {
     expect(() => arrayKeysFromGroup("s.zarr", "g", { attributes: {} })).toThrow(
       ZarrKeyDerivationError,

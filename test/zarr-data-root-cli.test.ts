@@ -98,6 +98,27 @@ describe("nemar zarr data-root", () => {
     expect(JSON.parse(r.stdout)).toEqual({ path: fromFlag, source: "flag" });
   });
 
+  test("a bad saved root names the config file, prints the raw value and exits 1", async () => {
+    mkdirConfig({ zarrDataRoot: "relative/root" });
+    const r = await nemar([]);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toContain("Saved in config: relative/root");
+    expect(r.stdout + r.stderr).toContain(
+      `the saved data root in ${join(configDir, "config.json")} is not an absolute path: relative/root`,
+    );
+    // The environment can still override it.
+    const ok = await nemar([], { NEMAR_ZARR_DATA_ROOT: join(tmp, "env") });
+    expect(ok.exitCode).toBe(0);
+    expect(ok.stdout).toContain("Saved in config: relative/root");
+  });
+
+  test("a directory together with --data-root is refused", async () => {
+    const r = await nemar([join(tmp, "a"), "--data-root", join(tmp, "b")]);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout + r.stderr).toContain("not both");
+    expect(existsSync(join(configDir, "config.json")) && config().zarrDataRoot).toBeFalsy();
+  });
+
   test("saving while the environment is set notes the override", async () => {
     const r = await nemar([join(tmp, "a")], { NEMAR_ZARR_DATA_ROOT: join(tmp, "b") });
     expect(r.exitCode).toBe(0);

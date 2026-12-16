@@ -44,6 +44,8 @@ export function resolveDataRoot(sources: {
   flag?: string;
   env?: string;
   config?: string;
+  /** Names the config file in the error for a bad saved root. */
+  configPath?: string;
 }): ResolvedDataRoot | null {
   const ordered: [DataRootSource, string | undefined][] = [
     ["flag", sources.flag],
@@ -51,7 +53,19 @@ export function resolveDataRoot(sources: {
     ["config", sources.config],
   ];
   for (const [source, value] of ordered) {
-    if (value?.trim()) return { path: normalizeDataRoot(value), source };
+    if (!value?.trim()) continue;
+    try {
+      return { path: normalizeDataRoot(value), source };
+    } catch (err) {
+      if (!(err instanceof DataRootError)) throw err;
+      const where =
+        source === "flag"
+          ? "the --data-root flag"
+          : source === "env"
+            ? `${NEMAR_ZARR_DATA_ROOT_ENV}`
+            : `the saved data root in ${sources.configPath ?? "the config file"}`;
+      throw new DataRootError(`${where} is not an absolute path: ${value}`);
+    }
   }
   return null;
 }

@@ -24,7 +24,7 @@ import {
   isZarrRepresentation,
 } from "../../shared/contract/zarr-engine-protocol.js";
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
-import { getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
+import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
 import { plain } from "../lib/terminal-text.js";
 import {
   DataRootError,
@@ -444,6 +444,10 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
   const json = opts.json;
   try {
     if (dir !== undefined) {
+      if (opts.dataRoot !== undefined) {
+        failMessage("Give the directory or --data-root, not both.", { json, answered: true });
+        return;
+      }
       const path = normalizeDataRoot(dir);
       ensureWritableDataRoot(path);
       setZarrDataRoot(path);
@@ -458,11 +462,20 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
       return;
     }
     const saved = getZarrDataRoot();
-    const effective = resolveDataRoot({
-      flag: opts.dataRoot,
-      env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
-      config: saved,
-    });
+    let effective: ReturnType<typeof resolveDataRoot>;
+    try {
+      effective = resolveDataRoot({
+        flag: opts.dataRoot,
+        env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
+        config: saved,
+        configPath: getConfigPath(),
+      });
+    } catch (err) {
+      if (!(err instanceof DataRootError)) throw err;
+      // Show the raw saved value so the user can see what to fix.
+      if (saved !== undefined && !json) console.log(`Saved in config: ${saved}`);
+      throw err;
+    }
     if (!effective) {
       failMessage("No data root is set.", {
         json,
@@ -471,7 +484,7 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
       });
       return;
     }
-    const savedDiffers = saved !== undefined && normalizeDataRoot(saved) !== effective.path;
+    const savedDiffers = saved !== undefined && savedPath(saved) !== effective.path;
     if (json) {
       console.log(
         JSON.stringify({
@@ -490,6 +503,15 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
       return;
     }
     throw err;
+  }
+}
+
+/** The saved value normalized, or null when it is not a usable path (so it differs). */
+function savedPath(saved: string): string | null {
+  try {
+    return normalizeDataRoot(saved);
+  } catch {
+    return null;
   }
 }
 

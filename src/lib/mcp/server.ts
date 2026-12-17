@@ -10,7 +10,11 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
-import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
+import {
+  type ToolWrap,
+  identityWrap,
+  registerRecordingTools,
+} from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
 import { version } from "../version.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
@@ -67,41 +71,113 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
   return { deps };
 }
 
+/** Tool calls that have started and not yet answered, and who waits for none to be left. */
+export interface InFlight {
+  count: number;
+  /** Resolves when no call is in flight, or after `timeoutMs`. */
+  idle(timeoutMs: number): Promise<void>;
+}
+
+export function createInFlight(): InFlight & { wrap: ToolWrap } {
+  const waiters: Array<() => void> = [];
+  const state: InFlight = {
+    count: 0,
+    idle(timeoutMs) {
+      if (state.count === 0) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    },
+  };
+  state.count = 0;
+  const settle = (): void => {
+    state.count--;
+    if (state.count === 0) for (const w of waiters.splice(0)) w();
+  };
+  const wrap: ToolWrap = (_name, _id, fn) => async (args) => {
+    state.count++;
+    try {
+      return (await fn(args)).result;
+    } finally {
+      settle();
+    }
+  };
+  return Object.assign(state, { wrap });
+}
+
 /** The server instance, tools registered. */
-export function buildLocalServer(deps: RecordingToolDeps): McpServer {
+export function buildLocalServer(
+  deps: RecordingToolDeps,
+  wrap: ToolWrap = identityWrap,
+): McpServer {
   const server = new McpServer(
     { name: "nemar", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  registerRecordingTools(server, deps, identityWrap);
+  registerRecordingTools(server, deps, wrap);
   return server;
 }
+
+/** After stdin ends, how long a call already in flight may take to answer. */
+const DRAIN_MS = 30_000;
+/** How long `close()` may take before the process exits anyway. */
+const FORCE_EXIT_MS = 2_000;
+/** Lets a request already read from stdin reach its tool before in-flight calls are counted. */
+const SETTLE_MS = 50;
+
+const flushStdout = (): Promise<void> =>
+  new Promise((resolve) => {
+    try {
+      process.stdout.write("", () => resolve());
+    } catch {
+      resolve();
+    }
+  });
 
 /**
  * Serve until stdin closes or the process is signalled; resolves with the exit code.
  * A tool that throws answers an error result to its caller and never stops the server.
+ * End of stdin drains calls already in flight (up to {@link DRAIN_MS}) so their replies are
+ * written; SIGINT and SIGTERM stop at once.
  */
 export async function serveLocalMcp(): Promise<number> {
   const { deps } = buildLocalDeps();
-  const handle = serveStdio(() => buildLocalServer(deps), {
+  const inFlight = createInFlight();
+  const handle = serveStdio(() => buildLocalServer(deps, inFlight.wrap), {
     onerror: (err) => console.error(`[nemar mcp] ${err.message}`),
   });
   return await new Promise<number>((resolve) => {
     let closing = false;
-    const stop = (): void => {
+    const stop = async (drain: boolean): Promise<void> => {
       if (closing) return;
       closing = true;
-      handle.close().then(
-        () => resolve(0),
-        (err) => {
-          console.error(`[nemar mcp] close failed: ${err instanceof Error ? err.message : err}`);
-          resolve(1);
-        },
-      );
+      if (drain) {
+        await new Promise((r) => setTimeout(r, SETTLE_MS));
+        await inFlight.idle(DRAIN_MS);
+        await flushStdout();
+      }
+      const force = setTimeout(() => {
+        console.error("[nemar mcp] close did not finish; exiting");
+        resolve(1);
+      }, FORCE_EXIT_MS);
+      try {
+        await handle.close();
+        clearTimeout(force);
+        await flushStdout();
+        resolve(0);
+      } catch (err) {
+        clearTimeout(force);
+        console.error(`[nemar mcp] close failed: ${err instanceof Error ? err.message : err}`);
+        resolve(1);
+      }
     };
-    process.stdin.once("end", stop);
-    process.stdin.once("close", stop);
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.stdin.once("end", () => void stop(true));
+    process.stdin.once("close", () => void stop(true));
+    process.once("SIGINT", () => void stop(false));
+    process.once("SIGTERM", () => void stop(false));
   });
 }

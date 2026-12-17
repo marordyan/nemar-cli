@@ -126,7 +126,7 @@ function childEnv(world: World, cacheDir: string, configDir: string): Record<str
     TEST_API_URL: world.api.url,
     NEMAR_ZARR_BASE: world.zarrBase,
     NEMAR_ZARR_DISK_CACHE_DIR: cacheDir,
-    NEMAR_TEST_FIXTURE_BASE: world.zarrBase,
+    NEMAR_ZARR_TEST_FIXTURE_BASE: world.zarrBase,
   };
   assertLoopbackApi(env, "test/mcp-serve.test.ts");
   return Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as Record<
@@ -984,6 +984,125 @@ describe("nemar mcp serve: failing upstreams", () => {
       zarr.stop();
     }
   }, 60_000);
+});
+
+/**
+ * `nemar zarr read`, the engine's own command, as a subprocess against the same fixture origin
+ * and the same disk-cache directory. Its engine child inherits BUN_* and NEMAR_ZARR_* only, so the
+ * fixture-origin preload rides on BUN_OPTIONS.
+ */
+async function zarrRead(world: World, cacheDir: string, args: Record<string, unknown>) {
+  const env = childEnv(world, cacheDir, tempDir("mcp-serve-zarr-read-config-"));
+  env.BUN_OPTIONS = `--preload ${PRELOAD}`;
+  const child = spawn({
+    cmd: [
+      process.execPath,
+      ENTRY,
+      "zarr",
+      "read",
+      String(args.dataset_id),
+      String(args.recording),
+      "--start",
+      String(args.start_s),
+      "--duration",
+      String(args.duration_s),
+      "--channels",
+      (args.channels as number[]).join(","),
+      "--json",
+    ],
+    cwd: ROOT,
+    env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exit] = await Promise.all([
+    new Response(child.stdout as ReadableStream<Uint8Array>).text(),
+    new Response(child.stderr as ReadableStream<Uint8Array>).text(),
+    child.exited,
+  ]);
+  return { stdout, stderr, exit };
+}
+
+describe("nemar mcp serve shares range cache entries with nemar zarr read", () => {
+  const indexKey = `${SHARD_ID}/zarr/index.json`;
+
+  test("a taste read after `nemar zarr read` of the same window sends no range request", async () => {
+    const cacheDir = tempDir("mcp-serve-shared-with-zarr-read-");
+    worldC.fixture.requestLog.length = 0;
+    const read = await zarrRead(worldC, cacheDir, TASTE_ARGS);
+    expect(read.stderr).not.toContain("error");
+    expect(read.exit).toBe(0);
+    const engineRanges = worldC.fixture.requestLog.filter((r) => r.range !== "");
+    expect(engineRanges.length).toBeGreaterThan(0);
+
+    const cli = await startCli(worldC, cacheDir);
+    try {
+      worldC.fixture.requestLog.length = 0;
+      const result = await call(cli, "read_window", TASTE_ARGS);
+      expect(result.isError).not.toBe(true);
+      const mcpRanges = worldC.fixture.requestLog.filter((r) => r.range !== "");
+      // Every range the engine already cached is served from disk, whichever host asked first.
+      expect(mcpRanges.map((r) => `${r.url} ${r.range}`)).toEqual([]);
+
+      const coldCli = await startCli(worldC);
+      try {
+        const cold = await call(coldCli, "read_window", TASTE_ARGS);
+        // bytes_read counts the bytes the read needed, not the bytes sent: cached or cold, the same.
+        expect((result.structuredContent as { bytes_read: number }).bytes_read).toBe(
+          (cold.structuredContent as { bytes_read: number }).bytes_read,
+        );
+      } finally {
+        await coldCli.close();
+      }
+    } finally {
+      await cli.close();
+    }
+  }, 90_000);
+
+  test("the reverse order shares too, too", async () => {
+    const cacheDir = tempDir("mcp-serve-shared-reverse-");
+    const cold = await startCli(worldC, cacheDir);
+    let coldResult: ToolResult;
+    try {
+      coldResult = await call(cold, "read_window", TASTE_ARGS);
+    } finally {
+      await cold.close();
+    }
+    worldC.fixture.requestLog.length = 0;
+    const read = await zarrRead(worldC, cacheDir, TASTE_ARGS);
+    expect(read.exit).toBe(0);
+    expect(worldC.fixture.requestLog.filter((r) => r.range !== "")).toEqual([]);
+    expect((coldResult.structuredContent as { bytes_read: number }).bytes_read).toBeGreaterThan(0);
+  }, 90_000);
+
+  test("after a re-conversion the next read fetches the ranges again", async () => {
+    const original = worldC.fixture.files.get(indexKey) as Uint8Array;
+    const cli = await startCli(worldC);
+    try {
+      worldC.fixture.requestLog.length = 0;
+      await call(cli, "read_window", TASTE_ARGS);
+      expect(worldC.fixture.requestLog.filter((r) => r.range !== "").length).toBeGreaterThan(0);
+
+      // The same bytes under a new updated_utc: the host says the copy is a new conversion.
+      const doc = JSON.parse(new TextDecoder().decode(original)) as { updated_utc: string };
+      worldC.fixture.files.set(
+        indexKey,
+        encode({ ...doc, updated_utc: `${doc.updated_utc}-reconverted` }),
+      );
+      worldC.fixture.requestLog.length = 0;
+      const again = await call(cli, "read_window", TASTE_ARGS);
+      expect(again.isError).not.toBe(true);
+      expect(worldC.fixture.requestLog.filter((r) => r.range !== "").length).toBeGreaterThan(0);
+
+      // And the new version is cached under its own label.
+      worldC.fixture.requestLog.length = 0;
+      await call(cli, "read_window", TASTE_ARGS);
+      expect(worldC.fixture.requestLog.filter((r) => r.range !== "")).toEqual([]);
+    } finally {
+      worldC.fixture.files.set(indexKey, original);
+      await cli.close();
+    }
+  }, 90_000);
 });
 
 describe("nemar mcp serve: the kept index follows the host's ETag", () => {

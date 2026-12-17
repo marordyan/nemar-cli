@@ -5,12 +5,12 @@
  * `https://fixture.nemar.test` (the shared index schema requires https), and the events.tsv
  * fallback reads `https://raw.githubusercontent.com`. Neither host exists on this machine, so the
  * child's `fetch` sends a request for either to the real local fixture server instead
- * (`NEMAR_TEST_FIXTURE_BASE`), the same translation the Worker suites' `translatingFetch` makes.
+ * (`NEMAR_ZARR_TEST_FIXTURE_BASE`), the same translation the Worker suites' `translatingFetch` makes.
  * Every other URL, the CLI's public-fetcher host policy included, is untouched, so the code under
  * test is the shipped code.
  */
 
-const base = process.env.NEMAR_TEST_FIXTURE_BASE;
+const base = process.env.NEMAR_ZARR_TEST_FIXTURE_BASE;
 const ORIGINS = ["https://fixture.nemar.test", "https://raw.githubusercontent.com"];
 
 if (base) {

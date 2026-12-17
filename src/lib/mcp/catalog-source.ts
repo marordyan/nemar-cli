@@ -11,10 +11,32 @@
  */
 
 import { z } from "zod";
-import { catalogItemSchema } from "../../../shared/contract/dataset.js";
 import type { CatalogSource } from "../../../shared/mcp/deps.js";
 
-const detailEnvelopeSchema = z.object({ dataset: catalogItemSchema });
+/**
+ * The fields the tools and the public-row filter read, as `catalogItemSchema` declares them
+ * (`shared/contract/dataset.ts`) except that an unset column may be null. The full schema is a
+ * contract check the route itself only logs (`deferContractCheck`), and it rejects a row whose
+ * optional text columns are null (`modalities`, `authors`, `file_size`), which a freshly created
+ * dataset has; a tool that needs eight fields must not refuse a dataset over the other forty.
+ */
+const nullableText = z.string().nullable().optional();
+const flag = z.number().int().nullable().optional();
+const catalogRowSchema = z.object({
+  dataset_id: z.string(),
+  status: z.string(),
+  visibility: z.string(),
+  is_sandbox: flag,
+  is_exemplar: flag,
+  concept_doi: nullableText,
+  license: nullableText,
+  zarr_status: z.enum(["pending", "ready", "failed"]).nullable().optional(),
+  zarr_store_count: z.number().int().nullable().optional(),
+  zarr_source_commit: nullableText,
+  zarr_converted_at: nullableText,
+  zarr_verify_status: z.enum(["verified", "failed", "unverifiable"]).nullable().optional(),
+});
+const detailEnvelopeSchema = z.object({ dataset: catalogRowSchema });
 
 /** Give up on a catalog request after this long. */
 const CATALOG_TIMEOUT_MS = 30_000;

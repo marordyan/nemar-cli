@@ -32,7 +32,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -1059,7 +1059,7 @@ describe("nemar mcp serve shares range cache entries with nemar zarr read", () =
     }
   }, 90_000);
 
-  test("the reverse order shares too, too", async () => {
+  test("the reverse order shares entries as well", async () => {
     const cacheDir = tempDir("mcp-serve-shared-reverse-");
     const cold = await startCli(worldC, cacheDir);
     let coldResult: ToolResult;
@@ -1103,6 +1103,71 @@ describe("nemar mcp serve shares range cache entries with nemar zarr read", () =
       await cli.close();
     }
   }, 90_000);
+});
+
+/** Overwrites the body of every disk-cache entry holding a chunk `Range` read (not a shard footer's
+ *  suffix range), keeping its length, so
+ *  the entry still passes the cache's own checks and only the decoder can tell. Returns the count. */
+function corruptCachedRanges(cacheDir: string): number {
+  let corrupted = 0;
+  for (const sub of readdirSync(cacheDir)) {
+    const subPath = join(cacheDir, sub);
+    if (!statSync(subPath).isDirectory()) continue;
+    for (const name of readdirSync(subPath)) {
+      const file = join(subPath, name);
+      const data = readFileSync(file);
+      if (data.subarray(0, 4).toString("ascii") !== "NZC1") continue;
+      const keyLength = data.readUInt32LE(4);
+      const key = data.subarray(12, 12 + keyLength).toString();
+      if (!key.includes("/zarr/") || !/\nbytes=\d/.test(key)) continue;
+      data.fill(0xab, 12 + keyLength);
+      writeFileSync(file, data);
+      corrupted++;
+    }
+  }
+  return corrupted;
+}
+
+describe("nemar mcp serve repairs a cache entry that does not decode", () => {
+  test("the failing read keeps its error text; the next read refetches, and so does zarr read", async () => {
+    const cacheDir = tempDir("mcp-serve-repair-");
+    const first = await startCli(worldC, cacheDir);
+    try {
+      expect((await call(first, "read_window", TASTE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await first.close();
+    }
+    expect(corruptCachedRanges(cacheDir)).toBeGreaterThan(0);
+
+    const cli = await startCli(worldC, cacheDir);
+    try {
+      worldC.fixture.requestLog.length = 0;
+      const failed = await call(cli, "read_window", TASTE_ARGS);
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toMatch(
+        /^read_window could not read (a chunk|the shard index) for recording /,
+      );
+      expect(worldC.fixture.requestLog.filter((r) => r.range !== "")).toEqual([]);
+
+      worldC.fixture.requestLog.length = 0;
+      const repaired = await call(cli, "read_window", TASTE_ARGS);
+      expect(repaired.isError).not.toBe(true);
+      expect(worldC.fixture.requestLog.filter((r) => r.range !== "").length).toBeGreaterThan(0);
+    } finally {
+      await cli.close();
+    }
+
+    // The same disk cache is whole again for the engine too.
+    expect(corruptCachedRanges(cacheDir)).toBeGreaterThan(0);
+    const cli2 = await startCli(worldC, cacheDir);
+    try {
+      expect((await call(cli2, "read_window", TASTE_ARGS)).isError).toBe(true);
+    } finally {
+      await cli2.close();
+    }
+    const read = await zarrRead(worldC, cacheDir, TASTE_ARGS);
+    expect(read.exit).toBe(0);
+  }, 120_000);
 });
 
 describe("nemar mcp serve: the kept index follows the host's ETag", () => {

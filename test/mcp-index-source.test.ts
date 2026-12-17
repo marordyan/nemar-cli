@@ -1,7 +1,7 @@
 /**
  * `publicIndexSource` against a real local HTTP server that answers each request when the test
- * says: overlapping reads of one dataset get their answers out of order, and the kept copy and the
- * version told to `onIndex` must follow the newest read, never an older answer arriving late.
+ * says: overlapping reads of one dataset share one request (single flight), a failure reaches every
+ * waiter, and a read held while its dataset is evicted still leaves its own answer kept.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";

@@ -73,6 +73,9 @@ export class PendingRequestsTransport implements Transport {
       params?: { requestId?: string | number };
     };
     if (m.method === undefined) return;
+    // `subscriptions/listen` stays open for the life of the connection and is never answered by a
+    // response, so it is not a request to wait for.
+    if (m.method === "subscriptions/listen") return;
     if (m.id !== undefined) this.pending.add(m.id);
     else if (m.method === "notifications/cancelled" && m.params?.requestId !== undefined) {
       this.settle(m.params.requestId);

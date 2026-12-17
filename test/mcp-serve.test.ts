@@ -901,6 +901,18 @@ describe("nemar mcp serve: shutdown", () => {
     expect(await exitedWithin(session.child, 10_000)).toBe(0);
   }, 90_000);
 
+  test("a subscriptions/listen request does not hold the drain: stdin ends, exit 0 well under 30 s", async () => {
+    const session = rawSession(worldC);
+    session.send(INITIALIZE);
+    await session.reply(1);
+    session.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    session.send({ jsonrpc: "2.0", id: 2, method: "subscriptions/listen", params: {} });
+    const started = Date.now();
+    (session.child.stdin as { end(): void }).end();
+    expect(await exitedWithin(session.child, 10_000)).toBe(0);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 60_000);
+
   test("SIGTERM during the stdin-end drain stops promptly with exit 0", async () => {
     const zarr = startFaultProxy(worldC.zarrBase);
     let release: () => void = () => {};

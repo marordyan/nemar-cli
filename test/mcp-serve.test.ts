@@ -442,6 +442,11 @@ function valuesOf(result: ToolResult): unknown {
 // The tests
 // ---------------------------------------------------------------------------
 
+/** The hooks are synchronous (three migrated databases, three servers, then removing every temp
+ *  dir), so a loaded machine stretches them far past bun's 5 s default; nothing in them waits on a
+ *  child, a port or the network, so this bounds slow work, not a hang. */
+const HOOK_TIMEOUT_MS = 120_000;
+
 let worldA: World;
 let worldB: World;
 let worldC: World;
@@ -450,12 +455,18 @@ beforeAll(() => {
   worldA = startWorld(populateWorldA);
   worldB = startWorld(populateWorldB);
   worldC = startWorld(populateWorldC);
-});
+}, HOOK_TIMEOUT_MS);
 
 afterAll(() => {
-  for (const world of [worldA, worldB, worldC]) stopWorld(world);
+  for (const world of [worldA, worldB, worldC]) {
+    try {
+      stopWorld(world);
+    } catch {
+      // A world that never started (its setup threw) has nothing to stop; the others still do.
+    }
+  }
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
-});
+}, HOOK_TIMEOUT_MS);
 
 describe("nemar mcp serve: the four recording tools", () => {
   test("tools/list is the Worker's four entries, exactly", async () => {

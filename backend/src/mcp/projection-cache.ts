@@ -153,19 +153,6 @@ export async function readRawJsonProjection(
   }
 }
 
-/** Read a JSON projection, validated against `schema` (every cached payload
- *  has a declared shape, checked on every hit). A cache miss, a `match()`
- *  throw, a stored entry that fails to parse as JSON, AND a stored entry that
- *  fails `schema` validation all answer the same `{status:"miss"}`: a corrupt
- *  or stale-shaped entry is exactly as actionable as no entry at all. */
-export async function readJsonProjection<T>(
-  cache: CacheLike,
-  url: string,
-  schema: ProjectionPayloadSchema<T>,
-): Promise<ProjectionReadResult<T>> {
-  return validateProjectionHit(await readRawJsonProjection(cache, url), schema, { url });
-}
-
 /** Write a JSON projection via `ctx.waitUntil` -- never awaited on the
  *  response path, per the module doc. */
 export function writeJsonProjection(

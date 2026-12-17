@@ -54,70 +54,113 @@ async function until(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
-describe("publicIndexSource with overlapping reads", () => {
-  test("a late 304 does not re-keep a copy a newer read replaced", async () => {
+const FAILING = (): Response => new Response("down", { status: 503 });
+
+describe("publicIndexSource keeps one request per dataset in flight", () => {
+  test("two overlapping reads send one request and both get its result", async () => {
     const origin = scriptedServer();
     stops.push(origin.stop);
     const told: IndexVersion[] = [];
     const source = publicIndexSource({ zarrBase: origin.url, onIndex: (_id, v) => told.push(v) });
-
-    origin.plan.push(() => ok("U1", '"v1"'));
-    await source.read(ID);
-
-    let release304: () => void = () => {};
+    let release: () => void = () => {};
     const gate = new Promise<void>((r) => {
-      release304 = r;
+      release = r;
     });
     origin.plan.push(async () => {
       await gate;
-      return new Response(null, { status: 304 });
+      return ok("U1", '"v1"');
     });
-    origin.plan.push(() => ok("U2", '"v2"'));
-
-    const slow = source.read(ID); // started first, answers 304 late
-    await until(() => origin.seen.length === 2);
-    await source.read(ID); // started second, answers 200 with the new version
-    expect(told.at(-1)?.convertedAt).toBe("U2");
-
-    release304();
-    const late = await slow;
-    expect(late.status).toBe("ok");
-    // The late 304 confirmed the old copy; it must not become the current identity again.
-    expect(told.at(-1)?.convertedAt).toBe("U2");
-
-    origin.plan.push(() => new Response(null, { status: 304 }));
-    await source.read(ID);
-    expect(origin.seen.at(-1)?.ifNoneMatch).toBe('"v2"');
-    expect(told.at(-1)?.convertedAt).toBe("U2");
-  });
-
-  test("an earlier-started 200 arriving late does not overwrite a newer copy", async () => {
-    const origin = scriptedServer();
-    stops.push(origin.stop);
-    const told: IndexVersion[] = [];
-    const source = publicIndexSource({ zarrBase: origin.url, onIndex: (_id, v) => told.push(v) });
-
-    let releaseOld: () => void = () => {};
-    const gate = new Promise<void>((r) => {
-      releaseOld = r;
-    });
-    origin.plan.push(async () => {
-      await gate;
-      return ok("OLD", '"old"');
-    });
-    origin.plan.push(() => ok("NEW", '"new"'));
 
     const first = source.read(ID);
     await until(() => origin.seen.length === 1);
+    const second = source.read(ID);
+    await Bun.sleep(100);
+    expect(origin.seen.length).toBe(1);
+
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.status).toBe("ok");
+    expect(b).toBe(a);
+    expect(origin.seen.length).toBe(1);
+    expect(told.map((v) => v.convertedAt)).toEqual(["U1"]);
+  });
+
+  test("a failed flight fails both waiters, and the next read sends a new request", async () => {
+    const origin = scriptedServer();
+    stops.push(origin.stop);
+    const source = publicIndexSource({ zarrBase: origin.url });
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    origin.plan.push(async () => {
+      await gate;
+      return FAILING();
+    });
+
+    const first = source.read(ID);
+    await until(() => origin.seen.length === 1);
+    const second = source.read(ID);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.status).toBe("invalid");
+    expect(b).toBe(a);
+    expect(origin.seen.length).toBe(1);
+
+    origin.plan.push(() => ok("U1", '"v1"'));
+    expect((await source.read(ID)).status).toBe("ok");
+    expect(origin.seen.length).toBe(2);
+  });
+
+  test("a read after the flight settled sends a new conditional request", async () => {
+    const origin = scriptedServer();
+    stops.push(origin.stop);
+    const source = publicIndexSource({ zarrBase: origin.url });
+    origin.plan.push(() => ok("U1", '"v1"'));
+    const first = await source.read(ID);
+    origin.plan.push(() => new Response(null, { status: 304 }));
+    const second = await source.read(ID);
+    expect(origin.seen.length).toBe(2);
+    expect(origin.seen[0]?.ifNoneMatch).toBeNull();
+    expect(origin.seen[1]?.ifNoneMatch).toBe('"v1"');
+    expect(second).toBe(first);
+  });
+
+  test("a read held while its dataset is evicted still leaves the newest answer kept", async () => {
+    const origin = scriptedServer();
+    stops.push(origin.stop);
+    const told = new Map<string, string | null>();
+    const source = publicIndexSource({
+      zarrBase: origin.url,
+      onIndex: (id, v) => told.set(id, v.convertedAt),
+    });
+    origin.plan.push(() => ok("A1", '"a1"'));
     await source.read(ID);
-    expect(told.map((v) => v.convertedAt)).toEqual(["NEW"]);
 
-    releaseOld();
-    expect((await first).status).toBe("ok");
-    expect(told.map((v) => v.convertedAt)).toEqual(["NEW"]);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    origin.plan.push(async () => {
+      await gate;
+      return ok("A2", '"a2"');
+    });
+    const held = source.read(ID); // conditional on "a1", answered 200 "a2" once released
+    await until(() => origin.seen.length === 2);
 
+    // Four other datasets push A out of the kept copies while its read is held.
+    for (const other of ["nm099501", "nm099502", "nm099503", "nm099504"]) {
+      origin.plan.push(() => ok(`${other}-U`, `"${other}"`));
+      await source.read(other);
+    }
+    release();
+    expect((await held).status).toBe("ok");
+    expect(told.get(ID)).toBe("A2");
+
+    // The kept copy is the held read's answer: the next request carries its tag.
     origin.plan.push(() => new Response(null, { status: 304 }));
     await source.read(ID);
-    expect(origin.seen.at(-1)?.ifNoneMatch).toBe('"new"');
+    expect(origin.seen.at(-1)?.ifNoneMatch).toBe('"a2"');
+    expect(told.get(ID)).toBe("A2");
   });
 });

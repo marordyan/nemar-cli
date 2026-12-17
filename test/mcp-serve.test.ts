@@ -1274,6 +1274,33 @@ function corruptCachedRanges(cacheDir: string): number {
   return corrupted;
 }
 
+/** Rewrites the body of every disk-cache entry holding a parsed shard footer (the projection
+ *  store's `shardidx/` entries), keeping its length: each offset and length of 352 becomes 353, so
+ *  the footer still parses and passes the cache's own checks, and only the chunk decode can tell. */
+function skewCachedFooters(cacheDir: string): number {
+  let skewed = 0;
+  for (const sub of readdirSync(cacheDir)) {
+    const subPath = join(cacheDir, sub);
+    if (!statSync(subPath).isDirectory()) continue;
+    for (const name of readdirSync(subPath)) {
+      const file = join(subPath, name);
+      const data = readFileSync(file);
+      if (data.subarray(0, 4).toString("ascii") !== "NZC1") continue;
+      const keyLength = data.readUInt32LE(4);
+      const key = data.subarray(12, 12 + keyLength).toString();
+      if (!key.startsWith("json\n") || !key.includes("shardidx/")) continue;
+      const body = data
+        .subarray(12 + keyLength)
+        .toString()
+        .replaceAll("352", "353");
+      Buffer.from(body).copy(data, 12 + keyLength);
+      writeFileSync(file, data);
+      skewed++;
+    }
+  }
+  return skewed;
+}
+
 describe("nemar mcp serve repairs a cache entry that does not decode", () => {
   test("the failing read keeps its error text; the next read refetches, and so does zarr read", async () => {
     const cacheDir = tempDir("mcp-serve-repair-");
@@ -1313,6 +1340,46 @@ describe("nemar mcp serve repairs a cache entry that does not decode", () => {
     }
     const read = await zarrRead(worldC, cacheDir, TASTE_ARGS);
     expect(read.exit).toBe(0);
+  }, 120_000);
+
+  test("a cached shard footer that points at the wrong bytes is dropped too", async () => {
+    const cacheDir = tempDir("mcp-serve-repair-footer-");
+    const first = await startCli(worldC, cacheDir);
+    try {
+      expect((await call(first, "read_window", TASTE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await first.close();
+    }
+    expect(skewCachedFooters(cacheDir)).toBeGreaterThan(0);
+
+    const cli = await startCli(worldC, cacheDir);
+    try {
+      const failed = await call(cli, "read_window", TASTE_ARGS);
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toMatch(/^read_window could not read a chunk for recording /);
+      // The footer entry is gone from memory and disk: the next read parses the footer again
+      // (its bytes are still in the range cache) and returns the real values.
+      const repaired = await call(cli, "read_window", TASTE_ARGS);
+      expect(repaired.isError).not.toBe(true);
+      const cold = await startCli(worldC);
+      try {
+        expect(valuesOf(repaired)).toEqual(valuesOf(await call(cold, "read_window", TASTE_ARGS)));
+      } finally {
+        await cold.close();
+      }
+    } finally {
+      await cli.close();
+    }
+
+    // Skewed again, and failed once more: the engine reads the same window from the same cache.
+    expect(skewCachedFooters(cacheDir)).toBeGreaterThan(0);
+    const again = await startCli(worldC, cacheDir);
+    try {
+      expect((await call(again, "read_window", TASTE_ARGS)).isError).toBe(true);
+    } finally {
+      await again.close();
+    }
+    expect((await zarrRead(worldC, cacheDir, TASTE_ARGS)).exit).toBe(0);
   }, 120_000);
 });
 

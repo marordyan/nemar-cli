@@ -1,6 +1,8 @@
 /**
  * The CLI host's {@link IndexSource} (ADR 0185 decision 2): `index.json` from the
- * Zarr serving host, read again on every call with a conditional GET.
+ * Zarr serving host. At most one request per dataset is in flight: a call that finds
+ * one waits for its answer, and the next call after it settles sends a fresh conditional
+ * GET (`If-None-Match`).
  *
  * The parsed document is kept in memory for the life of the process, with the ETag
  * the host sent, and never written to disk (ADR 0120 decision 11): a `304` reuses

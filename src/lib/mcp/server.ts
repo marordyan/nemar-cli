@@ -51,13 +51,11 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
   const deps: RecordingToolDeps = {
     catalog: publicCatalogSource({
       apiUrl: getApiUrl(),
-      onRow: (row) =>
-        identities.set(row.datasetId, {
-          sourceCommit: row.sourceCommit,
-          convertedAt: row.convertedAt,
-        }),
     }),
-    index: publicIndexSource({ zarrBase: config.bases.zarrBase }),
+    index: publicIndexSource({
+      zarrBase: config.bases.zarrBase,
+      onIndex: (id, version) => identities.set(id, version),
+    }),
     projections: diskProjectionStore(config.diskCache),
     fetch: createToolFetch({
       disk: config.diskCache,

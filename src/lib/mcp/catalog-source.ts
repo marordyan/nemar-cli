@@ -46,12 +46,6 @@ export interface PublicCatalogOptions {
   apiUrl: string;
   /** The transport; global `fetch` unless a test needs another one. */
   fetch?: typeof fetch;
-  /** Told about every row served, so a host can key its caches on the conversion. */
-  onRow?: (row: {
-    datasetId: string;
-    sourceCommit: string | null;
-    convertedAt: string | null;
-  }) => void;
 }
 
 export function publicCatalogSource(options: PublicCatalogOptions): CatalogSource {
@@ -101,11 +95,6 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
       // The Worker's SQL, as written: is_sandbox = 0 OR is_sandbox IS NULL OR is_exemplar = 1.
       const publicRow = d.is_sandbox == null || d.is_sandbox === 0 || d.is_exemplar === 1;
       if (!publicRow) return null;
-      options.onRow?.({
-        datasetId: d.dataset_id,
-        sourceCommit: d.zarr_source_commit ?? null,
-        convertedAt: d.zarr_converted_at ?? null,
-      });
       return {
         dataset_id: d.dataset_id,
         concept_doi: d.concept_doi ?? null,

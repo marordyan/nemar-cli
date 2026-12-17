@@ -26,15 +26,19 @@ import {
 /** The dataset id a Zarr object URL belongs to (`.../<id>/zarr/...`), or null. */
 const DATASET_IN_URL_RE = /\/((?:nm|on|xx)\d{6})\/zarr\//;
 
+/** What the last `index.json` read said about a dataset's Zarr copy: the same three facts
+ *  `nemar zarr read` builds its cache scope from, so the two share cached ranges. */
 export interface ConversionIdentity {
-  sourceCommit: string | null;
+  sourceCommit: string;
   convertedAt: string | null;
+  /** The index's `data_base`, with a trailing slash. */
+  dataBase: string;
 }
 
 export interface ToolFetchOptions {
   disk?: DiskCache;
   rangeCacheBytes?: number;
-  /** The conversion identity last seen for a dataset, or undefined when none is known. */
+  /** The version the last index read of a dataset described, or undefined when none is known. */
   identityOf: (datasetId: string) => ConversionIdentity | undefined;
   baseFetch?: BaseFetch;
 }
@@ -67,9 +71,9 @@ export function createToolFetch(options: ToolFetchOptions): ToolFetch {
       return capped(url, { headers });
     }
     const scope = storeIdentity("public", {
-      dataBase: url,
+      dataBase: identity.dataBase,
       datasetId: id,
-      sourceCommit: identity.sourceCommit ?? "",
+      sourceCommit: identity.sourceCommit,
       convertedAt: identity.convertedAt,
     });
     const underneath = disk ? withDiskRangeCache(capped, disk, scope) : capped;

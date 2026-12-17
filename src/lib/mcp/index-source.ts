@@ -20,9 +20,19 @@ import { createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
 
 type OkIndex = Extract<IndexReadResult, { status: "ok" }>;
 
+/** What `nemar zarr read` labels a store's cached bytes with (`storeIdentity`'s inputs). */
+export interface IndexVersion {
+  sourceCommit: string;
+  convertedAt: string | null;
+  dataBase: string;
+}
+
 export interface PublicIndexOptions {
   /** `resolveBases().zarrBase`: where `<id>/zarr/index.json` is read, no trailing slash. */
   zarrBase: string;
+  /** Told which version of a dataset's Zarr copy each index answer describes (a 200, or a 304
+   *  that reuses the kept copy), so the fetch stack can label cached ranges with it. */
+  onIndex?: (datasetId: string, version: IndexVersion) => void;
   /** Give up on an index request after this long (default 30 s). */
   timeoutMs?: number;
 }
@@ -99,6 +109,15 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
   const keep = (id: string, value: OkIndex): void => {
+    const doc = value.index as { source_commit: string; updated_utc?: string; data_base?: string };
+    // The engine's own normalisation of the data base (zarr-engine/source.ts), so scopes agree.
+    if (typeof doc.data_base === "string") {
+      options.onIndex?.(id, {
+        sourceCommit: doc.source_commit,
+        convertedAt: doc.updated_utc ?? null,
+        dataBase: doc.data_base.endsWith("/") ? doc.data_base : `${doc.data_base}/`,
+      });
+    }
     kept.delete(id);
     kept.set(id, value);
     while (kept.size > MAX_KEPT_INDEXES) {

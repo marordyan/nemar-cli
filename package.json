@@ -101,6 +101,7 @@
     "orcid-mock": "1.1.0",
     "typescript": "^5.5.4",
     "wrangler": "^4.70.0",
-    "yaml": "^2.8.4"
+    "yaml": "^2.8.4",
+    "zod4": "npm:zod@^4.2.0"
   }
 }

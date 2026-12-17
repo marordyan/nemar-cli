@@ -21,10 +21,7 @@ import { type McpToolName, SEARCH_DATASETS_MAX_FILTERS } from "../../../shared/c
 import { FACETS } from "../../../shared/facets.js";
 import type { RecordingToolDeps, ToolOutcome } from "../../../shared/mcp/deps.js";
 import { indexReadLimitNote } from "../../../shared/mcp/index-reader.js";
-import { getEventsTool } from "../../../shared/mcp/tools/get-events.js";
-import { listRecordingsTool } from "../../../shared/mcp/tools/list-recordings.js";
-import { readWindowTool } from "../../../shared/mcp/tools/read-window.js";
-import { renderOverviewTool } from "../../../shared/mcp/tools/render-overview.js";
+import { registerRecordingTools } from "../../../shared/mcp/register.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../shared/modality-filter.js";
 import type { CacheLike } from "../routes/zarr-data.js";
 import { GITHUB_RAW_ORIGIN } from "../services/github/shared.js";
@@ -37,14 +34,6 @@ import { edgeProjectionStore } from "./projection-cache.js";
 import {
   describeDatasetInputSchema4,
   describeDatasetOutputSchema4,
-  getEventsInputSchema4,
-  getEventsOutputSchema4,
-  listRecordingsInputSchema4,
-  listRecordingsOutputSchema4,
-  readWindowInputSchema4,
-  readWindowOutputSchema4,
-  renderOverviewInputSchema4,
-  renderOverviewOutputSchema4,
   searchDatasetsInputSchema4,
   searchDatasetsOutputSchema4,
 } from "./schemas.js";
@@ -216,90 +205,8 @@ export function buildMcpServer(deps: BuildMcpServerDeps): McpServer {
     datasetOrg: ORG_NAME,
   };
 
-  server.registerTool(
-    "list_recordings",
-    {
-      title: "List recordings",
-      description:
-        "List a converted dataset's recordings (Zarr stores) with their channel groups. Parses " +
-        "index.json once per (dataset, source_commit) and caches the result -- repeat calls are " +
-        "cheap. A count of 0 is not an error -- an unrecognized modality value simply matches " +
-        "nothing; the response note lists the dataset's actual modality vocabulary when that " +
-        "happens. A dataset that has not finished converting answers a tool error naming its " +
-        "actual zarr_status, never an empty list.",
-      inputSchema: listRecordingsInputSchema4,
-      outputSchema: listRecordingsOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "list_recordings",
-      (args) => args.dataset_id,
-      (args) => listRecordingsTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "get_events",
-    {
-      title: "Get events",
-      description:
-        "Get one recording's BIDS events (onset, duration, trial_type, value, HED, sample_index). " +
-        "Reads events.parquet when the dataset has one (exact sample_index); otherwise falls back " +
-        "to the recording's sibling events.tsv and flags the result estimated. " +
-        "columns_summary lists every column, with its values when it has few, so call with limit 1 first, then " +
-        "narrow with where (rows to keep) and columns (fields to return) to keep the answer small.",
-      inputSchema: getEventsInputSchema4,
-      outputSchema: getEventsOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "get_events",
-      (args) => args.dataset_id,
-      (args) => getEventsTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "render_overview",
-    {
-      title: "Render overview",
-      description:
-        "Render a quick min-max envelope image of one recording's channel group, from the " +
-        "pre-computed view/* pyramid (never level 0). Cheap by construction: kilobytes read, " +
-        "one PNG returned, cached per (dataset, source_commit, recording, group, width_px).",
-      inputSchema: renderOverviewInputSchema4,
-      outputSchema: renderOverviewOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "render_overview",
-      (args) => args.dataset_id,
-      (args) => renderOverviewTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "read_window",
-    {
-      title: "Read window",
-      description:
-        "Read a window of one recording's actual signal. By default (taste: false) returns a " +
-        "read recipe -- coordinates plus a how-to snippet per lane, and the lanes are not " +
-        "interchangeable: python_zarr for desktop and HPC, python_browser for Python in a " +
-        "browser, zarrita for TypeScript -- with zero signal bytes touched. Pass taste: true (and channels, required) for a small, capped, inline-decoded " +
-        "window of physical values instead: at most 60 s, 64 channels, and 65,536 channel-samples " +
-        "(channels x samples) -- ask for fewer channels or a shorter window, or omit taste, past " +
-        "that. Needs a v3-format-converted dataset; a dataset still on index format v1 answers a " +
-        "typed error (list_recordings and get_events still work on it).",
-      inputSchema: readWindowInputSchema4,
-      outputSchema: readWindowOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "read_window",
-      (args) => args.dataset_id,
-      (args) => readWindowTool(recordingDeps, args),
-    ),
+  registerRecordingTools(server, recordingDeps, (toolName, getDatasetId, fn) =>
+    withToolMetrics(deps.env, toolName, getDatasetId, fn),
   );
 
   return server;

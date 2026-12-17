@@ -40,10 +40,7 @@ import {
 } from "../../shared/contract/mcp.js";
 import { zarrIndexSchema } from "../../shared/contract/zarr-index.js";
 import { FACETS } from "../../shared/facets.js";
-import v3Fixture from "../../test/fixtures/zarr-index-v3.json";
 import {
-  describeDatasetInputSchema4,
-  describeDatasetOutputSchema4,
   getEventsInputSchema4,
   getEventsOutputSchema4,
   listRecordingsInputSchema4,
@@ -54,6 +51,11 @@ import {
   readWindowOutputSchema4,
   renderOverviewInputSchema4,
   renderOverviewOutputSchema4,
+} from "../../shared/mcp/schemas.js";
+import v3Fixture from "../../test/fixtures/zarr-index-v3.json";
+import {
+  describeDatasetInputSchema4,
+  describeDatasetOutputSchema4,
   searchDatasetsInputSchema4,
   searchDatasetsOutputSchema4,
 } from "../src/mcp/schemas.js";

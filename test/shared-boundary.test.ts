@@ -23,7 +23,6 @@ const WORKER_ONLY = [
   /^cloudflare:/,
   /^wrangler(\/|$)/,
   /^miniflare(\/|$)/,
-  /^zod4(\/|$)/,
   /^postal-mime(\/|$)/,
 ];
 
@@ -79,7 +78,7 @@ describe("shared/mcp and shared/zarr stay host-neutral", () => {
       `import { a } from "../../backend/src/x.js";`,
       `import type { B } from "hono";`,
       `export { c } from "@cloudflare/workers-types";`,
-      `const d = await import("zod4");`,
+      `const d = await import("wrangler");`,
       `import "../../backend/y";`,
       `import { ok } from "../zarr/read.js";`,
     ].join("\n");
@@ -89,7 +88,7 @@ describe("shared/mcp and shared/zarr stay host-neutral", () => {
         "../../backend/src/x.js",
         "hono",
         "@cloudflare/workers-types",
-        "zod4",
+        "wrangler",
         "../../backend/y",
       ].sort(),
     );

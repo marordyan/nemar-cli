@@ -63,6 +63,7 @@
 import type { ProjectionStore } from "../../../shared/mcp/deps.js";
 import {
   type BinaryProjectionReadResult,
+  PROJECTION_SCHEMA_VERSION,
   type ProjectionPayloadSchema,
   type ProjectionReadResult,
   type RawJsonReadResult,
@@ -89,7 +90,7 @@ const PROJECTION_HOST_FALLBACK = "mcp.invalid";
  *  any change to `RecordingsProjection` or the cached events payload (bumped to
  *  2 when the per-store entry became `{rows, invalidRowCount}` rather than a
  *  bare row array). */
-export const PROJECTION_SCHEMA_VERSION = 2;
+export { PROJECTION_SCHEMA_VERSION };
 
 /** Synthetic cache key for a projection:
  *  `https://<mcp host>/_cache/<id>/<identity>/<projection>/v<schema version>`,

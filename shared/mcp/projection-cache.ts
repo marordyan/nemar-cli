@@ -9,6 +9,11 @@
 import type { CacheKey } from "../zarr/interfaces.js";
 import type { ProjectionStore } from "./deps.js";
 
+/** Bumped when a cached projection's shape changes, so every host's older
+ *  entries stop matching. The Worker keys its edge cache on it and the CLI
+ *  namespaces its disk keys with it. */
+export const PROJECTION_SCHEMA_VERSION = 2;
+
 /** A JSON projection as the store holds it: the raw parsed value, not yet
  *  checked against a schema. */
 export type RawJsonReadResult = { status: "hit"; value: unknown } | { status: "miss" };

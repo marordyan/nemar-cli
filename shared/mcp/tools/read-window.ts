@@ -469,7 +469,10 @@ export async function readWindowTool(
     } satisfies ReadWindowOutput);
     return {
       result: {
-        content: [{ type: "text", text: JSON.stringify(output) }],
+        content: [
+          { type: "text", text: JSON.stringify(output) },
+          ...(deps.recipeHint ? [{ type: "text" as const, text: deps.recipeHint }] : []),
+        ],
         structuredContent: output,
       },
       metrics: { cacheStatus: "none", upstreamBytes: 0 },

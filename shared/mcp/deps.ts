@@ -97,6 +97,11 @@ export interface RecordingToolDeps {
   /** GitHub organisation holding the dataset repos (`nemarDatasets`); the
    *  Worker passes its `ORG_NAME` so shared code names no backend constant. */
   datasetOrg: string;
+  /** One line a host appends to every `read_window` RECIPE response (as a
+   *  second text block; `structuredContent` is untouched). The CLI points the
+   *  agent at `nemar zarr download` for repeated or offline reads (ADR 0185
+   *  decision 3); the Worker leaves it unset, so its output is unchanged. */
+  recipeHint?: string;
 }
 
 /**

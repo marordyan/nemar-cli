@@ -48,6 +48,12 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
 } {
   const config = resolveEngineConfig(env);
   const identities = new Map<string, ConversionIdentity>();
+  const projections = diskProjectionStore(config.diskCache);
+  const toolFetch = createToolFetch({
+    disk: config.diskCache,
+    rangeCacheBytes: config.rangeCacheBytes,
+    identityOf: (id) => identities.get(id),
+  });
   const deps: RecordingToolDeps = {
     catalog: publicCatalogSource({
       apiUrl: getApiUrl(),
@@ -56,15 +62,16 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
       zarrBase: config.bases.zarrBase,
       onIndex: (id, version) => identities.set(id, version),
     }),
-    projections: diskProjectionStore(config.diskCache),
-    fetch: createToolFetch({
-      disk: config.diskCache,
-      rangeCacheBytes: config.rangeCacheBytes,
-      identityOf: (id) => identities.get(id),
-    }),
+    projections,
+    fetch: toolFetch.fetch,
     rawGithubBase: RAW_GITHUB_BASE,
     datasetOrg: DATASET_ORG,
     recipeHint: RECIPE_HINT,
+    // A window that did not decode drops what it read, as `nemar zarr read` does.
+    forget(reads) {
+      toolFetch.forgetRanges(reads.ranges);
+      projections.forgetJson(reads.json);
+    },
   };
   return { deps };
 }

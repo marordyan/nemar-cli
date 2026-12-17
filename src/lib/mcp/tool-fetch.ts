@@ -12,7 +12,7 @@
  */
 
 import type { ToolFetch } from "../../../shared/mcp/deps.js";
-import { type DiskCache, withDiskRangeCache } from "../zarr-engine/disk-cache.js";
+import { type DiskCache, diskRangeKey, withDiskRangeCache } from "../zarr-engine/disk-cache.js";
 import {
   type BaseFetch,
   DEFAULT_RANGE_CACHE_BYTES,
@@ -43,13 +43,28 @@ export interface ToolFetchOptions {
   baseFetch?: BaseFetch;
 }
 
-export function createToolFetch(options: ToolFetchOptions): ToolFetch {
+export interface ToolFetchHandle {
+  fetch: ToolFetch;
+  /** Drop the cached bodies (memory and disk) of these `Range` reads, after a window could not
+   *  decode them; the next read fetches them again. */
+  forgetRanges(ranges: ReadonlyArray<{ url: string; range: string }>): void;
+}
+
+export function createToolFetch(options: ToolFetchOptions): ToolFetchHandle {
   const publicFetcher = createPublicFetcher(options.baseFetch);
   const capped = withBodyCaps(publicFetcher);
   const rangeCache = new RangeCache("public", options.rangeCacheBytes ?? DEFAULT_RANGE_CACHE_BYTES);
   const disk = options.disk?.enabled ? options.disk : undefined;
 
-  return async (input, init) => {
+  const scopeFor = (id: string, identity: ConversionIdentity): string =>
+    storeIdentity("public", {
+      dataBase: identity.dataBase,
+      datasetId: id,
+      sourceCommit: identity.sourceCommit,
+      convertedAt: identity.convertedAt,
+    });
+
+  const fetchTool: ToolFetch = async (input, init) => {
     const request = input instanceof Request ? input : null;
     const url = request ? request.url : String(input);
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
@@ -70,13 +85,22 @@ export function createToolFetch(options: ToolFetchOptions): ToolFetch {
     if (headers.Range === undefined || id === undefined || identity === undefined) {
       return capped(url, { headers });
     }
-    const scope = storeIdentity("public", {
-      dataBase: identity.dataBase,
-      datasetId: id,
-      sourceCommit: identity.sourceCommit,
-      convertedAt: identity.convertedAt,
-    });
+    const scope = scopeFor(id, identity);
     const underneath = disk ? withDiskRangeCache(capped, disk, scope) : capped;
     return withRangeCache(underneath, rangeCache, scope)(url, { headers });
+  };
+
+  return {
+    fetch: fetchTool,
+    forgetRanges(ranges) {
+      for (const { url, range } of ranges) {
+        const id = DATASET_IN_URL_RE.exec(url)?.[1];
+        const identity = id ? options.identityOf(id) : undefined;
+        if (id === undefined || identity === undefined) continue;
+        const scope = scopeFor(id, identity);
+        rangeCache.delete(url, range, scope);
+        disk?.delete(diskRangeKey(scope, url, range));
+      }
+    },
   };
 }

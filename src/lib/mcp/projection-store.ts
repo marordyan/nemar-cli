@@ -21,7 +21,7 @@ import {
 } from "../../../shared/mcp/projection-cache.js";
 import type { CacheKey, JsonCache } from "../../../shared/zarr/interfaces.js";
 import type { DiskCache } from "../zarr-engine/disk-cache.js";
-import { TieredJsonCache } from "../zarr-engine/disk-cache.js";
+import { TieredJsonCache, diskJsonKey } from "../zarr-engine/disk-cache.js";
 import { MemoryJsonCache } from "../zarr-engine/http.js";
 
 const NAMESPACE = `mcp-projection/v${PROJECTION_SCHEMA_VERSION}`;
@@ -61,10 +61,15 @@ class MemoryBytes {
   }
 }
 
+export interface DiskProjectionStore extends ProjectionStore {
+  /** Drop these footer / array-metadata entries from memory and disk. */
+  forgetJson(keys: readonly CacheKey[]): void;
+}
+
 export function diskProjectionStore(
   disk: DiskCache,
   log: (line: string) => void = (line) => console.error(line),
-): ProjectionStore {
+): DiskProjectionStore {
   const memory = new MemoryBytes();
   // A refused directory is reported by the disk cache itself, once; a zero limit is said here.
   // Either way the memory copy below keeps this process from re-deriving what it just derived.
@@ -86,7 +91,8 @@ export function diskProjectionStore(
   };
   const jsonName = (key: CacheKey) => `${NAMESPACE}/json/${keyPath(key)}`;
   const binName = (key: CacheKey) => `${NAMESPACE}/bin/${keyPath(key)}`;
-  const coreCache: JsonCache = new TieredJsonCache(new MemoryJsonCache("public"), disk, NAMESPACE);
+  const coreMemory = new MemoryJsonCache("public");
+  const coreCache: JsonCache = new TieredJsonCache(coreMemory, disk, NAMESPACE);
 
   return {
     async readJson(key): Promise<RawJsonReadResult> {
@@ -128,5 +134,11 @@ export function diskProjectionStore(
       put(binName(key), out);
     },
     jsonCache: () => coreCache,
+    forgetJson(keys) {
+      for (const key of keys) {
+        coreMemory.delete(key);
+        disk.delete(diskJsonKey(NAMESPACE, key));
+      }
+    },
   };
 }

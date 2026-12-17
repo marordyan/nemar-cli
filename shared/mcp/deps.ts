@@ -102,6 +102,18 @@ export interface RecordingToolDeps {
    *  agent at `nemar zarr download` for repeated or offline reads (ADR 0185
    *  decision 3); the Worker leaves it unset, so its output is unchanged. */
   recipeHint?: string;
+  /** Called by `read_window` when the bytes it read from `fetch` or the projections' JSON cache
+   *  did not decode, with every `Range` it asked for and every JSON cache key it read or stored.
+   *  A host with caches of its own drops those entries, so the next read fetches them again
+   *  instead of failing the same way until the cache is cleared by hand (the CLI mirrors
+   *  `nemar zarr read`). The error text is unchanged; the Worker leaves this unset. */
+  forget?: (reads: WindowReads) => void;
+}
+
+/** What one `read_window` call read through the host's caches. */
+export interface WindowReads {
+  ranges: Array<{ url: string; range: string }>;
+  json: CacheKey[];
 }
 
 /**

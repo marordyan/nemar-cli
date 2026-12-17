@@ -103,7 +103,9 @@ const flushStdout = (): Promise<void> =>
  *
  * End of stdin drains: every request already read is answered (up to {@link DRAIN_MS}) before the
  * transport closes. A SIGINT or SIGTERM, before or during the drain, cuts it short and exits at
- * once. Exit codes: 0 after a clean drain, a signal, or no pending request; 1 only when the
+ * once. The SIGINT and SIGTERM handlers stay registered for the life of the process, so a second
+ * signal does not kill it outright; exit is still bounded by the {@link FORCE_EXIT_MS} force-exit.
+ * Exit codes: 0 after a clean drain, a signal, or no pending request; 1 only when the
  * drain timed out with a request unanswered, `close()` failed, or `close()` hung past
  * {@link FORCE_EXIT_MS}.
  */
@@ -142,11 +144,12 @@ export async function serveLocalMcp(): Promise<number> {
         console.error("[nemar mcp] close did not finish; exiting");
         resolve(1);
       }, FORCE_EXIT_MS);
+      // A reader that has gone away makes a late write fail; there is nobody left to tell. Set
+      // before `close()`, which is when the transport stops listening for stdout errors.
+      process.stdout.on("error", () => {});
       try {
         await handle.close();
         clearTimeout(force);
-        // A reader that has gone away makes a late write fail; there is nobody left to tell.
-        process.stdout.on("error", () => {});
         await flushStdout();
         resolve(code);
       } catch (err) {

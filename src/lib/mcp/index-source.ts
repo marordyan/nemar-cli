@@ -16,16 +16,19 @@ import {
 } from "../../../shared/contract/zarr-index.js";
 import type { IndexSource } from "../../../shared/mcp/deps.js";
 import { type IndexReadResult, MAX_INDEX_BYTES } from "../../../shared/mcp/index-reader.js";
-import { readBodyCapped } from "../zarr-engine/http.js";
+import { createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
 
 type OkIndex = Extract<IndexReadResult, { status: "ok" }>;
 
 export interface PublicIndexOptions {
   /** `resolveBases().zarrBase`: where `<id>/zarr/index.json` is read, no trailing slash. */
   zarrBase: string;
-  /** The transport; global `fetch` unless a test needs another one. */
-  fetch?: typeof fetch;
+  /** Give up on an index request after this long (default 30 s). */
+  timeoutMs?: number;
 }
+
+/** Datasets whose parsed index is kept in memory at once; the least recently used goes first. */
+const MAX_KEPT_INDEXES = 32;
 
 function usableSourceCommit(raw: string): string | null {
   return SOURCE_COMMIT_RE.test(raw) ? raw : null;
@@ -87,9 +90,23 @@ function parseIndexText(
 
 export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   const base = options.zarrBase.replace(/\/+$/, "");
-  const doFetch = options.fetch ?? fetch;
-  /** The last parsed copy of each dataset's index, with the ETag it came with. */
+  // The same protections as the Zarr reads: https or loopback http only, redirects followed by
+  // hand and each re-checked, no credentials; plus a timeout over the whole exchange.
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  const publicFetcher = createPublicFetcher((url, init) =>
+    fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
+  );
+  /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
+  const keep = (id: string, value: OkIndex): void => {
+    kept.delete(id);
+    kept.set(id, value);
+    while (kept.size > MAX_KEPT_INDEXES) {
+      const oldest = kept.keys().next();
+      if (oldest.done) break;
+      kept.delete(oldest.value);
+    }
+  };
 
   return {
     async read(datasetId) {
@@ -99,7 +116,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
       if (previous?.etag) headers["If-None-Match"] = previous.etag;
       let response: Response;
       try {
-        response = await doFetch(url, { headers, credentials: "omit" });
+        response = await publicFetcher(url, { headers });
       } catch (err) {
         return {
           status: "invalid",
@@ -108,6 +125,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
       }
       if (response.status === 304 && previous) {
         await response.body?.cancel().catch(() => undefined);
+        keep(datasetId, previous);
         return previous;
       }
       if (response.status === 404) {
@@ -143,7 +161,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
         response.headers.get("etag"),
         body.bytes.length,
       );
-      if (parsed.status === "ok") kept.set(datasetId, parsed);
+      if (parsed.status === "ok") keep(datasetId, parsed);
       else kept.delete(datasetId);
       return parsed;
     },

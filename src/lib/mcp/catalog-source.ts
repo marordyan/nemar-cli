@@ -59,11 +59,18 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
   const doFetch = options.fetch ?? fetch;
   return {
     async loadPublicDatasetRow(datasetId) {
-      const response = await doFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
-        headers: { Accept: "application/json" },
-        credentials: "omit",
-        signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
-      });
+      let response: Response;
+      try {
+        response = await doFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
+          headers: { Accept: "application/json" },
+          credentials: "omit",
+          signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+        });
+      } catch (err) {
+        throw new Error(
+          `could not reach the NEMAR catalog at ${base} for ${datasetId} (${err instanceof Error ? err.message : String(err)}); check the network and try again`,
+        );
+      }
       // 404: unknown or not visible to an anonymous caller. 400: not a dataset id.
       if (response.status === 404 || response.status === 400) {
         await response.body?.cancel().catch(() => undefined);
@@ -71,9 +78,19 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        throw new Error(`the NEMAR catalog answered HTTP ${response.status} for ${datasetId}`);
+        throw new Error(
+          `the NEMAR catalog answered HTTP ${response.status} for ${datasetId}; try again later`,
+        );
       }
-      const parsed = detailEnvelopeSchema.safeParse(await response.json());
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch (err) {
+        throw new Error(
+          `the NEMAR catalog's answer for ${datasetId} was not valid JSON (${err instanceof Error ? err.message : String(err)}); try again later`,
+        );
+      }
+      const parsed = detailEnvelopeSchema.safeParse(body);
       if (!parsed.success) {
         throw new Error(
           `the NEMAR catalog's answer for ${datasetId} was not a dataset: ${parsed.error.issues[0]?.message ?? "unknown"}`,
@@ -81,7 +98,9 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
       }
       const d = parsed.data.dataset;
       if (d.status !== "active" || d.visibility !== "public") return null;
-      if (d.is_sandbox === 1 && d.is_exemplar !== 1) return null;
+      // The Worker's SQL, as written: is_sandbox = 0 OR is_sandbox IS NULL OR is_exemplar = 1.
+      const publicRow = d.is_sandbox == null || d.is_sandbox === 0 || d.is_exemplar === 1;
+      if (!publicRow) return null;
       options.onRow?.({
         datasetId: d.dataset_id,
         sourceCommit: d.zarr_source_commit ?? null,

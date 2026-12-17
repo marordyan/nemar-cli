@@ -104,18 +104,13 @@ import {
   type GetEventsOutput,
   eventRowSchema,
   getEventsOutputSchema,
-} from "../../../../shared/contract/mcp.js";
-import { SOURCE_COMMIT_RE } from "../../../../shared/contract/zarr-index.js";
-import { rawContentUrl } from "../../services/github/shared.js";
-import {
-  datasetNotFoundResult,
-  isZarrReady,
-  loadPublicDatasetRow,
-  zarrNotReadyResult,
-} from "../catalog-row.js";
+} from "../../contract/mcp.js";
+import { SOURCE_COMMIT_RE } from "../../contract/zarr-index.js";
+import { datasetNotFoundResult, isZarrReady, zarrNotReadyResult } from "../catalog-row.js";
+import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { NO_COMMIT_NOTE, buildEnvelopeForStore } from "../envelope.js";
-import { projectionUrl, readJsonProjection, writeJsonProjection } from "../projection-cache.js";
-import type { RecordingToolDeps, ToolOutcome } from "../tool-types.js";
+import { readValidatedJson } from "../projection-cache.js";
+import { rawContentUrl } from "../raw-content-url.js";
 import {
   groupNotFoundResult,
   loadRecordingsProjection,
@@ -201,8 +196,8 @@ const EVENTS_PARQUET_COMPRESSORS: Compressors = {
  *  Store counts in the live catalog are not bounded by anything this code
  *  controls: nm000281 publishes 25,253 stores, on005873 10,944 (measured
  *  2026-09-08 from `zarr.nemar.org/catalog.json`). Writing one Response
- *  plus one `JSON.stringify` per store for a dataset that size, inside a
- *  single request's `waitUntil`, is a cost with no ceiling and no cache
+ *  plus one `JSON.stringify` per store for a dataset that size, in the
+ *  background of a single call, is a cost with no ceiling and no cache
  *  benefit proportional to it -- the fan-out exists so a SECOND call for a
  *  neighbouring store is a hit, which pays for itself on an ordinary
  *  dataset and not on a pathological one. Above the bound each store's
@@ -222,10 +217,12 @@ export const MAX_STORE_FANOUT_ENTRIES = 2000;
  * 99,863,763 bytes with 5,411,570 rows across 1131 stores.
  *
  * So `get_events(dataset_id: "nm000104", limit: 1)` -- anonymous, no auth --
- * used to pull 95 MB through the Worker, zstd-decompress it in pure JS,
+ * used to pull 95 MB through the server, zstd-decompress it in pure JS,
  * materialize 5.4 M row objects, run 5.4 M zod parses, and only then apply
- * `limit`/`offset`. That cannot fit in a 128 MB isolate, and the failure
- * RE-AMPLIFIES: the isolate dies before `waitUntil` runs, so nothing is cached,
+ * `limit`/`offset`. That cannot fit in a 128 MB process (the Worker's isolate
+ * limit, for one), and the failure RE-AMPLIFIES: the process dies before the
+ * deferred cache write runs (in the Worker, before `waitUntil` does), so nothing
+ * is cached,
  * so the next attempt repeats the whole read. Even at the anonymous per-IP cap
  * (`MAX_REQUESTS`, 1000 per 60 s now, 500 when this was measured) that is tens of
  * GB/min of S3 egress from one IP with zero cache progress.
@@ -344,7 +341,10 @@ async function readEventsParquet(
   scope: "file" | "store";
 }> {
   let bytesFetched = 0;
-  const countingFetch: typeof fetch = async (input, init) => {
+  const countingFetch = async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const res = await deps.fetch(input, init);
     // `content-length` first, but fall back to the body's own byte length when
     // the header is absent or unparseable -- the same thing `array-metadata.ts`
@@ -361,7 +361,9 @@ async function readEventsParquet(
   };
   const file = await asyncBufferFromUrl({
     url: eventsParquetUrl,
-    fetch: countingFetch,
+    // hyparquet types this as the global `typeof fetch`, which under Bun's types
+    // also carries `preconnect`; the no-op satisfies the type and is never called.
+    fetch: Object.assign(countingFetch, { preconnect: () => {} }),
     requestInit: { headers: { "User-Agent": "nemar-mcp" } },
   });
   const metadata = await parquetMetadataAsync(file);
@@ -479,14 +481,13 @@ async function loadEventsFromParquet(
   invalidRowCount: number;
 }> {
   if (sourceCommit) {
-    const cacheKey = projectionUrl({
-      env: deps.env,
+    const cacheKey = {
       datasetId,
       sourceCommit,
       convertedAt,
       projection: `events/${storeZarr}`,
-    });
-    const cached = await readJsonProjection(deps.cache(), cacheKey, eventRowsProjectionSchema);
+    };
+    const cached = await readValidatedJson(deps.projections, cacheKey, eventRowsProjectionSchema);
     if (cached.status === "hit") {
       return {
         rows: cached.value.rows,
@@ -526,16 +527,8 @@ async function loadEventsFromParquet(
     const fanOut = byStore.size <= MAX_STORE_FANOUT_ENTRIES;
     for (const [zarr, rows] of byStore.entries()) {
       if (fanOut || zarr === storeZarr) {
-        writeJsonProjection(
-          deps.executionCtx,
-          deps.cache(),
-          projectionUrl({
-            env: deps.env,
-            datasetId,
-            sourceCommit,
-            convertedAt,
-            projection: `events/${zarr}`,
-          }),
+        deps.projections.writeJson(
+          { datasetId, sourceCommit, convertedAt, projection: `events/${zarr}` },
           { rows, invalidRowCount: invalidRowCountByStore.get(zarr) ?? 0 },
         );
       }
@@ -604,7 +597,7 @@ async function loadEventsFromTsvFallback(
     return { kind: "rows", rows: [], note: NO_RATE_NOTE, bytesFetched: 0 };
   }
   const tsvPath = siblingEventsTsvPath(storePath);
-  const url = rawContentUrl(deps.rawGithubBase, datasetId, ref, tsvPath);
+  const url = rawContentUrl(deps.rawGithubBase, datasetId, ref, tsvPath, deps.datasetOrg);
 
   let response: Response;
   try {
@@ -759,7 +752,7 @@ export async function getEventsTool(
   deps: RecordingToolDeps,
   args: GetEventsInput,
 ): Promise<ToolOutcome> {
-  const row = await loadPublicDatasetRow(deps.env.DB, args.dataset_id);
+  const row = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }

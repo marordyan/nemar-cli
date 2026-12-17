@@ -84,23 +84,21 @@ import {
   type ReadWindowOutput,
   buildReadRecipe,
   readWindowOutputSchema,
-} from "../../../../shared/contract/mcp.js";
-import type { ZarrGroup, ZarrIndex, ZarrStore } from "../../../../shared/contract/zarr-index.js";
-import { isV3Index } from "../../../../shared/zarr/index.js";
-import { readLevel0Window } from "../../../../shared/zarr/read.js";
-import { nInnerForShard } from "../../../../shared/zarr/sharding.js";
-import { secondsToSampleWindow } from "../../../../shared/zarr/window-samples.js";
+} from "../../contract/mcp.js";
+import type { ZarrGroup, ZarrIndex, ZarrStore } from "../../contract/zarr-index.js";
+import { isV3Index } from "../../zarr/index.js";
+import { readLevel0Window } from "../../zarr/read.js";
+import { nInnerForShard } from "../../zarr/sharding.js";
+import { secondsToSampleWindow } from "../../zarr/window-samples.js";
 import { type Level0ArrayMetadata, loadLevel0ArrayMetadata } from "../array-metadata.js";
 import {
-  type PublicDatasetRow,
+  type RecordingDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
-  loadPublicDatasetRow,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { type EnvelopeIndexFacts, buildEnvelopeForStore } from "../envelope.js";
-import { readZarrIndex } from "../index-reader.js";
-import { mcpJsonCache } from "../projection-cache.js";
 import {
   type FilledRange,
   MAX_TASTE_DECODE_SAMPLES,
@@ -110,7 +108,6 @@ import {
   exceedsDecodeBudget,
   maxTasteDurationS,
 } from "../taste.js";
-import type { RecordingToolDeps, ToolOutcome } from "../tool-types.js";
 
 function toolError(text: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text }] };
@@ -322,7 +319,7 @@ export async function readWindowTool(
   deps: RecordingToolDeps,
   args: ReadWindowInput,
 ): Promise<ToolOutcome> {
-  const row: PublicDatasetRow | null = await loadPublicDatasetRow(deps.env.DB, args.dataset_id);
+  const row: RecordingDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }
@@ -330,7 +327,7 @@ export async function readWindowTool(
     return { result: zarrNotReadyResult(args.dataset_id, row) };
   }
 
-  const indexResult = await readZarrIndex(deps, deps.env, deps.executionCtx, args.dataset_id);
+  const indexResult = await deps.index.read(args.dataset_id);
   if (indexResult.status === "not_found") {
     return {
       result: toolError(
@@ -585,7 +582,7 @@ export async function readWindowTool(
 
   const read = await readLevel0Window({
     fetcher: deps.fetch,
-    cache: mcpJsonCache(deps),
+    cache: deps.projections.jsonCache(),
     key: {
       datasetId: args.dataset_id,
       sourceCommit: index.source_commit,

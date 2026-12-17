@@ -9,7 +9,8 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { INDEX_SIZE_SURVEY, MAX_INDEX_BYTES, readZarrIndex } from "../src/mcp/index-reader.js";
+import { MAX_INDEX_BYTES } from "../../shared/mcp/index-reader.js";
+import { INDEX_SIZE_SURVEY, readZarrIndex } from "../src/mcp/index-reader.js";
 import { createZarrDataRoutes } from "../src/routes/zarr-data.js";
 import type { Bindings } from "../src/types/bindings.js";
 import nm000111IndexV1 from "./fixtures/mcp/nm000111-index-v1.json";

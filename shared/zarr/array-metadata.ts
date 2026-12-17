@@ -36,7 +36,7 @@ export interface Level0ArrayMetadata {
   dataType: string;
   codecs: ZarrArrayMetadata["codecs"];
   /** One entry per channel -- the MCP `read_window` tool
-   *  (`backend/src/mcp/tools/read-window.ts`) cross-checks the length
+   *  (`shared/mcp/tools/read-window.ts`) cross-checks the length
    *  against the group's own `n_channels` before trusting either array. */
   scale: number[];
   offset: number[];

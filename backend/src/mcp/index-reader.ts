@@ -45,6 +45,8 @@ import {
   zarrIndexLegacySchema,
   zarrIndexSchema,
 } from "../../../shared/contract/zarr-index.js";
+import type { IndexSource } from "../../../shared/mcp/deps.js";
+import { type IndexReadResult, MAX_INDEX_BYTES } from "../../../shared/mcp/index-reader.js";
 import { internalRequest } from "../lib/internal-request.js";
 import { zarrCacheBaseUrl } from "../services/cloudflare.js";
 import type { Bindings } from "../types/bindings.js";
@@ -71,35 +73,6 @@ export interface IndexReaderDeps {
   zarrRoutes: ZarrRoutesLike;
 }
 
-export type ZarrIndexDocument = ZarrIndex | ZarrIndexLegacy;
-
-export type IndexReadResult =
-  | {
-      status: "ok";
-      index: ZarrIndexDocument;
-      formatVersion: number;
-      etag: string | null;
-      sourceCommit: string | null;
-      /** `Content-Length` off the zarr sub-app's response, best-effort (0
-       *  when the header is absent) -- the `upstream_bytes` metrics fact for
-       *  a tool call that had to read `index.json` (never set on a
-       *  projection-cache hit, which skips this read entirely). */
-      bytes: number;
-    }
-  /** The zarr sub-app itself answered 404 -- an unknown/private/sandboxed
-   *  dataset id, or a public dataset whose `index.json` object is missing
-   *  despite the D1 row saying `zarr_status: 'ready'` (an inconsistency the
-   *  caller should surface, not silently swallow). */
-  | { status: "not_found" }
-  /** index.json fetched but did not parse as JSON, or parsed but matched
-   *  neither `zarrIndexSchema` nor `zarrIndexLegacySchema`. */
-  | { status: "invalid"; detail: string }
-  /** The document is larger than {@link MAX_INDEX_BYTES}. Distinct from
-   *  `invalid`: the document is presumably fine, this server just declines to
-   *  parse it inline. Carries the figures and the public URL so the refusal is
-   *  actionable. */
-  | { status: "too_large"; detail: string };
-
 /**
  * The catalog's index.json sizes, as last measured: public S3 `Content-Length`
  * on 2026-10-07 (issue #1662), plus the real re-key merge of nm000229 measured
@@ -123,35 +96,6 @@ export const INDEX_SIZE_SURVEY = {
     bytesAfterRekey: 34_838_254,
   },
 } as const;
-
-/**
- * Upper bound on an `index.json` this server will parse inline.
- *
- * The document's size is not bounded by anything this code controls: it grows
- * with a dataset's store count and with the length of its keys (the recorded
- * figures are {@link INDEX_SIZE_SURVEY}). Parsing costs a `JSON.parse` plus a
- * full zod validation, and up to four copies are alive at peak (raw text,
- * parsed document, validated clone, and the projection about to be
- * serialized). The warm path is not free either: the cached projection is
- * re-parsed and re-validated on every later call, so the cache removes the S3
- * fetch but not the parse.
- *
- * The survey's largest index under the cap still fits, and its largest index
- * overall is refused even after the #1660 re-key. That refusal is accepted
- * rather than fixed by raising the cap: the parse cost grows with the cap, and
- * the `too_large` answer names the public URL the caller can read directly.
- * `describe_dataset` never reads index.json at all for the same reason.
- */
-export const MAX_INDEX_BYTES = 24 * 1024 * 1024;
-
-/** The index.json limit as `describe_dataset`'s tool description states it to
- *  MCP clients, built from {@link MAX_INDEX_BYTES} so the advertised limit and
- *  the enforced one cannot drift apart. It matches what {@link readZarrIndex}
- *  answers: status `too_large` with the public URL to read directly. */
-export function indexReadLimitNote(): string {
-  const mib = MAX_INDEX_BYTES / (1024 * 1024);
-  return `tools that read index.json refuse one over ${mib} MiB with status too_large and return its public URL to read directly`;
-}
 
 /** True when a raw parsed JSON value's own `format_version` field is
  *  exactly the number `3` -- checked BEFORE schema selection so a broken
@@ -269,4 +213,14 @@ export async function readZarrIndex(
     sourceCommit: usableSourceCommit(legacy.data.source_commit),
     bytes,
   };
+}
+
+/** The Worker's {@link IndexSource}: reads through the zarr sub-app with this
+ *  request's env and execution context. */
+export function zarrRoutesIndexSource(
+  deps: IndexReaderDeps,
+  env: Bindings,
+  executionCtx: ExecutionContext,
+): IndexSource {
+  return { read: (datasetId) => readZarrIndex(deps, env, executionCtx, datasetId) };
 }

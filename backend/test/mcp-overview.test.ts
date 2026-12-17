@@ -18,11 +18,11 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { decode as decodePng } from "fast-png";
 import type { Hono } from "hono";
-import { decodeBloscZstdInt16 } from "../../shared/zarr/codecs/blosc.js";
-import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
+import pkg from "../../package.json" with { type: "json" };
 import {
   buildChunkPlan,
   computeRowPx,
@@ -30,7 +30,9 @@ import {
   pickViewLevel,
   reassembleViewChunks,
   renderOverviewPng,
-} from "../src/mcp/overview.js";
+} from "../../shared/mcp/overview.js";
+import { decodeBloscZstdInt16 } from "../../shared/zarr/codecs/blosc.js";
+import on003392MegSssSliceRaw from "../../test/fixtures/zarr-index-on003392-meg-sss-slice.json";
 import { type McpRoutesDeps, createMcpRoutes } from "../src/routes/mcp.js";
 import { createZarrDataRoutes } from "../src/routes/zarr-data.js";
 import type { Bindings } from "../src/types/bindings.js";
@@ -756,5 +758,120 @@ describe("render_overview (route)", () => {
       // different things across the three tools that carry it.
       expect(metadata.envelope?.dtype).toBeNull();
     });
+  });
+  // ---------------------------------------------------------------------
+  // Golden (G1): the whole tools/call result and the fixture-server request
+  // log for render_overview, pinned before the read path moves into shared/. Written
+  // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
+  // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
+  // D1, a fresh cache and an empty request log (beforeEach), so cache status
+  // does not depend on test order.
+  // ---------------------------------------------------------------------
+
+  describe("render_overview golden (G1)", () => {
+    const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/render-overview.json");
+
+    // Capture only when asked AND the file is absent: never an overwrite. A
+    // capture run always fails (see below), and writes nothing unless every
+    // case was captured, so a partial or unverified baseline cannot go green.
+    const capture = process.env.NEMAR_WRITE_GOLDEN === "1" && !existsSync(GOLDEN_PATH);
+    const captured: Record<string, unknown> = {};
+
+    afterAll(() => {
+      if (capture && Object.keys(captured).length === GOLDEN_CASES.length) {
+        writeFileSync(GOLDEN_PATH, `${JSON.stringify(captured, null, 2)}\n`);
+      }
+    });
+
+    const GOLDEN_CASES: Array<{ name: string; tool: string; args: Record<string, unknown> }> = [
+      {
+        name: "overview-width-100-level-5",
+        tool: "render_overview",
+        args: { dataset_id: V3_ID, recording: FIRST_STORE_ZARR, width_px: 100 },
+      },
+      {
+        name: "overview-width-300-level-4",
+        tool: "render_overview",
+        args: { dataset_id: V3_ID, recording: FIRST_STORE_ZARR, width_px: 300 },
+      },
+      {
+        name: "overview-one-group-multi-chunk",
+        tool: "render_overview",
+        args: {
+          dataset_id: V3_ID,
+          recording: MULTI_CHUNK_STORE_ZARR,
+          group: MULTI_CHUNK_GROUP,
+          width_px: 20,
+        },
+      },
+      {
+        name: "overview-meg-derived",
+        tool: "render_overview",
+        args: { dataset_id: MEG_ID, recording: MEG_STORE_ZARR, width_px: 50 },
+      },
+      {
+        name: "overview-no-pyramid-v1",
+        tool: "render_overview",
+        args: { dataset_id: V1_ID, recording: "sub-I003/eeg/sub-I003_task-sleep_eeg.zarr" },
+      },
+      {
+        name: "overview-group-not-found",
+        tool: "render_overview",
+        args: { dataset_id: V3_ID, recording: FIRST_STORE_ZARR, group: "not-a-real-group" },
+      },
+      {
+        name: "overview-not-ready-zero-store",
+        tool: "render_overview",
+        args: { dataset_id: ZERO_STORE_ID, recording: "x.zarr" },
+      },
+      {
+        name: "overview-dataset-not-found",
+        tool: "render_overview",
+        args: { dataset_id: "nm599998", recording: "x.zarr" },
+      },
+    ];
+
+    // The server stamps the CLI package version into every reply, and CI bumps
+    // it on each dev release. It says nothing about the read, so the golden
+    // holds a placeholder there; everything else is compared byte for byte.
+    const SERVER_VERSION_PLACEHOLDER = "<server version>";
+    const withServerVersionPlaceholder = (result: unknown): unknown => {
+      const copy = structuredClone(result) as {
+        _meta?: { "io.modelcontextprotocol/serverInfo"?: { version?: unknown } };
+      };
+      const info = copy?._meta?.["io.modelcontextprotocol/serverInfo"];
+      if (info && typeof info.version === "string") {
+        expect(info.version).toBe(pkg.version);
+        info.version = SERVER_VERSION_PLACEHOLDER;
+      }
+      return copy;
+    };
+
+    for (const { name, tool, args } of GOLDEN_CASES) {
+      test(`${name}: result and requests match the committed golden`, async () => {
+        const { body } = await callTool(app, env(db), 1, tool, args);
+        const actual = {
+          tool,
+          args,
+          result: withServerVersionPlaceholder(body.result),
+          requests: fixtureServer.requestLog.map((r) => ({
+            method: r.method,
+            url: r.url,
+            range: r.range,
+          })),
+        };
+
+        if (capture) {
+          captured[name] = actual;
+          throw new Error(
+            `golden captured for ${name}; re-run without NEMAR_WRITE_GOLDEN to verify it`,
+          );
+        }
+
+        const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, unknown>;
+        expect(actual).toEqual(golden[name] as typeof actual);
+        expect(JSON.stringify(actual)).toBe(JSON.stringify(golden[name]));
+      });
+    }
   });
 });

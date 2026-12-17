@@ -6104,7 +6104,7 @@ def write_events_parquet(
     The MCP's `get_events` relies on that order (#1498): for a file over its
     whole-file budget it reads only the row groups whose `store_path` min/max
     statistics can hold the recording asked for (`storeRowGroupSpan` in
-    `backend/src/mcp/tools/get-events.ts`). An unsorted file is still read
+    `shared/mcp/tools/get-events.ts`). An unsorted file is still read
     correctly there, but those row groups then span more of it and more
     recordings are declined.
 

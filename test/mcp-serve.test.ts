@@ -32,7 +32,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -677,88 +677,363 @@ describe("nemar mcp serve: caches and conditional reads", () => {
   }, 60_000);
 });
 
-describe("nemar mcp serve: stdout", () => {
-  test("carries only JSON-RPC, and the server exits when stdin closes", async () => {
-    const world = worldA;
-    const configDir = tempDir("mcp-serve-raw-config-");
-    const child = spawn({
-      cmd: [process.execPath, "--preload", PRELOAD, ENTRY, "mcp", "serve"],
-      cwd: ROOT,
-      env: childEnv(world, tempDir("mcp-serve-raw-cache-"), configDir),
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const send = (message: unknown) => child.stdin.write(`${JSON.stringify(message)}\n`);
-    send({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {
-        protocolVersion: "2025-06-18",
-        capabilities: {},
-        clientInfo: { name: "raw-test", version: "0" },
-      },
-    });
-    send({ jsonrpc: "2.0", method: "notifications/initialized" });
-    send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    send({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: { name: "list_recordings", arguments: { dataset_id: PENDING } },
-    });
-    send({
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: { name: "list_recordings", arguments: { dataset_id: V3, limit: 2 } },
-    });
-    await child.stdin.flush();
+// ---------------------------------------------------------------------------
+// A raw JSON-RPC session over the child's pipes (no SDK client), for stdout, shutdown and signals
+// ---------------------------------------------------------------------------
 
-    const decoder = new TextDecoder();
-    let buffered = "";
-    const lines: string[] = [];
-    const answered = new Set<number>();
-    const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
-    const deadline = Date.now() + 40_000;
-    while (answered.size < 4 && Date.now() < deadline) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffered += decoder.decode(value, { stream: true });
-      let newline = buffered.indexOf("\n");
-      while (newline >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        if (line.trim() !== "") {
-          lines.push(line);
-          const parsed = JSON.parse(line) as { id?: number };
-          if (typeof parsed.id === "number") answered.add(parsed.id);
+interface RawSession {
+  child: ReturnType<typeof spawn>;
+  send(message: unknown): void;
+  /** Resolves with the message answering `id`, or rejects after `timeoutMs`. */
+  reply(id: number, timeoutMs?: number): Promise<Record<string, unknown>>;
+  /** Every non-empty stdout line seen so far. */
+  lines: string[];
+  stderr(): Promise<string>;
+  /** Reads stdout to its end and returns the lines. */
+  drain(): Promise<string[]>;
+}
+
+function rawSession(
+  world: World,
+  options: { cliArgs?: string[]; cacheDir?: string; exitWatch?: { at?: number } } = {},
+): RawSession {
+  const child = spawn({
+    cmd: [
+      process.execPath,
+      "--preload",
+      PRELOAD,
+      ENTRY,
+      ...(options.cliArgs ?? []),
+      "mcp",
+      "serve",
+    ],
+    cwd: ROOT,
+    env: childEnv(
+      world,
+      options.cacheDir ?? tempDir("mcp-serve-raw-cache-"),
+      tempDir("mcp-serve-raw-config-"),
+    ),
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const lines: string[] = [];
+  const answers = new Map<number, Record<string, unknown>>();
+  const waiters = new Map<number, (m: Record<string, unknown>) => void>();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  const take = (final: boolean): void => {
+    let newline = buffered.indexOf("\n");
+    while (newline >= 0 || (final && buffered !== "")) {
+      const line = newline >= 0 ? buffered.slice(0, newline) : buffered;
+      buffered = newline >= 0 ? buffered.slice(newline + 1) : "";
+      if (line.trim() !== "") {
+        lines.push(line);
+        const message = JSON.parse(line) as { id?: number };
+        if (typeof message.id === "number") {
+          answers.set(message.id, message as Record<string, unknown>);
+          waiters.get(message.id)?.(message as Record<string, unknown>);
         }
-        newline = buffered.indexOf("\n");
       }
+      newline = buffered.indexOf("\n");
     }
-    expect([...answered].sort()).toEqual([1, 2, 3, 4]);
-
-    child.stdin.end();
-    const exit = await Promise.race([
-      child.exited,
-      new Promise<string>((resolve) => setTimeout(() => resolve("still running"), 10_000)),
-    ]);
-    if (exit === "still running") child.kill();
-    expect(exit).toBe(0);
-    // Whatever else the child printed before closing is still stdout: read it to the end.
+  };
+  const pump = (async () => {
+    const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       buffered += decoder.decode(value, { stream: true });
+      take(false);
     }
-    for (const line of buffered.split("\n")) if (line.trim() !== "") lines.push(line);
+    take(true);
+  })();
+  const stderrText = new Response(child.stderr as ReadableStream<Uint8Array>).text();
+  return {
+    child,
+    lines,
+    send: (message) => {
+      (child.stdin as { write(s: string): void }).write(`${JSON.stringify(message)}\n`);
+    },
+    reply: (id, timeoutMs = 40_000) =>
+      new Promise((resolve, reject) => {
+        const seen = answers.get(id);
+        if (seen) return resolve(seen);
+        const timer = setTimeout(() => reject(new Error(`no reply to ${id}`)), timeoutMs);
+        waiters.set(id, (m) => {
+          clearTimeout(timer);
+          resolve(m);
+        });
+      }),
+    stderr: () => stderrText,
+    drain: async () => {
+      await pump;
+      return lines;
+    },
+  };
+}
 
-    expect(lines.length).toBeGreaterThanOrEqual(4);
-    for (const line of lines) {
-      const message = JSON.parse(line) as { jsonrpc?: string };
-      expect(message.jsonrpc).toBe("2.0");
-    }
+const INITIALIZE = {
+  jsonrpc: "2.0",
+  id: 1,
+  method: "initialize",
+  params: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "raw-test", version: "0" },
+  },
+};
+
+const exitedWithin = async (child: RawSession["child"], ms: number): Promise<number | "timeout"> =>
+  Promise.race([
+    child.exited,
+    new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), ms)),
+  ]);
+
+async function expectOnlyJsonRpc(session: RawSession): Promise<void> {
+  session.send(INITIALIZE);
+  session.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+  session.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  session.send({
+    jsonrpc: "2.0",
+    id: 3,
+    method: "tools/call",
+    params: { name: "list_recordings", arguments: { dataset_id: PENDING } },
+  });
+  session.send({
+    jsonrpc: "2.0",
+    id: 4,
+    method: "tools/call",
+    params: { name: "list_recordings", arguments: { dataset_id: V3, limit: 2 } },
+  });
+  for (const id of [1, 2, 3, 4]) await session.reply(id);
+  (session.child.stdin as { end(): void }).end();
+  expect(await exitedWithin(session.child, 10_000)).toBe(0);
+  const lines = await session.drain();
+  expect(lines.length).toBeGreaterThanOrEqual(4);
+  for (const line of lines) expect((JSON.parse(line) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
+}
+
+describe("nemar mcp serve: stdout", () => {
+  test("carries only JSON-RPC, and the server exits when stdin closes", async () => {
+    await expectOnlyJsonRpc(rawSession(worldA));
   }, 90_000);
+
+  test("stays JSON-RPC only under --debug", async () => {
+    await expectOnlyJsonRpc(rawSession(worldA, { cliArgs: ["--debug"] }));
+  }, 90_000);
+
+  test("stays JSON-RPC only when the disk cache directory is refused", async () => {
+    // A directory that already holds other files and no cache marker is not the cache's own.
+    const foreign = tempDir("mcp-serve-foreign-");
+    writeFileSync(join(foreign, "notes.txt"), "not a cache");
+    const session = rawSession(worldA, { cacheDir: foreign });
+    await expectOnlyJsonRpc(session);
+    expect(await session.stderr()).toContain("disk cache");
+    expect(readdirSync(foreign)).toEqual(["notes.txt"]);
+  }, 90_000);
+});
+
+describe("nemar mcp serve: shutdown", () => {
+  test("stdin ending right after a request still gets the reply, then exit 0", async () => {
+    const session = rawSession(worldC);
+    session.send(INITIALIZE);
+    session.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    session.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "read_window", arguments: TASTE_ARGS },
+    });
+    (session.child.stdin as { end(): void }).end();
+    const reply = (await session.reply(2)) as {
+      result?: { isError?: boolean; structuredContent?: { mode?: string } };
+    };
+    expect(reply.result?.isError).not.toBe(true);
+    expect(reply.result?.structuredContent?.mode).toBe("taste");
+    expect(await exitedWithin(session.child, 10_000)).toBe(0);
+  }, 90_000);
+
+  test("SIGTERM stops an idle server promptly", async () => {
+    const session = rawSession(worldC);
+    session.send(INITIALIZE);
+    await session.reply(1);
+    const started = Date.now();
+    session.child.kill("SIGTERM");
+    expect(await exitedWithin(session.child, 5_000)).toBe(0);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// Faults: real servers that misbehave, then behave
+// ---------------------------------------------------------------------------
+
+interface FaultProxy {
+  url: string;
+  /** Answers a request itself (a fault) or returns null to pass it to the real server. */
+  fault: ((req: Request) => Response | null) | null;
+  stop(): void;
+}
+
+function startFaultProxy(target: string): FaultProxy {
+  const proxy: FaultProxy = {
+    url: "",
+    fault: null,
+    stop: () => {},
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const faulted = proxy.fault?.(req);
+      if (faulted) return faulted;
+      const url = new URL(req.url);
+      return fetch(target + url.pathname + url.search, {
+        method: req.method,
+        headers: req.headers,
+        redirect: "manual",
+      });
+    },
+  });
+  proxy.url = `http://127.0.0.1:${server.port}`;
+  proxy.stop = () => server.stop(true);
+  return proxy;
+}
+
+const TASTE_ARGS = {
+  dataset_id: SHARD_ID,
+  recording: SHARD_ZARR,
+  start_s: 1,
+  duration_s: 2,
+  channels: [0, 1, 2, 3],
+  taste: true,
+};
+const RECIPE_ARGS = { dataset_id: SHARD_ID, recording: SHARD_ZARR, start_s: 0, duration_s: 2 };
+
+const textOf = (result: ToolResult): string =>
+  (result.content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n");
+
+describe("nemar mcp serve: failing upstreams", () => {
+  test("a catalog 500 is an actionable error and the server keeps serving", async () => {
+    const catalog = startFaultProxy(worldC.api.url);
+    const cli = await startCli({ ...worldC, api: { url: catalog.url, stop: catalog.stop } });
+    try {
+      catalog.fault = () => new Response("boom", { status: 500 });
+      const failed = await call(cli, "list_recordings", { dataset_id: SHARD_ID });
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toMatch(
+        /NEMAR catalog answered HTTP 500 for nm099500; try again later/,
+      );
+      catalog.fault = null;
+      expect((await call(cli, "read_window", RECIPE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await cli.close();
+      catalog.stop();
+    }
+  }, 60_000);
+
+  test("a catalog 200 with a malformed body names the dataset and the catalog", async () => {
+    const catalog = startFaultProxy(worldC.api.url);
+    const cli = await startCli({ ...worldC, api: { url: catalog.url, stop: catalog.stop } });
+    try {
+      catalog.fault = () =>
+        new Response("{not json", { status: 200, headers: { "content-type": "application/json" } });
+      const failed = await call(cli, "list_recordings", { dataset_id: SHARD_ID });
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toMatch(/NEMAR catalog's answer for nm099500 was not valid JSON/);
+      expect(textOf(failed)).not.toMatch(/^SyntaxError/);
+      catalog.fault = null;
+      expect((await call(cli, "read_window", RECIPE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await cli.close();
+      catalog.stop();
+    }
+  }, 60_000);
+
+  test("the Zarr host answering 503 for index.json is an actionable error", async () => {
+    const zarr = startFaultProxy(worldC.zarrBase);
+    const cli = await startCli({ ...worldC, zarrBase: zarr.url });
+    try {
+      zarr.fault = (req) =>
+        req.url.endsWith("/index.json") ? new Response(null, { status: 503 }) : null;
+      const failed = await call(cli, "read_window", RECIPE_ARGS);
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toContain("503");
+      expect(textOf(failed)).toContain("index.json");
+      zarr.fault = null;
+      expect((await call(cli, "read_window", RECIPE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await cli.close();
+      zarr.stop();
+    }
+  }, 60_000);
+
+  test("the Zarr host answering 503 for a range is an actionable error", async () => {
+    const zarr = startFaultProxy(worldC.zarrBase);
+    const cli = await startCli({ ...worldC, zarrBase: zarr.url });
+    try {
+      zarr.fault = (req) => (req.headers.get("range") ? new Response(null, { status: 503 }) : null);
+      const failed = await call(cli, "read_window", TASTE_ARGS);
+      expect(failed.isError).toBe(true);
+      expect(textOf(failed)).toContain("503");
+      zarr.fault = null;
+      expect((await call(cli, "read_window", TASTE_ARGS)).isError).not.toBe(true);
+    } finally {
+      await cli.close();
+      zarr.stop();
+    }
+  }, 60_000);
+});
+
+describe("nemar mcp serve: the kept index follows the host's ETag", () => {
+  const indexKey = `${SHARD_ID}/zarr/index.json`;
+
+  test("a 200 with a new ETag replaces the kept copy", async () => {
+    const original = worldC.fixture.files.get(indexKey) as Uint8Array;
+    worldC.fixture.honorIfNoneMatch = true;
+    const cli = await startCli(worldC);
+    try {
+      worldC.fixture.requestLog.length = 0;
+      await call(cli, "read_window", RECIPE_ARGS);
+      // Re-conversion: different bytes, so a different ETag.
+      worldC.fixture.files.set(indexKey, new Uint8Array([...original, 32]));
+      const changed = await call(cli, "read_window", RECIPE_ARGS);
+      const again = await call(cli, "read_window", RECIPE_ARGS);
+      expect(changed.isError).not.toBe(true);
+      const reads = worldC.fixture.requestLog.filter((r) => r.url === indexKey);
+      expect(reads.map((r) => r.status)).toEqual([200, 200, 304]);
+      expect(reads[1].ifNoneMatch).not.toBe("");
+      // The third read asks with the NEW tag, so the kept copy was replaced.
+      expect(reads[2].ifNoneMatch).not.toBe(reads[1].ifNoneMatch);
+      expect(reads[2].ifNoneMatch).not.toBe("");
+      expect(toolOutput(again)).toEqual(toolOutput(changed) as never);
+    } finally {
+      worldC.fixture.files.set(indexKey, original);
+      worldC.fixture.honorIfNoneMatch = false;
+      await cli.close();
+    }
+  }, 60_000);
+
+  test("a 404 after a kept copy drops it and answers not found", async () => {
+    const original = worldC.fixture.files.get(indexKey) as Uint8Array;
+    worldC.fixture.honorIfNoneMatch = true;
+    const cli = await startCli(worldC);
+    try {
+      expect((await call(cli, "read_window", RECIPE_ARGS)).isError).not.toBe(true);
+      worldC.fixture.files.delete(indexKey);
+      const gone = await call(cli, "read_window", RECIPE_ARGS);
+      expect(gone.isError).toBe(true);
+      worldC.fixture.files.set(indexKey, original);
+      worldC.fixture.requestLog.length = 0;
+      expect((await call(cli, "read_window", RECIPE_ARGS)).isError).not.toBe(true);
+      const reads = worldC.fixture.requestLog.filter((r) => r.url === indexKey);
+      // The dropped copy sends no If-None-Match, so the host answers 200, not 304.
+      expect(reads.map((r) => [r.ifNoneMatch, r.status])).toEqual([["", 200]]);
+    } finally {
+      worldC.fixture.files.set(indexKey, original);
+      worldC.fixture.honorIfNoneMatch = false;
+      await cli.close();
+    }
+  }, 60_000);
 });

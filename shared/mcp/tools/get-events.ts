@@ -184,7 +184,7 @@ const EVENTS_PARQUET_COMPRESSORS: Compressors = {
   ZSTD: (input) => fzstdDecompress(input),
 };
 
-/** Cached payload schemas (`projection-cache.ts`'s `readJsonProjection`
+/** Cached payload schemas (`projection-cache.ts`'s `readValidatedJson`
  *  validates every hit against one), declared next to the payload types
  *  they check -- a cache entry that fails validation (a stale shape from
  *  before `PROJECTION_SCHEMA_VERSION` was bumped, or simple corruption) is
@@ -453,7 +453,7 @@ async function readEventsParquet(
  *  `sourceCommit` gates the CACHE only (decision: the parquet is the data
  *  source whenever `eventsParquetUrl` is set, unconditionally) -- when it
  *  is `null`, this reads the parquet fresh every call and never touches
- *  `readJsonProjection`/`writeJsonProjection` at all. Throws (parquet
+ *  `readValidatedJson` or the store's `writeJson` at all. Throws (parquet
  *  parse/decode failures, an unsafe `sample_index`) rather than catching
  *  internally; the caller wraps this call and turns a throw into a typed
  *  tool error, mirroring `render_overview`'s chunk-fetch-failure handling. */

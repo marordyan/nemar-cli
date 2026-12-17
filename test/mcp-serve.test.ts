@@ -1104,6 +1104,23 @@ async function zarrRead(world: World, cacheDir: string, args: Record<string, unk
   return { stdout, stderr, exit };
 }
 
+/**
+ * A shard the next conversion wrote without its first inner chunk: same size and geometry, but a
+ * different footer (16 bytes per inner chunk, offset then length as u64 little-endian, then a crc32c
+ * word the readers do not check) with chunk 0 absent. Every chunk of the fixture holds the same
+ * values (digital = channel * 100 + sample % 1000), so a chunk moved to another slot would not show
+ * in the values; an absent chunk reads as the fill value, which does.
+ */
+function shardWithoutChunkZero(shard: Uint8Array): Uint8Array {
+  const nInner = 4;
+  const out = new Uint8Array(shard);
+  const footer = out.length - (nInner * 16 + 4);
+  out.fill(0xff, footer, footer + 16);
+  // The old chunk's bytes are gone too.
+  out.fill(0, 0, 352);
+  return out;
+}
+
 describe("nemar mcp serve shares range cache entries with nemar zarr read", () => {
   const indexKey = `${SHARD_ID}/zarr/index.json`;
 
@@ -1156,39 +1173,64 @@ describe("nemar mcp serve shares range cache entries with nemar zarr read", () =
     expect((coldResult.structuredContent as { bytes_read: number }).bytes_read).toBeGreaterThan(0);
   }, 90_000);
 
-  test("after a re-conversion the next read fetches the ranges again", async () => {
+  test("after a re-conversion the next read fetches the ranges again and returns the new values", async () => {
     const original = worldC.fixture.files.get(indexKey) as Uint8Array;
+    const level0 = `${SHARD_ID}/zarr/${SHARD_ZARR}/${SHARD_GROUP}/0`;
+    const shard0 = worldC.fixture.files.get(`${level0}/c/0/0`) as Uint8Array;
+    const row = worldC.db
+      .query("SELECT zarr_converted_at AS at FROM datasets WHERE dataset_id = ?")
+      .get(SHARD_ID) as { at: string | null };
     const cli = await startCli(worldC);
     try {
       worldC.fixture.requestLog.length = 0;
-      await call(cli, "read_window", TASTE_ARGS);
+      const before = await call(cli, "read_window", TASTE_ARGS);
+      expect(before.isError).not.toBe(true);
       expect(worldC.fixture.requestLog.filter((r) => r.range !== "").length).toBeGreaterThan(0);
 
-      // The same bytes under a new updated_utc: the host says the copy is a new conversion.
+      // A new conversion: different shard bytes and footer, a new updated_utc in
+      // the index, and the catalog row's conversion time moved on with it.
       const doc = JSON.parse(new TextDecoder().decode(original)) as { updated_utc: string };
       worldC.fixture.files.set(
         indexKey,
         encode({ ...doc, updated_utc: `${doc.updated_utc}-reconverted` }),
       );
+      worldC.fixture.files.set(`${level0}/c/0/0`, shardWithoutChunkZero(shard0));
+      worldC.db
+        .query("UPDATE datasets SET zarr_converted_at = ? WHERE dataset_id = ?")
+        .run("2026-10-01 00:00:00", SHARD_ID);
+
       worldC.fixture.requestLog.length = 0;
       const again = await call(cli, "read_window", TASTE_ARGS);
       expect(again.isError).not.toBe(true);
       expect(worldC.fixture.requestLog.filter((r) => r.range !== "").length).toBeGreaterThan(0);
+      // The new bytes, not the old ones from either cache.
+      expect(valuesOf(again)).not.toEqual(valuesOf(before));
+      const cold = await startCli(worldC);
+      try {
+        expect(valuesOf(again)).toEqual(valuesOf(await call(cold, "read_window", TASTE_ARGS)));
+      } finally {
+        await cold.close();
+      }
 
       // And the new version is cached under its own label.
       worldC.fixture.requestLog.length = 0;
-      await call(cli, "read_window", TASTE_ARGS);
+      const third = await call(cli, "read_window", TASTE_ARGS);
       expect(worldC.fixture.requestLog.filter((r) => r.range !== "")).toEqual([]);
+      expect(valuesOf(third)).toEqual(valuesOf(again));
     } finally {
       worldC.fixture.files.set(indexKey, original);
+      worldC.fixture.files.set(`${level0}/c/0/0`, shard0);
+      worldC.db
+        .query("UPDATE datasets SET zarr_converted_at = ? WHERE dataset_id = ?")
+        .run(row.at, SHARD_ID);
       await cli.close();
     }
   }, 90_000);
 });
 
-/** Overwrites the body of every disk-cache entry holding a chunk `Range` read (not a shard footer's
- *  suffix range), keeping its length, so
- *  the entry still passes the cache's own checks and only the decoder can tell. Returns the count. */
+/** Overwrites the body of every disk-cache entry holding a chunk `Range` read (not a shard
+ *  footer's suffix range), keeping its length, so the entry still passes the cache's own checks
+ *  and only the decoder can tell. Returns the count. */
 function corruptCachedRanges(cacheDir: string): number {
   let corrupted = 0;
   for (const sub of readdirSync(cacheDir)) {

@@ -854,6 +854,78 @@ describe("nemar mcp serve: shutdown", () => {
     expect(await exitedWithin(session.child, 10_000)).toBe(0);
   }, 90_000);
 
+  test("several requests and the end of stdin in one write: every request gets its reply", async () => {
+    const session = rawSession(worldC);
+    const messages = [
+      INITIALIZE,
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+      {
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "read_window", arguments: TASTE_ARGS },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "list_recordings", arguments: { dataset_id: SHARD_ID } },
+      },
+      {
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "read_window", arguments: RECIPE_ARGS },
+      },
+    ];
+    const stdin = session.child.stdin as { write(s: string): void; end(): void };
+    stdin.write(messages.map((m) => `${JSON.stringify(m)}\n`).join(""));
+    stdin.end();
+    for (const id of [1, 2, 3, 4, 5]) {
+      const reply = (await session.reply(id)) as { result?: { isError?: boolean } };
+      expect(reply.result).toBeDefined();
+      expect(reply.result?.isError).not.toBe(true);
+    }
+    expect(await exitedWithin(session.child, 10_000)).toBe(0);
+  }, 90_000);
+
+  test("SIGTERM during the stdin-end drain stops promptly with exit 0", async () => {
+    const zarr = startFaultProxy(worldC.zarrBase);
+    let release: () => void = () => {};
+    zarr.hold = {
+      when: (req) => req.headers.get("range") !== null,
+      until: new Promise<void>((r) => {
+        release = r;
+      }),
+    };
+    const session = rawSession({ ...worldC, zarrBase: zarr.url });
+    try {
+      session.send(INITIALIZE);
+      session.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      session.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "read_window", arguments: TASTE_ARGS },
+      });
+      const deadline = Date.now() + 40_000;
+      while (zarr.held === 0 && Date.now() < deadline) await Bun.sleep(25);
+      expect(zarr.held).toBeGreaterThan(0);
+      (session.child.stdin as { end(): void }).end();
+      // The drain is waiting on the held call: the server is still up.
+      expect(await exitedWithin(session.child, 500)).toBe("timeout");
+      const started = Date.now();
+      session.child.kill("SIGTERM");
+      expect(await exitedWithin(session.child, 5_000)).toBe(0);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      release();
+      session.child.kill("SIGKILL");
+      zarr.stop();
+    }
+  }, 90_000);
+
   test("SIGTERM stops an idle server promptly", async () => {
     const session = rawSession(worldC);
     session.send(INITIALIZE);
@@ -873,6 +945,9 @@ interface FaultProxy {
   url: string;
   /** Answers a request itself (a fault) or returns null to pass it to the real server. */
   fault: ((req: Request) => Response | null) | null;
+  /** Holds each request `when` accepts until `until` settles, then passes it on. `held` counts them. */
+  hold: { when: (req: Request) => boolean; until: Promise<void> } | null;
+  held: number;
   stop(): void;
 }
 
@@ -880,6 +955,8 @@ function startFaultProxy(target: string): FaultProxy {
   const proxy: FaultProxy = {
     url: "",
     fault: null,
+    hold: null,
+    held: 0,
     stop: () => {},
   };
   const server = Bun.serve({
@@ -888,6 +965,10 @@ function startFaultProxy(target: string): FaultProxy {
     async fetch(req) {
       const faulted = proxy.fault?.(req);
       if (faulted) return faulted;
+      if (proxy.hold?.when(req)) {
+        proxy.held++;
+        await proxy.hold.until;
+      }
       const url = new URL(req.url);
       return fetch(target + url.pathname + url.search, {
         method: req.method,

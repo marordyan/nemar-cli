@@ -8,18 +8,15 @@
  */
 
 import { McpServer } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
-import {
-  type ToolWrap,
-  identityWrap,
-  registerRecordingTools,
-} from "../../../shared/mcp/register.js";
+import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
 import { version } from "../version.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
 import { publicCatalogSource } from "./catalog-source.js";
 import { publicIndexSource } from "./index-source.js";
+import { PendingRequestsTransport } from "./pending-requests.js";
 import { diskProjectionStore } from "./projection-store.js";
 import { type ConversionIdentity, createToolFetch } from "./tool-fetch.js";
 
@@ -76,54 +73,13 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
   return { deps };
 }
 
-/** Tool calls that have started and not yet answered, and who waits for none to be left. */
-export interface InFlight {
-  count: number;
-  /** Resolves when no call is in flight, or after `timeoutMs`. */
-  idle(timeoutMs: number): Promise<void>;
-}
-
-export function createInFlight(): InFlight & { wrap: ToolWrap } {
-  const waiters: Array<() => void> = [];
-  const state: InFlight = {
-    count: 0,
-    idle(timeoutMs) {
-      if (state.count === 0) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, timeoutMs);
-        waiters.push(() => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    },
-  };
-  state.count = 0;
-  const settle = (): void => {
-    state.count--;
-    if (state.count === 0) for (const w of waiters.splice(0)) w();
-  };
-  const wrap: ToolWrap = (_name, _id, fn) => async (args) => {
-    state.count++;
-    try {
-      return (await fn(args)).result;
-    } finally {
-      settle();
-    }
-  };
-  return Object.assign(state, { wrap });
-}
-
 /** The server instance, tools registered. */
-export function buildLocalServer(
-  deps: RecordingToolDeps,
-  wrap: ToolWrap = identityWrap,
-): McpServer {
+export function buildLocalServer(deps: RecordingToolDeps): McpServer {
   const server = new McpServer(
     { name: "nemar", version },
     { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  registerRecordingTools(server, deps, wrap);
+  registerRecordingTools(server, deps, identityWrap);
   return server;
 }
 
@@ -131,8 +87,6 @@ export function buildLocalServer(
 const DRAIN_MS = 30_000;
 /** How long `close()` may take before the process exits anyway. */
 const FORCE_EXIT_MS = 2_000;
-/** Lets a request already read from stdin reach its tool before in-flight calls are counted. */
-const SETTLE_MS = 50;
 
 const flushStdout = (): Promise<void> =>
   new Promise((resolve) => {
@@ -146,24 +100,43 @@ const flushStdout = (): Promise<void> =>
 /**
  * Serve until stdin closes or the process is signalled; resolves with the exit code.
  * A tool that throws answers an error result to its caller and never stops the server.
- * End of stdin drains calls already in flight (up to {@link DRAIN_MS}) so their replies are
- * written; SIGINT and SIGTERM stop at once.
+ *
+ * End of stdin drains: every request already read is answered (up to {@link DRAIN_MS}) before the
+ * transport closes. A SIGINT or SIGTERM, before or during the drain, cuts it short and exits at
+ * once. Exit codes: 0 after a clean drain, a signal, or no pending request; 1 only when the
+ * drain timed out with a request unanswered, `close()` failed, or `close()` hung past
+ * {@link FORCE_EXIT_MS}.
  */
 export async function serveLocalMcp(): Promise<number> {
   const { deps } = buildLocalDeps();
-  const inFlight = createInFlight();
-  const handle = serveStdio(() => buildLocalServer(deps, inFlight.wrap), {
+  const wire = new PendingRequestsTransport(new StdioServerTransport());
+  const handle = serveStdio(() => buildLocalServer(deps), {
+    transport: wire,
     onerror: (err) => console.error(`[nemar mcp] ${err.message}`),
   });
   return await new Promise<number>((resolve) => {
     let closing = false;
+    let interrupt: () => void = () => {};
+    const interrupted = new Promise<"signal">((r) => {
+      interrupt = () => r("signal");
+    });
     const stop = async (drain: boolean): Promise<void> => {
-      if (closing) return;
+      if (closing) {
+        // A signal that arrives while the drain waits ends the wait.
+        if (!drain) interrupt();
+        return;
+      }
       closing = true;
+      let code = 0;
       if (drain) {
-        await new Promise((r) => setTimeout(r, SETTLE_MS));
-        await inFlight.idle(DRAIN_MS);
-        await flushStdout();
+        const outcome = await Promise.race([wire.idle(DRAIN_MS), interrupted]);
+        if (outcome === false) {
+          code = 1;
+          console.error(
+            `[nemar mcp] ${wire.count} request(s) still unanswered after ${DRAIN_MS} ms; exiting`,
+          );
+        }
+        if (outcome === true) await flushStdout();
       }
       const force = setTimeout(() => {
         console.error("[nemar mcp] close did not finish; exiting");
@@ -172,8 +145,10 @@ export async function serveLocalMcp(): Promise<number> {
       try {
         await handle.close();
         clearTimeout(force);
+        // A reader that has gone away makes a late write fail; there is nobody left to tell.
+        process.stdout.on("error", () => {});
         await flushStdout();
-        resolve(0);
+        resolve(code);
       } catch (err) {
         clearTimeout(force);
         console.error(`[nemar mcp] close failed: ${err instanceof Error ? err.message : err}`);
@@ -182,7 +157,7 @@ export async function serveLocalMcp(): Promise<number> {
     };
     process.stdin.once("end", () => void stop(true));
     process.stdin.once("close", () => void stop(true));
-    process.once("SIGINT", () => void stop(false));
-    process.once("SIGTERM", () => void stop(false));
+    process.on("SIGINT", () => void stop(false));
+    process.on("SIGTERM", () => void stop(false));
   });
 }

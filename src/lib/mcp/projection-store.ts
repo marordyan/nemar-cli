@@ -32,20 +32,32 @@ function keyPath(key: CacheKey): string {
   return `${key.datasetId}/${identity}/${key.projection}`;
 }
 
-/** Entries kept in this process when the disk cache cannot be used: oldest dropped first. */
+/** Bytes kept in this process next to the entry cap. */
+const MAX_MEMORY_BYTES = 64 * 1024 * 1024;
+
+/** Entries kept in this process: oldest dropped first past the entry cap or the byte budget. */
 class MemoryBytes {
   private readonly entries = new Map<string, Uint8Array>();
+  private bytes = 0;
   get(key: string): Uint8Array | undefined {
     return this.entries.get(key);
   }
   put(key: string, bytes: Uint8Array): void {
-    this.entries.delete(key);
+    this.drop(key);
+    if (bytes.length > MAX_MEMORY_BYTES) return;
     this.entries.set(key, bytes);
-    while (this.entries.size > MAX_MEMORY_ENTRIES) {
+    this.bytes += bytes.length;
+    while (this.entries.size > MAX_MEMORY_ENTRIES || this.bytes > MAX_MEMORY_BYTES) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
-      this.entries.delete(oldest.value);
+      this.drop(oldest.value);
     }
+  }
+  private drop(key: string): void {
+    const old = this.entries.get(key);
+    if (old === undefined) return;
+    this.entries.delete(key);
+    this.bytes -= old.length;
   }
 }
 

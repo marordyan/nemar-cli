@@ -54,7 +54,10 @@ export function createToolFetch(options: ToolFetchOptions): ToolFetch {
     new Headers(init?.headers ?? request?.headers).forEach((value, name) => {
       headers[name.toLowerCase() === "range" ? "Range" : name] = value;
     });
-    if (method !== "GET") {
+    if (method !== "GET" && method !== "HEAD") {
+      throw new Error(`nemar mcp serve fetches with GET and HEAD only, not ${method} (${url})`);
+    }
+    if (method === "HEAD") {
       // The size probe: its Content-Length is the answer, so it skips the body-capping wrapper.
       return publicFetcher(url, { method, headers } as Parameters<typeof publicFetcher>[1]);
     }

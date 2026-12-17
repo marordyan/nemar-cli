@@ -61,10 +61,12 @@
  */
 
 import type { ProjectionStore } from "../../../shared/mcp/deps.js";
-import type {
-  BinaryProjectionReadResult,
-  ProjectionPayloadSchema,
-  ProjectionReadResult,
+import {
+  type BinaryProjectionReadResult,
+  type ProjectionPayloadSchema,
+  type ProjectionReadResult,
+  type RawJsonReadResult,
+  validateProjectionHit,
 } from "../../../shared/mcp/projection-cache.js";
 import type { CacheKey, JsonCache } from "../../../shared/zarr/interfaces.js";
 import type { CacheLike } from "../routes/zarr-data.js";
@@ -133,37 +135,35 @@ async function safeCachePutEntry(cache: CacheLike, url: string, entry: Response)
   }
 }
 
-/** Read a JSON projection, validated against `schema` (decision: every
- *  cached payload has a declared shape, checked on every hit, not just
- *  trusted because it round-tripped through `JSON.parse`). A cache miss, a
- *  `match()` throw, a stored entry that fails to parse as JSON, AND a
- *  stored entry that fails `schema` validation all answer the same
- *  `{status:"miss"}` -- a corrupt or stale-shaped cache entry is exactly as
- *  actionable as no entry at all: a fresh write on this call, at the
- *  CURRENT `PROJECTION_SCHEMA_VERSION` key. A schema mismatch is logged
- *  once with `console.warn` (not `console.error`: an expected, recoverable
- *  event across a deploy that changed a shape without also bumping
- *  `PROJECTION_SCHEMA_VERSION`, not an operational failure). */
+/** Read a JSON projection's raw parsed value (the {@link ProjectionStore} read).
+ *  A cache miss, a `match()` throw and a stored entry that does not parse as
+ *  JSON all answer `{status:"miss"}`. Validation against a schema is the shared
+ *  `validateProjectionHit`'s job. */
+export async function readRawJsonProjection(
+  cache: CacheLike,
+  url: string,
+): Promise<RawJsonReadResult> {
+  const hit = await safeCacheMatch(cache, url);
+  if (!hit) return { status: "miss" };
+  try {
+    return { status: "hit", value: await hit.json() };
+  } catch (err) {
+    console.error("[mcp] projection cache hit did not parse as JSON", { url }, err);
+    return { status: "miss" };
+  }
+}
+
+/** Read a JSON projection, validated against `schema` (every cached payload
+ *  has a declared shape, checked on every hit). A cache miss, a `match()`
+ *  throw, a stored entry that fails to parse as JSON, AND a stored entry that
+ *  fails `schema` validation all answer the same `{status:"miss"}`: a corrupt
+ *  or stale-shaped entry is exactly as actionable as no entry at all. */
 export async function readJsonProjection<T>(
   cache: CacheLike,
   url: string,
   schema: ProjectionPayloadSchema<T>,
 ): Promise<ProjectionReadResult<T>> {
-  const hit = await safeCacheMatch(cache, url);
-  if (!hit) return { status: "miss" };
-  let json: unknown;
-  try {
-    json = await hit.json();
-  } catch (err) {
-    console.error("[mcp] projection cache hit did not parse as JSON", { url }, err);
-    return { status: "miss" };
-  }
-  const parsed = schema.safeParse(json);
-  if (!parsed.success) {
-    console.warn("[mcp] projection cache hit failed schema validation, treated as a miss", { url });
-    return { status: "miss" };
-  }
-  return { status: "hit", value: parsed.data as T };
+  return validateProjectionHit(await readRawJsonProjection(cache, url), schema, { url });
 }
 
 /** Write a JSON projection via `ctx.waitUntil` -- never awaited on the
@@ -255,7 +255,7 @@ export function writeBinaryProjection(
 export function edgeProjectionStore(deps: EdgeCacheDeps): ProjectionStore {
   const urlOf = (key: CacheKey) => projectionUrl({ env: deps.env, ...key });
   return {
-    readJson: (key, schema) => readJsonProjection(deps.cache(), urlOf(key), schema),
+    readJson: (key) => readRawJsonProjection(deps.cache(), urlOf(key)),
     writeJson: (key, value) =>
       writeJsonProjection(deps.executionCtx, deps.cache(), urlOf(key), value),
     readBinary: (key) => readBinaryProjection(deps.cache(), urlOf(key)),

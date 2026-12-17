@@ -26,14 +26,13 @@ import {
 } from "../../../../shared/contract/mcp.js";
 import { toVersionTag } from "../../../../shared/contract/version.js";
 import {
-  type PublicDatasetRow,
   datasetNotFoundResult,
   narrowZarrVerifyStatus,
 } from "../../../../shared/mcp/catalog-row.js";
 import type { ToolOutcome } from "../../../../shared/mcp/deps.js";
 import { splitCsv } from "../../services/data-router.js";
 import type { Bindings } from "../../types/bindings.js";
-import { loadPublicDatasetRow } from "../catalog-row.js";
+import { type PublicDatasetRow, loadPublicDatasetRow } from "../catalog-row.js";
 
 type ZarrStatusValue = (typeof ZARR_STATUS_VALUES)[number];
 

@@ -41,7 +41,7 @@ import {
 import { SOURCE_COMMIT_RE, type ZarrGroup } from "../../contract/zarr-index.js";
 import { isV3Index } from "../../zarr/index.js";
 import {
-  type PublicDatasetRow,
+  type RecordingDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
   zarrNotReadyResult,
@@ -55,6 +55,7 @@ import {
   isLegacyNonRawPath,
 } from "../envelope.js";
 import type { ZarrIndexDocument } from "../index-reader.js";
+import { readValidatedJson } from "../projection-cache.js";
 
 /** Zod mirror of {@link EnvelopeIndexFacts} (`envelope.ts`) -- kept here
  *  rather than importing a schema from `envelope.ts` (which stays a plain
@@ -248,7 +249,7 @@ function collectKnownModalities(recordings: RecordingSummary[]): string[] {
   return Array.from(known).sort();
 }
 
-function indexMissingResult(datasetId: string, row: PublicDatasetRow): ToolOutcome["result"] {
+function indexMissingResult(datasetId: string, row: RecordingDatasetRow): ToolOutcome["result"] {
   return {
     isError: true,
     content: [
@@ -281,7 +282,7 @@ export type LoadRecordingsProjectionResult =
  */
 export async function loadRecordingsProjection(
   deps: RecordingToolDeps,
-  row: PublicDatasetRow,
+  row: RecordingDatasetRow,
   datasetId: string,
 ): Promise<LoadRecordingsProjectionResult> {
   const commitUsable = Boolean(
@@ -295,7 +296,7 @@ export async function loadRecordingsProjection(
       convertedAt: row.zarr_converted_at,
       projection: "recordings",
     };
-    const cached = await deps.projections.readJson(cacheKey, recordingsProjectionSchema);
+    const cached = await readValidatedJson(deps.projections, cacheKey, recordingsProjectionSchema);
     if (cached.status === "hit") {
       return { ok: true, projection: cached.value, cacheStatus: "hit", upstreamBytes: 0 };
     }

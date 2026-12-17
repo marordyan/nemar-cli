@@ -51,7 +51,7 @@
 
 import { type ProvenanceEnvelope, computeProvenanceEnvelope } from "../contract/mcp.js";
 import type { ZarrGroup, ZarrStore } from "../contract/zarr-index.js";
-import { type PublicDatasetRow, narrowZarrVerifyStatus } from "./catalog-row.js";
+import { type RecordingDatasetRow, narrowZarrVerifyStatus } from "./catalog-row.js";
 
 const LEGACY_NON_RAW_PREFIXES = ["derivatives/", "sourcedata/", "code/"];
 
@@ -96,7 +96,7 @@ export interface BuildEnvelopeForStoreInput {
   /** From the reader/projection; `null` means no usable commit. */
   sourceCommit: string | null;
   indexEtag: string | null;
-  row: PublicDatasetRow;
+  row: RecordingDatasetRow;
   store: EnvelopeStoreInput;
   group?: Pick<ZarrGroup, "rate" | "source_rate_hz">;
   /** `"int16"` only when the caller actually decoded a view or level-0

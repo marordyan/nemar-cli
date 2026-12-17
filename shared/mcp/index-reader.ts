@@ -15,26 +15,29 @@ export type IndexReadResult =
       status: "ok";
       index: ZarrIndexDocument;
       formatVersion: number;
+      /** An opaque identity of the index bytes that changes whenever they
+       *  change (an HTTP ETag, a content hash, a file mtime+size token), or
+       *  `null` when the host has none. Tools echo it as `indexEtag`. */
       etag: string | null;
       sourceCommit: string | null;
-      /** `Content-Length` off the zarr sub-app's response, best-effort (0
-       *  when the header is absent) -- the `upstream_bytes` metrics fact for
-       *  a tool call that had to read `index.json` (never set on a
-       *  projection-cache hit, which skips this read entirely). */
+      /** Size in bytes of the document as read, best-effort -- the
+       *  `upstream_bytes` metrics fact for a tool call that had to read
+       *  `index.json` (never reported on a projection-cache hit, which skips
+       *  this read entirely). */
       bytes: number;
     }
-  /** The zarr sub-app itself answered 404 -- an unknown/private/sandboxed
-   *  dataset id, or a public dataset whose `index.json` object is missing
-   *  despite the D1 row saying `zarr_status: 'ready'` (an inconsistency the
-   *  caller should surface, not silently swallow). */
+  /** The host has no `index.json` for this dataset: an unknown or non-public
+   *  id, or a dataset whose catalog row says `zarr_status: 'ready'` but whose
+   *  index is missing (an inconsistency the caller should surface, not
+   *  silently swallow). */
   | { status: "not_found" }
-  /** index.json fetched but did not parse as JSON, or parsed but matched
+  /** index.json could not be read, did not parse as JSON, or parsed but matched
    *  neither `zarrIndexSchema` nor `zarrIndexLegacySchema`. */
   | { status: "invalid"; detail: string }
   /** The document is larger than {@link MAX_INDEX_BYTES}. Distinct from
    *  `invalid`: the document is presumably fine, this server just declines to
-   *  parse it inline. Carries the figures and the public URL so the refusal is
-   *  actionable. */
+   *  parse it inline. `detail` carries the figures and where to read the document
+   *  directly (a URL or a path) so the refusal is actionable. */
   | { status: "too_large"; detail: string };
 
 /**

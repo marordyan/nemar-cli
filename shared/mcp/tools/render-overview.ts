@@ -35,7 +35,7 @@ import {
 import type { RecordingGroupSummary } from "../../contract/mcp.js";
 import { decodeBloscZstdInt16 } from "../../zarr/codecs/blosc.js";
 import {
-  type PublicDatasetRow,
+  type RecordingDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
   zarrNotReadyResult,
@@ -126,7 +126,7 @@ export async function renderOverviewTool(
   deps: RecordingToolDeps,
   args: RenderOverviewInput,
 ): Promise<ToolOutcome> {
-  const row: PublicDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
+  const row: RecordingDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }

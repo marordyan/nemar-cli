@@ -212,7 +212,6 @@ export function buildMcpServer(deps: BuildMcpServerDeps): McpServer {
       cache: deps.cache,
     }),
     fetch: deps.fetch,
-    background: (task) => deps.executionCtx.waitUntil(task),
     rawGithubBase: deps.rawGithubBase,
     datasetOrg: ORG_NAME,
   };

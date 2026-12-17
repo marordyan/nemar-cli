@@ -6,6 +6,13 @@
  * {@link CacheKey}) and the host decides WHERE.
  */
 
+import type { CacheKey } from "../zarr/interfaces.js";
+import type { ProjectionStore } from "./deps.js";
+
+/** A JSON projection as the store holds it: the raw parsed value, not yet
+ *  checked against a schema. */
+export type RawJsonReadResult = { status: "hit"; value: unknown } | { status: "miss" };
+
 export type ProjectionReadResult<T> = { status: "hit"; value: T } | { status: "miss" };
 
 export type BinaryProjectionReadResult =
@@ -18,4 +25,35 @@ export type BinaryProjectionReadResult =
  *  `eventRowsProjectionSchema`) with no adapter. */
 export interface ProjectionPayloadSchema<T> {
   safeParse: (input: unknown) => { success: boolean; data?: T };
+}
+
+/** Apply `schema` to a raw JSON read. A payload that fails it answers `miss`
+ *  -- a stale-shaped entry is exactly as actionable as no entry at all: a
+ *  fresh write on this call, at the CURRENT key -- and is logged once with
+ *  `console.warn` (not `console.error`: an expected, recoverable event across
+ *  a deploy that changed a shape without bumping the schema version).
+ *  `where` is whatever identifies the entry in the log (the key, or a URL). */
+export function validateProjectionHit<T>(
+  raw: RawJsonReadResult,
+  schema: ProjectionPayloadSchema<T>,
+  where: unknown,
+): ProjectionReadResult<T> {
+  if (raw.status === "miss") return { status: "miss" };
+  const parsed = schema.safeParse(raw.value);
+  if (!parsed.success) {
+    console.warn("[mcp] projection cache hit failed schema validation, treated as a miss", where);
+    return { status: "miss" };
+  }
+  return { status: "hit", value: parsed.data as T };
+}
+
+/** Read a JSON projection from `store`, validated against `schema`: every
+ *  cached payload has a declared shape, checked on every hit, not just trusted
+ *  because it round-tripped through `JSON.parse`. */
+export async function readValidatedJson<T>(
+  store: ProjectionStore,
+  key: CacheKey,
+  schema: ProjectionPayloadSchema<T>,
+): Promise<ProjectionReadResult<T>> {
+  return validateProjectionHit(await store.readJson(key), schema, { key });
 }

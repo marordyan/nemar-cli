@@ -24,7 +24,6 @@
  * match, and never touches `index.json`.
  */
 
-import type { PublicDatasetRow } from "../../../shared/mcp/catalog-row.js";
 import type { CatalogSource } from "../../../shared/mcp/deps.js";
 import { CONCEPT_DOI_SQL } from "../services/anonymity";
 import { ZARR_VERIFIED_AT_PATH, ZARR_VERIFY_STATUS_PATH } from "../services/sweep-stamps.js";
@@ -47,6 +46,34 @@ export const PUBLIC_DATASET_ROW_SQL = `SELECT
     AND (d.is_sandbox = 0 OR d.is_sandbox IS NULL OR d.is_exemplar = 1)
     AND d.dataset_id = ?`;
 
+/** The full public catalog row, as `describe_dataset` reads it. The recording
+ *  tools see only the `RecordingDatasetRow` subset (`shared/mcp/catalog-row.ts`). */
+export interface PublicDatasetRow {
+  dataset_id: string;
+  name: string | null;
+  concept_doi: string | null;
+  license: string | null;
+  modalities: string | null;
+  tasks: string | null;
+  subject_count: number | null;
+  has_hed: 0 | 1 | null;
+  hed_version: string | null;
+  zarr_status: string | null;
+  zarr_store_count: number | null;
+  zarr_source_commit: string | null;
+  /** Set to `datetime('now')` by every conversion, so it is the one CONVERSION
+   *  identity available without fetching anything; the projection cache keys on
+   *  it (see `shared/mcp/catalog-row.ts` and `projection-cache.ts`). */
+  zarr_converted_at: string | null;
+  recording_count: number | null;
+  total_recording_duration: number | null;
+  authors: string | null;
+  created_at: string | null;
+  zarr_verify_status: string | null;
+  zarr_verified_at: string | null;
+  latest_version: string | null;
+}
+
 /** The one public-catalog row read every MCP tool starts from. `null` for an
  *  unknown, private, or sandboxed (non-exemplar) dataset id -- the same
  *  predicate `describe_dataset` always used, now shared rather than
@@ -60,5 +87,20 @@ export async function loadPublicDatasetRow(
 
 /** The Worker's {@link CatalogSource}: the same D1 read, bound to one database. */
 export function d1CatalogSource(db: D1Database): CatalogSource {
-  return { loadPublicDatasetRow: (datasetId) => loadPublicDatasetRow(db, datasetId) };
+  return {
+    async loadPublicDatasetRow(datasetId) {
+      const row = await loadPublicDatasetRow(db, datasetId);
+      if (!row) return null;
+      return {
+        dataset_id: row.dataset_id,
+        concept_doi: row.concept_doi,
+        license: row.license,
+        zarr_status: row.zarr_status,
+        zarr_store_count: row.zarr_store_count,
+        zarr_source_commit: row.zarr_source_commit,
+        zarr_converted_at: row.zarr_converted_at,
+        zarr_verify_status: row.zarr_verify_status,
+      };
+    },
+  };
 }

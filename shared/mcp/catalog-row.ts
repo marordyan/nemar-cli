@@ -20,33 +20,27 @@ import { ZARR_VERIFY_STATUS_VALUES } from "../contract/mcp.js";
 
 export type ZarrVerifyStatusValue = (typeof ZARR_VERIFY_STATUS_VALUES)[number];
 
-export interface PublicDatasetRow {
+/**
+ * The fields the recording tools read from a dataset's catalog row, and no
+ * others: the catalog is the host's own (D1 in the Worker, a local copy in the
+ * CLI) and its full row stays host-side.
+ */
+export interface RecordingDatasetRow {
   dataset_id: string;
-  name: string | null;
   concept_doi: string | null;
   license: string | null;
-  modalities: string | null;
-  tasks: string | null;
-  subject_count: number | null;
-  has_hed: 0 | 1 | null;
-  hed_version: string | null;
   zarr_status: string | null;
   zarr_store_count: number | null;
   zarr_source_commit: string | null;
-  /** Set to `datetime('now')` by every conversion, so it is the one CONVERSION
-   *  identity available without fetching anything. The projection cache keys on
-   *  it: `zarr_source_commit` is the dataset repo's HEAD and an engine bump
-   *  re-converts without changing it (ADR 0033), so a commit-only key served
-   *  stale byte offsets and quantization constants. See
-   *  the Worker's `mcp/projection-cache.ts`'s module doc. */
+  /** A per-CONVERSION identity: it must change whenever the dataset is
+   *  re-converted, even at an unchanged `zarr_source_commit`. The projection
+   *  cache keys on it, because `zarr_source_commit` is the dataset repo's HEAD
+   *  and an engine bump re-converts without changing it (ADR 0033), so a
+   *  commit-only key served stale byte offsets and quantization constants. */
   zarr_converted_at: string | null;
-  recording_count: number | null;
-  total_recording_duration: number | null;
-  authors: string | null;
-  created_at: string | null;
+  /** Free-form text from the host's sweep stamps, narrowed by
+   *  {@link narrowZarrVerifyStatus}. */
   zarr_verify_status: string | null;
-  zarr_verified_at: string | null;
-  latest_version: string | null;
 }
 
 /** The identical not-found tool error every MCP tool answers for an unknown,
@@ -89,17 +83,17 @@ export function narrowZarrVerifyStatus(
 }
 
 /** True when a dataset's catalog row reports a Zarr conversion with at least
- *  one store -- the gate every recording-level tool (list_recordings,
+ *  one store -- the gate every recording tool (list_recordings,
  *  get_events, render_overview) checks before reading `index.json`. */
-export function isZarrReady(row: PublicDatasetRow): boolean {
+export function isZarrReady(row: RecordingDatasetRow): boolean {
   return row.zarr_status === "ready" && (row.zarr_store_count ?? 0) > 0;
 }
 
 /** A tool error naming the dataset's actual Zarr conversion status -- never
  *  an empty recordings/events list, which would read as "no data" rather
- *  than "not converted (yet)". Shared verbatim across the three
- *  recording-level tools so the wording cannot drift between them. */
-export function zarrNotReadyResult(datasetId: string, row: PublicDatasetRow): CallToolResult {
+ *  than "not converted (yet)". Shared verbatim across the four
+ *  recording tools so the wording cannot drift between them. */
+export function zarrNotReadyResult(datasetId: string, row: RecordingDatasetRow): CallToolResult {
   const status = row.zarr_status ?? "pending";
   const storeNote =
     row.zarr_store_count !== null && row.zarr_store_count !== undefined

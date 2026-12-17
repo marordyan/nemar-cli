@@ -12,23 +12,44 @@
 
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { CacheKey, JsonCache } from "../zarr/interfaces.js";
-import type { PublicDatasetRow } from "./catalog-row.js";
+import type { RecordingDatasetRow } from "./catalog-row.js";
 import type { IndexReadResult } from "./index-reader.js";
-import type {
-  BinaryProjectionReadResult,
-  ProjectionPayloadSchema,
-  ProjectionReadResult,
-} from "./projection-cache.js";
+import type { BinaryProjectionReadResult, RawJsonReadResult } from "./projection-cache.js";
+
+/** The subset of `fetch` the tools use: a URL (or request) and optional init in,
+ *  a `Response` out. Narrower than `typeof fetch` on purpose, so a host passes
+ *  its own fetch without carrying a runtime's extra properties. */
+export type ToolFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
 /** The public catalog every tool starts from. `null` for an unknown, private,
- *  or sandboxed (non-exemplar) dataset id. */
+ *  or sandboxed dataset id. Only the {@link RecordingDatasetRow} fields are
+ *  read; the host's full row stays host-side.
+ *
+ *  `zarr_converted_at` must be a per-CONVERSION identity (it changes whenever
+ *  the dataset is re-converted): it is part of the projection cache key, so a
+ *  value that stays put across a re-conversion serves stale cached payloads. */
 export interface CatalogSource {
-  loadPublicDatasetRow(datasetId: string): Promise<PublicDatasetRow | null>;
+  loadPublicDatasetRow(datasetId: string): Promise<RecordingDatasetRow | null>;
 }
 
-/** Reads and parses one dataset's `index.json`. Never throws on a malformed or
- *  legacy document: every failure is a typed {@link IndexReadResult} variant.
- *  An implementation enforces `MAX_INDEX_BYTES` (`index-reader.ts`). */
+/**
+ * Reads and parses one dataset's `index.json`. Never throws on a malformed or
+ * legacy document: every failure is a typed {@link IndexReadResult} variant.
+ *
+ * - `ok`: `etag` is an OPAQUE identity of the index bytes that changes whenever
+ *   those bytes change (an HTTP ETag, a content hash, an mtime+size token), or
+ *   `null` when the host has none; tools echo it to clients as `indexEtag`.
+ *   `bytes` is the size of the document as read (best effort; the figure the
+ *   tools report as upstream bytes for a call that had to read the index).
+ * - `not_found`: the host has no index for this dataset (unknown, not public,
+ *   or a converted dataset whose index is missing).
+ * - `invalid`: the document could not be read, did not parse as JSON, or
+ *   matched neither index schema.
+ * - `too_large`: the document is over `MAX_INDEX_BYTES` (`index-reader.ts`),
+ *   which every implementation enforces. The document is presumably fine; the
+ *   server declines to parse it inline, and `detail` tells the caller where to
+ *   read it directly (a URL or a path).
+ */
 export interface IndexSource {
   read(datasetId: string): Promise<IndexReadResult>;
 }
@@ -37,13 +58,21 @@ export interface IndexSource {
  * The derived-projection cache: compact payloads computed from `index.json`,
  * `events.parquet` and the view pyramid, keyed by WHAT they are (a
  * {@link CacheKey}: dataset, source commit, conversion identity, projection
- * name) and stored wherever the host likes. A read answers `miss` for anything
- * it cannot use (absent, unreadable, or failing the schema); a write is
- * best-effort and never awaited on the response path -- a failed write is the
- * store's to log, never the caller's to handle.
+ * name) and stored wherever the host likes.
+ *
+ * Reads answer `miss` for anything the store cannot return (absent or
+ * unreadable). JSON reads return the raw parsed value; validating it against a
+ * schema, and treating an invalid payload as a miss, is the shared
+ * `readValidatedJson` (`projection-cache.ts`), not the store's job.
+ *
+ * Writes are best-effort and may complete AFTER the tool call returns: a
+ * caller never awaits them and a failed write is the store's to log, never the
+ * caller's to handle. A host must not lose a pending write silently (the Worker
+ * hands it to `waitUntil`); a host whose process exits must either flush
+ * pending writes or drop them deliberately.
  */
 export interface ProjectionStore {
-  readJson<T>(key: CacheKey, schema: ProjectionPayloadSchema<T>): Promise<ProjectionReadResult<T>>;
+  readJson(key: CacheKey): Promise<RawJsonReadResult>;
   writeJson(key: CacheKey, value: unknown): void;
   readBinary(key: CacheKey): Promise<BinaryProjectionReadResult>;
   writeBinary(key: CacheKey, bytes: Uint8Array, contentType: string): void;
@@ -61,11 +90,7 @@ export interface RecordingToolDeps {
   /** The upstream fetch used for `events.parquet`, the `events.tsv` fallback
    *  and the `view/*` pyramid chunks -- injectable so tests point it at a local
    *  fixture server. */
-  fetch: typeof fetch;
-  /** Run `task` without delaying the response (`waitUntil` in the Worker; a
-   *  tracked promise in the CLI). The tool never awaits it and a rejection must
-   *  not surface to the caller. */
-  background(task: Promise<unknown>): void;
+  fetch: ToolFetch;
   /** Content host of the `get_events` `events.tsv` fallback
    *  (`https://raw.githubusercontent.com` by default). */
   rawGithubBase: string;

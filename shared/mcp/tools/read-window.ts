@@ -92,7 +92,7 @@ import { nInnerForShard } from "../../zarr/sharding.js";
 import { secondsToSampleWindow } from "../../zarr/window-samples.js";
 import { type Level0ArrayMetadata, loadLevel0ArrayMetadata } from "../array-metadata.js";
 import {
-  type PublicDatasetRow,
+  type RecordingDatasetRow,
   datasetNotFoundResult,
   isZarrReady,
   zarrNotReadyResult,
@@ -319,7 +319,7 @@ export async function readWindowTool(
   deps: RecordingToolDeps,
   args: ReadWindowInput,
 ): Promise<ToolOutcome> {
-  const row: PublicDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
+  const row: RecordingDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
   }

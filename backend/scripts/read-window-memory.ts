@@ -3,7 +3,7 @@
  * `read_window` taste-mode memory measurement (epic #1065 phase 4, issue
  * #1296's definition of done, item 3).
  *
- * Drives the REAL tool code (`readWindowTool`, `backend/src/mcp/tools/read-window.ts`)
+ * Drives the REAL tool code (`readWindowTool`, `shared/mcp/tools/read-window.ts`)
  * against the two LIVE datasets named in the phase's verified-geometry facts:
  * nm000329 (63 channels, the smallest live store this phase measured) and
  * on003392's `sub-06` store (320 channels; wide, though not the archive's
@@ -158,7 +158,6 @@ async function measureCase(spec: CaseSpec): Promise<void> {
     index: zarrRoutesIndexSource({ zarrRoutes }, env, executionCtx),
     projections: edgeProjectionStore({ env, executionCtx, cache: () => cache }),
     fetch: fetchWithUserAgent,
-    background: (task) => executionCtx.waitUntil(task),
     rawGithubBase: "https://raw.githubusercontent.com",
     datasetOrg: ORG_NAME,
   };

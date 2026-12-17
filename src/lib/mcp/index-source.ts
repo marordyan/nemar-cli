@@ -38,7 +38,7 @@ export interface PublicIndexOptions {
 }
 
 /** Datasets whose parsed index is kept in memory at once; the least recently used goes first. */
-const MAX_KEPT_INDEXES = 32;
+const MAX_KEPT_INDEXES = 4;
 
 function usableSourceCommit(raw: string): string | null {
   return SOURCE_COMMIT_RE.test(raw) ? raw : null;
@@ -108,6 +108,21 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   );
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
+  // Calls to `read` overlap, and answers arrive in any order. Each call takes a number when it
+  // starts; an answer is applied only when no call that started later has applied its own, so an
+  // older answer never replaces a newer one.
+  const started = new Map<string, number>();
+  const applied = new Map<string, number>();
+  const begin = (id: string): number => {
+    const n = (started.get(id) ?? 0) + 1;
+    started.set(id, n);
+    return n;
+  };
+  const claim = (id: string, n: number): boolean => {
+    if (n < (applied.get(id) ?? 0)) return false;
+    applied.set(id, n);
+    return true;
+  };
   const keep = (id: string, value: OkIndex): void => {
     const doc = value.index as { source_commit: string; updated_utc?: string; data_base?: string };
     // The engine's own normalisation of the data base (zarr-engine/source.ts), so scopes agree.
@@ -124,6 +139,8 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
       const oldest = kept.keys().next();
       if (oldest.done) break;
       kept.delete(oldest.value);
+      started.delete(oldest.value);
+      applied.delete(oldest.value);
     }
   };
 
@@ -131,6 +148,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
     async read(datasetId) {
       const url = `${base}/${datasetId}/zarr/index.json`;
       const previous = kept.get(datasetId);
+      const ticket = begin(datasetId);
       const headers: Record<string, string> = { Accept: "application/json" };
       if (previous?.etag) headers["If-None-Match"] = previous.etag;
       let response: Response;
@@ -144,12 +162,15 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
       }
       if (response.status === 304 && previous) {
         await response.body?.cancel().catch(() => undefined);
-        keep(datasetId, previous);
+        // Still the copy the host just confirmed, unless another call replaced it meanwhile.
+        if (kept.get(datasetId) === previous && claim(datasetId, ticket)) {
+          keep(datasetId, previous);
+        }
         return previous;
       }
       if (response.status === 404) {
         await response.body?.cancel().catch(() => undefined);
-        kept.delete(datasetId);
+        if (claim(datasetId, ticket)) kept.delete(datasetId);
         return { status: "not_found" };
       }
       if (!response.ok) {
@@ -180,8 +201,10 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
         response.headers.get("etag"),
         body.bytes.length,
       );
-      if (parsed.status === "ok") keep(datasetId, parsed);
-      else kept.delete(datasetId);
+      if (claim(datasetId, ticket)) {
+        if (parsed.status === "ok") keep(datasetId, parsed);
+        else kept.delete(datasetId);
+      }
       return parsed;
     },
   };

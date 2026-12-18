@@ -1,0 +1,631 @@
+/**
+ * The commands behind `nemar zarr download`, `nemar zarr unlock` and `--zarr` on
+ * `nemar dataset download` / `nemar download` (ADR 0185 decision 4). Both spellings of the
+ * download call {@link runZarrDownloadCommand}, so they cannot differ.
+ *
+ * The command decides what the engine (`run.ts`) must not: which arguments are valid, where the
+ * data root is, what the user is asked, and what each outcome means for the exit code. The
+ * terminal is `io.input` (`isTTY` decides whether anything may be asked, as in the rest of the
+ * CLI); `io.freeBytes` and `io.zarrBase` are the same injection points the engine has.
+ *
+ * Size and space, from the engine's {@link SizeReport} (plan 3.2):
+ *  - the bound alone settles a run under 50 GB that fits: no report, no question;
+ *  - otherwise the report is printed; an estimate plus 10% that does not fit is REFUSED, and
+ *    `--yes` does not override it; a maximum that does not fit while the estimate does only
+ *    warns; an estimate above 50 GB asks (no terminal: `--yes` or refused).
+ */
+
+import { resolve } from "node:path";
+import { ZarrManifestVersionError } from "../../../shared/contract/zarr-download.js";
+import { DATASET_ID_RE } from "../../../shared/contract/zarr-index.js";
+import {
+  ZarrLinkError,
+  bidsPathPrefix,
+  looksLikeLink,
+  parseZarrLinks,
+} from "../../../shared/contract/zarr-links.js";
+import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../config.js";
+import { LineReader } from "../prompt-lines.js";
+import { plain } from "../terminal-text.js";
+import {
+  DataRootError,
+  NEMAR_ZARR_DATA_ROOT_ENV,
+  type ResolvedDataRoot,
+  normalizeDataRoot,
+  resolveDataRoot,
+} from "../zarr-data-root.js";
+import type { DownloadFetcher } from "./fetch-object.js";
+import { ZarrLockError, breakLock, inspectLock } from "./lock.js";
+import { ZarrSelectionError } from "./plan.js";
+import {
+  type RetryTuning,
+  ZarrDownloadError,
+  type ZarrDownloadReport,
+  runZarrDownload,
+} from "./run.js";
+import { CONFIRM_FETCH_BYTES, boundSettles, formatBytes, formatSizeReport } from "./size.js";
+import type { SizeReport } from "./size.js";
+
+/** What the user typed. Option names are Commander's, so both commands pass them as they are. */
+export interface ZarrDownloadCommandOptions {
+  dataRoot?: string;
+  output?: string;
+  /** Commander's string value of `-j`. */
+  jobs?: string;
+  /** `false` for `--no-data`. */
+  data?: boolean;
+  requireComplete?: boolean;
+  /** `false` for `--no-verify`. */
+  verify?: boolean;
+  level0Only?: boolean;
+  subjects?: string;
+  sessions?: string;
+  tasks?: string;
+  runs?: string;
+  datatypes?: string;
+  yes?: boolean;
+  json?: boolean;
+  // Options of the BIDS download that `--zarr` refuses (they exist on `dataset download`).
+  include?: string;
+  exclude?: string;
+  stimuli?: boolean;
+  http?: boolean;
+  skipPortCheck?: boolean;
+  derivatives?: boolean;
+  // Options whose Zarr behaviour is built in PR 3.3: refused with a clear message until then.
+  resume?: boolean;
+  update?: boolean;
+  prune?: boolean;
+}
+
+/** The terminal, the environment and the seams a test needs. Every field has a real default. */
+export interface CommandIo {
+  /** Where answers are read from; `isTTY` decides whether a question may be asked at all. */
+  input?: NodeJS.ReadableStream & { isTTY?: boolean };
+  output?: NodeJS.WritableStream;
+  env?: Record<string, string | undefined>;
+  /** Standard output and standard error lines; default `console.log` and `console.error`. */
+  log?: (line: string) => void;
+  error?: (line: string) => void;
+  freeBytes?: () => number | null | Promise<number | null>;
+  zarrBase?: string;
+  fetch?: DownloadFetcher;
+  retry?: RetryTuning;
+  command?: string;
+}
+
+export interface CommandResult {
+  /** The process exit code. */
+  code: 0 | 1;
+  /** True when exit 1 is the command's own answer (a refusal or a failed run), not a crash. */
+  answered: boolean;
+  report?: ZarrDownloadReport;
+}
+
+const FILTER_NAMES = ["subjects", "sessions", "tasks", "runs", "datatypes"] as const;
+
+/** Bytes of headroom over the estimate that the free-space check demands. */
+const SPACE_MARGIN = 1.1;
+
+class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly hint?: string,
+  ) {
+    super(message);
+    this.name = "Refusal";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Terminal
+// ---------------------------------------------------------------------------
+
+class Terminal {
+  private reader: LineReader | null = null;
+  constructor(
+    private readonly input: NodeJS.ReadableStream & { isTTY?: boolean },
+    private readonly output: NodeJS.WritableStream,
+  ) {}
+
+  get isTTY(): boolean {
+    return this.input.isTTY === true;
+  }
+
+  /** Ask a yes/no question (default no). Only call it when {@link isTTY}. */
+  async confirm(question: string): Promise<boolean> {
+    this.reader ??= new LineReader(this.input, this.output);
+    const answer = await this.reader.ask(`${question} [y/N] `);
+    return answer !== null && /^\s*y(es)?\s*$/i.test(answer);
+  }
+
+  close(): void {
+    this.reader?.close();
+    this.reader = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Data root
+// ---------------------------------------------------------------------------
+
+interface RootChoice {
+  path: string;
+  source: ResolvedDataRoot["source"] | "output";
+}
+
+function savedRootPath(saved: string | undefined): string | null {
+  if (saved === undefined || saved.trim() === "") return null;
+  try {
+    return normalizeDataRoot(saved);
+  } catch {
+    return null;
+  }
+}
+
+/** The root for a command that has no `-o`: flag, then variable, then config; none refuses. */
+function resolveRoot(
+  dataRoot: string | undefined,
+  env: Record<string, string | undefined>,
+): ResolvedDataRoot {
+  const resolved = resolveDataRoot({
+    flag: dataRoot,
+    env: env[NEMAR_ZARR_DATA_ROOT_ENV],
+    config: getZarrDataRoot(),
+    configPath: getConfigPath(),
+  });
+  if (!resolved) {
+    throw new Refusal(
+      "No data root is set.",
+      `Choose one with \`nemar zarr data-root <dir>\`, set ${NEMAR_ZARR_DATA_ROOT_ENV}, or pass --data-root <dir>.`,
+    );
+  }
+  return resolved;
+}
+
+// ---------------------------------------------------------------------------
+// Arguments
+// ---------------------------------------------------------------------------
+
+interface ParsedArgs {
+  datasetId: string;
+  prefixes: string[];
+  links: string[];
+}
+
+function parseTargets(args: string[], options: ZarrDownloadCommandOptions): ParsedArgs {
+  const [first, ...rest] = args;
+  if (first === undefined) {
+    throw new Refusal("Give a dataset id (like nm000104) or links to its Zarr copy.");
+  }
+  if (looksLikeLink(first)) {
+    const notLinks = rest.filter((a) => !looksLikeLink(a));
+    if (notLinks.length > 0) {
+      throw new Refusal(
+        `Give links only, or a dataset id followed by BIDS paths; "${notLinks[0]}" is not a link.`,
+      );
+    }
+    try {
+      const { datasetId, prefixes } = parseZarrLinks(args);
+      return { datasetId, prefixes, links: args };
+    } catch (err) {
+      if (err instanceof ZarrLinkError) throw new Refusal(err.message);
+      throw err;
+    }
+  }
+  if (/^ds/.test(first)) {
+    throw new Refusal(
+      `${first} is an OpenNeuro dataset. The Zarr copy covers NEMAR datasets only.`,
+      "Download it without --zarr, or use a NEMAR id (nm or on prefix).",
+    );
+  }
+  if (!DATASET_ID_RE.test(first)) {
+    throw new Refusal(`"${plain(first)}" is not a dataset id (like nm000104) or a link.`);
+  }
+  const linkArg = rest.find((a) => looksLikeLink(a));
+  if (linkArg !== undefined) {
+    throw new Refusal("Give links only, or a dataset id followed by BIDS paths, not both.");
+  }
+  try {
+    return { datasetId: first, prefixes: rest.map(bidsPathPrefix), links: [] };
+  } catch (err) {
+    if (err instanceof ZarrLinkError) throw new Refusal(err.message);
+    throw err;
+  }
+}
+
+/** Refuse the combinations `--zarr` does not support. */
+function checkOptions(options: ZarrDownloadCommandOptions, hasPrefixes: boolean): void {
+  const bidsOnly: Array<[unknown, string]> = [
+    [options.include, "--include"],
+    [options.exclude, "--exclude"],
+    [options.stimuli, "--stimuli"],
+    [options.http, "--http"],
+    [options.skipPortCheck, "--skip-port-check"],
+  ];
+  const used = bidsOnly.filter(([v]) => v !== undefined && v !== false).map(([, n]) => n);
+  if (used.length > 0) {
+    throw new Refusal(
+      `${used.join(", ")} cannot be used with --zarr: the Zarr copy holds raw recordings of NEMAR datasets and is always fetched over HTTPS.`,
+    );
+  }
+  if (options.derivatives) {
+    throw new Refusal(
+      "--derivatives with --zarr is not available yet: downloading NEMAR's derivatives is not built.",
+    );
+  }
+  const notYet = (
+    [
+      [options.resume, "--resume"],
+      [options.update, "--update"],
+      [options.prune, "--prune"],
+    ] as Array<[unknown, string]>
+  )
+    .filter(([v]) => v === true)
+    .map(([, n]) => n);
+  if (notYet.length > 0) {
+    throw new Refusal(
+      `${notYet.join(", ")} is not yet available with --zarr (new versions and pruning arrive in a later release).`,
+      "Running the same command again resumes an unfinished download of the same version.",
+    );
+  }
+  const filters = FILTER_NAMES.filter((n) => options[n] !== undefined);
+  if (hasPrefixes && filters.length > 0) {
+    throw new Refusal(
+      `--${filters[0]} cannot be combined with links or BIDS paths: name the recordings one way or the other.`,
+    );
+  }
+}
+
+function parseJobs(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new Refusal(`-j/--jobs must be a whole number of 1 or more, got ${JSON.stringify(raw)}.`);
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// Size decision
+// ---------------------------------------------------------------------------
+
+type Decision =
+  | { kind: "pending" }
+  | { kind: "proceed" }
+  | { kind: "declined" }
+  | { kind: "refused"; message: string; hint?: string };
+
+function spaceRefusal(size: SizeReport, root: string): Decision | null {
+  const available = size.availableBytes;
+  const need = size.diskBytesEstimate;
+  if (available === null || need === null || need * SPACE_MARGIN <= available) return null;
+  return {
+    kind: "refused",
+    message: `This download needs about ${formatBytes(Math.round(need * SPACE_MARGIN))} (the estimate plus 10%) but only ${formatBytes(available)} is free where ${root} is. Nothing beyond metadata was downloaded.`,
+    hint: "Use --level0-only, narrow it with --subjects or other filters, or choose another data root with --data-root. --yes does not override this check.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The download command
+// ---------------------------------------------------------------------------
+
+export async function runZarrDownloadCommand(
+  args: string[],
+  options: ZarrDownloadCommandOptions,
+  io: CommandIo = {},
+): Promise<CommandResult> {
+  const json = options.json === true;
+  const log = io.log ?? ((line: string) => console.log(line));
+  const error = io.error ?? ((line: string) => console.error(line));
+  // Under --json standard output holds the report and nothing else.
+  const say = json ? error : log;
+  const env = io.env ?? process.env;
+  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stdout);
+  try {
+    const targets = parseTargets(args, options);
+    checkOptions(options, targets.prefixes.length > 0);
+    const jobs = parseJobs(options.jobs);
+    const root = await chooseRoot(options, env, terminal, say);
+
+    const decision: { value: Decision } = { value: { kind: "pending" } };
+    const report = await runZarrDownload({
+      datasetId: targets.datasetId,
+      root: root.path,
+      selection: {
+        filters: Object.fromEntries(FILTER_NAMES.map((n) => [n, options[n]])),
+        ...(targets.prefixes.length > 0 ? { prefixes: targets.prefixes } : {}),
+        ...(targets.links.length > 0 ? { links: targets.links } : {}),
+      },
+      level0Only: options.level0Only === true,
+      metadataOnly: options.data === false,
+      verify: options.verify !== false,
+      ...(jobs !== undefined ? { jobs } : {}),
+      ...(io.zarrBase !== undefined ? { zarrBase: io.zarrBase } : {}),
+      ...(io.fetch ? { fetch: io.fetch } : {}),
+      ...(io.retry ? { retry: io.retry } : {}),
+      ...(io.freeBytes ? { freeBytes: io.freeBytes } : {}),
+      command: io.command ?? `nemar ${process.argv.slice(2).join(" ")}`.slice(0, 500),
+      beforeDownload: async (size) => {
+        decision.value = await decide(size, root.path, options, terminal, say);
+        return decision.value.kind === "proceed";
+      },
+    });
+
+    const d = decision.value;
+    if (d.kind === "refused") throw new Refusal(d.message, d.hint);
+    return finish(report, d.kind === "declined", options, { log, error, say, json });
+  } catch (err) {
+    return failure(err, { error, json });
+  } finally {
+    terminal.close();
+  }
+}
+
+/** The root to write into, with the one-time offer to save it and the warnings of decision 4. */
+async function chooseRoot(
+  options: ZarrDownloadCommandOptions,
+  env: Record<string, string | undefined>,
+  terminal: Terminal,
+  say: (line: string) => void,
+): Promise<RootChoice> {
+  if (options.output !== undefined) {
+    if (options.dataRoot !== undefined) {
+      throw new Refusal("Give -o or --data-root, not both.");
+    }
+    const path = resolve(options.output);
+    say(
+      `Warning: -o puts the copy in ${path}. \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${path} (the copy is laid out as <id>/zarr/<version>/ there).`,
+    );
+    if (options.yes === true) return { path, source: "output" };
+    if (!terminal.isTTY) {
+      throw new Refusal(
+        "-o needs confirmation, and there is no terminal to ask.",
+        "Run it in a terminal, pass --yes, or use --data-root instead.",
+      );
+    }
+    if (!(await terminal.confirm(`Download into ${path}?`))) {
+      throw new Refusal("Cancelled; nothing was downloaded.");
+    }
+    return { path, source: "output" };
+  }
+
+  const root = resolveRoot(options.dataRoot, env);
+  const saved = getZarrDataRoot();
+  const savedPath = savedRootPath(saved);
+  if (root.source === "flag" && saved === undefined && terminal.isTTY && options.yes !== true) {
+    if (await terminal.confirm(`Save ${root.path} as your data root?`)) {
+      setZarrDataRoot(root.path);
+      say(`Saved the data root: ${root.path}`);
+    }
+  } else if (root.source !== "config" && saved !== undefined && savedPath !== root.path) {
+    say(
+      `Warning: the saved data root is ${plain(saved)}; read_window and \`nemar mcp serve\` will keep reading that one, not ${root.path}.`,
+    );
+  }
+  return { path: root.path, source: root.source };
+}
+
+/** What to do about the size figures; prints the report when there is something to decide. */
+async function decide(
+  size: SizeReport,
+  root: string,
+  options: ZarrDownloadCommandOptions,
+  terminal: Terminal,
+  say: (line: string) => void,
+): Promise<Decision> {
+  if (boundSettles(size)) return { kind: "proceed" };
+  for (const line of formatSizeReport(size)) say(line);
+
+  const refused = spaceRefusal(size, root);
+  if (refused) return refused;
+  if (
+    size.availableBytes !== null &&
+    size.diskBytesMax !== null &&
+    size.diskBytesMax > size.availableBytes
+  ) {
+    say(
+      "Warning: if the data compresses worse than sampled, this run may fill the disk; it stops cleanly and can be resumed after freeing space.",
+    );
+  }
+
+  const fetchBytes = size.fetchBytesEstimate ?? size.fetchBytesMax;
+  if (fetchBytes === null || fetchBytes > CONFIRM_FETCH_BYTES) {
+    if (options.yes === true) return { kind: "proceed" };
+    const what = fetchBytes === null ? "an unknown amount" : `about ${formatBytes(fetchBytes)}`;
+    if (!terminal.isTTY) {
+      return {
+        kind: "refused",
+        message: `This download fetches ${what}, which needs confirmation, and there is no terminal to ask. Nothing beyond metadata was downloaded.`,
+        hint: "Pass --yes to proceed, or narrow it with filters or --level0-only.",
+      };
+    }
+    return (await terminal.confirm(`Download ${what}?`))
+      ? { kind: "proceed" }
+      : { kind: "declined" };
+  }
+  return { kind: "proceed" };
+}
+
+// ---------------------------------------------------------------------------
+// Result
+// ---------------------------------------------------------------------------
+
+function finish(
+  report: ZarrDownloadReport,
+  declinedByUser: boolean,
+  options: ZarrDownloadCommandOptions,
+  out: {
+    log: (line: string) => void;
+    error: (line: string) => void;
+    say: (line: string) => void;
+    json: boolean;
+  },
+): CommandResult {
+  const code: 0 | 1 =
+    report.outcome === "failed" ||
+    (report.outcome === "partial" && options.requireComplete === true)
+      ? 1
+      : 0;
+  if (out.json) {
+    out.log(JSON.stringify(report, null, 2));
+  } else {
+    for (const line of summaryLines(report, declinedByUser, options.requireComplete === true)) {
+      out.log(line);
+    }
+  }
+  return { code, answered: true, report };
+}
+
+function summaryLines(
+  report: ZarrDownloadReport,
+  declined: boolean,
+  requireComplete: boolean,
+): string[] {
+  const lines: string[] = [];
+  const stores = report.stores;
+  const count = (s: string) => stores.filter((x) => x.state === s).length;
+  const headline =
+    report.outcome === "declined"
+      ? "declined"
+      : report.outcome === "partial" && requireComplete
+        ? "partial (--require-complete: exit 1)"
+        : report.outcome;
+  lines.push(`Zarr download of ${report.datasetId}: ${headline}`);
+  lines.push(`  Version     ${report.versionId}`);
+  lines.push(`  Location    ${report.versionDir}`);
+  if (report.outcome === "declined") {
+    lines.push(
+      declined
+        ? "  Declined. Nothing beyond metadata was downloaded (index.json, zarr.json files and events.parquet are on disk)."
+        : "  Nothing beyond metadata was downloaded.",
+    );
+  } else {
+    lines.push(
+      `  Recordings  ${count("complete")} complete of ${stores.length}${
+        count("failed") + count("inconsistent") > 0
+          ? ` (${count("failed")} failed, ${count("inconsistent")} inconsistent)`
+          : ""
+      }`,
+    );
+    lines.push(`  Fetched     ${report.filesFetched} files, ${formatBytes(report.bytesFetched)}`);
+    if (report.filesSkipped > 0) {
+      lines.push(
+        `  On disk     ${report.filesSkipped} files already present, ${formatBytes(report.bytesSkipped)}`,
+      );
+    }
+  }
+  if (report.absentFillKeys > 0) {
+    lines.push(
+      `  Not written ${report.absentFillKeys} chunks the converter never wrote (read as zeros; identified by compatibility heuristics)`,
+    );
+  }
+  if (report.missingRecordings.length > 0) {
+    lines.push(
+      `  Missing     ${report.missingRecordings.length} selected recordings are listed by the index as failed or pending`,
+    );
+  }
+  for (const e of report.errors.slice(0, 5)) lines.push(`  Error: ${plain(e)}`);
+  if (report.errors.length > 5) lines.push(`  ... and ${report.errors.length - 5} more errors`);
+  for (const n of report.notes) lines.push(`  ${plain(n)}`);
+  return lines;
+}
+
+function failure(
+  err: unknown,
+  out: { error: (line: string) => void; json: boolean },
+): CommandResult {
+  const answered =
+    err instanceof Refusal ||
+    err instanceof DataRootError ||
+    err instanceof ZarrDownloadError ||
+    err instanceof ZarrSelectionError ||
+    err instanceof ZarrLockError ||
+    err instanceof ZarrManifestVersionError;
+  if (!answered) {
+    out.error(
+      `Unexpected error: ${plain(err instanceof Error ? err.message : String(err))}\nRun again with --debug and attach the log to an issue.`,
+    );
+    return { code: 1, answered: false };
+  }
+  const message = plain((err as Error).message);
+  out.error(`Error: ${message}`);
+  if (err instanceof Refusal && err.hint) out.error(err.hint);
+  return { code: 1, answered: true };
+}
+
+// ---------------------------------------------------------------------------
+// nemar zarr unlock
+// ---------------------------------------------------------------------------
+
+export interface ZarrUnlockOptions {
+  dataRoot?: string;
+  yes?: boolean;
+  json?: boolean;
+}
+
+/**
+ * Break a download lock by hand. Prints the recorded owner and the warning, then needs
+ * confirmation in a terminal, or `--yes` without one.
+ */
+export async function runZarrUnlockCommand(
+  datasetId: string,
+  options: ZarrUnlockOptions,
+  io: CommandIo = {},
+): Promise<CommandResult> {
+  const json = options.json === true;
+  const log = io.log ?? ((line: string) => console.log(line));
+  const error = io.error ?? ((line: string) => console.error(line));
+  const say = json ? error : log;
+  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stdout);
+  try {
+    if (!DATASET_ID_RE.test(datasetId) || /^ds/.test(datasetId)) {
+      throw new Refusal(`"${plain(datasetId)}" is not a NEMAR dataset id (like nm000104).`);
+    }
+    const root = resolveRoot(options.dataRoot, io.env ?? process.env).path;
+    const found = inspectLock(root, datasetId);
+    if (!found.exists) {
+      if (json)
+        log(JSON.stringify({ dataset_id: datasetId, root, unlocked: false, existed: false }));
+      else say(`No download lock is held for ${datasetId} in ${root}.`);
+      return { code: 0, answered: true };
+    }
+    const o = found.owner;
+    say(`Download lock for ${datasetId} in ${root}:`);
+    if (o) {
+      say(`  host        ${plain(o.host)}`);
+      say(`  pid         ${o.pid}`);
+      say(`  started     ${plain(o.start_time ?? "unknown")} (lock taken ${plain(o.started_utc)})`);
+      say(`  command     ${plain(o.command)}`);
+    } else {
+      say("  The owner could not be read.");
+    }
+    say(
+      "Warning: breaking the lock of a download that is still running can corrupt it. Only do this when that run is gone.",
+    );
+    if (options.yes !== true) {
+      if (!terminal.isTTY) {
+        throw new Refusal(
+          "Breaking the lock needs confirmation, and there is no terminal to ask.",
+          "Run it in a terminal, or pass --yes once you are sure the other run is gone.",
+        );
+      }
+      if (!(await terminal.confirm("Break the lock?"))) {
+        say("Cancelled; the lock is unchanged.");
+        return { code: 0, answered: true };
+      }
+    }
+    const broken = breakLock(root, datasetId);
+    if (json) {
+      log(JSON.stringify({ dataset_id: datasetId, root, unlocked: broken.existed, existed: true }));
+    } else {
+      say(broken.existed ? "Lock broken." : "The lock was already gone.");
+    }
+    return { code: 0, answered: true };
+  } catch (err) {
+    return failure(err, { error, json });
+  } finally {
+    terminal.close();
+  }
+}

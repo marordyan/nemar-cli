@@ -19,17 +19,21 @@
  *    refused ({@link claimPath}).
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type Stats,
   chmodSync,
+  copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
 } from "node:fs";
+import { createReadStream } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import {
   ZarrKeyDerivationError,
@@ -237,4 +241,124 @@ export function writeJsonAtomic(
   options?: RetryOptions,
 ): Promise<void> {
   return writeBytesAtomic(versionDir, relPath, `${JSON.stringify(doc)}\n`, platform, options);
+}
+
+/** Create a hard link: the seam a test replaces to simulate a link that fails (like `platform`). */
+export type LinkFunction = (existing: string, created: string) => void;
+
+/** Errors that mean hard links will not work for this pair of folders at all. */
+const SYSTEMATIC_LINK_ERRORS = new Set(["EXDEV", "EPERM", "ENOTSUP", "ENOSYS"]);
+
+/** `systematic` errors apply to every remaining link of the run; any other (EMLINK, ...) to the
+ *  one file, so only its store's remaining reused files are copied. */
+export const linkErrorScope = (err: unknown): "run" | "store" =>
+  SYSTEMATIC_LINK_ERRORS.has(codeOf(err) ?? "") ? "run" : "store";
+
+export const errorCode = (err: unknown): string => codeOf(err) ?? "error";
+
+/**
+ * Hard-link `source` (a verified file of another version) to `destKey` under `versionDir`: the
+ * link is made at a temporary name and renamed into place, so a file already at the path is
+ * replaced by a new directory entry, never written to. Throws what `link` throws; the temporary
+ * name is removed first.
+ */
+export async function linkIntoPlace(
+  source: string,
+  versionDir: string,
+  destKey: string,
+  link: LinkFunction = linkSync,
+  platform: NodeJS.Platform = process.platform,
+): Promise<void> {
+  const dest = prepareDestination(versionDir, destKey, platform);
+  const tmp = newTmpPath(versionDir);
+  try {
+    link(source, tmp);
+    await renameIntoPlace(tmp, dest, platform);
+  } catch (err) {
+    await removeWithRetry(tmp, platform).catch(() => undefined);
+    throw err;
+  }
+}
+
+/** The MD5 of a file, streamed. */
+export function md5OfFile(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash("md5");
+    createReadStream(path)
+      .on("data", (chunk) => hash.update(chunk))
+      .on("error", reject)
+      .on("end", () => resolve(hash.digest("hex")));
+  });
+}
+
+/** What a copy was checked against: the size and MD5 the source's record holds. */
+export interface CopyExpectation {
+  size: number;
+  /** Compared unless `null` (`--no-verify`: the size is still checked). */
+  md5: string | null;
+}
+
+/**
+ * Copy `source` to `destKey` like any download: into `.nemar/tmp/`, size checked (and the MD5
+ * too unless `expect.md5` is null) against the record, set read-only, then renamed into place.
+ * Never writes in place. Throws {@link FsSafeError} when the copy does not match (the temporary
+ * file is removed), or what the copy throws (ENOSPC among them).
+ */
+export async function copyIntoPlace(
+  source: string,
+  versionDir: string,
+  destKey: string,
+  expect: CopyExpectation,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ mtimeMs: number }> {
+  const dest = prepareDestination(versionDir, destKey, platform);
+  const tmp = newTmpPath(versionDir);
+  try {
+    copyFileSync(source, tmp);
+    const copied = lstatSync(tmp);
+    if (copied.size !== expect.size) {
+      throw new FsSafeError("the copy has another size than its record");
+    }
+    if (expect.md5 !== null && (await md5OfFile(tmp)) !== expect.md5) {
+      throw new FsSafeError("the copy does not match its record");
+    }
+    await renameIntoPlace(tmp, dest, platform);
+    return { mtimeMs: lstatSync(dest).mtimeMs };
+  } catch (err) {
+    await removeWithRetry(tmp, platform).catch(() => undefined);
+    throw err;
+  }
+}
+
+/**
+ * Delete a folder tree. On Windows the read-only attribute of every FILE is cleared first (a
+ * folder's attribute does not stop a delete there), and EPERM, EACCES and EBUSY are retried. A
+ * tree that is not there is not an error; one that cannot be deleted throws, with whatever could
+ * be removed gone.
+ */
+export async function removeTreeWithRetry(
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+  options?: RetryOptions,
+): Promise<void> {
+  const clearReadOnly = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const child = join(dir, entry.name);
+      if (entry.isDirectory()) clearReadOnly(child);
+      else
+        try {
+          chmodSync(child, 0o666);
+        } catch {
+          // Deleting it is what fails next, and is retried.
+        }
+    }
+  };
+  await withWindowsRetry(
+    platform,
+    () => {
+      if (platform === "win32" && existsSync(path)) clearReadOnly(path);
+      rmSync(path, { force: true, recursive: true });
+    },
+    options,
+  );
 }

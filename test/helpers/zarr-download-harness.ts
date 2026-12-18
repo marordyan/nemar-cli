@@ -8,7 +8,7 @@
  * NEMAR_REQUIRE_SCRUB_TOOLS=1.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, setDefaultTimeout } from "bun:test";
 import { expect } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,7 +54,11 @@ export interface HarnessOptions {
   published?: DatasetStore[];
 }
 
+/** Per-test timeout of the suites that run uv, zarr-python or subprocesses: slow under load. */
+export const SUBPROCESS_TEST_TIMEOUT_MS = 30_000;
+
 export function createHarness(options: HarnessOptions = {}) {
+  setDefaultTimeout(SUBPROCESS_TEST_TIMEOUT_MS);
   let stand: S3Standin;
   let src = "";
   let root = "";

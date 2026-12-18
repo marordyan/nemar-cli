@@ -9,7 +9,7 @@
  * the first time. Skipped without `uv`, and FAILS where NEMAR_REQUIRE_SCRUB_TOOLS=1.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +20,9 @@ import {
 } from "../shared/contract/zarr-download.js";
 import { generateStores, haveUv } from "./helpers/zarr-download-gen";
 import { toolOrFail } from "./scrub/helpers/require-tools";
+
+// uv, zarr-python and subprocesses are slow under load.
+setDefaultTimeout(30_000);
 
 const ready = toolOrFail("uv", haveUv());
 

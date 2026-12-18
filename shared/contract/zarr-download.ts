@@ -240,6 +240,108 @@ export function deriveStoreKeys(
 }
 
 // ---------------------------------------------------------------------------
+// Stored-size bound
+// ---------------------------------------------------------------------------
+
+const DTYPE_BYTES: Record<string, number> = {
+  bool: 1,
+  int8: 1,
+  uint8: 1,
+  int16: 2,
+  uint16: 2,
+  float16: 2,
+  int32: 4,
+  uint32: 4,
+  float32: 4,
+  int64: 8,
+  uint64: 8,
+  float64: 8,
+};
+
+/** Header of a blosc buffer: incompressible data is stored as a plain copy behind it. */
+const BLOSC_MAX_OVERHEAD = 16;
+/** One shard index entry (offset and length, 8 bytes each) per inner chunk. */
+const SHARD_INDEX_ENTRY_BYTES = 16;
+/** The crc32c word that ends a shard index. */
+const SHARD_INDEX_CRC_BYTES = 4;
+
+const codecNames = (codecs: { name: string }[]): string => codecs.map((c) => c.name).join(",");
+
+function chunkShapeOf(config: unknown, rank: number): number[] | null {
+  const shape = (config as { chunk_shape?: unknown } | undefined)?.chunk_shape;
+  if (
+    !Array.isArray(shape) ||
+    shape.length !== rank ||
+    shape.some((c) => typeof c !== "number" || !Number.isInteger(c) || c < 1)
+  ) {
+    return null;
+  }
+  return shape as number[];
+}
+
+/**
+ * A strict upper bound on the bytes ONE chunk object of this array can occupy, or null when
+ * the codec chain is not one this function knows. It covers exactly what the converter writes:
+ * `bytes` + `blosc`, optionally inside `sharding_indexed` with a `bytes` + `crc32c` index at
+ * the end.
+ *
+ * Every chunk counts at its full `chunk_shape`, because edge chunks are stored padded. A
+ * blosc buffer is never larger than its raw bytes plus 16 (incompressible data is stored as
+ * a plain copy behind a 16-byte header). A shard adds 16 bytes per inner chunk for its index
+ * and 4 for the crc32c. Inner chunks that are entirely fill value are not written, which can
+ * only make the real size smaller.
+ */
+export function maxStoredBytesPerChunk(arrayDoc: unknown): number | null {
+  const parsed = zarrArrayMetadataSchema.safeParse(arrayDoc);
+  if (!parsed.success) return null;
+  const doc = parsed.data;
+  const itemBytes = DTYPE_BYTES[doc.data_type];
+  if (itemBytes === undefined || doc.chunk_grid.name !== "regular") return null;
+  const outer = chunkShapeOf(doc.chunk_grid.configuration, doc.shape.length);
+  if (outer === null) return null;
+  const elements = (shape: number[]): number => shape.reduce((a, b) => a * b, 1);
+  const blosc = (codecs: { name: string }[], inner: number[]): number | null =>
+    codecNames(codecs) === "bytes,blosc" ? elements(inner) * itemBytes + BLOSC_MAX_OVERHEAD : null;
+
+  if (codecNames(doc.codecs) === "bytes,blosc") return blosc(doc.codecs, outer);
+  if (doc.codecs.length !== 1 || doc.codecs[0]?.name !== "sharding_indexed") return null;
+  const config = doc.codecs[0].configuration as
+    | {
+        chunk_shape?: unknown;
+        codecs?: unknown;
+        index_codecs?: unknown;
+        index_location?: unknown;
+      }
+    | undefined;
+  const inner = chunkShapeOf(config, doc.shape.length);
+  const innerCodecs = z
+    .array(z.object({ name: z.string() }).passthrough())
+    .safeParse(config?.codecs);
+  const indexCodecs = z
+    .array(z.object({ name: z.string() }).passthrough())
+    .safeParse(config?.index_codecs);
+  if (inner === null || !innerCodecs.success || !indexCodecs.success) return null;
+  if (codecNames(indexCodecs.data) !== "bytes,crc32c") return null;
+  if (config?.index_location !== undefined && config.index_location !== "end") return null;
+  if (outer.some((o, i) => o % (inner[i] as number) !== 0)) return null;
+  const perInner = blosc(innerCodecs.data, inner);
+  if (perInner === null) return null;
+  const nInner = elements(outer.map((o, i) => o / (inner[i] as number)));
+  return nInner * (perInner + SHARD_INDEX_ENTRY_BYTES) + SHARD_INDEX_CRC_BYTES;
+}
+
+/** A strict upper bound on the bytes all chunk objects of this array can occupy (see
+ *  {@link maxStoredBytesPerChunk}), or null when no bound is possible. */
+export function maxStoredBytesForArray(arrayDoc: unknown): number | null {
+  const perChunk = maxStoredBytesPerChunk(arrayDoc);
+  if (perChunk === null) return null;
+  const doc = zarrArrayMetadataSchema.parse(arrayDoc);
+  const outer = chunkShapeOf(doc.chunk_grid.configuration, doc.shape.length) as number[];
+  const chunks = doc.shape.reduce((n, size, i) => n * Math.ceil(size / (outer[i] as number)), 1);
+  return chunks * perChunk;
+}
+
+// ---------------------------------------------------------------------------
 // Version identifier
 // ---------------------------------------------------------------------------
 
@@ -306,6 +408,8 @@ const selectionShape = {
   /** The links as the user gave them, kept so `--update` can re-resolve them against a
    *  newer index (a subject-folder link may then cover new stores). */
   links: z.array(z.string()).optional(),
+  /** True for a metadata-only run (`--no-data`): no chunk objects are selected. */
+  metadata_only: z.boolean().optional(),
 };
 
 const storeSummaryShape = {
@@ -314,6 +418,10 @@ const storeSummaryShape = {
   object_count: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
   state: z.enum(["pending", "in_progress", "complete", "failed", "inconsistent"]),
+  /** True once every selected level-0 object of the store is in place and recorded, so a
+   *  reader that processes level 0 can start before the views finish. Cleared before any
+   *  repair of the store starts. Absent means not known to be complete. */
+  level0_complete: z.boolean().optional(),
 };
 
 const manifestShape = {
@@ -324,6 +432,9 @@ const manifestShape = {
   updated_utc: isoUtcSchema,
   source_commit: z.string().regex(SOURCE_COMMIT_RE, "must be a full 40-hex SHA"),
   status: manifestStatusSchema,
+  /** Set on a version that can never be completed because the dataset was re-converted:
+   *  the id of the newer version. The status stays as it was. */
+  superseded_by: z.string().regex(VERSION_ID_RE, "must be a zarrVersionId").optional(),
 };
 
 /** Read side: lower bound, a newer writer's extra fields pass through. Prefer
@@ -347,6 +458,11 @@ const objectRecordShape = {
   digest: z.string().min(1),
   algorithm: manifestAlgorithmSchema,
   mtime: z.string(),
+  /** The `ETag` S3 sent with the object, as sent (quotes removed). Kept even when the
+   *  algorithm is `size`, so `--verify-remote` has something to compare. */
+  etag: z.string().optional(),
+  /** The `Last-Modified` S3 sent with the object, as sent. */
+  last_modified: z.string().optional(),
 };
 
 export const storeObjectRecordSchema = z.object(objectRecordShape).passthrough();

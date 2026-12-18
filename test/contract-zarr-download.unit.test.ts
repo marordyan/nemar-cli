@@ -327,6 +327,31 @@ describe("manifest", () => {
     expect(parseDownloadManifest({ ...manifest, selection }).selection.links).toBeUndefined();
   });
 
+  test("the phase 3 additions are optional and round-trip", () => {
+    const full = {
+      ...manifest,
+      superseded_by: "2026-12-01T000000Z-aaaaaaaaaaaa",
+      selection: { ...manifest.selection, metadata_only: true },
+      stores: [{ ...manifest.stores[0], level0_complete: true }],
+    };
+    expect(parseDownloadManifest(clone(full))).toEqual(full);
+    expect(parseDownloadManifest(clone(manifest)).superseded_by).toBeUndefined();
+    expect(parseDownloadManifest(clone(manifest)).stores[0]?.level0_complete).toBeUndefined();
+    expect(() => parseDownloadManifest({ ...manifest, superseded_by: "newer" })).toThrow(
+      ZarrDownloadContractError,
+    );
+    const withEtag = clone(records);
+    Object.assign(withEtag.objects[0] as object, {
+      etag: "d41d8cd98f00b204e9800998ecf8427e",
+      last_modified: "Mon, 30 Nov 2026 06:51:13 GMT",
+    });
+    expect(parseStoreRecords(withEtag).objects[0]).toMatchObject({
+      etag: "d41d8cd98f00b204e9800998ecf8427e",
+      last_modified: "Mon, 30 Nov 2026 06:51:13 GMT",
+    });
+    expect(parseStoreRecords(clone(records)).objects[0]?.etag).toBeUndefined();
+  });
+
   test("read tolerates a newer writer's field", () => {
     expect(parseDownloadManifest({ ...manifest, future: 1 })).toMatchObject({ future: 1 });
   });

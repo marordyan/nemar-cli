@@ -22,6 +22,14 @@ export interface GeneratedStore {
   seed?: number;
   views?: number[];
   plain_array?: boolean;
+  /** Events in the `events` group (default 20); 0: the group only; "missing" / "invalid": a bad n_events. */
+  n_events?: number | "missing" | "invalid";
+  /** `events/duration` is all zeros and, as the converter writes it, not stored. */
+  zero_duration?: boolean;
+  /** The level-0 array's per-channel scale: "varying" (default), "ones" or "zeros". */
+  scale?: "varying" | "ones" | "zeros";
+  /** Level 0 and every view all zeros and not stored (a group of constant channels). */
+  constant_group?: boolean;
 }
 
 export function haveUv(): boolean {

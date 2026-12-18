@@ -126,7 +126,7 @@ describe.skipIf(!ready)("the estimate, only when the bound cannot settle it", ()
       freeBytes: () => 120_000,
       selection: { filters: { subjects: "sub-01,sub-02,sub-03" } },
     });
-    expect(report.strata.map((s) => s.stratum)).toEqual(["level0", "view:1", "view:2"]);
+    expect(report.strata.map((s) => s.stratum)).toEqual(["events", "level0", "view:1", "view:2"]);
     for (const s of report.strata) expect(s.sampled).toBeGreaterThanOrEqual(Math.min(s.objects, 8));
     // Each stratum is estimated on its own, never above its own bound.
     for (const s of report.strata) {

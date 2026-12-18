@@ -55,7 +55,9 @@ function expectConsistent(dir: string): void {
   const present = new Set(dataFiles(dir));
   for (const s of h.manifestOf(dir).stores) {
     const own = [...objects.keys()].filter((k) => k.startsWith(`${s.zarr}/`));
-    const level0 = own.filter((k) => k.includes("/0/c/") || /\/0\/zarr\.json$/.test(k));
+    const level0 = own.filter(
+      (k) => k.includes("/0/c/") || /\/0\/zarr\.json$/.test(k) || k.includes("/events/"),
+    );
     const levelZeroNeeds = [
       `${s.zarr}/zarr.json`,
       ...own.filter((k) => /\/zarr\.json$/.test(k) && !k.includes("/view")),

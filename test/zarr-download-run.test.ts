@@ -94,7 +94,7 @@ describe.skipIf(!ready)("a whole dataset", () => {
       });
       expect(o.last_modified).toMatch(/GMT$/);
     }
-    expect(report.filesFetched).toBe(expected.length - 3 * 6); // chunks only; zarr.json is not counted
+    expect(report.filesFetched).toBe(expected.length - 3 * 10); // chunks only; zarr.json is not counted
   });
 
   test("the size report is bound only when the bound settles it", async () => {
@@ -114,10 +114,10 @@ describe.skipIf(!ready)("a whole dataset", () => {
     await run();
     h.stand.requestLog.length = 0;
     const again = await run();
-    expect(again).toMatchObject({ outcome: "complete", filesFetched: 0, filesSkipped: 15 });
+    expect(again).toMatchObject({ outcome: "complete", filesFetched: 0, filesSkipped: 24 });
     expect(h.stand.requests("", "GET").filter((r) => r.key.includes("/c/"))).toEqual([]);
     // zarr.json objects are fetched again, and kept when they are identical.
-    expect(h.stand.requests("", "GET").filter((r) => r.key.endsWith("zarr.json")).length).toBe(18);
+    expect(h.stand.requests("", "GET").filter((r) => r.key.endsWith("zarr.json")).length).toBe(30);
     expect(manifestOf(again.versionDir).status).toBe("complete");
   });
 
@@ -140,7 +140,7 @@ describe.skipIf(!ready)("a whole dataset", () => {
     const files = dataFiles(r.versionDir);
     expect(files.some((f) => f.includes("/c/"))).toBe(false);
     expect(files).toContain("events.parquet");
-    expect(files.filter((f) => f.endsWith("zarr.json")).length).toBe(18);
+    expect(files.filter((f) => f.endsWith("zarr.json")).length).toBe(30);
     const m = manifestOf(r.versionDir);
     expect(m.status).toBe("complete");
     expect(m.selection.metadata_only).toBe(true);
@@ -582,7 +582,7 @@ describe.skipIf(!ready)("a size decision before anything is fetched", () => {
     expect(seen).toMatchObject({ fetchBytesMax: expect.any(Number) });
     const files = dataFiles(r.versionDir);
     expect(files.some((f) => f.includes("/c/"))).toBe(false);
-    expect(files.filter((f) => f.endsWith("zarr.json")).length).toBe(18);
+    expect(files.filter((f) => f.endsWith("zarr.json")).length).toBe(30);
     expect(manifestOf(r.versionDir).status).toBe("in_progress");
     // The same run, accepted, finishes from there.
     const go = await run();

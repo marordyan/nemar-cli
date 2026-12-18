@@ -168,7 +168,8 @@ export async function fetchObject(args: FetchObjectArgs): Promise<FetchObjectRes
   try {
     dest = prepareDestination(args.versionDir, args.destKey, args.platform);
   } catch (err) {
-    return failed(`${args.recordKey}: ${(err as FsSafeError).message}`);
+    // The disk or the name is the problem, not the network or the object: not infrastructure.
+    return failed(`${args.recordKey}: ${(err as FsSafeError).message}`, { infrastructure: false });
   }
 
   let failures = 0;
@@ -364,6 +365,8 @@ async function oneAttempt(args: FetchObjectArgs, dest: string): Promise<AttemptO
       if (decision === "keep") {
         await removeWithRetry(tmp, args.platform);
         tmp = null;
+        // The file that stays is the one at the final path: its mtime is what resume compares.
+        const kept = new Date((await stat(dest)).mtimeMs).toISOString();
         return {
           kind: "done",
           result: {
@@ -374,7 +377,7 @@ async function oneAttempt(args: FetchObjectArgs, dest: string): Promise<AttemptO
               size: bytes,
               digest: md5,
               algorithm,
-              mtime: new Date().toISOString(),
+              mtime: kept,
               ...(etag ? { etag } : {}),
               ...(lastModified ? { last_modified: lastModified } : {}),
             },

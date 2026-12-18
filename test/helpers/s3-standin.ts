@@ -82,6 +82,8 @@ export interface S3Standin {
   requestLog: RequestEntry[];
   /** Milliseconds since the epoch; the `Last-Modified` of an object put without one. */
   clock: { now: () => number };
+  /** Body bytes written to clients so far. */
+  bytesSent: number;
   /** Bytes per piece of a streamed body, and the wait between pieces. */
   pace: { chunkBytes: number; delayMs: number };
   put(key: string, bytes: Uint8Array, meta?: ObjectMeta): void;
@@ -107,6 +109,7 @@ export async function startS3Standin(options: { port?: number } = {}): Promise<S
     faults,
     requestLog,
     clock: { now: () => Math.floor(Date.now() / 1000) * 1000 },
+    bytesSent: 0,
     pace: { chunkBytes: 64 * 1024, delayMs: 0 },
     put(key, bytes, m = {}) {
       files.set(key, bytes);
@@ -162,6 +165,7 @@ export async function startS3Standin(options: { port?: number } = {}): Promise<S
       const next = Math.min(limit, at + stand.pace.chunkBytes);
       if (next <= at) continue;
       const ok = res.write(bytes.subarray(at, next));
+      stand.bytesSent += next - at;
       at = next;
       if (!ok) await new Promise((r) => res.once("drain", r));
     }

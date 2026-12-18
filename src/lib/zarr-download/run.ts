@@ -206,7 +206,10 @@ async function fetchIndex(
     try {
       response = await fetch(url, { headers: { "Accept-Encoding": "identity" } });
     } catch (err) {
-      detail = err instanceof Error && /refused/.test(err.message) ? err.message : "network error";
+      detail =
+        err instanceof Error && /refused/.test(err.message)
+          ? "connection refused"
+          : "network error";
       continue;
     }
     if (response.status === 404) {
@@ -401,9 +404,12 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     command: (options.command ?? process.argv.slice(1).join(" ")).slice(0, 500),
     ...(options.lockOwner ? { owner: options.lockOwner } : {}),
   });
+  let closeRecords: () => Promise<void> = async () => undefined;
   try {
     return await withLock();
   } finally {
+    // Nothing may write once the lock is gone: no pending record write, none running.
+    await closeRecords();
     lock.release();
   }
 
@@ -470,6 +476,9 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       failure: null,
       chain: Promise.resolve(),
     }));
+    closeRecords = async () => {
+      await Promise.all(stores.map((c) => c.records.close()));
+    };
     for (const ctx of stores) {
       manifest.update(ctx.zarr, {
         ...(ctx.updated_utc ? { updated_utc: ctx.updated_utc } : {}),
@@ -584,6 +593,12 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       }
     }
 
+    /** Planning a store failed, so what the manifest claims about it was not checked: clear
+     *  both flags (written before the run goes on) rather than leave a claim standing. */
+    async function clearClaims(ctx: StoreCtx): Promise<void> {
+      if (ctx.failure?.kind === "failed") await manifest.invalidate(ctx.zarr, "level0");
+    }
+
     async function prepareStore(ctx: StoreCtx): Promise<void> {
       try {
         claimPath(claimed, ctx.zarr);
@@ -635,12 +650,14 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       } catch (err) {
         if (err instanceof ObjectFailure) {
           failFromResult(ctx, err.result);
+          await clearClaims(ctx);
         } else if (
           err instanceof ZarrKeyDerivationError ||
           err instanceof FsSafeError ||
           err instanceof SyntaxError
         ) {
           fail(ctx, "failed", `${ctx.zarr}: ${err.message}`, false);
+          await clearClaims(ctx);
         } else {
           throw err;
         }
@@ -648,7 +665,13 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       if (ctx.failure?.kind === "inconsistent") await markInconsistent(ctx);
     }
 
-    await pool(stores, jobs, prepareStore);
+    await pool(
+      stores,
+      jobs,
+      prepareStore,
+      () => false,
+      () => abort.abort(),
+    );
     await flushRecords();
     for (const ctx of stores) {
       if (ctx.failure && ctx.failure.kind === "failed")
@@ -718,6 +741,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         await processObject(ctx, obj);
       },
       () => abort.signal.aborted,
+      () => abort.abort(),
     );
     await Promise.all(stores.map((c) => c.chain));
     return finish(undefined, size);
@@ -769,6 +793,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
             await response.body?.cancel().catch(() => undefined);
             return response.status === 403;
           } catch {
+            // Not an answer: do not remember it, a later chunk asks again.
+            firstShardProbes.delete(fullKey);
             return false;
           }
         })();
@@ -985,17 +1011,33 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   }
 }
 
-/** Run `fn` over `items`, `concurrency` at a time; `halt` stops handing out new items. */
+/**
+ * Run `fn` over `items`, `concurrency` at a time; `halt` stops handing out new items. A worker
+ * that throws stops the others from taking more (`onError` is called once, to abort what they
+ * are doing), and `pool` returns only after EVERY worker has settled, then rethrows the first
+ * error: the caller releases its lock only when nothing is writing any more.
+ */
 async function pool<T>(
   items: T[],
   concurrency: number,
   fn: (item: T) => Promise<void>,
   halt: () => boolean = () => false,
+  onError: () => void = () => undefined,
 ): Promise<void> {
   let next = 0;
+  let failure: { error: unknown } | null = null;
+  const worker = async (): Promise<void> => {
+    try {
+      while (next < items.length && !halt() && failure === null) await fn(items[next++] as T);
+    } catch (error) {
+      if (failure === null) {
+        failure = { error };
+        onError();
+      }
+    }
+  };
   await Promise.all(
-    Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, async () => {
-      while (next < items.length && !halt()) await fn(items[next++] as T);
-    }),
+    Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, worker),
   );
+  if (failure !== null) throw (failure as { error: unknown }).error;
 }

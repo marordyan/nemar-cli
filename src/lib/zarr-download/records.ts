@@ -25,6 +25,7 @@ export class StoreRecordSet {
   private dirty = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private chain: Promise<void> = Promise.resolve();
+  private closed = false;
   /** True when a records file was there and could not be used (the objects are re-hashed). */
   unreadable = false;
 
@@ -77,7 +78,7 @@ export class StoreRecordSet {
   set(record: StoreObjectRecord): void {
     this.map.set(record.key, record);
     this.dirty = true;
-    if (this.timer === undefined) {
+    if (this.timer === undefined && !this.closed) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
         void this.flush().catch(() => undefined);
@@ -85,6 +86,17 @@ export class StoreRecordSet {
       // A pending write must not keep a finished process alive.
       (this.timer as { unref?: () => void }).unref?.();
     }
+  }
+
+  /** The run is over (its lock is about to go): schedule no more writes, drop the pending one
+   *  (what is unwritten is re-hashed on resume) and wait for a write already running. */
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    await this.chain.catch(() => undefined);
   }
 
   /** Forget a record (its file was found bad and removed). */

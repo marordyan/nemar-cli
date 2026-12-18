@@ -656,7 +656,14 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           err instanceof FsSafeError ||
           err instanceof SyntaxError
         ) {
-          fail(ctx, "failed", `${ctx.zarr}: ${err.message}`, false);
+          // Our own text for a derivation or a name problem (FsSafeError says what is wrong
+          // with a store path: a case collision, a path too long); for a JSON error a fixed
+          // reason, because its message quotes the file.
+          const reason =
+            err instanceof ZarrKeyDerivationError || err instanceof FsSafeError
+              ? err.message
+              : "invalid metadata (not JSON)";
+          fail(ctx, "failed", `${ctx.zarr}: ${reason}`, false);
           await clearClaims(ctx);
         } else {
           throw err;
@@ -791,6 +798,9 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
               signal: abort.signal,
             });
             await response.body?.cancel().catch(() => undefined);
+            // Only a definitive answer is remembered: 403 (absent), 404 or 200 (not). A
+            // throttle or a server error says nothing, so a later chunk asks again.
+            if (![200, 403, 404].includes(response.status)) firstShardProbes.delete(fullKey);
             return response.status === 403;
           } catch {
             // Not an answer: do not remember it, a later chunk asks again.
@@ -916,7 +926,9 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       ctx.chain = ctx.chain
         .then(() => advance(ctx))
         .catch((err) => {
-          errors.push(`${ctx.zarr}: ${err instanceof Error ? err.message : String(err)}`);
+          errors.push(
+            `${ctx.zarr}: the manifest or records could not be written (${(err as { code?: string }).code ?? "error"})`,
+          );
           hadInfra = true;
         });
       await ctx.chain;

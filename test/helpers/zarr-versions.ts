@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { S3Standin } from "./s3-standin";
 import { type DatasetStore, objectsOf, publishDataset } from "./zarr-dataset-standin";
-import { generateStores } from "./zarr-download-gen";
+import { type GeneratedStore, generateStores } from "./zarr-download-gen";
 import { ID, STORES, spec } from "./zarr-download-harness";
 
 export const V1_UPDATED = "2026-12-10T11:00:00Z";
@@ -26,6 +26,8 @@ export interface Reconversion {
   source_commit?: string;
   at?: number;
   stores?: DatasetStore[];
+  /** How a changed store is written (default: random noise, seed 100 + its position). */
+  specFor?: (zarr: string, position: number) => GeneratedStore;
 }
 
 /**
@@ -47,7 +49,7 @@ export function reconvert(stand: S3Standin, src: string, over: Reconversion = {}
     if (changed.size > 0) {
       generateStores(
         alt,
-        [...changed].map((z, i) => spec(z, 100 + i)),
+        [...changed].map((z, i) => (over.specFor ?? ((zz, n) => spec(zz, 100 + n)))(z, i)),
       );
     }
     for (const z of removed) {

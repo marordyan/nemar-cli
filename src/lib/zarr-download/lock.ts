@@ -13,6 +13,9 @@
  *  - the boot id differs (the machine has rebooted since), or
  *  - the pid is not running (`kill(pid, 0)` answers ESRCH), or
  *  - the pid is running with a different start time (the pid was reused).
+ * The pid and start time rules also require the holder's PID namespace (Linux, recorded in
+ * `owner.json`) to be this process's own, because a pid of another container means nothing
+ * here; the boot rule needs no namespace (a reboot ends every namespace).
  * Everything else is ambiguous and needs `nemar zarr unlock`: a lock from another host, a
  * missing or unreadable machine id, a running pid whose start time cannot be read, a pid that
  * cannot be checked (EPERM) and an unreadable or malformed `owner.json`.
@@ -29,7 +32,15 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -43,6 +54,9 @@ const ownerSchema = z
     host: z.string(),
     machine_id: z.string().nullable(),
     boot_id: z.string().nullable(),
+    /** Linux: the id of the holder's PID namespace (`readlink /proc/self/ns/pid`). A pid means
+     *  something only inside its own namespace. Absent from a lock written elsewhere. */
+    pid_namespace: z.string().nullable().optional(),
     pid: z.number().int().positive(),
     start_time: z.string().nullable(),
     nemar_version: z.string(),
@@ -120,6 +134,17 @@ export function readBootId(): string | null {
   }
 }
 
+/** Linux: the id of this process's PID namespace (`pid:[4026531836]`), null when unreadable and
+ *  off Linux. */
+export function readPidNamespace(): string | null {
+  if (process.platform !== "linux") return null;
+  try {
+    return readlinkSync("/proc/self/ns/pid") || null;
+  } catch {
+    return null;
+  }
+}
+
 /** When the process started, as a string that is the same every time it is read for the same
  *  process and differs for another process that has the pid later; null when unreadable. */
 export function processStartTime(pid: number): string | null {
@@ -167,10 +192,19 @@ export interface LockContext {
   host: string;
   machineId: string | null;
   bootId: string | null;
+  /** On Linux the pid namespace is part of the rule; elsewhere it is not consulted. */
+  linux: boolean;
+  pidNamespace: string | null;
 }
 
 export function currentContext(): LockContext {
-  return { host: hostname(), machineId: readMachineId(), bootId: readBootId() };
+  return {
+    host: hostname(),
+    machineId: readMachineId(),
+    bootId: readBootId(),
+    linux: process.platform === "linux",
+    pidNamespace: readPidNamespace(),
+  };
 }
 
 export function currentOwner(command: string, overrides: Partial<LockOwner> = {}): LockOwner {
@@ -179,6 +213,7 @@ export function currentOwner(command: string, overrides: Partial<LockOwner> = {}
     host: hostname(),
     machine_id: readMachineId(),
     boot_id: readBootId(),
+    pid_namespace: readPidNamespace(),
     pid: process.pid,
     start_time: processStartTime(process.pid),
     nemar_version: nemarVersion,
@@ -220,6 +255,18 @@ export function decideRecovery(
   }
   if (owner.boot_id !== null && here.bootId !== null && owner.boot_id !== here.bootId) {
     return { action: "recover", reason: "the machine has rebooted since it was taken" };
+  }
+  // A pid means something only inside its own PID namespace (containers on one machine share
+  // the machine id and boot id): another one, or one that cannot be told, is ambiguous.
+  if (here.linux) {
+    if (here.pidNamespace === null || !owner.pid_namespace) {
+      return ambiguous("the PID namespace of the holder or of this process cannot be read");
+    }
+    if (owner.pid_namespace !== here.pidNamespace) {
+      return ambiguous(
+        "it was taken in another PID namespace (a container?), so its pid is not ours",
+      );
+    }
   }
   const state = probe.pidState(owner.pid);
   if (state === "dead") {

@@ -6,7 +6,7 @@
  * `owner.json` directly, the one seam the plan names for the lock.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -29,6 +29,9 @@ import {
   processStartTime,
   readBootId,
 } from "../src/lib/zarr-download/lock";
+
+// uv, zarr-python and subprocesses are slow under load.
+setDefaultTimeout(30_000);
 
 const RUNNER = join(import.meta.dir, "helpers/zarr-lock-runner.ts");
 const ID = "nm000001";
@@ -213,6 +216,60 @@ describe("recovery only when the owner is provably dead on this machine", () => 
       lock.release();
     },
   );
+
+  describe.skipIf(process.platform !== "linux")("PID namespaces (Linux)", () => {
+    test("the lock records this process's PID namespace", async () => {
+      const lock = await acquire();
+      const owner = JSON.parse(readFileSync(join(lock.path, "owner.json"), "utf8"));
+      expect(owner.pid_namespace).toMatch(/^pid:\[\d+\]$/);
+      lock.release();
+    });
+
+    for (const [name, namespace] of [
+      ["another namespace", "pid:[1]"],
+      ["none recorded (null)", null],
+      ["none recorded (a lock written without the field)", undefined],
+    ] as const) {
+      test(`a dead owner in ${name} is NOT recovered by ESRCH: ambiguous, manual recovery`, async () => {
+        const dead = Bun.spawn(["true"]);
+        await dead.exited;
+        plantLock({ pid: dead.pid, pid_namespace: namespace as string | null });
+        await expect(acquire()).rejects.toMatchObject({ kind: "ambiguous" });
+        expect(inspectLock(root, ID)).toMatchObject({ exists: true, owner: { pid: dead.pid } });
+      });
+    }
+
+    test("a live pid with another start time in another namespace is not recovered either", async () => {
+      const p = live();
+      plantLock({ pid: p.pid, start_time: "linux-ticks:1", pid_namespace: "pid:[1]" });
+      await expect(acquire()).rejects.toMatchObject({ kind: "ambiguous" });
+    });
+
+    test("the same namespace still recovers a dead owner", async () => {
+      const dead = Bun.spawn(["true"]);
+      await dead.exited;
+      plantLock({ pid: dead.pid });
+      const lock = await acquire();
+      expect(lock.owner.pid).toBe(process.pid);
+      lock.release();
+    });
+
+    test.skipIf(readBootId() === null)(
+      "a reboot needs no namespace: another boot is recovered whatever the recorded namespace",
+      async () => {
+        const p = live();
+        plantLock({
+          pid: p.pid,
+          start_time: processStartTime(p.pid),
+          boot_id: "not-this-boot",
+          pid_namespace: "pid:[1]",
+        });
+        const lock = await acquire();
+        expect(lock.owner.pid).toBe(process.pid);
+        lock.release();
+      },
+    );
+  });
 
   const ambiguous: Array<[string, () => void]> = [
     ["another host name", () => plantLock({ host: "some-other-host" })],

@@ -11,12 +11,15 @@ import {
   chmodSync,
   existsSync,
   readFileSync,
+  readdirSync,
+  rmSync,
   statSync,
   truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { storeRecordsPath } from "../shared/contract/zarr-download";
 import {
   ID,
   createHarness,
@@ -201,6 +204,62 @@ describe.skipIf(!ready)("disk full", () => {
     expect(flags.every((s) => s.state !== "complete" && s.level0_complete !== true)).toBe(true);
 
     // with space again, the same folder is finished
+    const again = await h.run();
+    expect(again.outcome).toBe("complete");
+    h.expectIdenticalToServer(again.versionDir);
+  }, 60_000);
+});
+
+/** Every file below `dir` with its size and mtime: what a write would change. */
+function snapshot(dir: string): string {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => {
+      const path = join(e.parentPath, e.name);
+      const st = statSync(path);
+      return `${path.slice(dir.length)} ${st.size} ${st.mtimeMs}`;
+    })
+    .sort()
+    .join("\n");
+}
+
+describe.skipIf(!ready)("an error in one worker", () => {
+  test("the other workers stop and settle before the lock is released: nothing is written after the run rejects", async () => {
+    const first = await h.run();
+    const dir = first.versionDir;
+    const [a, b, c] = first.stores.map((s) => s.zarr) as [string, string, string];
+    // Worker 1 finds an object with no record that it cannot read (a real EACCES while it hashes
+    // it: the failure is thrown, not reported). The other workers are fetching, slowly.
+    const unreadable = join(dir, a, h.level0Chunk(a));
+    const recordsPath = join(dir, storeRecordsPath(a));
+    const records = JSON.parse(readFileSync(recordsPath, "utf8"));
+    records.objects = records.objects.filter((o: { key: string }) => o.key !== h.level0Chunk(a));
+    chmodSync(recordsPath, 0o644);
+    writeFileSync(recordsPath, JSON.stringify(records));
+    chmodSync(unreadable, 0o000);
+    for (const zarr of [b, c]) {
+      for (const key of h.chunkKeys(zarr).slice(0, 4)) {
+        chmodSync(join(dir, zarr, key), 0o644);
+        rmSync(join(dir, zarr, key));
+      }
+    }
+    h.stand.pace = { chunkBytes: 2048, delayMs: 20 };
+    try {
+      await expect(h.run({ jobs: 4 })).rejects.toThrow();
+      // The lock is gone, and nothing is still writing.
+      expect(existsSync(join(h.root, ID, ".nemar", "download.lock"))).toBe(false);
+      const atRejection = snapshot(dir);
+      await Bun.sleep(400);
+      expect(snapshot(dir)).toBe(atRejection);
+      expect(h.tmpLeft(dir)).toEqual([]);
+      // No file at a final path is partial: whatever is there is byte-identical to the server's.
+      chmodSync(unreadable, 0o444);
+      h.expectIdenticalToServer(dir);
+    } finally {
+      chmodSync(unreadable, 0o444);
+    }
+    // And the next run finishes the job.
+    h.stand.pace = { chunkBytes: 64 * 1024, delayMs: 0 };
     const again = await h.run();
     expect(again.outcome).toBe("complete");
     h.expectIdenticalToServer(again.versionDir);

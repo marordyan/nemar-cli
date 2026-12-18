@@ -12,8 +12,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { storeRecordsPath } from "../shared/contract/zarr-download";
 import { Gate } from "./helpers/s3-standin";
 import { md5 } from "./helpers/zarr-dataset-standin";
 import {
@@ -358,6 +359,31 @@ describe.skipIf(!ready)("producer digests take precedence", () => {
         .objects.filter((o) => o.key.startsWith("eeg_250hz/0/c/"))
         .map((o) => o.algorithm),
     ).toEqual(["md5-producer", "md5-producer"]);
+  });
+});
+
+describe.skipIf(!ready)("the first-shard probe", () => {
+  test("a probe that failed with a network error is not remembered: a later ask runs it again", async () => {
+    const s = S.constantOnes;
+    const first = await h.run({ selection: only(s) });
+    expect(first.absentFillKeys).toBe(5);
+    // Forget the record of the second shard only: the first stays trusted (never requested),
+    // so the second shard's own 403 is followed by a probe of the first shard.
+    const recordsPath = join(first.versionDir, storeRecordsPath(s.zarr));
+    const records = JSON.parse(readFileSync(recordsPath, "utf8"));
+    records.objects = records.objects.filter((o: { key: string }) => o.key !== "eeg_250hz/0/c/0/1");
+    chmodSync(recordsPath, 0o644);
+    writeFileSync(recordsPath, JSON.stringify(records));
+    const probed = key(s.zarr, "eeg_250hz/0/c/0/0");
+    h.stand.fault(probed, { kind: "reset", times: 6 });
+    h.stand.requestLog.length = 0;
+    const again = await h.run({ selection: only(s) });
+    // The first probe dropped the connection and answered nothing; remembering that as "not
+    // absent" would fail the key. It asked again, and the second answer (403) accepted it.
+    expect(again).toMatchObject({ outcome: "complete", absentFillKeys: 5 });
+    // the fetcher itself retries a dropped connection, so it takes several resets to make it
+    // give up; what matters is that the key was asked about again after that
+    expect(h.stand.requests(probed, "GET").length).toBeGreaterThan(6);
   });
 });
 

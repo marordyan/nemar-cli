@@ -59,6 +59,8 @@ export type Fault =
   | { kind: "short"; keepBytes: number; times?: number }
   | { kind: "corrupt"; times?: number }
   | { kind: "status"; status: number; times?: number }
+  /** The connection is dropped at once, for a present or an absent key. */
+  | { kind: "reset"; times?: number }
   | { kind: "hold"; afterBytes: number; gate: Gate; times?: number };
 
 export interface ObjectMeta {
@@ -174,6 +176,11 @@ export async function startS3Standin(options: { port?: number } = {}): Promise<S
   }
 
   async function answer(req: IncomingMessage, res: ServerResponse, key: string): Promise<void> {
+    if (faults.get(key)?.[0]?.kind === "reset") {
+      takeFault(key);
+      res.destroy();
+      return;
+    }
     const original = files.get(key);
     if (!original) {
       res.writeHead(403).end();

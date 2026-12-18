@@ -318,3 +318,22 @@ describe.skipIf(!ready)(
     });
   },
 );
+
+describe.skipIf(!ready)("a planning failure leaves no claim standing", () => {
+  for (const rel of ["eeg_250hz/0/zarr.json", "events/onset/zarr.json"]) {
+    test(`a complete store whose ${rel} answers 503 on resume ends failed, both flags cleared`, async () => {
+      const first = await h.run();
+      const dir = first.versionDir;
+      expect(flagsOf(dir, A)).toEqual({ state: "complete", level0_complete: true });
+      h.stand.fault(`${ID}/zarr/${A}/${rel}`, { kind: "status", status: 503 });
+      const r = await h.run();
+      expect(r.outcome).toBe("failed");
+      expect(flagsOf(dir, A)).toEqual({ state: "failed", level0_complete: false });
+      // the other stores are not affected
+      expect(flagsOf(dir, B)).toEqual({ state: "complete", level0_complete: true });
+      expect(flagsOf(dir, C)).toEqual({ state: "complete", level0_complete: true });
+      // and the files that were there are still there, whole
+      h.expectIdenticalToServer(dir);
+    });
+  }
+});

@@ -662,7 +662,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     if (!boundSettles(size)) {
       size = {
         ...(await estimateSize(inputs, size, {
-          headSize: async (o) => (await headObject(fetcher, urlOf(o.fullKey), abort.signal)).size,
+          headSize: async (o) => {
+            const head = await headObject(fetcher, urlOf(o.fullKey), abort.signal);
+            return head.status === 200 ? head.size : null;
+          },
           concurrency: jobs,
         })),
         unboundedArrays: size.unboundedArrays,
@@ -676,10 +679,11 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
 
     if (index.doc.events_parquet) await fetchEvents();
 
-    for (const ctx of usable) {
-      // Nothing to fetch: a store whose objects were all trusted is complete.
-      if (ctx.todo.length === 0) await advance(ctx);
-    }
+    // Nothing to fetch: a store whose objects were all trusted is complete. One write covers
+    // them all (a finished download re-run over thousands of stores must not rewrite the
+    // manifest twice for each).
+    for (const ctx of usable) if (ctx.todo.length === 0) await advance(ctx, false);
+    await manifest.commit();
     const queue: Array<{ ctx: StoreCtx; obj: PlannedObject }> = usable.flatMap((ctx) =>
       ctx.todo.map((obj) => ({ ctx, obj })),
     );
@@ -847,7 +851,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
      * Move a store's flags forward, in this order and only on what is on disk: records written
      * first, then `level0_complete` once every level-0 object is in place, then `complete`.
      */
-    async function advance(ctx: StoreCtx): Promise<void> {
+    async function advance(ctx: StoreCtx, commit = true): Promise<void> {
       const inconsistent = ctx.failure?.kind === "inconsistent";
       if (
         !metadataOnly &&
@@ -859,7 +863,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         await ctx.records.flush();
         ctx.level0Marked = true;
         manifest.update(ctx.zarr, { level0_complete: true, state: "in_progress" });
-        await manifest.commit();
+        if (commit) await manifest.commit();
       }
       if (ctx.outstanding !== 0) return;
       await ctx.records.flush();
@@ -872,7 +876,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       } else if (ctx.failure.kind === "failed") {
         manifest.update(ctx.zarr, { state: "failed", bytes: ctx.records.totalBytes() });
       }
-      await manifest.commit();
+      if (commit) await manifest.commit();
     }
 
     async function flushRecords(): Promise<void> {

@@ -161,10 +161,13 @@ export function allocateSamples(
 /** `k` objects spread evenly over `objects` ordered by timeline position, then by store. */
 export function pickSpread<T extends { position: number }>(objects: T[], k: number): T[] {
   if (k >= objects.length) return [...objects];
-  // Stable: objects arrive in plan (store) order, so ties keep stores in that order.
+  // Objects at the same timeline position come from different stores (or arrays); a fixed
+  // pseudo-random order among them makes the evenly spaced picks cover different stores at
+  // different positions, instead of the same few at every position.
+  const scatter = (i: number): number => Math.imul(i + 1, 2654435761) >>> 0;
   const ordered = objects
     .map((o, i) => ({ o, i }))
-    .sort((a, b) => a.o.position - b.o.position || a.i - b.i)
+    .sort((a, b) => a.o.position - b.o.position || scatter(a.i) - scatter(b.i))
     .map((x) => x.o);
   const picked: T[] = [];
   for (let i = 0; i < k; i++)
@@ -280,7 +283,8 @@ export function formatBytes(bytes: number): string {
     unit++;
   }
   const digits = value >= 100 || unit === 0 ? 0 : value >= 10 ? 1 : 2;
-  return `${value.toFixed(digits).replace(/\.?0+$/, "")} ${units[unit]}`;
+  const text = value.toFixed(digits);
+  return `${text.includes(".") ? text.replace(/\.?0+$/, "") : text} ${units[unit]}`;
 }
 
 /** The report's plain lines (the same numbers are in `--json`): the estimate is left out when no

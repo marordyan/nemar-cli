@@ -387,6 +387,29 @@ describe.skipIf(!ready)("the first-shard probe", () => {
   });
 });
 
+describe.skipIf(!ready)("the first-shard probe, with an answer that says nothing", () => {
+  for (const status of [503, 429]) {
+    test(`a probe answered ${status} is not remembered as "not absent": a later ask gets the real answer`, async () => {
+      const s = S.constantOnes;
+      const first = await h.run({ selection: only(s) });
+      const recordsPath = join(first.versionDir, storeRecordsPath(s.zarr));
+      const records = JSON.parse(readFileSync(recordsPath, "utf8"));
+      records.objects = records.objects.filter(
+        (o: { key: string }) => o.key !== "eeg_250hz/0/c/0/1",
+      );
+      chmodSync(recordsPath, 0o644);
+      writeFileSync(recordsPath, JSON.stringify(records));
+      const probed = key(s.zarr, "eeg_250hz/0/c/0/0");
+      h.stand.fault(probed, { kind: "status", status, times: 1 });
+      h.stand.requestLog.length = 0;
+      const again = await h.run({ selection: only(s) });
+      expect(again).toMatchObject({ outcome: "complete", absentFillKeys: 5 });
+      expect(h.stand.requests(probed, "GET").map((q) => q.status)).toContain(status);
+      expect(h.stand.requests(probed, "GET").at(-1)?.status).toBe(403);
+    });
+  }
+});
+
 describe.skipIf(!ready)("index changed meanwhile", () => {
   test("a 403 on a key a heuristic would accept, with index.json changed since, is inconsistent", async () => {
     const zarr = S.zeroDuration.zarr;

@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -228,15 +229,19 @@ describe.skipIf(!ready)("an error in one worker", () => {
     const first = await h.run();
     const dir = first.versionDir;
     const [a, b, c] = first.stores.map((s) => s.zarr) as [string, string, string];
-    // Worker 1 finds an object with no record that it cannot read (a real EACCES while it hashes
-    // it: the failure is thrown, not reported). The other workers are fetching, slowly.
-    const unreadable = join(dir, a, h.level0Chunk(a));
-    const recordsPath = join(dir, storeRecordsPath(a));
-    const records = JSON.parse(readFileSync(recordsPath, "utf8"));
-    records.objects = records.objects.filter((o: { key: string }) => o.key !== h.level0Chunk(a));
-    chmodSync(recordsPath, 0o644);
-    writeFileSync(recordsPath, JSON.stringify(records));
-    chmodSync(unreadable, 0o000);
+    // The error is a real one that does not depend on permissions: a worker finds that its
+    // store's chunk is gone from the server while the index has changed (it is marked
+    // inconsistent, which writes the manifest), and the manifest cannot be written because a
+    // directory stands where manifest.json must be replaced.
+    const gone = h.chunkKeys(a).filter((k) => k.startsWith("eeg_250hz/0/c/"))[1] as string;
+    const goneKey = `${ID}/zarr/${a}/${gone}`;
+    const goneBytes = h.stand.files.get(goneKey) as Uint8Array;
+    const indexKey = `${ID}/zarr/index.json`;
+    const indexBytes = h.stand.files.get(indexKey) as Uint8Array;
+    chmodSync(join(dir, a, gone), 0o644);
+    rmSync(join(dir, a, gone));
+    h.stand.remove(goneKey);
+    // other objects to fetch, slowly, in the other workers
     for (const zarr of [b, c]) {
       for (const key of h.chunkKeys(zarr).slice(0, 4)) {
         chmodSync(join(dir, zarr, key), 0o644);
@@ -244,21 +249,38 @@ describe.skipIf(!ready)("an error in one worker", () => {
       }
     }
     h.stand.pace = { chunkBytes: 2048, delayMs: 20 };
-    try {
-      await expect(h.run({ jobs: 4 })).rejects.toThrow();
-      // The lock is gone, and nothing is still writing.
-      expect(existsSync(join(h.root, ID, ".nemar", "download.lock"))).toBe(false);
-      const atRejection = snapshot(dir);
-      await Bun.sleep(400);
-      expect(snapshot(dir)).toBe(atRejection);
-      expect(h.tmpLeft(dir)).toEqual([]);
-      // No file at a final path is partial: whatever is there is byte-identical to the server's.
-      chmodSync(unreadable, 0o444);
-      h.expectIdenticalToServer(dir);
-    } finally {
-      chmodSync(unreadable, 0o444);
-    }
-    // And the next run finishes the job.
+    h.stand.requestLog.length = 0;
+    // The 403 is retried after a long backoff: there is time to change the world meanwhile.
+    const outcome = h.run({ jobs: 4, retry: { backoffMs: 400 } }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    for (let i = 0; i < 500 && h.stand.requests(goneKey, "GET").length === 0; i++)
+      await Bun.sleep(10);
+    expect(h.stand.requests(goneKey, "GET").length).toBeGreaterThan(0);
+    const index = JSON.parse(new TextDecoder().decode(indexBytes));
+    h.stand.put(
+      indexKey,
+      new TextEncoder().encode(JSON.stringify({ ...index, updated_utc: "2026-12-11T11:00:00Z" })),
+      { lastModified: Date.parse("2026-12-11T12:00:00Z") },
+    );
+    const manifestPath = join(dir, ".nemar/manifest.json");
+    rmSync(manifestPath);
+    mkdirSync(join(manifestPath, "in-the-way"), { recursive: true });
+
+    expect(await outcome).toBeInstanceOf(Error);
+    // The lock is gone, and nothing is still writing.
+    expect(existsSync(join(h.root, ID, ".nemar", "download.lock"))).toBe(false);
+    const atRejection = snapshot(dir);
+    await Bun.sleep(400);
+    expect(snapshot(dir)).toBe(atRejection);
+    expect(h.tmpLeft(dir)).toEqual([]);
+    // No file at a final path is partial: whatever is there is byte-identical to the server's.
+    h.stand.put(indexKey, indexBytes, { lastModified: Date.parse("2026-12-10T12:00:01Z") });
+    h.stand.put(goneKey, goneBytes, { lastModified: Date.parse("2026-12-10T12:00:00Z") });
+    h.expectIdenticalToServer(dir);
+    // And once the way is cleared, the next run finishes the job.
+    rmSync(manifestPath, { recursive: true });
     h.stand.pace = { chunkBytes: 64 * 1024, delayMs: 0 };
     const again = await h.run();
     expect(again.outcome).toBe("complete");

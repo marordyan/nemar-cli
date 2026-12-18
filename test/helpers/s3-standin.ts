@@ -182,6 +182,13 @@ export async function startS3Standin(options: { port?: number } = {}): Promise<S
       return;
     }
     const original = files.get(key);
+    // A status fault also answers for a key that is absent (a throttled or failing server
+    // says nothing about whether the key exists).
+    if (!original && req.method === "GET" && faults.get(key)?.[0]?.kind === "status") {
+      const fault = takeFault(key) as { status: number };
+      res.writeHead(fault.status).end();
+      return;
+    }
     if (!original) {
       res.writeHead(403).end();
       return;

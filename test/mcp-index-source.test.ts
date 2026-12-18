@@ -2,6 +2,8 @@
  * `publicIndexSource` against a real local HTTP server that answers each request when the test
  * says: overlapping reads of one dataset share one request (single flight), a failure reaches every
  * waiter, and a read held while its dataset is evicted still leaves its own answer kept.
+ *
+ * CI TIER: process. It serves a loopback `Bun.serve`; offline.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";

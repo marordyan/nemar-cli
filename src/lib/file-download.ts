@@ -96,14 +96,14 @@ export interface FileDownloadOptions {
 }
 
 /** A failure that says nothing about whether the object exists upstream. */
-function isInfrastructureFailure(status: number | null): boolean {
+export function isInfrastructureFailure(status: number | null): boolean {
   // A thrown fetch or a failed write (status null) is network, DNS or disk:
   // never evidence of absence. Among HTTP statuses only a clean 404 is.
   return status === null ? true : status !== 404;
 }
 
 /** Statuses worth trying again: throttling and transient server faults. */
-function isRetryableStatus(status: number): boolean {
+export function isRetryableStatus(status: number): boolean {
   return status === 408 || status === 425 || status === 429 || status >= 500;
 }
 

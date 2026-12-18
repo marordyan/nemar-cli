@@ -290,6 +290,41 @@
     "etag": "eb1958a5658a1b815acc14585d3b14d8"
   },
   {
+    "key": "events/code/c/0",
+    "size": 80,
+    "etag": "0711e6dab5fd86435bd6dca9d04d87cf"
+  },
+  {
+    "key": "events/code/zarr.json",
+    "size": 615,
+    "etag": "01340ed8ab9139ebd34752143c9d8ff5"
+  },
+  {
+    "key": "events/duration/c/0",
+    "size": 26,
+    "etag": "7a225131e810432e250fab055742e0ac"
+  },
+  {
+    "key": "events/duration/zarr.json",
+    "size": 619,
+    "etag": "91f5c4d1ec44382a7ad7cef34b52840e"
+  },
+  {
+    "key": "events/onset/c/0",
+    "size": 487,
+    "etag": "03fbadb4006b67e4312174e945a1f5e3"
+  },
+  {
+    "key": "events/onset/zarr.json",
+    "size": 619,
+    "etag": "91f5c4d1ec44382a7ad7cef34b52840e"
+  },
+  {
+    "key": "events/zarr.json",
+    "size": 162,
+    "etag": "c4cfdfe5539ed048a99a903794fc0588"
+  },
+  {
     "key": "zarr.json",
     "size": 6040,
     "etag": "fccf6b3bf557f1c86c9054d5c116c1a5"

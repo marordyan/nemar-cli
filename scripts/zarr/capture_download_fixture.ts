@@ -7,8 +7,9 @@
  * chunk key with `shared/contract/zarr-download.ts`, HEADs every derived key,
  * and writes `test/fixtures/zarr-download/<id>-<short-name>/` with the
  * documents (mirroring the store's key layout) and `keys.json`
- * (`[{key, size, etag}]`). Exits 1 without writing `keys.json` when any derived
- * key does not answer 200: that would mean the converter skips empty chunks.
+ * (`[{key, size, etag}]`). Exits 1 without writing `keys.json` when a derived key
+ * other than a chunk of the `events` group does not answer 200. An absent events chunk
+ * (the converter does not write an all-fill chunk) is listed in `absent.json` instead.
  * Run by hand; not part of the test suite.
  */
 
@@ -17,6 +18,7 @@ import { dirname, join } from "node:path";
 import {
   arrayKeysFromGroup,
   chunkKeysForArray,
+  eventsArrayKeys,
   groupKeysFromStoreRoot,
   storeMetadataKeys,
 } from "../../shared/contract/zarr-download.ts";
@@ -79,6 +81,13 @@ for (const groupKey of groupKeysFromStoreRoot(zarr, rootDoc)) {
   }
 }
 
+// The store root does not list the `events` group; its arrays exist only when n_events > 0.
+const eventsKey = `${zarr}/events/zarr.json`;
+for (const key of eventsArrayKeys(zarr, await fetchDoc(eventsKey))) {
+  const doc = await fetchDoc(key);
+  arrayDocs.push({ path: key.slice(0, -"/zarr.json".length), doc });
+}
+
 const keys = [...docs.keys()];
 const chunkKeys = arrayDocs.flatMap((a) => chunkKeysForArray(a.path, a.doc));
 const all = [...keys, ...chunkKeys].sort();
@@ -92,8 +101,13 @@ const heads = await pool(all, async (key) => {
     etag: (res.headers.get("etag") ?? "").replaceAll('"', ""),
   };
 });
-const failed = heads.filter((h) => h.status !== 200);
-console.log(`${datasetId} ${zarr}: ${all.length} keys, ${all.length - failed.length} answered 200`);
+const isEventsChunk = (key: string): boolean =>
+  key.startsWith(`${zarr}/events/`) && key.includes("/c/");
+const absent = heads.filter((h) => h.status !== 200 && isEventsChunk(h.key));
+const failed = heads.filter((h) => h.status !== 200 && !isEventsChunk(h.key));
+console.log(
+  `${datasetId} ${zarr}: ${all.length} keys, ${all.length - failed.length - absent.length} answered 200, ${absent.length} absent events chunks`,
+);
 if (failed.length > 0) {
   console.error(`${failed.length} derived keys did not answer 200:`);
   for (const f of failed) console.error(`  ${f.status} ${f.key}`);
@@ -112,7 +126,9 @@ for (const [key, doc] of docs) {
 writeFileSync(
   join(outDir, "keys.json"),
   `${JSON.stringify(
-    heads.map(({ key, size, etag }) => ({ key: key.slice(zarr.length + 1), size, etag })),
+    heads
+      .filter((h) => h.status === 200)
+      .map(({ key, size, etag }) => ({ key: key.slice(zarr.length + 1), size, etag })),
     null,
     2,
   )}\n`,
@@ -121,3 +137,13 @@ writeFileSync(
   join(outDir, "store.json"),
   `${JSON.stringify({ dataset_id: datasetId, zarr }, null, 2)}\n`,
 );
+if (absent.length > 0) {
+  writeFileSync(
+    join(outDir, "absent.json"),
+    `${JSON.stringify(
+      absent.map((h) => h.key.slice(zarr.length + 1)),
+      null,
+      2,
+    )}\n`,
+  );
+}

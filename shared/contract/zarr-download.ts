@@ -113,6 +113,28 @@ export function arrayKeysFromGroup(zarr: string, group: string, groupDoc: unknow
   ];
 }
 
+/** The arrays of a store's `events` group, in this order. */
+export const EVENTS_ARRAY_NAMES = ["onset", "duration", "code"] as const;
+
+/**
+ * `<zarr>/events/<name>/zarr.json` for the arrays of the store's `events` group, read from its
+ * `attributes.n_events`. The store root does not list the group, so it is always derived
+ * (`<zarr>/events/zarr.json`, see {@link deriveStoreKeys}); its arrays exist only when there
+ * is at least one event: a store with `n_events` 0 has the group and no arrays (observed on
+ * live stores, whose arrays answer 403). A missing `n_events`, or one that is not a
+ * non-negative integer, is invalid metadata and throws; it is never read as 0.
+ */
+export function eventsArrayKeys(zarr: string, eventsDoc: unknown): string[] {
+  assertSafeStorePath(zarr);
+  const n = attributesOf(eventsDoc, `${zarr}/events/zarr.json`).n_events;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0) {
+    throw new ZarrKeyDerivationError(
+      `${zarr}/events/zarr.json attributes.n_events must be a non-negative integer`,
+    );
+  }
+  return n === 0 ? [] : EVENTS_ARRAY_NAMES.map((name) => `${zarr}/events/${name}/zarr.json`);
+}
+
 /** The most chunk keys one array may derive; the largest published array has far fewer. */
 export const MAX_CHUNK_KEYS_PER_ARRAY = 1_000_000;
 
@@ -203,7 +225,7 @@ export function chunkDigestsFromArray(arrayDoc: unknown): Record<string, string>
 /**
  * Every object key of one store (metadata documents and chunks), walking the
  * documents the way a downloader fetches them: root group, channel groups,
- * arrays, chunks. `docs` looks up an already fetched document by its full key
+ * arrays, chunks, and the `events` group the root does not list. `docs` looks up an already fetched document by its full key
  * (`<zarr>/<g>/0/zarr.json`); a missing one throws, so the caller fetches in
  * rounds or all up front. Keys are returned in derivation order, metadata
  * first.
@@ -235,8 +257,129 @@ export function deriveStoreKeys(
       arrays.push(path);
     }
   }
+  const eventsKey = `${zarr}/events/zarr.json`;
+  metadata.push(eventsKey);
+  for (const key of eventsArrayKeys(zarr, need(eventsKey))) {
+    metadata.push(key);
+    const path = key.slice(0, -"/zarr.json".length);
+    if ((need(key) as { node_type?: unknown } | null)?.node_type !== "array") {
+      throw new ZarrKeyDerivationError(`${key} should be array metadata (node_type "array")`);
+    }
+    arrays.push(path);
+  }
   const chunks = arrays.flatMap((path) => chunkKeysForArray(path, need(`${path}/zarr.json`)));
   return { metadata, chunks };
+}
+
+// ---------------------------------------------------------------------------
+// Stored-size bound
+// ---------------------------------------------------------------------------
+
+const DTYPE_BYTES: Record<string, number> = {
+  bool: 1,
+  int8: 1,
+  uint8: 1,
+  int16: 2,
+  uint16: 2,
+  float16: 2,
+  int32: 4,
+  uint32: 4,
+  float32: 4,
+  int64: 8,
+  uint64: 8,
+  float64: 8,
+};
+
+/** Header of a blosc buffer: incompressible data is stored as a plain copy behind it. */
+const BLOSC_MAX_OVERHEAD = 16;
+/** One shard index entry (offset and length, 8 bytes each) per inner chunk. */
+const SHARD_INDEX_ENTRY_BYTES = 16;
+/** The crc32c word that ends a shard index. */
+const SHARD_INDEX_CRC_BYTES = 4;
+
+/** A zstd frame is never larger than its input plus `ceil(n / 255)` plus this (frame and block
+ *  headers); the library's own bound is tighter, this one is conservative. */
+const ZSTD_FRAME_SLACK = 64;
+
+const codecNames = (codecs: { name: string }[]): string => codecs.map((c) => c.name).join(",");
+
+function chunkShapeOf(config: unknown, rank: number): number[] | null {
+  const shape = (config as { chunk_shape?: unknown } | undefined)?.chunk_shape;
+  if (
+    !Array.isArray(shape) ||
+    shape.length !== rank ||
+    shape.some((c) => typeof c !== "number" || !Number.isInteger(c) || c < 1)
+  ) {
+    return null;
+  }
+  return shape as number[];
+}
+
+/**
+ * A strict upper bound on the bytes ONE chunk object of this array can occupy, or null when
+ * the codec chain is not one this function knows. It covers exactly what the converter writes:
+ * `bytes` + `blosc`, optionally inside `sharding_indexed` with a `bytes` + `crc32c` index at
+ * the end, and the unsharded `bytes` + `zstd` of the `events` arrays (raw bytes plus
+ * `ceil(raw / 255)` plus 64: conservative against the real zstd bound).
+ *
+ * Every chunk counts at its full `chunk_shape`, because edge chunks are stored padded. A
+ * blosc buffer is never larger than its raw bytes plus 16 (incompressible data is stored as
+ * a plain copy behind a 16-byte header). A shard adds 16 bytes per inner chunk for its index
+ * and 4 for the crc32c. Inner chunks that are entirely fill value are not written, which can
+ * only make the real size smaller.
+ */
+export function maxStoredBytesPerChunk(arrayDoc: unknown): number | null {
+  const parsed = zarrArrayMetadataSchema.safeParse(arrayDoc);
+  if (!parsed.success) return null;
+  const doc = parsed.data;
+  const itemBytes = DTYPE_BYTES[doc.data_type];
+  if (itemBytes === undefined || doc.chunk_grid.name !== "regular") return null;
+  const outer = chunkShapeOf(doc.chunk_grid.configuration, doc.shape.length);
+  if (outer === null) return null;
+  const elements = (shape: number[]): number => shape.reduce((a, b) => a * b, 1);
+  const blosc = (codecs: { name: string }[], inner: number[]): number | null =>
+    codecNames(codecs) === "bytes,blosc" ? elements(inner) * itemBytes + BLOSC_MAX_OVERHEAD : null;
+
+  if (codecNames(doc.codecs) === "bytes,blosc") return blosc(doc.codecs, outer);
+  if (codecNames(doc.codecs) === "bytes,zstd") {
+    const raw = elements(outer) * itemBytes;
+    return raw + Math.ceil(raw / 255) + ZSTD_FRAME_SLACK;
+  }
+  if (doc.codecs.length !== 1 || doc.codecs[0]?.name !== "sharding_indexed") return null;
+  const config = doc.codecs[0].configuration as
+    | {
+        chunk_shape?: unknown;
+        codecs?: unknown;
+        index_codecs?: unknown;
+        index_location?: unknown;
+      }
+    | undefined;
+  const inner = chunkShapeOf(config, doc.shape.length);
+  const innerCodecs = z
+    .array(z.object({ name: z.string() }).passthrough())
+    .safeParse(config?.codecs);
+  const indexCodecs = z
+    .array(z.object({ name: z.string() }).passthrough())
+    .safeParse(config?.index_codecs);
+  if (inner === null || !innerCodecs.success || !indexCodecs.success) return null;
+  if (codecNames(indexCodecs.data) !== "bytes,crc32c") return null;
+  if (config?.index_location !== undefined && config.index_location !== "end") return null;
+  if (outer.some((o, i) => o % (inner[i] as number) !== 0)) return null;
+  const perInner = blosc(innerCodecs.data, inner);
+  if (perInner === null) return null;
+  const nInner = elements(outer.map((o, i) => o / (inner[i] as number)));
+  return nInner * (perInner + SHARD_INDEX_ENTRY_BYTES) + SHARD_INDEX_CRC_BYTES;
+}
+
+/** A strict upper bound on the bytes all chunk objects of this array can occupy (see
+ *  {@link maxStoredBytesPerChunk}), or null when no bound is possible. */
+export function maxStoredBytesForArray(arrayDoc: unknown): number | null {
+  const perChunk = maxStoredBytesPerChunk(arrayDoc);
+  if (perChunk === null) return null;
+  const doc = zarrArrayMetadataSchema.parse(arrayDoc);
+  const outer = chunkShapeOf(doc.chunk_grid.configuration, doc.shape.length) as number[];
+  const chunks = doc.shape.reduce((n, size, i) => n * Math.ceil(size / (outer[i] as number)), 1);
+  return chunks * perChunk;
 }
 
 // ---------------------------------------------------------------------------
@@ -278,7 +421,19 @@ export const MANIFEST_FORMAT = "nemar-zarr-download";
 export const STORE_RECORDS_FORMAT = "nemar-zarr-download-store";
 export const MANIFEST_FORMAT_VERSION = 1;
 
-export const manifestAlgorithmSchema = z.enum(["md5-producer", "md5-etag", "sha256", "size"]);
+/**
+ * How an object was verified. `absent-fill` is no verification: the key answered 403, a
+ * compatibility heuristic accepted it as a chunk the converter never wrote (it reads as the
+ * fill value), and the record has size 0 and no file on disk. Added before the first release
+ * of the format, so `MANIFEST_FORMAT_VERSION` stays 1.
+ */
+export const manifestAlgorithmSchema = z.enum([
+  "md5-producer",
+  "md5-etag",
+  "sha256",
+  "size",
+  "absent-fill",
+]);
 export type ManifestAlgorithm = z.infer<typeof manifestAlgorithmSchema>;
 
 export const manifestStatusSchema = z.enum(["complete", "partial", "in_progress", "inconsistent"]);
@@ -306,6 +461,8 @@ const selectionShape = {
   /** The links as the user gave them, kept so `--update` can re-resolve them against a
    *  newer index (a subject-folder link may then cover new stores). */
   links: z.array(z.string()).optional(),
+  /** True for a metadata-only run (`--no-data`): no chunk objects are selected. */
+  metadata_only: z.boolean().optional(),
 };
 
 const storeSummaryShape = {
@@ -314,6 +471,10 @@ const storeSummaryShape = {
   object_count: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
   state: z.enum(["pending", "in_progress", "complete", "failed", "inconsistent"]),
+  /** True once every selected level-0 object of the store is in place and recorded, so a
+   *  reader that processes level 0 can start before the views finish. Cleared before any
+   *  repair of the store starts. Absent means not known to be complete. */
+  level0_complete: z.boolean().optional(),
 };
 
 const manifestShape = {
@@ -324,6 +485,9 @@ const manifestShape = {
   updated_utc: isoUtcSchema,
   source_commit: z.string().regex(SOURCE_COMMIT_RE, "must be a full 40-hex SHA"),
   status: manifestStatusSchema,
+  /** Set on a version that can never be completed because the dataset was re-converted:
+   *  the id of the newer version. The status stays as it was. */
+  superseded_by: z.string().regex(VERSION_ID_RE, "must be a zarrVersionId").optional(),
 };
 
 /** Read side: lower bound, a newer writer's extra fields pass through. Prefer
@@ -347,6 +511,11 @@ const objectRecordShape = {
   digest: z.string().min(1),
   algorithm: manifestAlgorithmSchema,
   mtime: z.string(),
+  /** The `ETag` S3 sent with the object, as sent (quotes removed). Kept even when the
+   *  algorithm is `size`, so `--verify-remote` has something to compare. */
+  etag: z.string().optional(),
+  /** The `Last-Modified` S3 sent with the object, as sent. */
+  last_modified: z.string().optional(),
 };
 
 export const storeObjectRecordSchema = z.object(objectRecordShape).passthrough();

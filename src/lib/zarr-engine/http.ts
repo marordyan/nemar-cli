@@ -183,6 +183,8 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
       },
     );
     const method = (init as { method?: string } | undefined)?.method;
+    // A caller that bounds a transfer (the downloader's stall timeout) passes an abort signal.
+    const signal = (init as { signal?: AbortSignal } | undefined)?.signal;
     let target = url;
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
@@ -191,6 +193,7 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
         // The read core sends only GETs; the MCP host's `events.parquet` reader also sends a
         // HEAD for the file size, so a method named on the request is kept.
         ...(method ? { method } : {}),
+        ...(signal ? { signal } : {}),
         headers,
         credentials: "omit",
         redirect: "manual",

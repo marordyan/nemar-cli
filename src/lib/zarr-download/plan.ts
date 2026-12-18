@@ -14,12 +14,13 @@ import {
   arrayKeysFromGroup,
   chunkDigestsFromArray,
   chunkKeysForArray,
+  eventsArrayKeys,
   groupKeysFromStoreRoot,
   maxStoredBytesPerChunk,
 } from "../../../shared/contract/zarr-download.js";
 import type { ZarrIndex, ZarrStore } from "../../../shared/contract/zarr-index.js";
 import { type BidsFilterOptions, buildBidsFilterArgs, matchesBidsFilter } from "../bids-filter.js";
-import type { ObjectKind, PlannedObject, StorePlan } from "./types.js";
+import type { AbsentRule, ObjectKind, PlannedObject, StorePlan } from "./types.js";
 
 export class ZarrSelectionError extends Error {
   constructor(message: string) {
@@ -147,75 +148,128 @@ export async function planStore(
     bound: null,
     position: 0,
   });
+  const fetchMeta = async (fullKey: string, kind: ObjectKind): Promise<unknown> => {
+    const doc = await getDoc(fullKey, kind);
+    meta.push(metaObject(fullKey, kind));
+    return doc;
+  };
+
+  /**
+   * Plan the chunks of one array. `absentFor(array has no digests)` is the heuristic that may
+   * accept a 403 on a chunk of it; an array that carries `chunk_digests` gets none, and is
+   * asked only for the keys the digests name.
+   */
+  function addChunks(
+    arrayKey: string,
+    doc: unknown,
+    kind: "level0" | "view",
+    stratum: string,
+    into: PlannedObject[],
+    absent: AbsentRule | undefined,
+  ): void {
+    const arrayPath = arrayKey.slice(0, -"/zarr.json".length);
+    const derived = chunkKeysForArray(arrayPath, doc);
+    const perChunk = maxStoredBytesPerChunk(doc);
+    if (perChunk === null && derived.length > 0) unbounded.push(arrayPath);
+    const digests = chunkDigestsFromArray(doc);
+    const named = new Map<string, string>();
+    if (digests !== null) {
+      const derivedSet = new Set(derived);
+      for (const [key, digest] of Object.entries(digests)) {
+        const full = `${arrayPath}/${key}`;
+        if (!derivedSet.has(full)) {
+          throw new ZarrKeyDerivationError(
+            `${arrayPath}/zarr.json names a chunk the layout does not derive: ${key}`,
+          );
+        }
+        named.set(full, digest);
+      }
+    }
+    // Once an array carries its digests, a key it does not name is never requested.
+    const keys = digests === null ? derived : derived.filter((k) => named.has(k));
+    keys.forEach((fullKey, i) => {
+      const producerDigest = named.get(fullKey);
+      into.push({
+        key: rel(fullKey),
+        fullKey,
+        kind,
+        stratum,
+        bound: perChunk,
+        ...(producerDigest !== undefined ? { producerDigest } : {}),
+        position: i / keys.length,
+        ...(digests === null && absent !== undefined ? { absent } : {}),
+      });
+    });
+  }
 
   const rootKey = `${zarr}/zarr.json`;
-  const rootDoc = await getDoc(rootKey, "meta0");
-  meta.push(metaObject(rootKey, "meta0"));
+  const rootDoc = await fetchMeta(rootKey, "meta0");
 
   for (const groupKey of groupKeysFromStoreRoot(zarr, rootDoc)) {
     const group = groupKey.slice(zarr.length + 1, -"/zarr.json".length);
-    const groupDoc = await getDoc(groupKey, "meta0");
-    meta.push(metaObject(groupKey, "meta0"));
+    const groupDoc = await fetchMeta(groupKey, "meta0");
 
     const [levelZeroKey, viewGroupKey, ...viewLevelKeys] = arrayKeysFromGroup(
       zarr,
       group,
       groupDoc,
     ) as [string, string, ...string[]];
-    const arrays: Array<{ key: string; kind: ObjectKind; chunks: boolean }> = [
-      { key: levelZeroKey, kind: "meta0", chunks: true },
-    ];
-    if (!options.level0Only) {
-      arrays.push({ key: viewGroupKey, kind: "metaView", chunks: false });
-      for (const key of viewLevelKeys) arrays.push({ key, kind: "metaView", chunks: true });
+    const levelZeroDoc = await fetchMeta(levelZeroKey, "meta0");
+    const levelZeroDigests = chunkDigestsFromArray(levelZeroDoc);
+    // The constant-group heuristic needs the level-0 array's own say (its per-channel scales)
+    // and, to be consulted at all, no digests on it.
+    const firstShard = chunkKeysForArray(
+      levelZeroKey.slice(0, -"/zarr.json".length),
+      levelZeroDoc,
+    )[0];
+    const constantGroup: AbsentRule | undefined =
+      levelZeroDigests === null && firstShard !== undefined && hasConstantScales(levelZeroDoc)
+        ? { rule: "constant-group", firstShard }
+        : undefined;
+    if (!options.metadataOnly) {
+      addChunks(levelZeroKey, levelZeroDoc, "level0", "level0", level0, constantGroup);
     }
-    for (const array of arrays) {
-      const doc = await getDoc(array.key, array.kind);
-      meta.push(metaObject(array.key, array.kind));
-      if (!array.chunks || options.metadataOnly) continue;
-      const arrayPath = array.key.slice(0, -"/zarr.json".length);
-      const derived = chunkKeysForArray(arrayPath, doc);
-      const perChunk = maxStoredBytesPerChunk(doc);
-      if (perChunk === null && derived.length > 0) unbounded.push(arrayPath);
-      const digests = chunkDigestsFromArray(doc);
-      const named = new Map<string, string>();
-      if (digests !== null) {
-        const derivedSet = new Set(derived);
-        for (const [key, digest] of Object.entries(digests)) {
-          const full = `${arrayPath}/${key}`;
-          if (!derivedSet.has(full)) {
-            throw new ZarrKeyDerivationError(
-              `${arrayPath}/zarr.json names a chunk the layout does not derive: ${key}`,
-            );
-          }
-          named.set(full, digest);
-        }
+    if (options.level0Only) continue;
+    await fetchMeta(viewGroupKey, "metaView");
+    for (const key of viewLevelKeys) {
+      const doc = await fetchMeta(key, "metaView");
+      if (!options.metadataOnly) {
+        addChunks(
+          key,
+          doc,
+          "view",
+          viewLevelOf(key.slice(0, -"/zarr.json".length)),
+          views,
+          constantGroup,
+        );
       }
-      // Once an array carries its digests, a key it does not name is never requested.
-      const keys = digests === null ? derived : derived.filter((k) => named.has(k));
-      const kind: ObjectKind = array.kind === "meta0" ? "level0" : "view";
-      const stratum = kind === "level0" ? "level0" : viewLevelOf(arrayPath);
-      const into = kind === "level0" ? level0 : views;
-      keys.forEach((fullKey, i) => {
-        const producerDigest = named.get(fullKey);
-        into.push({
-          key: rel(fullKey),
-          fullKey,
-          kind,
-          stratum,
-          bound: perChunk,
-          ...(producerDigest !== undefined ? { producerDigest } : {}),
-          position: i / keys.length,
-        });
-      });
     }
   }
+
+  // The store root does not list its `events` group; its arrays exist only when it has events.
+  const eventsKey = `${zarr}/events/zarr.json`;
+  const eventsDoc = await fetchMeta(eventsKey, "meta0");
+  const eventChunks: PlannedObject[] = [];
+  for (const key of eventsArrayKeys(zarr, eventsDoc)) {
+    const doc = await fetchMeta(key, "meta0");
+    if (!options.metadataOnly) {
+      addChunks(key, doc, "level0", "events", eventChunks, { rule: "events" });
+    }
+  }
+
   return {
     zarr,
     path: store.path,
     ...(store.updated_utc ? { updated_utc: store.updated_utc } : {}),
     meta,
-    chunks: [...level0, ...views],
+    chunks: [...level0, ...eventChunks, ...views],
     unboundedArrays: unbounded,
   };
+}
+
+/** Does the level-0 array declare a scale of 0 or 1 for every channel? (`attributes.scale`, one
+ *  number per channel.) Part of a compatibility heuristic, see `acceptsAbsentFill`. */
+export function hasConstantScales(levelZeroDoc: unknown): boolean {
+  const scale = (levelZeroDoc as { attributes?: { scale?: unknown } } | null)?.attributes?.scale;
+  return Array.isArray(scale) && scale.length > 0 && scale.every((x) => x === 0 || x === 1);
 }

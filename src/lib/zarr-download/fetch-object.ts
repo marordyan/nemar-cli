@@ -41,6 +41,8 @@ const DEFAULT_BACKOFF_MS = 250;
 const DEFAULT_CONNECT_MS = 30_000;
 const DEFAULT_STALL_MS = 60_000;
 
+const EMPTY_MD5 = "d41d8cd98f00b204e9800998ecf8427e";
+
 export type IndexCheck = "unchanged" | "changed" | "unknown";
 
 export interface FetchObjectArgs {
@@ -62,6 +64,10 @@ export interface FetchObjectArgs {
   /** A conditional GET of `index.json`: has the dataset been re-converted? */
   recheckIndex: () => Promise<IndexCheck>;
   platform: NodeJS.Platform;
+  /** Asked once, after a 403 whose `index.json` re-check says unchanged (never when it changed
+   *  or could not be checked): true accepts the key as a chunk the converter never wrote (see
+   *  `absent.ts`, a compatibility heuristic), and nothing is retried or written. */
+  acceptAbsent?: () => Promise<boolean>;
   /** Called with what arrived, before the rename; `keep` discards it and leaves the final
    *  path as it is (a `zarr.json` identical to the one on disk). */
   beforeInstall?: (info: ArrivedObject) => Promise<"install" | "keep">;
@@ -80,7 +86,7 @@ export interface ArrivedObject {
 }
 
 export type FetchObjectResult =
-  | { status: "ok"; record: StoreObjectRecord; installed: boolean }
+  | { status: "ok"; record: StoreObjectRecord; installed: boolean; absentFill?: true }
   | { status: "inconsistent"; reason: string }
   | {
       status: "failed";
@@ -192,6 +198,20 @@ export async function fetchObject(args: FetchObjectArgs): Promise<FetchObjectRes
         return failed(`${args.recordKey}: HTTP 403 and index.json could not be re-checked`, {
           httpStatus: 403,
         });
+      }
+      if (args.acceptAbsent && (await args.acceptAbsent())) {
+        return {
+          status: "ok",
+          installed: false,
+          absentFill: true,
+          record: {
+            key: args.recordKey,
+            size: 0,
+            digest: EMPTY_MD5,
+            algorithm: "absent-fill",
+            mtime: new Date().toISOString(),
+          },
+        };
       }
       if (forbidden >= FORBIDDEN_RETRIES) {
         return failed(

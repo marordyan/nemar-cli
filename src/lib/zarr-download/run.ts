@@ -59,6 +59,7 @@ import {
   readBodyCapped,
   resolveBases,
 } from "../zarr-engine/http.js";
+import { acceptsAbsentFill } from "./absent.js";
 import {
   type DownloadFetcher,
   type FetchObjectResult,
@@ -152,6 +153,10 @@ export interface ZarrDownloadReport {
   status: DownloadManifest["status"];
   filesFetched: number;
   filesSkipped: number;
+  /** Chunk keys accepted as never written (403, a compatibility heuristic, see `absent.ts`):
+   *  recorded with size 0, no file on disk, and read as the fill value. Counted whether they
+   *  were found in this run or trusted from an earlier one. */
+  absentFillKeys: number;
   bytesFetched: number;
   bytesSkipped: number;
   stores: Array<{ zarr: string; state: StoreState; level0_complete: boolean }>;
@@ -409,7 +414,13 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     const abort = new AbortController();
     const errors: string[] = [];
     const notes: string[] = [];
-    const counters = { filesFetched: 0, filesSkipped: 0, bytesFetched: 0, bytesSkipped: 0 };
+    const counters = {
+      filesFetched: 0,
+      filesSkipped: 0,
+      absentFillKeys: 0,
+      bytesFetched: 0,
+      bytesSkipped: 0,
+    };
     let hadInfra = false;
     let outOfSpace = false;
     let consecutiveFailures = 0;
@@ -512,6 +523,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       }
     }
 
+    const firstShardProbes = new Map<string, Promise<boolean>>();
+
     // ----- a store's outcome ------------------------------------------------------------
 
     function fail(ctx: StoreCtx, kind: "failed" | "inconsistent", reason: string, infra: boolean) {
@@ -587,8 +600,18 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         for (const obj of ctx.plan.chunks) {
           const record = ctx.records.get(obj.key);
           const there = lstatOrNull(join(versionDir, obj.fullKey));
+          if (record?.algorithm === "absent-fill") {
+            // A record of an unwritten chunk: trusted while the heuristic still applies and
+            // there is still no file (one that appeared is checked like any other).
+            if (obj.absent !== undefined && there === null) {
+              counters.absentFillKeys++;
+              continue;
+            }
+            ctx.records.delete(obj.key);
+          }
           const trusted =
             record !== undefined &&
+            record.algorithm !== "absent-fill" &&
             there?.isFile() === true &&
             there.size === record.size &&
             isoMtime(there) === record.mtime;
@@ -732,6 +755,28 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       }
     }
 
+    /** Does a group's first level-0 shard answer 403 too? One GET per key, remembered. The
+     *  body, if there is one, is not read. */
+    function firstShardAbsent(fullKey: string): Promise<boolean> {
+      let probe = firstShardProbes.get(fullKey);
+      if (probe === undefined) {
+        probe = (async () => {
+          try {
+            const response = await fetcher(urlOf(fullKey), {
+              headers: { "Accept-Encoding": "identity" },
+              signal: abort.signal,
+            });
+            await response.body?.cancel().catch(() => undefined);
+            return response.status === 403;
+          } catch {
+            return false;
+          }
+        })();
+        firstShardProbes.set(fullKey, probe);
+      }
+      return probe;
+    }
+
     /** Check an object that is on disk but not trusted by its record, or fetch it. */
     async function processObject(ctx: StoreCtx, obj: PlannedObject): Promise<void> {
       const dest = join(versionDir, obj.fullKey);
@@ -760,11 +805,15 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         recordKey: obj.key,
         isMetadata: false,
         ...(obj.producerDigest ? { producerDigest: obj.producerDigest } : {}),
+        acceptAbsent: () => acceptsAbsentFill(obj, (shard) => firstShardAbsent(shard)),
       });
       if (result.status === "ok") {
         ctx.records.set(result.record);
-        counters.filesFetched++;
-        counters.bytesFetched += result.record.size;
+        if (result.absentFill) counters.absentFillKeys++;
+        else {
+          counters.filesFetched++;
+          counters.bytesFetched += result.record.size;
+        }
         consecutiveFailures = 0;
         await settle(ctx, obj, true);
         return;

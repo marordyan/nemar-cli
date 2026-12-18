@@ -1299,7 +1299,7 @@
     "test/zarr-doctor-cli.test.ts": 16928,
     "test/zarr-download-absent.test.ts": 4956,
     "test/zarr-download-bound.test.ts": 1582,
-    "test/zarr-download-command.test.ts": 5865,
+    "test/zarr-download-command.test.ts": 8255,
     "test/zarr-download-crash.test.ts": 3726,
     "test/zarr-download-flags.test.ts": 2940,
     "test/zarr-download-fs-safe.test.ts": 975,

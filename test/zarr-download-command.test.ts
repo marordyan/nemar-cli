@@ -128,9 +128,8 @@ beforeEach(() => {
   __resetStoreCacheForTesting();
 });
 afterEach(() => {
-  if (previousConfigDir === undefined) process.env.NEMAR_CONFIG_DIR = undefined;
+  if (previousConfigDir === undefined) Reflect.deleteProperty(process.env, "NEMAR_CONFIG_DIR");
   else process.env.NEMAR_CONFIG_DIR = previousConfigDir;
-  if (previousConfigDir === undefined) delete process.env.NEMAR_CONFIG_DIR;
   __resetStoreCacheForTesting();
   rmSync(configDir, { recursive: true, force: true });
 });

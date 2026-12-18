@@ -155,7 +155,8 @@ class Terminal {
 
 interface RootChoice {
   path: string;
-  /** The user agreed to save `path` as the data root; done once the download has started. */
+  /** The user agreed to save `path` as the data root; saved only after the run returns
+   *  `complete`, `partial` or `declined`. */
   saveOnStart?: boolean;
   /** Set for `-o`: the dataset folder, directly inside `path`. */
   datasetDir?: string;
@@ -378,10 +379,11 @@ export async function runZarrDownloadCommand(
 
     const d = decision.value;
     if (d.kind === "refused") throw new Refusal(d.message, d.hint);
-    // The root was writable and the index was found: keep the answer given at the offer.
+    // The run returned complete, partial or declined: the root was writable and the index was
+    // found, so keep the answer given at the offer. A failed run saves nothing.
     if (pendingSave !== null) {
       if (report.outcome !== "failed") saveRoot(pendingSave, say);
-      else say(`The data root was not saved: the download did not start (${pendingSave}).`);
+      else say(`The data root was not saved: the download failed (${pendingSave}).`);
       pendingSave = null;
     }
     return finish(report, d.kind === "declined", options, { log, error, say, json });

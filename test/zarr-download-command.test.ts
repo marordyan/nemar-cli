@@ -401,7 +401,7 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
       { answers: ["y"], retry: { attempts: 2, backoffMs: 1 } },
     );
     expect(failed.result.report?.outcome).toBe("failed");
-    expect(failed.out.join("\n")).toMatch(/not saved: the download did not start/);
+    expect(failed.out.join("\n")).toMatch(/not saved: the download failed/);
     expect(getZarrDataRoot()).toBeUndefined();
   });
 
@@ -436,6 +436,28 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
     );
     const r = await cmd([ID], { dataRoot: undefined, output: out, yes: true });
     expect(r.err.join("\n")).toContain(`nemar zarr unlock -o '${out}'`);
+  });
+
+  test("a held lock in a data root with a space gives a quoted unlock command", async () => {
+    const root = join(h.root, "my data");
+    const lock = join(root, ID, ".nemar", "download.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(
+      join(lock, "owner.json"),
+      JSON.stringify({
+        token: "t",
+        host: "another-host",
+        machine_id: "other",
+        boot_id: null,
+        pid: 4242,
+        start_time: "123",
+        nemar_version: "0.0.0",
+        command: "x",
+        started_utc: "2026-12-10T00:00:00Z",
+      }),
+    );
+    const r = await cmd([ID], { dataRoot: root, yes: true });
+    expect(r.err.join("\n")).toContain(`nemar zarr unlock ${ID} --data-root '${root}'`);
   });
 
   test("when a different root is saved, the download warns that readers keep reading the saved one", async () => {

@@ -397,7 +397,7 @@ function refusal(
       : `If that run is no longer alive, release the lock with: ${
           options.folder
             ? `nemar zarr unlock -o ${shellQuote(options.folder)}`
-            : `nemar zarr unlock ${options.datasetId} --data-root ${options.root}`
+            : `nemar zarr unlock ${options.datasetId} --data-root ${shellQuote(options.root)}`
         }`;
   return new ZarrLockError(
     `${options.folder ? `Another download holds the lock of the -o folder ${options.folder}` : `Another download of ${options.datasetId} holds the lock in ${options.root}`}: ${who} (${decision.reason}). ${how}`,

@@ -379,6 +379,65 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
     expect(getZarrDataRoot()).toBeUndefined();
   });
 
+  test("a root is saved only once the download has started: a typo'd id, a missing index and a failed run save nothing", async () => {
+    const typo = await cmd(["nm009999"], { dataRoot: h.root }, { answers: ["y"] });
+    expect(typo.result.code).toBe(1);
+    expect(typo.prompts).toContain("as your data root?");
+    expect(typo.out.join("\n")).toMatch(/not saved: the download did not start/);
+    expect(getZarrDataRoot()).toBeUndefined();
+
+    const bad = await cmd(["nm00000"], { dataRoot: h.root }, { answers: ["y"] });
+    expect(bad.result.code).toBe(1);
+    expect(getZarrDataRoot()).toBeUndefined();
+
+    h.stand.fault(`${ID}/zarr/${S1.zarr}/eeg_250hz/0/c/0/0`, {
+      kind: "status",
+      status: 500,
+      times: 1000,
+    });
+    const failed = await cmd(
+      [ID],
+      { subjects: "sub-01", dataRoot: h.root },
+      { answers: ["y"], retry: { attempts: 2, backoffMs: 1 } },
+    );
+    expect(failed.result.report?.outcome).toBe("failed");
+    expect(failed.out.join("\n")).toMatch(/not saved: the download did not start/);
+    expect(getZarrDataRoot()).toBeUndefined();
+  });
+
+  test("a declined size prompt still saves the root: the root was writable and the index found", async () => {
+    declareHugeLevel0();
+    const r = await cmd(
+      [ID],
+      { subjects: "sub-01", dataRoot: h.root },
+      { answers: ["y", "n"], freeBytes: HUGE_DISK },
+    );
+    expect(r.result.report?.outcome).toBe("declined");
+    expect(getZarrDataRoot()).toBe(h.root);
+  });
+
+  test("a held -o lock in a folder with a space gives a quoted unlock command", async () => {
+    const out = join(h.root, "my data", ID);
+    const lock = join(out, ".nemar", "download.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(
+      join(lock, "owner.json"),
+      JSON.stringify({
+        token: "t",
+        host: "another-host",
+        machine_id: "other",
+        boot_id: null,
+        pid: 4242,
+        start_time: "123",
+        nemar_version: "0.0.0",
+        command: "x",
+        started_utc: "2026-12-10T00:00:00Z",
+      }),
+    );
+    const r = await cmd([ID], { dataRoot: undefined, output: out, yes: true });
+    expect(r.err.join("\n")).toContain(`nemar zarr unlock -o '${out}'`);
+  });
+
   test("when a different root is saved, the download warns that readers keep reading the saved one", async () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "zarr-cmd-saved-"));
     try {
@@ -648,38 +707,40 @@ describe.skipIf(!ready)("prompts, -o folders and a root that cannot be saved", (
     expect(unlockHidden.err.join("\n")).toMatch(/-o needs confirmation/);
   });
 
-  test("-o into a writable folder whose parent is not writable works, and its free space is measured there", async () => {
-    if (rootless) return;
-    const parent = join(h.root, "readonly-parent");
-    const out = join(parent, ID);
-    mkdirSync(out, { recursive: true, mode: 0o755 });
-    chmodSync(parent, 0o555);
-    try {
-      const seen: string[] = [];
-      const r = await cmd(
-        [ID],
-        {
-          dataRoot: undefined,
-          output: out,
-          subjects: "sub-01",
-          yes: true,
-        },
-        {
-          freeBytes: () => {
-            seen.push("asked");
-            return 100 * 1000 ** 4;
+  test.skipIf(rootless)(
+    "-o into a writable folder whose parent is not writable works, and its free space is measured there",
+    async () => {
+      const parent = join(h.root, "readonly-parent");
+      const out = join(parent, ID);
+      mkdirSync(out, { recursive: true, mode: 0o755 });
+      chmodSync(parent, 0o555);
+      try {
+        const seen: string[] = [];
+        const r = await cmd(
+          [ID],
+          {
+            dataRoot: undefined,
+            output: out,
+            subjects: "sub-01",
+            yes: true,
           },
-        },
-      );
-      expect(r.result.report?.outcome).toBe("complete");
-      expect(r.result.report?.versionDir).toBe(
-        join(out, "zarr", r.result.report?.versionId as string),
-      );
-      expect(seen).toEqual(["asked"]);
-    } finally {
-      chmodSync(parent, 0o755);
-    }
-  });
+          {
+            freeBytes: () => {
+              seen.push("asked");
+              return 100 * 1000 ** 4;
+            },
+          },
+        );
+        expect(r.result.report?.outcome).toBe("complete");
+        expect(r.result.report?.versionDir).toBe(
+          join(out, "zarr", r.result.report?.versionId as string),
+        );
+        expect(seen).toEqual(["asked"]);
+      } finally {
+        chmodSync(parent, 0o755);
+      }
+    },
+  );
 
   test("-o creates a missing folder, and refuses one that is not writable, naming it as the -o folder", async () => {
     const made = join(h.root, "new", "deeper", ID);
@@ -709,8 +770,7 @@ describe.skipIf(!ready)("prompts, -o folders and a root that cannot be saved", (
     expect(h.stand.requestLog).toEqual([]);
   });
 
-  test("a root that cannot be saved warns, and the download goes on", async () => {
-    if (rootless) return;
+  test.skipIf(rootless)("a root that cannot be saved warns, and the download goes on", async () => {
     chmodSync(configDir, 0o555);
     try {
       const r = await cmd([ID], { subjects: "sub-01", dataRoot: h.root }, { answers: ["y"] });

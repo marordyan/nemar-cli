@@ -155,6 +155,8 @@ class Terminal {
 
 interface RootChoice {
   path: string;
+  /** The user agreed to save `path` as the data root; done once the download has started. */
+  saveOnStart?: boolean;
   /** Set for `-o`: the dataset folder, directly inside `path`. */
   datasetDir?: string;
   source: ResolvedDataRoot["source"] | "output";
@@ -341,11 +343,13 @@ export async function runZarrDownloadCommand(
   const say = json ? error : log;
   const env = io.env ?? process.env;
   const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stderr);
+  let pendingSave: string | null = null;
   try {
     const targets = parseTargets(args, options);
     checkOptions(options, targets.prefixes.length > 0);
     const jobs = parseJobs(options.jobs);
     const root = await chooseRoot(options, targets.datasetId, env, terminal, say);
+    if (root.saveOnStart) pendingSave = root.path;
 
     const decision: { value: Decision } = { value: { kind: "pending" } };
     const report = await runZarrDownload({
@@ -374,11 +378,31 @@ export async function runZarrDownloadCommand(
 
     const d = decision.value;
     if (d.kind === "refused") throw new Refusal(d.message, d.hint);
+    // The root was writable and the index was found: keep the answer given at the offer.
+    if (pendingSave !== null) {
+      if (report.outcome !== "failed") saveRoot(pendingSave, say);
+      else say(`The data root was not saved: the download did not start (${pendingSave}).`);
+      pendingSave = null;
+    }
     return finish(report, d.kind === "declined", options, { log, error, say, json });
   } catch (err) {
+    if (pendingSave !== null) {
+      say(`The data root was not saved: the download did not start (${pendingSave}).`);
+    }
     return failure(err, { error, json });
   } finally {
     terminal.close();
+  }
+}
+
+/** Save the data root the user agreed to; a failure to save is a warning, not an error. */
+function saveRoot(path: string, say: (line: string) => void): void {
+  try {
+    setZarrDataRoot(path);
+    say(`Saved the data root: ${path}`);
+  } catch (err) {
+    const code = (err as { code?: string } | null)?.code ?? "error";
+    say(`Warning: could not save the data root: ${plain(code)}. The download used ${path}.`);
   }
 }
 
@@ -424,14 +448,10 @@ async function chooseRoot(
   const saved = getZarrDataRoot();
   const savedPath = savedRootPath(saved);
   if (root.source === "flag" && saved === undefined && terminal.isTTY && options.yes !== true) {
+    // Only the answer is taken here; it is saved once the download has started (see
+    // `saveRoot`), so a typo'd id or a root that cannot be written never gets saved.
     if (await terminal.confirm(`Save ${root.path} as your data root?`)) {
-      try {
-        setZarrDataRoot(root.path);
-        say(`Saved the data root: ${root.path}`);
-      } catch (err) {
-        const code = (err as { code?: string } | null)?.code ?? "error";
-        say(`Warning: could not save the data root: ${plain(code)}. Continuing with ${root.path}.`);
-      }
+      return { path: root.path, source: root.source, saveOnStart: true };
     }
   } else if (root.source !== "config" && saved !== undefined && savedPath !== root.path) {
     say(

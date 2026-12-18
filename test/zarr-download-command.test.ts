@@ -11,7 +11,15 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -82,12 +90,14 @@ async function cmd(
 ): Promise<Ran> {
   const out: string[] = [];
   const err: string[] = [];
-  const output = new PassThrough();
+  const { answers, ...rest } = io;
+  // The prompts go to their own stream, which is a terminal exactly when answers are simulated.
+  const output = new PassThrough() as PassThrough & { isTTY?: boolean };
+  if (answers !== undefined) output.isTTY = true;
   let prompts = "";
   output.on("data", (b) => {
     prompts += b.toString();
   });
-  const { answers, ...rest } = io;
   // A test that is not about the data-root offer takes its root from the variable, so no
   // question about saving it comes before the one under test.
   const rootFromEnv = answers !== undefined && !("dataRoot" in options);
@@ -453,6 +463,8 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
     const r = await cmd([ID], { dataRoot: undefined, output: out, subjects: "sub-01", yes: true });
     expect(r.result).toMatchObject({ code: 1, answered: true });
     expect(r.err.join("\n")).toMatch(/another-host/);
+    expect(r.err.join("\n")).toContain(`nemar zarr unlock -o ${out}`);
+    expect(r.err.join("\n")).not.toMatch(/data root/);
     expect(existsSync(join(out, "zarr"))).toBe(false);
   });
 
@@ -598,6 +610,116 @@ describe.skipIf(!ready)("size and confirmation", () => {
     expect(r.out.join("\n")).toMatch(/may fill the disk; it stops cleanly and can be resumed/);
     expect(r.prompts).toBe("");
     h.expectIdenticalToServer(r.result.report?.versionDir as string);
+  });
+});
+
+describe.skipIf(!ready)("prompts, -o folders and a root that cannot be saved", () => {
+  const rootless = process.getuid?.() === 0;
+
+  test("prompts go to the prompt stream: --json leaves standard output as one document", async () => {
+    declareHugeLevel0();
+    const r = await cmd(
+      [ID],
+      { subjects: "sub-01", json: true },
+      { answers: ["n"], freeBytes: HUGE_DISK },
+    );
+    expect(r.prompts).toMatch(/Download about [\d.]+ GB\? \[y\/N\]/);
+    expect(r.out).toHaveLength(1);
+    expect(r.json()).toMatchObject({ outcome: "declined" });
+    expect(r.out.join("")).not.toMatch(/\[y\/N\]/);
+    expect(r.result.code).toBe(0);
+  });
+
+  test("answers from a terminal are not enough: a prompt stream that is not one means no terminal", async () => {
+    declareHugeLevel0();
+    const hidden = new PassThrough();
+    const r = await cmd(
+      [ID],
+      { subjects: "sub-01" },
+      { answers: ["y"], output: hidden, freeBytes: HUGE_DISK },
+    );
+    expect(r.result).toMatchObject({ code: 1, answered: true });
+    expect(r.err.join("\n")).toMatch(/no terminal to ask/);
+    const unlockHidden = await cmd(
+      [ID],
+      { yes: false, output: join(h.root, "o", ID) },
+      { answers: ["y"], output: hidden },
+    );
+    expect(unlockHidden.err.join("\n")).toMatch(/-o needs confirmation/);
+  });
+
+  test("-o into a writable folder whose parent is not writable works, and its free space is measured there", async () => {
+    if (rootless) return;
+    const parent = join(h.root, "readonly-parent");
+    const out = join(parent, ID);
+    mkdirSync(out, { recursive: true, mode: 0o755 });
+    chmodSync(parent, 0o555);
+    try {
+      const seen: string[] = [];
+      const r = await cmd(
+        [ID],
+        {
+          dataRoot: undefined,
+          output: out,
+          subjects: "sub-01",
+          yes: true,
+        },
+        {
+          freeBytes: () => {
+            seen.push("asked");
+            return 100 * 1000 ** 4;
+          },
+        },
+      );
+      expect(r.result.report?.outcome).toBe("complete");
+      expect(r.result.report?.versionDir).toBe(
+        join(out, "zarr", r.result.report?.versionId as string),
+      );
+      expect(seen).toEqual(["asked"]);
+    } finally {
+      chmodSync(parent, 0o755);
+    }
+  });
+
+  test("-o creates a missing folder, and refuses one that is not writable, naming it as the -o folder", async () => {
+    const made = join(h.root, "new", "deeper", ID);
+    const ok = await cmd([ID], {
+      dataRoot: undefined,
+      output: made,
+      subjects: "sub-01",
+      yes: true,
+      data: false,
+    });
+    expect(ok.result.code).toBe(0);
+    expect(existsSync(join(made, ".nemar"))).toBe(true);
+    const file = join(h.root, "afile");
+    writeFileSync(file, "x");
+    const bad = await cmd([ID], { dataRoot: undefined, output: file, yes: true });
+    expect(bad.result).toMatchObject({ code: 1, answered: true });
+    expect(bad.err.join("\n")).toMatch(/\(the -o folder\)/);
+    expect(bad.err.join("\n")).not.toMatch(/data root/);
+  });
+
+  test("-o / is refused", async () => {
+    for (const output of ["/", "//", "/."]) {
+      const r = await cmd([ID], { dataRoot: undefined, output, yes: true });
+      expect(r.result, output).toMatchObject({ code: 1, answered: true });
+      expect(r.err.join("\n"), output).toMatch(/filesystem root/);
+    }
+    expect(h.stand.requestLog).toEqual([]);
+  });
+
+  test("a root that cannot be saved warns, and the download goes on", async () => {
+    if (rootless) return;
+    chmodSync(configDir, 0o555);
+    try {
+      const r = await cmd([ID], { subjects: "sub-01", dataRoot: h.root }, { answers: ["y"] });
+      expect(r.result.report?.outcome).toBe("complete");
+      expect(r.out.join("\n")).toMatch(/Warning: could not save the data root: \w+/);
+      expect(r.err.join("\n")).not.toMatch(/Unexpected/);
+    } finally {
+      chmodSync(configDir, 0o755);
+    }
   });
 });
 
@@ -776,20 +898,28 @@ describe.skipIf(!ready)("nemar zarr unlock", () => {
     return lock;
   };
   const unlock = async (
-    options: { yes?: boolean; json?: boolean } = {},
+    options: {
+      yes?: boolean;
+      json?: boolean;
+      output?: string;
+      dataRoot?: string;
+      id?: string;
+    } = {},
     io: Partial<CommandIo> & { answers?: string[] } = {},
   ) => {
     const out: string[] = [];
     const err: string[] = [];
-    const output = new PassThrough();
+    const { answers, ...rest } = io;
+    const output = new PassThrough() as PassThrough & { isTTY?: boolean };
+    if (answers !== undefined) output.isTTY = true;
     let prompts = "";
     output.on("data", (b) => {
       prompts += b.toString();
     });
-    const { answers, ...rest } = io;
+    const { id, ...unlockOptions } = options;
     const result = await runZarrUnlockCommand(
-      ID,
-      { dataRoot: h.root, ...options },
+      "id" in options ? id : ID,
+      "output" in options ? unlockOptions : { dataRoot: h.root, ...unlockOptions },
       {
         input: answers ? terminal(answers) : noTerminal(),
         output,
@@ -862,5 +992,77 @@ describe.skipIf(!ready)("nemar zarr unlock", () => {
     const done = await cliRun(["zarr", "unlock", ID, "--data-root", h.root, "--yes"]);
     expect(done.exitCode).toBe(0);
     expect(existsSync(lock)).toBe(false);
+  });
+  describe("for a download made with -o", () => {
+    const folder = () => join(h.root, "mydata");
+    const folderLock = () => {
+      const lock = join(folder(), ".nemar", "download.lock");
+      mkdirSync(lock, { recursive: true });
+      writeFileSync(
+        join(lock, "owner.json"),
+        JSON.stringify({
+          token: "t",
+          host: "another-host",
+          machine_id: "other",
+          boot_id: null,
+          pid: 4242,
+          start_time: "123",
+          nemar_version: "0.0.0",
+          command: "nemar zarr download nm000001 -o mydata",
+          started_utc: "2026-12-10T00:00:00Z",
+        }),
+      );
+      return lock;
+    };
+
+    test("a folder with any name: refused without --yes, declined and confirmed in a terminal", async () => {
+      const lock = folderLock();
+      const refused = await unlock({ output: folder(), id: undefined });
+      expect(refused.result).toMatchObject({ code: 1, answered: true });
+      expect(refused.out.join("\n")).toMatch(/host\s+another-host/);
+      expect(refused.out.join("\n")).toMatch(/the -o folder .*mydata/);
+      expect(existsSync(lock)).toBe(true);
+      const declined = await unlock({ output: folder(), id: undefined }, { answers: ["n"] });
+      expect(declined.result.code).toBe(0);
+      expect(existsSync(lock)).toBe(true);
+      const yes = await unlock({ output: folder(), id: undefined }, { answers: ["y"] });
+      expect(yes.result.code).toBe(0);
+      expect(existsSync(lock)).toBe(false);
+    });
+
+    test("with --yes through the CLI, and a download then proceeds", async () => {
+      const lock = folderLock();
+      const blocked = await cmd([ID], {
+        dataRoot: undefined,
+        output: folder(),
+        subjects: "sub-01",
+        yes: true,
+      });
+      expect(blocked.result.code).toBe(1);
+      expect(blocked.err.join("\n")).toContain(`nemar zarr unlock -o ${folder()}`);
+      const done = await cliRun(["zarr", "unlock", "-o", folder(), "--yes"]);
+      expect(done.exitCode, done.stderr).toBe(0);
+      expect(existsSync(lock)).toBe(false);
+      const after = await cmd([ID], {
+        dataRoot: undefined,
+        output: folder(),
+        subjects: "sub-01",
+        yes: true,
+      });
+      expect(after.result.report?.outcome).toBe("complete");
+      const none = await cliRun(["zarr", "unlock", "-o", folder(), "--yes"]);
+      expect(none.stdout).toMatch(/No download lock is held/);
+    });
+
+    test("-o with --data-root, -o with an id, and -o / are refused", async () => {
+      const both = await unlock({ output: folder(), id: undefined, dataRoot: h.root, yes: true });
+      expect(both.err.join("\n")).toMatch(/-o or --data-root, not both/);
+      const withId = await unlock({ output: folder(), yes: true });
+      expect(withId.err.join("\n")).toMatch(/dataset id or -o <folder>, not both/);
+      const root = await unlock({ output: "/", id: undefined, yes: true });
+      expect(root.err.join("\n")).toMatch(/filesystem root/);
+      const neither = await unlock({ id: undefined, yes: true });
+      expect(neither.err.join("\n")).toMatch(/Give a dataset id/);
+    });
   });
 });

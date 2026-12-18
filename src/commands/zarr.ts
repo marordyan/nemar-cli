@@ -623,11 +623,12 @@ zarrCommand
 zarrCommand
   .command("unlock")
   .description("Break a download lock that was not recovered automatically")
-  .argument("<dataset>", "Dataset id (like nm000104)")
+  .argument("[dataset]", "Dataset id (like nm000104); not with -o")
   .option("--data-root <dir>", "Data root (default: NEMAR_ZARR_DATA_ROOT, then the saved root)")
+  .option("-o, --output <dir>", "The folder of a download made with -o, instead of an id")
   .option("-y, --yes", "Break the lock without asking (needed with no terminal)")
   .option("--json", "Print JSON")
   .addHelpText("after", UNLOCK_HELP)
-  .action(async (dataset: string, options: ZarrUnlockOptions) => {
+  .action(async (dataset: string | undefined, options: ZarrUnlockOptions) => {
     exitWith(await runZarrUnlockCommand(dataset, options));
   });

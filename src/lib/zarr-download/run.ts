@@ -26,13 +26,17 @@
 
 import { createHash } from "node:crypto";
 import {
+  constants,
   type Stats,
+  accessSync,
   createReadStream,
   existsSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
@@ -113,8 +117,8 @@ export interface ZarrDownloadOptions {
   datasetId: string;
   /** Absolute data root. */
   root: string;
-  /** The dataset's own folder, when it is not `<root>/<id>` (`-o X`: X is the dataset folder, and
-   *  `root` is its parent). The copy goes to `<datasetDir>/zarr/<version>/` and the lock and
+  /** The dataset's own folder, when it is not `<root>/<id>` (`-o X`: X is the dataset folder; it
+   *  is created and checked itself, and `root` is not touched). The copy goes to `<datasetDir>/zarr/<version>/` and the lock and
    *  other bookkeeping to `<datasetDir>/.nemar/`. Absolute. */
   datasetDir?: string;
   selection: RunSelection;
@@ -382,6 +386,21 @@ function loadPreviousManifest(versionDir: string): DownloadManifest | null {
   }
 }
 
+/** Create `dir` if needed and check it is writable; the error names the `-o` folder. */
+function ensureWritableFolder(dir: string): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!statSync(dir).isDirectory())
+      throw new DataRootError(`${dir} (the -o folder) is not a directory.`);
+    accessSync(dir, constants.W_OK);
+  } catch (err) {
+    if (err instanceof DataRootError) throw err;
+    throw new DataRootError(
+      `Cannot use ${dir} (the -o folder): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 export async function runZarrDownload(options: ZarrDownloadOptions): Promise<ZarrDownloadReport> {
   const { datasetId, root, level0Only, metadataOnly, verify } = options;
   const platform = options.platform ?? process.platform;
@@ -403,17 +422,18 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   const indexLastModifiedMs = index.lastModified ? Date.parse(index.lastModified) : undefined;
   const resolved = resolveSelection(index.doc, options.selection);
 
-  ensureWritableDataRoot(root);
+  // With a dataset folder (`-o`), that folder is what must exist, be writable and be measured:
+  // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
   const datasetDir = options.datasetDir ?? join(root, datasetId);
-  if (options.datasetDir !== undefined && dirname(datasetDir) !== root) {
-    throw new DataRootError("datasetDir must be directly inside the data root.");
-  }
+  if (options.datasetDir !== undefined) ensureWritableFolder(options.datasetDir);
+  else ensureWritableDataRoot(root);
   const versionDir = join(datasetDir, "zarr", versionId);
 
   const lock: DownloadLock = await acquireDownloadLock({
-    root,
     // The lock lives at <root>/<name>/.nemar/, which is <datasetDir>/.nemar/ for either layout.
+    root: dirname(datasetDir),
     datasetId: basename(datasetDir),
+    ...(options.datasetDir !== undefined ? { folder: datasetDir } : {}),
     command: (options.command ?? process.argv.slice(1).join(" ")).slice(0, 500),
     ...(options.lockOwner ? { owner: options.lockOwner } : {}),
   });
@@ -727,7 +747,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           n + (c.plan?.meta.reduce((m, o) => m + (c.records.get(o.key)?.size ?? 0), 0) ?? 0),
         0,
       );
-    const availableBytes = options.freeBytes ? await options.freeBytes() : freeBytesOf(root);
+    const availableBytes = options.freeBytes ? await options.freeBytes() : freeBytesOf(datasetDir);
     const inputs = { todo, metadataBytes, jobs, availableBytes };
     let size: SizeReport = {
       ...sizeBound(inputs),

@@ -15,7 +15,7 @@
  *    warns; an estimate above 50 GB asks (no terminal: `--yes` or refused).
  */
 
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, parse, resolve } from "node:path";
 import { ZarrManifestVersionError } from "../../../shared/contract/zarr-download.js";
 import { DATASET_ID_RE } from "../../../shared/contract/zarr-index.js";
 import {
@@ -82,7 +82,8 @@ export interface ZarrDownloadCommandOptions {
 export interface CommandIo {
   /** Where answers are read from; `isTTY` decides whether a question may be asked at all. */
   input?: NodeJS.ReadableStream & { isTTY?: boolean };
-  output?: NodeJS.WritableStream;
+  /** Where prompts are written; default standard error. */
+  output?: NodeJS.WritableStream & { isTTY?: boolean };
   env?: Record<string, string | undefined>;
   /** Standard output and standard error lines; default `console.log` and `console.error`. */
   log?: (line: string) => void;
@@ -125,11 +126,14 @@ class Terminal {
   private reader: LineReader | null = null;
   constructor(
     private readonly input: NodeJS.ReadableStream & { isTTY?: boolean },
-    private readonly output: NodeJS.WritableStream,
+    private readonly output: NodeJS.WritableStream & { isTTY?: boolean },
   ) {}
 
+  /** A question may be asked only when both the answers and the prompt are on a terminal: the
+   *  prompt goes to standard error, so a redirected one would be invisible, and with `--json`
+   *  standard output must hold the report alone. */
   get isTTY(): boolean {
-    return this.input.isTTY === true;
+    return this.input.isTTY === true && this.output.isTTY === true;
   }
 
   /** Ask a yes/no question (default no). Only call it when {@link isTTY}. */
@@ -163,6 +167,18 @@ function savedRootPath(saved: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** The `-o` folder, absolute; a filesystem root (or anything with no name) is refused. */
+function outputFolder(raw: string): string {
+  const path = resolve(raw);
+  if (path === parse(path).root || basename(path) === "") {
+    throw new Refusal(
+      `-o ${plain(raw)} is a filesystem root, not a folder for the dataset.`,
+      "Give a folder to hold this one dataset, like -o ~/nemar-data/nm000104.",
+    );
+  }
+  return path;
 }
 
 /** The root for a command that has no `-o`: flag, then variable, then config; none refuses. */
@@ -324,7 +340,7 @@ export async function runZarrDownloadCommand(
   // Under --json standard output holds the report and nothing else.
   const say = json ? error : log;
   const env = io.env ?? process.env;
-  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stdout);
+  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stderr);
   try {
     const targets = parseTargets(args, options);
     checkOptions(options, targets.prefixes.length > 0);
@@ -380,7 +396,7 @@ async function chooseRoot(
     }
     // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0185 decision 4):
     // the copy goes to <path>/zarr/<version>/, and the data root that would find it is the parent.
-    const path = resolve(options.output);
+    const path = outputFolder(options.output);
     const parent = dirname(path);
     say(
       `Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`,
@@ -409,8 +425,13 @@ async function chooseRoot(
   const savedPath = savedRootPath(saved);
   if (root.source === "flag" && saved === undefined && terminal.isTTY && options.yes !== true) {
     if (await terminal.confirm(`Save ${root.path} as your data root?`)) {
-      setZarrDataRoot(root.path);
-      say(`Saved the data root: ${root.path}`);
+      try {
+        setZarrDataRoot(root.path);
+        say(`Saved the data root: ${root.path}`);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code ?? "error";
+        say(`Warning: could not save the data root: ${plain(code)}. Continuing with ${root.path}.`);
+      }
     }
   } else if (root.source !== "config" && saved !== undefined && savedPath !== root.path) {
     say(
@@ -576,16 +597,19 @@ function failure(
 
 export interface ZarrUnlockOptions {
   dataRoot?: string;
+  /** The `-o` folder of a download: the dataset folder itself, named instead of an id. */
+  output?: string;
   yes?: boolean;
   json?: boolean;
 }
 
 /**
- * Break a download lock by hand. Prints the recorded owner and the warning, then needs
- * confirmation in a terminal, or `--yes` without one.
+ * Break a download lock by hand: `unlock <id>` in the data root, or `unlock -o <folder>` for a
+ * download made with `-o`. Prints the recorded owner and the warning, then needs confirmation in
+ * a terminal, or `--yes` without one.
  */
 export async function runZarrUnlockCommand(
-  datasetId: string,
+  datasetId: string | undefined,
   options: ZarrUnlockOptions,
   io: CommandIo = {},
 ): Promise<CommandResult> {
@@ -593,21 +617,44 @@ export async function runZarrUnlockCommand(
   const log = io.log ?? ((line: string) => console.log(line));
   const error = io.error ?? ((line: string) => console.error(line));
   const say = json ? error : log;
-  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stdout);
+  const terminal = new Terminal(io.input ?? process.stdin, io.output ?? process.stderr);
   try {
-    if (!DATASET_ID_RE.test(datasetId) || /^ds/.test(datasetId)) {
-      throw new Refusal(`"${plain(datasetId)}" is not a NEMAR dataset id (like nm000104).`);
+    let root: string;
+    let name: string;
+    let where: string;
+    let ident: Record<string, string>;
+    if (options.output !== undefined) {
+      if (options.dataRoot !== undefined) throw new Refusal("Give -o or --data-root, not both.");
+      if (datasetId !== undefined) {
+        throw new Refusal("Give a dataset id or -o <folder>, not both.");
+      }
+      const folder = outputFolder(options.output);
+      root = dirname(folder);
+      name = basename(folder);
+      where = `the -o folder ${folder}`;
+      ident = { folder };
+    } else {
+      if (datasetId === undefined) {
+        throw new Refusal(
+          "Give a dataset id (like nm000104), or -o <folder> for a download made with -o.",
+        );
+      }
+      if (!DATASET_ID_RE.test(datasetId) || /^ds/.test(datasetId)) {
+        throw new Refusal(`"${plain(datasetId)}" is not a NEMAR dataset id (like nm000104).`);
+      }
+      root = resolveRoot(options.dataRoot, io.env ?? process.env).path;
+      name = datasetId;
+      where = `${datasetId} in ${root}`;
+      ident = { dataset_id: datasetId };
     }
-    const root = resolveRoot(options.dataRoot, io.env ?? process.env).path;
-    const found = inspectLock(root, datasetId);
+    const found = inspectLock(root, name);
     if (!found.exists) {
-      if (json)
-        log(JSON.stringify({ dataset_id: datasetId, root, unlocked: false, existed: false }));
-      else say(`No download lock is held for ${datasetId} in ${root}.`);
+      if (json) log(JSON.stringify({ ...ident, root, unlocked: false, existed: false }));
+      else say(`No download lock is held for ${where}.`);
       return { code: 0, answered: true };
     }
     const o = found.owner;
-    say(`Download lock for ${datasetId} in ${root}:`);
+    say(`Download lock for ${where}:`);
     if (o) {
       say(`  host        ${plain(o.host)}`);
       say(`  pid         ${o.pid}`);
@@ -631,9 +678,9 @@ export async function runZarrUnlockCommand(
         return { code: 0, answered: true };
       }
     }
-    const broken = breakLock(root, datasetId);
+    const broken = breakLock(root, name);
     if (json) {
-      log(JSON.stringify({ dataset_id: datasetId, root, unlocked: broken.existed, existed: true }));
+      log(JSON.stringify({ ...ident, root, unlocked: broken.existed, existed: true }));
     } else {
       say(broken.existed ? "Lock broken." : "The lock was already gone.");
     }

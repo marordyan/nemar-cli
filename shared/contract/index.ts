@@ -27,6 +27,7 @@ export * from "./mail-categories.js";
 // #1293, phase 1 of epic #1065; ADR 0049).
 export * from "./zarr-index.js";
 export * from "./zarr-download.js";
+export * from "./zarr-links.js";
 export * from "./mcp.js";
 // Zero-dep literals and types for the private site's session handoff and the
 // service-binding entrypoint its Worker calls (ADR 0078, ADR 0079).

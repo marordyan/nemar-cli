@@ -182,11 +182,15 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
         headers[name] = value;
       },
     );
+    const method = (init as { method?: string } | undefined)?.method;
     let target = url;
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
       if (!check.ok) throw new Error(`refused ${target}: ${check.reason}`);
       const response = await baseFetch(target, {
+        // The read core sends only GETs; the MCP host's `events.parquet` reader also sends a
+        // HEAD for the file size, so a method named on the request is kept.
+        ...(method ? { method } : {}),
         headers,
         credentials: "omit",
         redirect: "manual",

@@ -74,7 +74,7 @@ const envelopeIndexFactsSchema = z.object({
 }) satisfies z.ZodType<EnvelopeIndexFacts>;
 
 /** The cached `recordings` projection's payload shape, validated on every
- *  cache HIT (`projection-cache.ts`'s `readJsonProjection`) -- a mismatch
+ *  cache HIT (`projection-cache.ts`'s `readValidatedJson`) -- a mismatch
  *  (e.g. a deploy changed this shape without bumping
  *  `PROJECTION_SCHEMA_VERSION`) is a miss, not a crash. The FULL, unfiltered
  *  recording list is what gets cached, keyed by `(dataset_id,

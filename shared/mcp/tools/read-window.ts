@@ -87,6 +87,7 @@ import {
 } from "../../contract/mcp.js";
 import type { ZarrGroup, ZarrIndex, ZarrStore } from "../../contract/zarr-index.js";
 import { isV3Index } from "../../zarr/index.js";
+import type { CacheKey, Fetcher, JsonCache } from "../../zarr/interfaces.js";
 import { readLevel0Window } from "../../zarr/read.js";
 import { nInnerForShard } from "../../zarr/sharding.js";
 import { secondsToSampleWindow } from "../../zarr/window-samples.js";
@@ -97,7 +98,7 @@ import {
   isZarrReady,
   zarrNotReadyResult,
 } from "../catalog-row.js";
-import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
+import type { RecordingToolDeps, ToolOutcome, WindowReads } from "../deps.js";
 import { type EnvelopeIndexFacts, buildEnvelopeForStore } from "../envelope.js";
 import {
   type FilledRange,
@@ -108,6 +109,31 @@ import {
   exceedsDecodeBudget,
   maxTasteDurationS,
 } from "../taste.js";
+
+/** `fetcher`, noting every `Range` it is asked for in `reads`. */
+function recordingRanges(fetcher: Fetcher, reads: WindowReads): Fetcher {
+  return (url, init) => {
+    const range = init?.headers?.Range;
+    if (range !== undefined) reads.ranges.push({ url, range });
+    return fetcher(url, init);
+  };
+}
+
+/** `cache`, noting in `reads` every key it answered with a value and every key it was given:
+ *  a footer fetched on a miss and stored is as much this window's as one served from the cache. */
+function recordingKeys(cache: JsonCache, reads: WindowReads): JsonCache {
+  return {
+    async get(key: CacheKey) {
+      const value = await cache.get(key);
+      if (value !== undefined) reads.json.push(key);
+      return value;
+    },
+    put(key, value) {
+      reads.json.push(key);
+      return cache.put(key, value);
+    },
+  };
+}
 
 function toolError(text: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text }] };
@@ -469,7 +495,10 @@ export async function readWindowTool(
     } satisfies ReadWindowOutput);
     return {
       result: {
-        content: [{ type: "text", text: JSON.stringify(output) }],
+        content: [
+          { type: "text", text: JSON.stringify(output) },
+          ...(deps.recipeHint ? [{ type: "text" as const, text: deps.recipeHint }] : []),
+        ],
         structuredContent: output,
       },
       metrics: { cacheStatus: "none", upstreamBytes: 0 },
@@ -580,9 +609,14 @@ export async function readWindowTool(
     };
   }
 
+  // With a host `forget`, note what this call reads so a decode failure can drop it.
+  const reads: WindowReads = { ranges: [], json: [] };
+  const recording = deps.forget !== undefined;
   const read = await readLevel0Window({
-    fetcher: deps.fetch,
-    cache: deps.projections.jsonCache(),
+    fetcher: recording ? recordingRanges(deps.fetch, reads) : deps.fetch,
+    cache: recording
+      ? recordingKeys(deps.projections.jsonCache(), reads)
+      : deps.projections.jsonCache(),
     key: {
       datasetId: args.dataset_id,
       sourceCommit: index.source_commit,
@@ -600,6 +634,9 @@ export async function readWindowTool(
     endSampleExclusive: endSample,
   });
   if (!read.ok) {
+    // Bytes that do not decode may have come from a cache (a damaged disk entry, or footer
+    // offsets cached from an earlier read): let the host drop what this call read.
+    if (read.cause === "decode") deps.forget?.(reads);
     // The prefixes are the tool's own error texts; `mcp-read-window.test.ts` pins
     // `footer` and `chunk` (`plan` is unreachable from a route, see the test).
     const prefix = {

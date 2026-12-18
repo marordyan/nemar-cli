@@ -63,6 +63,7 @@
 import type { ProjectionStore } from "../../../shared/mcp/deps.js";
 import {
   type BinaryProjectionReadResult,
+  PROJECTION_SCHEMA_VERSION,
   type ProjectionPayloadSchema,
   type ProjectionReadResult,
   type RawJsonReadResult,
@@ -89,7 +90,7 @@ const PROJECTION_HOST_FALLBACK = "mcp.invalid";
  *  any change to `RecordingsProjection` or the cached events payload (bumped to
  *  2 when the per-store entry became `{rows, invalidRowCount}` rather than a
  *  bare row array). */
-export const PROJECTION_SCHEMA_VERSION = 2;
+export { PROJECTION_SCHEMA_VERSION };
 
 /** Synthetic cache key for a projection:
  *  `https://<mcp host>/_cache/<id>/<identity>/<projection>/v<schema version>`,
@@ -151,19 +152,6 @@ export async function readRawJsonProjection(
     console.error("[mcp] projection cache hit did not parse as JSON", { url }, err);
     return { status: "miss" };
   }
-}
-
-/** Read a JSON projection, validated against `schema` (every cached payload
- *  has a declared shape, checked on every hit). A cache miss, a `match()`
- *  throw, a stored entry that fails to parse as JSON, AND a stored entry that
- *  fails `schema` validation all answer the same `{status:"miss"}`: a corrupt
- *  or stale-shaped entry is exactly as actionable as no entry at all. */
-export async function readJsonProjection<T>(
-  cache: CacheLike,
-  url: string,
-  schema: ProjectionPayloadSchema<T>,
-): Promise<ProjectionReadResult<T>> {
-  return validateProjectionHit(await readRawJsonProjection(cache, url), schema, { url });
 }
 
 /** Write a JSON projection via `ctx.waitUntil` -- never awaited on the

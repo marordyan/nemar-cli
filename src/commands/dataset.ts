@@ -179,7 +179,7 @@ import {
   writeLocalConfig,
 } from "../lib/dataset-config.js";
 import { markLocalOnly, runDatasetScreen } from "../lib/dataset-screen.js";
-import { markReportedExit, markUsageExit } from "../lib/debug-log.js";
+import { markReportedExit, markUsageExit, unmarkReportedExit } from "../lib/debug-log.js";
 import {
   FacetEnumCliError,
   RANGE_FORMS_HELP,
@@ -370,6 +370,7 @@ import {
 import { requireUserDatasetArgs } from "../lib/user-dataset-args.js";
 import { isMirror, refuseMirrorMajor } from "../lib/version-policy.js";
 import { version as cliVersion } from "../lib/version.js";
+import { runZarrDownloadCommand } from "../lib/zarr-download/command.js";
 
 /**
  * What to call a failed dataset lookup.
@@ -1539,6 +1540,7 @@ export function createDownloadCommand(): Command {
   return new Command("download")
     .description("Download a dataset from NEMAR or OpenNeuro")
     .argument("<dataset-id>", "Dataset ID (e.g., nm000104 or OpenNeuro ds000248)")
+    .argument("[paths...]", "With --zarr: BIDS paths of the recordings to download")
     .option("-o, --output <path>", "Output directory (default: ./<dataset-id>)")
     .option("-j, --jobs <number>", "Parallel download streams (default: 4)", "4")
     .option("--no-data", "Download metadata only (skip large data files)")
@@ -1571,6 +1573,14 @@ export function createDownloadCommand(): Command {
       "Skip git-annex checksum verification for this run only (size is still checked); " +
         "a documented no-op on --http or OpenNeuro downloads, which already check size only",
     )
+    .option(
+      "--zarr",
+      "Download the dataset's Zarr serving copy into the data root (see 'nemar zarr download --help')",
+    )
+    .option("--data-root <dir>", "With --zarr: data root for this run")
+    .option("--level0-only", "With --zarr: leave out the downsampled views")
+    .option("-y, --yes", "With --zarr: confirm prompts (large downloads, -o)")
+    .option("--json", "With --zarr: print the report as JSON")
     .addHelpText(
       "after",
       ({ command }) => `
@@ -1628,7 +1638,31 @@ Examples:
   $ ${invokedAs(command)} nm000104 --stimuli --derivatives   # Download everything
   $ ${invokedAs(command)} ds000248              # Download from OpenNeuro`,
     )
-    .action(async (datasetId, options) => {
+    .action(async (datasetId, paths: string[], options) => {
+      // `--zarr` is the same backend as `nemar zarr download` (ADR 0185 decision 4); options of
+      // the BIDS download that it does not support are refused there, by name.
+      if (options.zarr) {
+        const result = await runZarrDownloadCommand([datasetId, ...paths], options);
+        if (result.code !== 0) {
+          process.exitCode = 1;
+          if (result.answered) markReportedExit();
+          else unmarkReportedExit();
+        }
+        return;
+      }
+      const zarrOnly = [
+        ["paths", paths.length > 0],
+        ["--data-root", options.dataRoot !== undefined],
+        ["--level0-only", options.level0Only === true],
+        ["--yes", options.yes === true],
+        ["--json", options.json === true],
+      ].filter(([, used]) => used);
+      if (zarrOnly.length > 0) {
+        console.log(
+          chalk.red(`Error: ${zarrOnly.map(([n]) => n).join(", ")} can only be used with --zarr.`),
+        );
+        process.exit(1);
+      }
       // OpenNeuro datasets (ds######) - check for NEMAR counterpart first
       const effectiveId = await resolveOpenNeuroId(datasetId);
       if (!effectiveId) {

@@ -19,6 +19,7 @@ import {
   maxStoredBytesPerChunk,
 } from "../../../shared/contract/zarr-download.js";
 import type { ZarrIndex, ZarrStore } from "../../../shared/contract/zarr-index.js";
+import { prefixSelects } from "../../../shared/contract/zarr-links.js";
 import { type BidsFilterOptions, buildBidsFilterArgs, matchesBidsFilter } from "../bids-filter.js";
 import type { AbsentRule, ObjectKind, PlannedObject, StorePlan } from "./types.js";
 
@@ -34,6 +35,9 @@ export interface RunSelection {
   filters: Pick<BidsFilterOptions, "subjects" | "sessions" | "tasks" | "runs" | "datatypes">;
   /** Store paths (`<...>.zarr`) named directly, which a link parser supplies. */
   stores?: string[];
+  /** Path prefixes (from links or BIDS paths, `shared/contract/zarr-links.ts`): each selects
+   *  every recording it equals, contains or points inside. Resolved here against the index. */
+  prefixes?: string[];
   /** The links as the user gave them, recorded so a later `--update` can re-resolve them. */
   links?: string[];
 }
@@ -62,15 +66,18 @@ export function isReservedStorePath(zarr: string): boolean {
 /** Pick the selected stores out of the index. Throws {@link ZarrSelectionError} for a named
  *  store the index does not list, a reserved name, or a filter that matches nothing. */
 export function resolveSelection(index: ZarrIndex, selection: RunSelection): ResolvedSelection {
-  const explicit = selection.stores !== undefined && selection.stores.length > 0;
+  const hasStores = selection.stores !== undefined && selection.stores.length > 0;
+  const prefixes = selection.prefixes ?? [];
+  const explicit = hasStores || prefixes.length > 0;
   const filter = buildBidsFilterArgs(selection.filters);
   const wanted = new Set(selection.stores ?? []);
   const inSelection = (item: { path: string; zarr?: string }): boolean =>
     explicit
-      ? item.zarr !== undefined && wanted.has(item.zarr)
+      ? (item.zarr !== undefined && wanted.has(item.zarr)) ||
+        prefixes.some((p) => prefixSelects(p, item))
       : matchesBidsFilter(item.path, filter);
 
-  if (explicit) {
+  if (hasStores) {
     const known = new Set([
       ...index.stores.map((s) => s.zarr),
       ...index.failures.flatMap((f) => (f.zarr ? [f.zarr] : [])),

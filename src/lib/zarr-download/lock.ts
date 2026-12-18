@@ -369,8 +369,18 @@ export interface AcquireOptions {
   datasetId: string;
   /** What this run is, for the message another run shows. */
   command: string;
+  /** Set for an `-o` download: the dataset folder, which the messages name instead of the root
+   *  and whose recovery command is `nemar zarr unlock -o <folder>`. */
+  folder?: string;
   /** Replaces fields of the owner this run records (a test's way to be another host). */
   owner?: Partial<LockOwner>;
+}
+
+/** `text` as one shell word: unchanged when it is plain, otherwise in single quotes with each
+ *  `'` written as `'\\''`. */
+export function shellQuote(text: string): string {
+  if (/^[A-Za-z0-9_@%+=:,./-]+$/.test(text)) return text;
+  return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 function refusal(
@@ -384,9 +394,13 @@ function refusal(
   const how =
     decision.kind === "held"
       ? "Wait for it to finish."
-      : `If that run is no longer alive, release the lock with: nemar zarr unlock ${options.datasetId} --data-root ${options.root}`;
+      : `If that run is no longer alive, release the lock with: ${
+          options.folder
+            ? `nemar zarr unlock -o ${shellQuote(options.folder)}`
+            : `nemar zarr unlock ${options.datasetId} --data-root ${shellQuote(options.root)}`
+        }`;
   return new ZarrLockError(
-    `Another download of ${options.datasetId} holds the lock in ${options.root}: ${who} (${decision.reason}). ${how}`,
+    `${options.folder ? `Another download holds the lock of the -o folder ${options.folder}` : `Another download of ${options.datasetId} holds the lock in ${options.root}`}: ${who} (${decision.reason}). ${how}`,
     decision.kind,
     owner,
   );
@@ -455,7 +469,9 @@ export async function acquireDownloadLock(options: AcquireOptions): Promise<Down
     };
   }
   throw new ZarrLockError(
-    `Could not take the download lock for ${options.datasetId} in ${options.root}: it kept changing hands. Try again.`,
+    `Could not take the download lock for ${
+      options.folder ? `the -o folder ${options.folder}` : `${options.datasetId} in ${options.root}`
+    }: it kept changing hands. Try again.`,
     "held",
     null,
   );

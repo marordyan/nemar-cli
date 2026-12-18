@@ -25,6 +25,7 @@ import {
 } from "../../shared/contract/zarr-engine-protocol.js";
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
 import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
+import { markReportedExit, unmarkReportedExit } from "../lib/debug-log.js";
 import { plain } from "../lib/terminal-text.js";
 import {
   DataRootError,
@@ -33,6 +34,13 @@ import {
   normalizeDataRoot,
   resolveDataRoot,
 } from "../lib/zarr-data-root.js";
+import {
+  type CommandResult,
+  type ZarrDownloadCommandOptions,
+  type ZarrUnlockOptions,
+  runZarrDownloadCommand,
+  runZarrUnlockCommand,
+} from "../lib/zarr-download/command.js";
 import {
   EngineClient,
   EngineClientError,
@@ -531,3 +539,96 @@ zarrCommand
   .option("--json", "Print JSON")
   .addHelpText("after", DATA_ROOT_HELP)
   .action(dataRootAction);
+
+/** Exit like the command said: 1 is an answer (a refusal, a failed run), not a crash. */
+function exitWith(result: CommandResult): void {
+  if (result.code === 0) return;
+  process.exitCode = 1;
+  if (result.answered) markReportedExit();
+  else unmarkReportedExit();
+}
+
+const DOWNLOAD_HELP = `
+Downloads the Zarr serving copy of a public dataset into your data root, as
+<data root>/<id>/zarr/<version>/ (see \`nemar zarr data-root\`). Every file arrives through a
+temporary file, is checked, set read-only and renamed into place, so a file at its final path is
+whole. Run the same command again to resume. Only one download of a dataset runs per data root.
+
+What to download:
+  nemar zarr download nm000104                          the whole dataset
+  nemar zarr download nm000104 --subjects sub-01,02     the same filters as \`nemar dataset download\`
+  nemar zarr download nm000104 sub-01/eeg               a dataset id followed by BIDS paths
+  nemar zarr download s3://nemar/nm000104/zarr/sub-01   or links to the copy (s3://nemar/..., the
+                                                        nemar.s3 and s3.amazonaws.com spellings, or
+                                                        https://zarr.nemar.org/...): a store, a
+                                                        subject or session folder, or a chunk in a
+                                                        store each select the stores they fall in
+  --level0-only leaves out the downsampled views; --no-data fetches metadata only
+  (index.json, the zarr.json files, events.parquet).
+
+Size and space: the size is bounded from the metadata first. A run that fits and is under 50 GB
+starts at once. Otherwise the size is estimated and shown; above 50 GB you are asked (with no
+terminal, --yes is required). A run whose estimate plus 10% does not fit the free space is
+refused, and --yes does not override that.
+
+Chunks the converter never wrote (the server answers 403 for them) are accepted only by narrow
+compatibility heuristics and read as zeros; the summary counts them. Producer digests, when a
+store carries them, take precedence. Issue #3020 is the definitive fix of this ambiguity.
+
+Exit codes: 0 for complete, partial (unless --require-complete) and declined; 1 for a failed run,
+a refusal, or partial with --require-complete.
+
+Reading a copy while it downloads: a missing chunk reads as zeros. Use the manifest
+(.nemar/manifest.json): process level 0 of a store only once it is marked level0_complete, and
+its views only once it is complete.`;
+
+const UNLOCK_HELP = `
+Breaks the download lock of a dataset when it was not recovered automatically: a lock taken on
+another host, or by a process that cannot be shown to be dead. It prints who holds the lock and
+asks for confirmation in a terminal; with no terminal pass --yes. Breaking the lock of a download
+that is still running can corrupt it.`;
+
+zarrCommand
+  .command("download")
+  .description("Download a dataset's Zarr copy to the data root")
+  .argument("<id-or-link...>", "A dataset id (then optional BIDS paths) or links to its Zarr copy")
+  .option(
+    "--data-root <dir>",
+    "Data root for this run (default: NEMAR_ZARR_DATA_ROOT, then the saved root)",
+  )
+  .option(
+    "-o, --output <dir>",
+    "Download into this dataset folder (<dir>/zarr/<version>/) instead of the data root (asks first)",
+  )
+  .option("-j, --jobs <number>", "Parallel downloads (default 4, at most 16)")
+  .option("--no-data", "Metadata only: index.json, the zarr.json files and events.parquet")
+  .option("--require-complete", "Exit 1 when some selected recordings are missing (partial)")
+  .option("--no-verify", "Skip the MD5 check of each file for this run (size is still checked)")
+  .option("--level0-only", "Leave out the downsampled views")
+  .option("--subjects <list>", "Comma-separated subjects (e.g. sub-01,02)")
+  .option("--sessions <list>", "Comma-separated sessions (e.g. ses-pre,post)")
+  .option("--tasks <list>", "Comma-separated tasks (e.g. rest,nback)")
+  .option("--runs <list>", "Comma-separated runs (e.g. 1,2)")
+  .option("--datatypes <list>", "Comma-separated BIDS datatypes (e.g. eeg,emg)")
+  .option(
+    "-y, --yes",
+    "Confirm prompts (large downloads, -o); never overrides the free-space check",
+  )
+  .option("--json", "Print the report as JSON")
+  .addHelpText("after", DOWNLOAD_HELP)
+  .action(async (args: string[], options: ZarrDownloadCommandOptions) => {
+    exitWith(await runZarrDownloadCommand(args, options));
+  });
+
+zarrCommand
+  .command("unlock")
+  .description("Break a download lock that was not recovered automatically")
+  .argument("[dataset]", "Dataset id (like nm000104); not with -o")
+  .option("--data-root <dir>", "Data root (default: NEMAR_ZARR_DATA_ROOT, then the saved root)")
+  .option("-o, --output <dir>", "The folder of a download made with -o, instead of an id")
+  .option("-y, --yes", "Break the lock without asking (needed with no terminal)")
+  .option("--json", "Print JSON")
+  .addHelpText("after", UNLOCK_HELP)
+  .action(async (dataset: string | undefined, options: ZarrUnlockOptions) => {
+    exitWith(await runZarrUnlockCommand(dataset, options));
+  });

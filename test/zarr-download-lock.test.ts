@@ -30,6 +30,7 @@ import {
   lockPathFor,
   processStartTime,
   readBootId,
+  shellQuote,
 } from "../src/lib/zarr-download/lock";
 
 // uv, zarr-python and subprocesses are slow under load.
@@ -363,5 +364,22 @@ describe("breaking a lock on purpose", () => {
       ]),
     );
     lock.release();
+  });
+});
+
+describe("shellQuote", () => {
+  test("a plain path is left alone; anything else is one single-quoted word", () => {
+    expect(shellQuote("/data/nm000104")).toBe("/data/nm000104");
+    expect(shellQuote("/my data/nm 1")).toBe("'/my data/nm 1'");
+    expect(shellQuote("/a;rm -rf $HOME")).toBe("'/a;rm -rf $HOME'");
+    expect(shellQuote("/it's")).toBe("'/it'\\''s'");
+    expect(shellQuote("")).toBe("''");
+  });
+
+  test("the shell reads the quoted word back as the same text", async () => {
+    for (const text of ["/my data/x y", '/it\'s $HOME `x` "q" ;&|', "/plain"]) {
+      const p = Bun.spawn(["sh", "-c", `printf %s ${shellQuote(text)}`], { stdout: "pipe" });
+      expect(await new Response(p.stdout).text()).toBe(text);
+    }
   });
 });

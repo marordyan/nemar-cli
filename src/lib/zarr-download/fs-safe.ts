@@ -207,23 +207,34 @@ export async function removeWithRetry(
 }
 
 /**
- * Write a JSON document the way every file is written: to `.nemar/tmp/`, then renamed to
- * `relPath` under the version directory (read-only, like every file the downloader makes).
+ * Write bytes the way every file is written: to `.nemar/tmp/`, then renamed to `relPath` under
+ * the version directory (read-only, like every file the downloader makes).
  */
-export async function writeJsonAtomic(
+export async function writeBytesAtomic(
   versionDir: string,
   relPath: string,
-  doc: unknown,
+  bytes: Uint8Array | string,
   platform: NodeJS.Platform = process.platform,
   options?: RetryOptions,
 ): Promise<void> {
   const dest = prepareDestination(versionDir, relPath, platform);
   const tmp = newTmpPath(versionDir);
   try {
-    await Bun.write(tmp, `${JSON.stringify(doc)}\n`);
+    await Bun.write(tmp, bytes);
     await renameIntoPlace(tmp, dest, platform, options);
   } catch (err) {
     await removeWithRetry(tmp, platform, options).catch(() => undefined);
     throw err;
   }
+}
+
+/** {@link writeBytesAtomic} for a JSON document. */
+export function writeJsonAtomic(
+  versionDir: string,
+  relPath: string,
+  doc: unknown,
+  platform: NodeJS.Platform = process.platform,
+  options?: RetryOptions,
+): Promise<void> {
+  return writeBytesAtomic(versionDir, relPath, `${JSON.stringify(doc)}\n`, platform, options);
 }

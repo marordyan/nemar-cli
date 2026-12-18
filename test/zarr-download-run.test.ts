@@ -7,7 +7,7 @@
  * first time. Skipped without `uv`, and FAILS where NEMAR_REQUIRE_SCRUB_TOOLS=1.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -24,122 +24,31 @@ import {
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  CHUNK_DIGESTS_ATTRIBUTE,
-  parseDownloadManifest,
-  parseStoreRecords,
-  storeRecordsPath,
-} from "../shared/contract/zarr-download";
+import { CHUNK_DIGESTS_ATTRIBUTE } from "../shared/contract/zarr-download";
 import { ZarrLockError } from "../src/lib/zarr-download/lock";
-import { runZarrDownload } from "../src/lib/zarr-download/run";
-import type { ZarrDownloadOptions } from "../src/lib/zarr-download/run";
-import { Gate, type S3Standin, startS3Standin } from "./helpers/s3-standin";
+import { Gate } from "./helpers/s3-standin";
 import { type DatasetStore, md5, objectsOf, publishDataset } from "./helpers/zarr-dataset-standin";
-import { type GeneratedStore, generateStores, haveUv } from "./helpers/zarr-download-gen";
-import { toolOrFail } from "./scrub/helpers/require-tools";
+import { ID, STORES, createHarness, ready, spec } from "./helpers/zarr-download-harness";
 
-const ready = toolOrFail("uv", haveUv());
-const ID = "nm000001";
-
-const spec = (zarr: string, seed: number, over: Partial<GeneratedStore> = {}): GeneratedStore => ({
-  zarr,
-  channels: 4,
-  samples: 7000,
-  chunk_samples: 500,
-  shard_samples: 3000,
-  kind: "noise",
-  seed,
-  ...over,
-});
-const store = (sub: string, task = "a"): DatasetStore => ({
-  path: `${sub}/eeg/${sub}_task-${task}_eeg.edf`,
-  zarr: `${sub}/eeg/${sub}_task-${task}_eeg.zarr`,
-});
-const STORES = [store("sub-01"), store("sub-02"), store("sub-03")];
-
-let stand: S3Standin;
-let src = "";
-let root = "";
-
-beforeAll(async () => {
-  if (!ready) return;
-  src = mkdtempSync(join(tmpdir(), "zarr-run-src-"));
-  generateStores(src, [
-    ...STORES.map((s, i) => spec(s.zarr, i + 1)),
+const h = createHarness({
+  extra: [
     // Names that collide on a case-insensitive disk, and a path too long for Windows.
     spec("SUB-01/eeg/SUB-01_task-a_eeg.zarr", 9),
     spec(`${"d".repeat(70)}/${"e".repeat(70)}/${"f".repeat(70)}/long.zarr`, 10),
     spec("sub-01/eeg/sub-01_task-view0_eeg.zarr", 11, { views: [] }),
-  ]);
-  stand = await startS3Standin();
-}, 180_000);
-afterAll(() => {
-  stand?.stop();
-  if (src) rmSync(src, { recursive: true, force: true });
+  ],
 });
-
-beforeEach(() => {
-  if (!ready) return;
-  stand.clearFaults();
-  stand.requestLog.length = 0;
-  stand.pace = { chunkBytes: 8192, delayMs: 0 };
-  stand.files.clear();
-  stand.meta.clear();
-  publishDataset(stand, { id: ID, dir: src, stores: STORES, events: true });
-  root = mkdtempSync(join(tmpdir(), "zarr-run-root-"));
-});
-afterEach(() => {
-  if (root) rmSync(root, { recursive: true, force: true });
-});
-
-function run(over: Partial<ZarrDownloadOptions> = {}) {
-  return runZarrDownload({
-    datasetId: ID,
-    root,
-    selection: { filters: {} },
-    level0Only: false,
-    metadataOnly: false,
-    verify: true,
-    zarrBase: stand.url,
-    retry: { backoffMs: 2 },
-    recordFlushMs: 20,
-    ...over,
-  });
-}
-
-const versionDirOf = () => join(root, ID, "zarr", readdirSync(join(root, ID, "zarr"))[0] as string);
-const manifestOf = (dir: string) =>
-  parseDownloadManifest(JSON.parse(readFileSync(join(dir, ".nemar/manifest.json"), "utf8")));
-const recordsOf = (dir: string, zarr: string) =>
-  parseStoreRecords(JSON.parse(readFileSync(join(dir, storeRecordsPath(zarr)), "utf8")));
-const filesBelow = (dir: string): string[] =>
-  readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((e) => e.isFile())
-    .map((e) => join(e.parentPath, e.name).slice(dir.length + 1))
-    .sort();
-const dataFiles = (dir: string) => filesBelow(dir).filter((f) => !f.startsWith(".nemar/"));
-
-/** Every file a run wrote outside `.nemar/` is byte-identical to the server's object. */
-function expectIdenticalToServer(dir: string, id = ID, except: string[] = []): void {
-  for (const file of dataFiles(dir)) {
-    if (except.includes(file)) continue;
-    const served = stand.files.get(`${id}/zarr/${file}`);
-    expect(served, `${file} is on the server`).toBeDefined();
-    expect(readFileSync(join(dir, file)).equals(Buffer.from(served as Uint8Array)), file).toBe(
-      true,
-    );
-  }
-}
-
-const chunkKeys = (zarr: string) =>
-  [...objectsOf(stand, ID, zarr).keys()].filter((k) => k.includes("/c/")).sort();
-const level0Chunk = (zarr: string) =>
-  chunkKeys(zarr).find((k) => k.startsWith("eeg_250hz/0/c/")) as string;
-const viewChunk = (zarr: string) =>
-  chunkKeys(zarr).find((k) => k.startsWith("eeg_250hz/view/")) as string;
-const tmpLeft = (dir: string) =>
-  existsSync(join(dir, ".nemar/tmp")) ? readdirSync(join(dir, ".nemar/tmp")) : [];
-
+const {
+  run,
+  manifestOf,
+  recordsOf,
+  filesBelow,
+  dataFiles,
+  chunkKeys,
+  level0Chunk,
+  tmpLeft,
+  expectIdenticalToServer,
+} = h;
 describe.skipIf(!ready)("a whole dataset", () => {
   test("is downloaded byte-identical, read-only, recorded and marked complete", async () => {
     const report = await run();
@@ -153,7 +62,7 @@ describe.skipIf(!ready)("a whole dataset", () => {
     expectIdenticalToServer(dir);
     // Every object of every store, plus index.json and events.parquet.
     const expected = STORES.flatMap((s) =>
-      [...objectsOf(stand, ID, s.zarr).keys()].map((k) => `${s.zarr}/${k}`),
+      [...objectsOf(h.stand, ID, s.zarr).keys()].map((k) => `${s.zarr}/${k}`),
     );
     expect(dataFiles(dir)).toEqual([...expected, "events.parquet", "index.json"].sort());
     for (const file of dataFiles(dir)) {
@@ -173,10 +82,10 @@ describe.skipIf(!ready)("a whole dataset", () => {
     ]);
     const records = recordsOf(dir, STORES[0]?.zarr as string);
     expect(records.objects.map((o) => o.key).sort()).toEqual(
-      [...objectsOf(stand, ID, STORES[0]?.zarr as string).keys()].sort(),
+      [...objectsOf(h.stand, ID, STORES[0]?.zarr as string).keys()].sort(),
     );
     for (const o of records.objects) {
-      const bytes = stand.files.get(`${ID}/zarr/${STORES[0]?.zarr}/${o.key}`) as Uint8Array;
+      const bytes = h.stand.files.get(`${ID}/zarr/${STORES[0]?.zarr}/${o.key}`) as Uint8Array;
       expect(o).toMatchObject({
         size: bytes.length,
         digest: md5(bytes),
@@ -198,17 +107,17 @@ describe.skipIf(!ready)("a whole dataset", () => {
     // The maximum is never below what was fetched, plus the metadata.
     expect(report.size?.fetchBytesMax).toBeGreaterThanOrEqual(report.bytesFetched);
     // Exactly one extra request beyond the metadata fetches: the HEAD of events.parquet.
-    expect(stand.requests("", "HEAD").map((r) => r.key)).toEqual([`${ID}/zarr/events.parquet`]);
+    expect(h.stand.requests("", "HEAD").map((r) => r.key)).toEqual([`${ID}/zarr/events.parquet`]);
   });
 
   test("a second run fetches no chunk and trusts what is on disk", async () => {
     await run();
-    stand.requestLog.length = 0;
+    h.stand.requestLog.length = 0;
     const again = await run();
     expect(again).toMatchObject({ outcome: "complete", filesFetched: 0, filesSkipped: 15 });
-    expect(stand.requests("", "GET").filter((r) => r.key.includes("/c/"))).toEqual([]);
+    expect(h.stand.requests("", "GET").filter((r) => r.key.includes("/c/"))).toEqual([]);
     // zarr.json objects are fetched again, and kept when they are identical.
-    expect(stand.requests("", "GET").filter((r) => r.key.endsWith("zarr.json")).length).toBe(18);
+    expect(h.stand.requests("", "GET").filter((r) => r.key.endsWith("zarr.json")).length).toBe(18);
     expect(manifestOf(again.versionDir).status).toBe("complete");
   });
 
@@ -245,7 +154,7 @@ describe.skipIf(!ready)("a whole dataset", () => {
       path: "sub-01/eeg/sub-01_task-view0_eeg.edf",
       zarr: "sub-01/eeg/sub-01_task-view0_eeg.zarr",
     };
-    publishDataset(stand, { id: ID, dir: src, stores: [...STORES, bare], events: true });
+    publishDataset(h.stand, { id: ID, dir: h.src, stores: [...STORES, bare], events: true });
     const r = await run({ selection: { filters: { tasks: "view0" } } });
     expect(r.outcome).toBe("complete");
     expectIdenticalToServer(r.versionDir);
@@ -255,7 +164,7 @@ describe.skipIf(!ready)("a whole dataset", () => {
     await expect(run({ selection: { filters: { subjects: "sub-99" } } })).rejects.toThrow(
       /matches the selection/,
     );
-    expect(existsSync(join(root, ID))).toBe(false);
+    expect(existsSync(join(h.root, ID))).toBe(false);
   });
 });
 
@@ -269,7 +178,7 @@ describe.skipIf(!ready)("a bad transfer never reaches a final path", () => {
     ["a corrupted response", { kind: "corrupt" }],
   ] as const) {
     test(`${name}: the file is not renamed in, the store is failed, the run fails, and a rerun finishes`, async () => {
-      stand.fault(key(), fault);
+      h.stand.fault(key(), fault);
       const r = await run();
       expect(r.outcome).toBe("failed");
       expect(r.hadInfrastructureFailure).toBe(true);
@@ -284,7 +193,7 @@ describe.skipIf(!ready)("a bad transfer never reaches a final path", () => {
       expect(m.status).toBe("in_progress");
       // The other stores finished.
       expect(m.stores.filter((s) => s.state === "complete")).toHaveLength(2);
-      stand.clearFaults();
+      h.stand.clearFaults();
       const again = await run();
       expect(again.outcome).toBe("complete");
       expectIdenticalToServer(again.versionDir);
@@ -292,7 +201,7 @@ describe.skipIf(!ready)("a bad transfer never reaches a final path", () => {
   }
 
   test("5xx are retried and the run still completes", async () => {
-    stand.fault(key(), { kind: "status", status: 503, times: 2 });
+    h.stand.fault(key(), { kind: "status", status: 503, times: 2 });
     expect((await run()).outcome).toBe("complete");
   });
 });
@@ -309,7 +218,7 @@ describe.skipIf(!ready)("a size change on disk is caught on resume", () => {
     expect(r).toMatchObject({ outcome: "complete", filesFetched: 1 });
     expect(
       readFileSync(path).equals(
-        Buffer.from(stand.files.get(`${ID}/zarr/${z}/${level0Chunk(z)}`) as Uint8Array),
+        Buffer.from(h.stand.files.get(`${ID}/zarr/${z}/${level0Chunk(z)}`) as Uint8Array),
       ),
     ).toBe(true);
     expect(manifestOf(r.versionDir).stores.map((s) => s.state)).toEqual([
@@ -340,15 +249,15 @@ describe.skipIf(!ready)("403 on an expected key", () => {
   const chunk = () => chunkName;
 
   test("with index.json unchanged the run fails after the retries, with no file for the key", async () => {
-    const served = stand.files.get(`${ID}/zarr/${z}/${chunk()}`) as Uint8Array;
-    stand.remove(`${ID}/zarr/${z}/${chunk()}`);
+    const served = h.stand.files.get(`${ID}/zarr/${z}/${chunk()}`) as Uint8Array;
+    h.stand.remove(`${ID}/zarr/${z}/${chunk()}`);
     const r = await run();
     expect(r.outcome).toBe("failed");
     expect(r.errors.join(" ")).toMatch(/HTTP 403 after 3 retries/);
     // 1 try + 3 retries.
-    expect(stand.requests(`${ID}/zarr/${z}/${chunk()}`, "GET")).toHaveLength(4);
+    expect(h.stand.requests(`${ID}/zarr/${z}/${chunk()}`, "GET")).toHaveLength(4);
     expect(existsSync(join(r.versionDir, z, chunk()))).toBe(false);
-    stand.put(`${ID}/zarr/${z}/${chunk()}`, served, {
+    h.stand.put(`${ID}/zarr/${z}/${chunk()}`, served, {
       lastModified: Date.parse("2026-12-10T12:00:00Z"),
     });
   });
@@ -361,12 +270,12 @@ describe.skipIf(!ready)("403 on an expected key", () => {
       string,
     ];
     const gate = new Gate();
-    stand.fault(`${ID}/zarr/${z}/${first}`, { kind: "hold", afterBytes: 0, gate, times: 1 });
+    h.stand.fault(`${ID}/zarr/${z}/${first}`, { kind: "hold", afterBytes: 0, gate, times: 1 });
     const pending = run({ jobs: 1 });
     await gate.reached;
-    stand.remove(`${ID}/zarr/${z}/${second}`);
-    const index = JSON.parse(new TextDecoder().decode(stand.files.get(`${ID}/zarr/index.json`)));
-    stand.put(
+    h.stand.remove(`${ID}/zarr/${z}/${second}`);
+    const index = JSON.parse(new TextDecoder().decode(h.stand.files.get(`${ID}/zarr/index.json`)));
+    h.stand.put(
       `${ID}/zarr/index.json`,
       new TextEncoder().encode(JSON.stringify({ ...index, updated_utc: "2026-12-11T11:00:00Z" })),
       { lastModified: Date.parse("2026-12-11T12:00:00Z") },
@@ -391,7 +300,7 @@ describe.skipIf(!ready)("403 on an expected key", () => {
 
   test("a chunk modified after its index makes its store inconsistent", async () => {
     const path = `${ID}/zarr/${z}/${chunk()}`;
-    stand.put(path, stand.files.get(path) as Uint8Array, {
+    h.stand.put(path, h.stand.files.get(path) as Uint8Array, {
       lastModified: Date.parse("2026-12-10T12:00:09Z"),
     });
     const r = await run();
@@ -406,9 +315,9 @@ describe.skipIf(!ready)("403 on an expected key", () => {
 
 describe.skipIf(!ready)("what the index says is missing", () => {
   test("a recording under failures gives partial with exit 0 semantics, and the rest is complete", async () => {
-    publishDataset(stand, {
+    publishDataset(h.stand, {
       id: ID,
-      dir: src,
+      dir: h.src,
       stores: STORES,
       events: true,
       failures: [
@@ -436,9 +345,9 @@ describe.skipIf(!ready)("what the index says is missing", () => {
   });
 
   test("a failure outside the selection does not make the run partial", async () => {
-    publishDataset(stand, {
+    publishDataset(h.stand, {
       id: ID,
-      dir: src,
+      dir: h.src,
       stores: STORES,
       events: true,
       failures: [{ path: "sub-09/eeg/sub-09_task-a_eeg.edf", code: "unreadable", reason: "x" }],
@@ -454,13 +363,13 @@ function publishWithDigests(
   omit?: { zarr: string; key: string },
 ) {
   for (const s of STORES) {
-    for (const [rel, bytes] of objectsOf(stand, ID, s.zarr)) {
+    for (const [rel, bytes] of objectsOf(h.stand, ID, s.zarr)) {
       if (!rel.endsWith("zarr.json")) continue;
       const doc = JSON.parse(new TextDecoder().decode(bytes));
       if (doc.node_type !== "array") continue;
       const arrayDir = rel.slice(0, -"zarr.json".length);
       const digests: Record<string, string> = {};
-      for (const [k, b] of objectsOf(stand, ID, s.zarr)) {
+      for (const [k, b] of objectsOf(h.stand, ID, s.zarr)) {
         if (!k.startsWith(`${arrayDir}c/`)) continue;
         const relKey = k.slice(arrayDir.length);
         if (omit && omit.zarr === s.zarr && omit.key === k) continue;
@@ -468,7 +377,7 @@ function publishWithDigests(
           wrong && wrong.zarr === s.zarr && wrong.key === k ? "0".repeat(32) : md5(b);
       }
       doc.attributes = { ...doc.attributes, [CHUNK_DIGESTS_ATTRIBUTE]: digests };
-      stand.put(`${ID}/zarr/${s.zarr}/${rel}`, new TextEncoder().encode(JSON.stringify(doc)), {
+      h.stand.put(`${ID}/zarr/${s.zarr}/${rel}`, new TextEncoder().encode(JSON.stringify(doc)), {
         lastModified: Date.parse("2026-12-10T12:00:00Z"),
       });
     }
@@ -485,7 +394,7 @@ describe.skipIf(!ready)("producer digests", () => {
     );
     expect(records.length).toBeGreaterThan(0);
     expect(records.every((o) => o.algorithm === "md5-producer")).toBe(true);
-    expect(stand.requests("", "HEAD").filter((h) => h.key.includes("/c/"))).toEqual([]);
+    expect(h.stand.requests("", "HEAD").filter((h) => h.key.includes("/c/"))).toEqual([]);
   });
 
   test("a wrong digest is rejected: the store is inconsistent and the chunk is not kept", async () => {
@@ -504,7 +413,7 @@ describe.skipIf(!ready)("producer digests", () => {
     publishWithDigests(undefined, { zarr: z, key: skipped });
     const r = await run();
     expect(r.outcome).toBe("complete");
-    expect(stand.requests(`${ID}/zarr/${z}/${skipped}`)).toEqual([]);
+    expect(h.stand.requests(`${ID}/zarr/${z}/${skipped}`)).toEqual([]);
     expect(existsSync(join(r.versionDir, z, skipped))).toBe(false);
   });
 });
@@ -513,8 +422,8 @@ describe.skipIf(!ready)("the ETag", () => {
   test("a multipart-style ETag falls back to the size check and records size", async () => {
     const z = STORES[0]?.zarr as string;
     const path = `${ID}/zarr/${z}/${level0Chunk(z)}`;
-    const bytes = stand.files.get(path) as Uint8Array;
-    stand.put(path, bytes, {
+    const bytes = h.stand.files.get(path) as Uint8Array;
+    h.stand.put(path, bytes, {
       etag: `"${md5(bytes)}-4"`,
       lastModified: Date.parse("2026-12-10T12:00:00Z"),
     });
@@ -544,7 +453,12 @@ describe.skipIf(!ready)("names a disk may not accept", () => {
       path: "x/y/z/long.edf",
       zarr: `${"d".repeat(70)}/${"e".repeat(70)}/${"f".repeat(70)}/long.zarr`,
     };
-    publishDataset(stand, { id: ID, dir: src, stores: [...STORES, colliding, long], events: true });
+    publishDataset(h.stand, {
+      id: ID,
+      dir: h.src,
+      stores: [...STORES, colliding, long],
+      events: true,
+    });
     const r = await run({ platform: "win32" });
     expect(r.outcome).toBe("partial");
     expect(r.errors.some((e) => e.includes("differs only in case"))).toBe(true);
@@ -589,7 +503,7 @@ describe.skipIf(!ready)("files are immutable once verified", () => {
   test("a replacement is a new inode: a second hard link keeps the old bytes", async () => {
     const first = await run();
     const path = join(first.versionDir, z, level0Chunk(z));
-    const sibling = join(root, "other-version-of-the-chunk");
+    const sibling = join(h.root, "other-version-of-the-chunk");
     linkSync(path, sibling);
     const oldInode = statSync(path).ino;
     // A tool misbehaves: it makes the shared file writable and damages it in place.
@@ -611,7 +525,7 @@ describe.skipIf(!ready)("one downloader per dataset per data root", () => {
   test("a second download of the same dataset into the same root is refused at once", async () => {
     const gate = new Gate();
     const z = STORES[1]?.zarr as string;
-    stand.fault(`${ID}/zarr/${z}/${level0Chunk(z)}`, {
+    h.stand.fault(`${ID}/zarr/${z}/${level0Chunk(z)}`, {
       kind: "hold",
       afterBytes: 0,
       gate,
@@ -632,12 +546,12 @@ describe.skipIf(!ready)("one downloader per dataset per data root", () => {
   });
 
   test("a different dataset in the same root, and the same dataset in another root, run in parallel", async () => {
-    publishDataset(stand, { id: "nm000002", dir: src, stores: STORES, events: true });
+    publishDataset(h.stand, { id: "nm000002", dir: h.src, stores: STORES, events: true });
     const other = mkdtempSync(join(tmpdir(), "zarr-run-root2-"));
     try {
       const gate = new Gate();
       const z = STORES[1]?.zarr as string;
-      stand.fault(`${ID}/zarr/${z}/${level0Chunk(z)}`, {
+      h.stand.fault(`${ID}/zarr/${z}/${level0Chunk(z)}`, {
         kind: "hold",
         afterBytes: 0,
         gate,

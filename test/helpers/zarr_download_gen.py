@@ -7,7 +7,8 @@ spec = {"out": dir, "stores": [{"zarr": "sub-01/eeg/sub-01_task-x_eeg.zarr", "ch
         "seed": 1, "views": [1, 2]}]}
 
 kind: "noise" (full-range random int16, incompressible), "flat" (zeros), "mixed" (the first
-half of the timeline flat, then alternating flat and noisy stretches).
+half of the timeline flat, then alternating flat and noisy stretches), "stretches"
+(`noisy_shards` noisy shards then `flat_shards` flat ones, repeating).
 Each store gets one group `eeg_250hz` with level 0 at `eeg_250hz/0` (sharded, bytes + blosc
 inside sharding_indexed with a bytes + crc32c index) and `eeg_250hz/view/<L>` arrays.
 """
@@ -26,12 +27,21 @@ zarr.config.set({"array.write_empty_chunks": True})
 BLOSC = BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")
 
 
-def signal(kind, channels, samples, rng, shard):
+def signal(kind, channels, samples, rng, shard, spec=None):
     if kind == "flat":
         return np.zeros((channels, samples), dtype=np.int16)
     noise = rng.integers(-32768, 32767, size=(channels, samples), dtype=np.int16)
     if kind == "noise":
         return noise
+    if kind == "stretches":
+        # Noisy stretches and flat stretches of whole shards, repeating: a long recording with
+        # artefacts. `noisy_shards` noisy, then `flat_shards` flat.
+        noisy, flat = spec["noisy_shards"], spec["flat_shards"]
+        out = np.zeros((channels, samples), dtype=np.int16)
+        for i, start in enumerate(range(0, samples, shard)):
+            if i % (noisy + flat) < noisy:
+                out[:, start:start + shard] = noise[:, start:start + shard]
+        return out
     out = np.zeros((channels, samples), dtype=np.int16)
     for i, start in enumerate(range(0, samples, shard)):
         if i >= (samples // shard) // 2 and i % 2 == 0:
@@ -54,14 +64,14 @@ def write_store(out, spec):
         dtype="int16", compressors=[BLOSC], fill_value=0,
         attributes={"level": 0, "chunk_samples": chunk, "shard_samples": shard},
     )
-    level0[:] = signal(spec.get("kind", "noise"), channels, samples, rng, shard)
+    level0[:] = signal(spec.get("kind", "noise"), channels, samples, rng, shard, spec)
     if spec.get("plain_array"):
         # Not part of the converter's layout: an unsharded bytes + blosc array, for the size bound.
         plain = group.create_array(
             "plain", shape=(channels, samples), chunks=(channels, chunk), dtype="int16",
             compressors=[BLOSC], fill_value=0,
         )
-        plain[:] = signal(spec.get("kind", "noise"), channels, samples, rng, shard)
+        plain[:] = signal(spec.get("kind", "noise"), channels, samples, rng, shard, spec)
     view = group.create_group("view")
     for level in views:
         cols = max(1, samples // (4 ** level))

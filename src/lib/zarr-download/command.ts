@@ -15,7 +15,7 @@
  *    warns; an estimate above 50 GB asks (no terminal: `--yes` or refused).
  */
 
-import { resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { ZarrManifestVersionError } from "../../../shared/contract/zarr-download.js";
 import { DATASET_ID_RE } from "../../../shared/contract/zarr-index.js";
 import {
@@ -151,6 +151,8 @@ class Terminal {
 
 interface RootChoice {
   path: string;
+  /** Set for `-o`: the dataset folder, directly inside `path`. */
+  datasetDir?: string;
   source: ResolvedDataRoot["source"] | "output";
 }
 
@@ -327,12 +329,13 @@ export async function runZarrDownloadCommand(
     const targets = parseTargets(args, options);
     checkOptions(options, targets.prefixes.length > 0);
     const jobs = parseJobs(options.jobs);
-    const root = await chooseRoot(options, env, terminal, say);
+    const root = await chooseRoot(options, targets.datasetId, env, terminal, say);
 
     const decision: { value: Decision } = { value: { kind: "pending" } };
     const report = await runZarrDownload({
       datasetId: targets.datasetId,
       root: root.path,
+      ...(root.datasetDir ? { datasetDir: root.datasetDir } : {}),
       selection: {
         filters: Object.fromEntries(FILTER_NAMES.map((n) => [n, options[n]])),
         ...(targets.prefixes.length > 0 ? { prefixes: targets.prefixes } : {}),
@@ -348,7 +351,7 @@ export async function runZarrDownloadCommand(
       ...(io.freeBytes ? { freeBytes: io.freeBytes } : {}),
       command: io.command ?? `nemar ${process.argv.slice(2).join(" ")}`.slice(0, 500),
       beforeDownload: async (size) => {
-        decision.value = await decide(size, root.path, options, terminal, say);
+        decision.value = await decide(size, root.datasetDir ?? root.path, options, terminal, say);
         return decision.value.kind === "proceed";
       },
     });
@@ -366,6 +369,7 @@ export async function runZarrDownloadCommand(
 /** The root to write into, with the one-time offer to save it and the warnings of decision 4. */
 async function chooseRoot(
   options: ZarrDownloadCommandOptions,
+  datasetId: string,
   env: Record<string, string | undefined>,
   terminal: Terminal,
   say: (line: string) => void,
@@ -374,11 +378,20 @@ async function chooseRoot(
     if (options.dataRoot !== undefined) {
       throw new Refusal("Give -o or --data-root, not both.");
     }
+    // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0185 decision 4):
+    // the copy goes to <path>/zarr/<version>/, and the data root that would find it is the parent.
     const path = resolve(options.output);
+    const parent = dirname(path);
     say(
-      `Warning: -o puts the copy in ${path}. \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${path} (the copy is laid out as <id>/zarr/<version>/ there).`,
+      `Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`,
     );
-    if (options.yes === true) return { path, source: "output" };
+    if (basename(path) !== datasetId) {
+      say(
+        `Note: this folder is not named ${datasetId}; read_window and \`nemar mcp serve\` would only find the copy under a folder named ${datasetId}.`,
+      );
+    }
+    const choice: RootChoice = { path: parent, datasetDir: path, source: "output" };
+    if (options.yes === true) return choice;
     if (!terminal.isTTY) {
       throw new Refusal(
         "-o needs confirmation, and there is no terminal to ask.",
@@ -388,7 +401,7 @@ async function chooseRoot(
     if (!(await terminal.confirm(`Download into ${path}?`))) {
       throw new Refusal("Cancelled; nothing was downloaded.");
     }
-    return { path, source: "output" };
+    return choice;
   }
 
   const root = resolveRoot(options.dataRoot, env);
@@ -509,7 +522,9 @@ function summaryLines(
           : ""
       }`,
     );
-    lines.push(`  Fetched     ${report.filesFetched} files, ${formatBytes(report.bytesFetched)}`);
+    lines.push(
+      `  Fetched     ${report.filesFetched} data files, ${formatBytes(report.bytesFetched)}; ${report.metadataFilesFetched} metadata files, ${formatBytes(report.metadataBytesFetched)}`,
+    );
     if (report.filesSkipped > 0) {
       lines.push(
         `  On disk     ${report.filesSkipped} files already present, ${formatBytes(report.bytesSkipped)}`,

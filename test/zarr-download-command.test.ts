@@ -385,54 +385,96 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
     }
   });
 
-  test("-o needs --yes with no terminal, asks in a terminal, and keeps the <id>/zarr/<version> layout", async () => {
-    const out = join(h.root, "elsewhere");
-    mkdirSync(out, { recursive: true });
-    const refused = await cmd([ID], { dataRoot: undefined, output: out, subjects: "sub-01" });
+  test("-o needs --yes with no terminal, asks in a terminal, and names the dataset folder itself", async () => {
+    const parent = join(h.root, "outdir");
+    const out = join(parent, ID);
+    const sel = { dataRoot: undefined, output: out, subjects: "sub-01" };
+    const refused = await cmd([ID], sel);
     expect(refused.result).toMatchObject({ code: 1, answered: true });
     expect(refused.err.join("\n")).toMatch(/-o needs confirmation/);
-    expect(existsSync(join(out, ID))).toBe(false);
+    expect(existsSync(out)).toBe(false);
 
-    const declined = await cmd(
-      [ID],
-      { dataRoot: undefined, output: out, subjects: "sub-01" },
-      { answers: ["n"] },
-    );
+    const declined = await cmd([ID], sel, { answers: ["n"] });
     expect(declined.result.code).toBe(1);
-    expect(existsSync(join(out, ID))).toBe(false);
+    expect(existsSync(out)).toBe(false);
 
     const both = await cmd([ID], { output: out, subjects: "sub-01", yes: true });
     expect(both.err.join("\n")).toMatch(/-o or --data-root, not both/);
 
-    const yes = await cmd([ID], {
-      dataRoot: undefined,
-      output: out,
-      subjects: "sub-01",
-      yes: true,
-    });
+    const yes = await cmd([ID], { ...sel, yes: true });
     expect(yes.result.code).toBe(0);
-    expect(yes.out.join("\n")).toMatch(/Warning: -o puts the copy in/);
-    expect(yes.result.report?.versionDir).toBe(
-      join(out, ID, "zarr", yes.result.report?.versionId as string),
+    const text = yes.out.join("\n");
+    expect(text).toMatch(/Warning: -o puts the copy in .*laid out as a dataset folder/);
+    expect(text).toContain(
+      `data root is set to ${parent}, provided the folder is named after the dataset id`,
     );
-    rmSync(join(out, ID), { recursive: true, force: true });
+    expect(text).not.toMatch(/is not named/);
+    const versionId = yes.result.report?.versionId as string;
+    // X IS the dataset folder: X/zarr/<version>/ and X/.nemar/, with no <id> folder inside it.
+    expect(yes.result.report?.versionDir).toBe(join(out, "zarr", versionId));
+    expect(existsSync(join(out, "zarr", versionId, ".nemar/manifest.json"))).toBe(true);
+    expect(existsSync(join(out, ID))).toBe(false);
+    expect(existsSync(join(out, ".nemar"))).toBe(true);
+    h.expectIdenticalToServer(join(out, "zarr", versionId));
 
-    const asked = await cmd(
-      [ID],
-      { dataRoot: undefined, output: out, subjects: "sub-01" },
-      { answers: ["y"] },
-    );
+    // The data root that would find it is the parent: a run there resumes the same copy.
+    const resumed = await cmd([ID], { subjects: "sub-01", dataRoot: parent });
+    expect(resumed.result.report).toMatchObject({
+      outcome: "complete",
+      versionDir: join(out, "zarr", versionId),
+      filesFetched: 0,
+    });
+    expect(resumed.result.report?.filesSkipped).toBeGreaterThan(0);
+    rmSync(out, { recursive: true, force: true });
+
+    const asked = await cmd([ID], sel, { answers: ["y"] });
     expect(asked.result.code).toBe(0);
     expect(asked.prompts).toContain(`Download into ${out}?`);
     expect(getZarrDataRoot()).toBeUndefined();
   });
 
+  test("-o takes its lock under X/.nemar, so a lock there refuses the download", async () => {
+    const out = join(h.root, "outdir", ID);
+    const lock = join(out, ".nemar", "download.lock");
+    mkdirSync(lock, { recursive: true });
+    writeFileSync(
+      join(lock, "owner.json"),
+      JSON.stringify({
+        token: "t",
+        host: "another-host",
+        machine_id: "other",
+        boot_id: null,
+        pid: 4242,
+        start_time: "123",
+        nemar_version: "0.0.0",
+        command: "nemar zarr download nm000001 -o x",
+        started_utc: "2026-12-10T00:00:00Z",
+      }),
+    );
+    const r = await cmd([ID], { dataRoot: undefined, output: out, subjects: "sub-01", yes: true });
+    expect(r.result).toMatchObject({ code: 1, answered: true });
+    expect(r.err.join("\n")).toMatch(/another-host/);
+    expect(existsSync(join(out, "zarr"))).toBe(false);
+  });
+
+  test("an -o folder not named after the dataset id works, with a note that readers need that name", async () => {
+    const out = join(h.root, "mydata");
+    const r = await cmd([ID], { dataRoot: undefined, output: out, subjects: "sub-01", yes: true });
+    expect(r.result.code).toBe(0);
+    expect(r.out.join("\n")).toMatch(
+      /this folder is not named nm000001; read_window and `nemar mcp serve` would only find the copy under a folder named nm000001/,
+    );
+    expect(r.result.report?.versionDir).toBe(
+      join(out, "zarr", r.result.report?.versionId as string),
+    );
+  });
+
   test("-o without a terminal and without --yes is refused by the CLI too", async () => {
-    const out = join(h.root, "elsewhere");
+    const out = join(h.root, "outdir", ID);
     const r = await cliRun(["zarr", "download", ID, "-o", out]);
     expect(r.exitCode).toBe(1);
     expect(r.stdout + r.stderr).toMatch(/-o needs confirmation/);
-    expect(existsSync(join(out, ID))).toBe(false);
+    expect(existsSync(out)).toBe(false);
   });
 });
 
@@ -576,6 +618,13 @@ describe.skipIf(!ready)("outcomes", () => {
 
     const meta = await cmd([ID], { data: false });
     expect(meta.result.report?.outcome).toBe("complete");
+    // The summary and --json count the metadata files apart from the data files.
+    const nMeta = meta.result.report?.metadataFilesFetched as number;
+    expect(nMeta).toBe(dataFiles(meta.result.report?.versionDir as string).length);
+    expect(meta.result.report?.filesFetched).toBe(0);
+    expect(meta.out.join("\n")).toMatch(
+      new RegExp(`Fetched {5}0 data files, 0 B; ${nMeta} metadata files, `),
+    );
     const metaFiles = dataFiles(meta.result.report?.versionDir as string);
     expect(metaFiles).toContain("events.parquet");
     expect(

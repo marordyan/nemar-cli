@@ -34,7 +34,7 @@ import {
   readdirSync,
   rmSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import {
   type DownloadManifest,
@@ -113,6 +113,10 @@ export interface ZarrDownloadOptions {
   datasetId: string;
   /** Absolute data root. */
   root: string;
+  /** The dataset's own folder, when it is not `<root>/<id>` (`-o X`: X is the dataset folder, and
+   *  `root` is its parent). The copy goes to `<datasetDir>/zarr/<version>/` and the lock and
+   *  other bookkeeping to `<datasetDir>/.nemar/`. Absolute. */
+  datasetDir?: string;
   selection: RunSelection;
   level0Only: boolean;
   /** `--no-data`: `index.json`, the `zarr.json` objects and `events.parquet` only. */
@@ -159,6 +163,11 @@ export interface ZarrDownloadReport {
   absentFillKeys: number;
   bytesFetched: number;
   bytesSkipped: number;
+  /** Metadata objects (`index.json`, `events.parquet`, every `zarr.json`) written this run, and
+   *  their bytes. Kept apart from `filesFetched`, which counts data objects only, so that a
+   *  `--no-data` run is not reported as fetching nothing. */
+  metadataFilesFetched: number;
+  metadataBytesFetched: number;
   stores: Array<{ zarr: string; state: StoreState; level0_complete: boolean }>;
   /** Recordings the selection covers that `index.json` lists as failed or pending. */
   missingRecordings: MissingRecording[];
@@ -395,12 +404,16 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   const resolved = resolveSelection(index.doc, options.selection);
 
   ensureWritableDataRoot(root);
-  const datasetDir = join(root, datasetId);
+  const datasetDir = options.datasetDir ?? join(root, datasetId);
+  if (options.datasetDir !== undefined && dirname(datasetDir) !== root) {
+    throw new DataRootError("datasetDir must be directly inside the data root.");
+  }
   const versionDir = join(datasetDir, "zarr", versionId);
 
   const lock: DownloadLock = await acquireDownloadLock({
     root,
-    datasetId,
+    // The lock lives at <root>/<name>/.nemar/, which is <datasetDir>/.nemar/ for either layout.
+    datasetId: basename(datasetDir),
     command: (options.command ?? process.argv.slice(1).join(" ")).slice(0, 500),
     ...(options.lockOwner ? { owner: options.lockOwner } : {}),
   });
@@ -426,6 +439,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       absentFillKeys: 0,
       bytesFetched: 0,
       bytesSkipped: 0,
+      metadataFilesFetched: 0,
+      metadataBytesFetched: 0,
     };
     let hadInfra = false;
     let outOfSpace = false;
@@ -461,6 +476,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     manifest.setMissingRecordings(resolved.missing.length);
 
     await writeBytesAtomic(versionDir, "index.json", index.bytes, platform);
+    counters.metadataFilesFetched++;
+    counters.metadataBytesFetched += index.bytes.length;
 
     const claimed = new Map<string, string>();
     const stores: StoreCtx[] = resolved.stores.map((s) => ({
@@ -586,6 +603,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       });
       if (result.status !== "ok") throw new ObjectFailure(result);
       ctx.records.set(result.record);
+      if (result.installed) {
+        counters.metadataFilesFetched++;
+        counters.metadataBytesFetched += result.record.size;
+      }
       try {
         return JSON.parse(readFileSync(dest, "utf8"));
       } catch {
@@ -771,7 +792,13 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
             : "install";
         },
       });
-      if (result.status === "ok") return;
+      if (result.status === "ok") {
+        if (result.installed) {
+          counters.metadataFilesFetched++;
+          counters.metadataBytesFetched += result.record.size;
+        }
+        return;
+      }
       if (result.status === "inconsistent") {
         errors.push(result.reason);
         return;

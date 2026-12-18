@@ -596,7 +596,10 @@ zarrCommand
     "--data-root <dir>",
     "Data root for this run (default: NEMAR_ZARR_DATA_ROOT, then the saved root)",
   )
-  .option("-o, --output <dir>", "Download into this folder instead of the data root (asks first)")
+  .option(
+    "-o, --output <dir>",
+    "Download into this dataset folder (<dir>/zarr/<version>/) instead of the data root (asks first)",
+  )
   .option("-j, --jobs <number>", "Parallel downloads (default 4, at most 16)")
   .option("--no-data", "Metadata only: index.json, the zarr.json files and events.parquet")
   .option("--require-complete", "Exit 1 when some selected recordings are missing (partial)")

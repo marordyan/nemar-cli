@@ -10,6 +10,7 @@ import { ZarrKeyDerivationError, deriveStoreKeys } from "../shared/contract/zarr
 import type { ZarrIndex } from "../shared/contract/zarr-index";
 import {
   ZarrSelectionError,
+  hasConstantScales,
   isReservedStorePath,
   planStore,
   resolveSelection,
@@ -86,6 +87,117 @@ describe.skipIf(!ready)("planStore", () => {
     await expect(
       planStore(store, async (k) => patched(k), { level0Only: true, metadataOnly: false }),
     ).rejects.toBeInstanceOf(ZarrKeyDerivationError);
+  });
+});
+
+describe.skipIf(!ready)("events and the absent-fill rules in the plan", () => {
+  const level0Doc = `${A}/eeg_250hz/0/zarr.json`;
+  const patched = (change: (doc: { attributes: Record<string, unknown> }) => void) => {
+    return async (key: string): Promise<unknown> => {
+      const doc = docOnDisk(key) as { attributes: Record<string, unknown> };
+      if (key === level0Doc) change(doc);
+      return doc;
+    };
+  };
+  const planWith = (getDoc: (key: string) => Promise<unknown>) =>
+    planStore(store, getDoc, { level0Only: false, metadataOnly: false });
+
+  test("events objects gate both flags: metadata as meta0, chunks as level0 in their own stratum", async () => {
+    const p = await plan(false);
+    const events = [...p.meta, ...p.chunks].filter((o) => o.key.startsWith("events/"));
+    expect(events.map((o) => o.key).sort()).toEqual(
+      [
+        "events/zarr.json",
+        "events/onset/zarr.json",
+        "events/duration/zarr.json",
+        "events/code/zarr.json",
+        "events/onset/c/0",
+        "events/duration/c/0",
+        "events/code/c/0",
+      ].sort(),
+    );
+    expect(events.filter((o) => o.key.endsWith("zarr.json")).every((o) => o.kind === "meta0")).toBe(
+      true,
+    );
+    const chunks = events.filter((o) => o.key.includes("/c/"));
+    expect(chunks.every((o) => o.kind === "level0" && o.stratum === "events")).toBe(true);
+    expect(chunks.every((o) => o.bound !== null && o.absent?.rule === "events")).toBe(true);
+    // --level0-only keeps events, metadata-only keeps their documents
+    expect((await plan(true)).chunks.filter((o) => o.stratum === "events")).toHaveLength(3);
+    expect((await plan(false, true)).meta.some((o) => o.key === "events/code/zarr.json")).toBe(
+      true,
+    );
+  });
+
+  test("a level-0 array with scale 0 or 1 on every channel gives its group's chunks the constant-group rule", async () => {
+    for (const scale of [
+      [1, 1, 1, 1],
+      [0, 0, 0, 0],
+      [0, 1, 0, 1],
+    ]) {
+      const p = await planWith(
+        patched((d) => {
+          d.attributes.scale = scale;
+        }),
+      );
+      const group = p.chunks.filter((o) => o.key.startsWith("eeg_250hz/"));
+      expect(group.length).toBeGreaterThan(3);
+      for (const o of group) {
+        expect(o.absent).toEqual({ rule: "constant-group", firstShard: `${A}/eeg_250hz/0/c/0/0` });
+      }
+    }
+  });
+
+  test("no rule for varying, missing or partly varying scales", async () => {
+    for (const scale of [[1, 1, 1, 0.5], undefined, [], "1", [true]]) {
+      const p = await planWith(
+        patched((d) => {
+          d.attributes.scale = scale;
+        }),
+      );
+      const group = p.chunks.filter((o) => o.key.startsWith("eeg_250hz/"));
+      expect(group.some((o) => o.absent !== undefined)).toBe(false);
+    }
+    expect([[1], [0], [0, 1]].map((s) => hasConstantScales({ attributes: { scale: s } }))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    expect(hasConstantScales(null)).toBe(false);
+  });
+
+  test("an array that carries digests gets no rule, and neither does its group's other arrays when level 0 has them", async () => {
+    const level0Key = (await plan(false)).chunks.find((o) => o.key.startsWith("eeg_250hz/0/c/"));
+    const rel = (level0Key as { key: string }).key.slice("eeg_250hz/0/".length);
+    const p = await planWith(
+      patched((d) => {
+        d.attributes.scale = [1, 1, 1, 1];
+        d.attributes.chunk_digests = { [rel]: `md5:${"a".repeat(32)}` };
+      }),
+    );
+    expect(p.chunks.filter((o) => o.key.startsWith("eeg_250hz/")).some((o) => o.absent)).toBe(
+      false,
+    );
+    // only the named key is planned for level 0
+    expect(p.chunks.filter((o) => o.key.startsWith("eeg_250hz/0/")).map((o) => o.key)).toEqual([
+      `eeg_250hz/0/${rel}`,
+    ]);
+    // events arrays without digests keep theirs
+    expect(p.chunks.filter((o) => o.stratum === "events").every((o) => o.absent)).toBe(true);
+  });
+
+  test("an events array with digests gets no events rule", async () => {
+    const getDoc = async (key: string): Promise<unknown> => {
+      const doc = docOnDisk(key) as { attributes: Record<string, unknown> };
+      if (key === `${A}/events/duration/zarr.json`)
+        doc.attributes = { ...doc.attributes, chunk_digests: { "c/0": `md5:${"b".repeat(32)}` } };
+      return doc;
+    };
+    const p = await planWith(getDoc);
+    const dur = p.chunks.find((o) => o.key === "events/duration/c/0");
+    expect(dur?.absent).toBeUndefined();
+    expect(dur?.producerDigest).toBeDefined();
+    expect(p.chunks.find((o) => o.key === "events/onset/c/0")?.absent).toEqual({ rule: "events" });
   });
 });
 

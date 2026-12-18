@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { storeRecordsPath } from "../shared/contract/zarr-download";
 import { Gate } from "./helpers/s3-standin";
 import { objectsOf } from "./helpers/zarr-dataset-standin";
-import { ID, STORES, createHarness, ready } from "./helpers/zarr-download-harness";
+import { ID, STORES, createHarness, onlyVersionDir, ready } from "./helpers/zarr-download-harness";
 
 const h = createHarness();
 const RUNNER = join(import.meta.dir, "helpers/zarr-download-runner.ts");
@@ -178,7 +178,7 @@ describe.skipIf(!ready)("a flag never claims more than is on disk", () => {
     rewrite(manifestPath, JSON.stringify(manifest));
     h.stand.requestLog.length = 0;
     const r = await h.run();
-    expect(r).toMatchObject({ outcome: "complete", filesFetched: 0, filesSkipped: 15 });
+    expect(r).toMatchObject({ outcome: "complete", filesFetched: 0, filesSkipped: 24 });
     expect(flagsOf(dir, C)).toEqual({ state: "complete", level0_complete: true });
     // No GET of the chunk: it was hashed and compared with a HEAD ETag.
     expect(h.stand.requests(`${ID}/zarr/${C}/${lastKey}`, "GET")).toEqual([]);
@@ -222,7 +222,10 @@ describe.skipIf(!ready)("a flag never claims more than is on disk", () => {
         );
         for (const [rel, bytes] of objectsOf(h.stand, ID, s.zarr)) {
           const isLevel0 =
-            rel === "zarr.json" || rel.startsWith("eeg_250hz/0/") || rel === "eeg_250hz/zarr.json";
+            rel === "zarr.json" ||
+            rel.startsWith("eeg_250hz/0/") ||
+            rel === "eeg_250hz/zarr.json" ||
+            rel.startsWith("events/");
           const needed = s.state === "complete" || (s.level0_complete === true && isLevel0);
           if (!needed) continue;
           const path = join(dir, s.zarr, rel);
@@ -250,3 +253,68 @@ describe.skipIf(!ready)("a flag never claims more than is on disk", () => {
     }
   }, 60_000);
 });
+
+describe.skipIf(!ready)(
+  "an events object gates both flags, and clears both before a repair",
+  () => {
+    const damage = (path: string, text: string) => {
+      chmodSync(path, 0o644);
+      writeFileSync(path, text);
+      chmodSync(path, 0o444);
+    };
+
+    test("a damaged events chunk: both flags are cleared while the re-fetch is held, and set again after", async () => {
+      const first = await h.run();
+      const dir = first.versionDir;
+      const rel = "events/onset/c/0";
+      chmodSync(join(dir, A, rel), 0o644);
+      truncateSync(join(dir, A, rel), 5);
+      const gate = new Gate();
+      h.stand.fault(`${ID}/zarr/${A}/${rel}`, { kind: "hold", afterBytes: 0, gate, times: 1 });
+      const pending = h.run();
+      await gate.reached;
+      expect(flagsOf(dir, A)).toEqual({ state: "in_progress", level0_complete: false });
+      expect(existsSync(join(dir, A, rel))).toBe(false);
+      expect(flagsOf(dir, B)).toEqual({ state: "complete", level0_complete: true });
+      gate.release();
+      expect(await pending).toMatchObject({ outcome: "complete", filesFetched: 1 });
+      expect(flagsOf(dir, A)).toEqual({ state: "complete", level0_complete: true });
+      h.expectIdenticalToServer(dir);
+    });
+
+    for (const rel of ["events/zarr.json", "events/duration/zarr.json"]) {
+      test(`a changed ${rel} on disk: both flags are cleared before the run goes on to fetch anything else`, async () => {
+        const first = await h.run();
+        const dir = first.versionDir;
+        damage(join(dir, A, rel), JSON.stringify({ zarr_format: 3, node_type: "group" }));
+        // events.parquet is fetched after planning, where a replaced zarr.json has already
+        // cleared the flags: hold it and read the manifest.
+        const gate = new Gate();
+        h.stand.fault(`${ID}/zarr/events.parquet`, { kind: "hold", afterBytes: 0, gate, times: 1 });
+        const pending = h.run();
+        await gate.reached;
+        expect(flagsOf(dir, A)).toEqual({ state: "in_progress", level0_complete: false });
+        expect(flagsOf(dir, B)).toEqual({ state: "complete", level0_complete: true });
+        gate.release();
+        expect(await pending).toMatchObject({ outcome: "complete" });
+        expect(flagsOf(dir, A)).toEqual({ state: "complete", level0_complete: true });
+        h.expectIdenticalToServer(dir);
+      });
+    }
+
+    test("while an events chunk of a first download is outstanding, level0_complete is not set", async () => {
+      const rel = "events/code/c/0";
+      const gate = new Gate();
+      h.stand.fault(`${ID}/zarr/${A}/${rel}`, { kind: "hold", afterBytes: 0, gate, times: 1 });
+      const pending = h.run({ jobs: 1 });
+      await gate.reached;
+      const dir = onlyVersionDir(h.root);
+      // every level-0 chunk of A is on disk by now (level 0 comes first), but the events chunk is not
+      expect(existsSync(join(dir, A, h.level0Chunk(A)))).toBe(true);
+      expect(flagsOf(dir, A).level0_complete).not.toBe(true);
+      gate.release();
+      await pending;
+      expect(flagsOf(dir, A)).toEqual({ state: "complete", level0_complete: true });
+    });
+  },
+);

@@ -10,6 +10,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -108,7 +109,7 @@ describe.skipIf(!ready)("the stored-size bound on real zarr-python stores", () =
     const d = doc(join(store("noise"), "0"));
     const swap = (codecs: unknown) => ({ ...d, codecs });
     expect(maxStoredBytesForArray(swap([{ name: "bytes" }, { name: "gzip" }]))).toBeNull();
-    expect(maxStoredBytesForArray(swap([{ name: "bytes" }, { name: "zstd" }]))).toBeNull();
+    expect(maxStoredBytesForArray(swap([{ name: "bytes" }, { name: "lz4" }]))).toBeNull();
     const sharding = d.codecs[0];
     const withInner = (codecs: unknown) =>
       swap([{ ...sharding, configuration: { ...sharding.configuration, codecs } }]);
@@ -126,3 +127,58 @@ describe.skipIf(!ready)("the stored-size bound on real zarr-python stores", () =
     expect(maxStoredBytesForArray({ ...d, shape: [5, 0] })).toBe(0);
   });
 });
+
+describe.skipIf(!ready)(
+  "the bytes + zstd bound (the events arrays) on real zarr-python output",
+  () => {
+    test("never below the stored size of incompressible chunks, tiny to 2.4 MB, at levels 1, 3 and 22", () => {
+      const out = mkdtempSync(join(tmpdir(), "zarr-zstd-"));
+      try {
+        const run = spawnSync(
+          "uv",
+          [
+            "run",
+            "--quiet",
+            "--no-project",
+            "--python",
+            "3.12",
+            "--with",
+            "zarr",
+            "python",
+            "-I",
+            join(import.meta.dir, "helpers/zarr_zstd_gen.py"),
+            out,
+          ],
+          { encoding: "utf8" },
+        );
+        expect(run.status, run.stderr).toBe(0);
+        const arrays = readdirSync(out).filter((n) => !n.endsWith("zarr.json"));
+        expect(arrays.length).toBeGreaterThan(40);
+        let tightest = Number.POSITIVE_INFINITY;
+        for (const name of arrays) {
+          const d = doc(join(out, name));
+          const perChunk = maxStoredBytesPerChunk(d) as number;
+          expect(perChunk, name).not.toBeNull();
+          const files = readdirSync(join(out, name, "c")).flatMap((f) =>
+            statSync(join(out, name, "c", f)).isFile()
+              ? [statSync(join(out, name, "c", f)).size]
+              : [],
+          );
+          for (const size of files) {
+            expect(size, `${name}: stored ${size} > bound ${perChunk}`).toBeLessThanOrEqual(
+              perChunk,
+            );
+            tightest = Math.min(tightest, perChunk - size);
+          }
+          expect(chunkBytes(join(out, name))).toBeLessThanOrEqual(
+            maxStoredBytesForArray(d) as number,
+          );
+        }
+        // incompressible data really does grow: the slack is used, not just far away
+        expect(tightest).toBeGreaterThanOrEqual(0);
+      } finally {
+        rmSync(out, { recursive: true, force: true });
+      }
+    }, 120_000);
+  },
+);

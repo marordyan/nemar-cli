@@ -903,32 +903,34 @@ describe("nemar mcp serve: shutdown", () => {
 
   test("an open modern subscriptions/listen does not hold the drain: stdin ends, exit 0 well under 30 s", async () => {
     const session = rawSession(worldC);
-    // A first message carrying the 2026-07-28 envelope opens a modern-era connection; the entry
-    // serves `listen` itself, answering with an acknowledgement notification and no response.
-    session.send({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "subscriptions/listen",
-      params: {
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-          "io.modelcontextprotocol/clientCapabilities": {},
+    try {
+      // A first message carrying the 2026-07-28 envelope opens a modern-era connection; the entry
+      // serves `listen` itself, answering with an acknowledgement notification and no response.
+      session.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "subscriptions/listen",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+          notifications: { toolsListChanged: true },
         },
-        notifications: { toolsListChanged: true },
-      },
-    });
-    const isAck = (line: string): boolean =>
-      (JSON.parse(line) as { method?: string }).method ===
-      "notifications/subscriptions/acknowledged";
-    const deadline = Date.now() + 30_000;
-    while (!session.lines.some(isAck) && Date.now() < deadline) await Bun.sleep(25);
-    expect(session.lines.some(isAck)).toBe(true);
-    expect(session.lines.some((l) => (JSON.parse(l) as { id?: number }).id === 2)).toBe(false);
+      });
+      const isAck = (line: string): boolean =>
+        (JSON.parse(line) as { method?: string }).method ===
+        "notifications/subscriptions/acknowledged";
+      const deadline = Date.now() + 30_000;
+      while (!session.lines.some(isAck) && Date.now() < deadline) await Bun.sleep(25);
+      expect(session.lines.some(isAck)).toBe(true);
+      expect(session.lines.some((l) => (JSON.parse(l) as { id?: number }).id === 2)).toBe(false);
 
-    const started = Date.now();
-    (session.child.stdin as { end(): void }).end();
-    expect(await exitedWithin(session.child, 10_000)).toBe(0);
-    expect(Date.now() - started).toBeLessThan(10_000);
+      (session.child.stdin as { end(): void }).end();
+      expect(await exitedWithin(session.child, 10_000)).toBe(0);
+    } finally {
+      session.child.kill();
+    }
   }, 60_000);
 
   test("SIGTERM during the stdin-end drain stops promptly with exit 0", async () => {

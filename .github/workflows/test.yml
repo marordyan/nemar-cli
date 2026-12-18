@@ -1172,7 +1172,8 @@ jobs:
       # calls build. test/identifier-scrub.test.ts and test/identifier-dates.test.ts read EDF files
       # with edfio and numpy, test/identifier-scrub.test.ts runs scripts/scrub/git under
       # git-filter-repo 2.47.0, and test/repull-pipeline-run.test.ts runs scripts/ieeg_geometry from
-      # its lock. The test step reads them with UV_OFFLINE=1, so a cache entry gone stale meanwhile is
+      # its lock, and the test/zarr-download-*.test.ts suites build real zarr-python 3 stores
+      # (`--no-project --python 3.12 --with zarr`, the same arguments as the helpers). The test step reads them with UV_OFFLINE=1, so a cache entry gone stale meanwhile is
       # read, not revalidated over a network the namespace does not have.
       - name: Warm the uv environments the pure tests run
         shell: bash
@@ -1181,6 +1182,7 @@ jobs:
           uv run --quiet --with edfio --with numpy python -c "import edfio, numpy"
           uv run --quiet --with git-filter-repo==2.47.0 python -c "import git_filter_repo"
           uv sync --quiet --frozen --no-dev --project scripts/ieeg_geometry
+          uv run --quiet --no-project --python 3.12 --with zarr python -c "import zarr"
 
       - name: Run pure unit tests (shard ${{ matrix.shard }}/${{ strategy.job-total }}, no live backend)
         shell: bash

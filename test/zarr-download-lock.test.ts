@@ -4,6 +4,8 @@
  * ambiguous lock is refused with the manual-recovery message and nothing written. The owner
  * fields a test cannot produce honestly (another host, another boot) are written into
  * `owner.json` directly, the one seam the plan names for the lock.
+ *
+ * CI TIER: process. It spawns child processes; offline.
  */
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";

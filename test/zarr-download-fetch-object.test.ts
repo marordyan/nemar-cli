@@ -2,6 +2,8 @@
  * `fetchObject` (src/lib/zarr-download/fetch-object.ts) against the real `Bun.serve` stand-in
  * of the serving bucket: what it verifies, what it retries, what it refuses, and that no
  * failure ever leaves a file at a final path or a temporary file behind.
+ *
+ * CI TIER: process. It serves a loopback `Bun.serve` stand-in; offline.
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";

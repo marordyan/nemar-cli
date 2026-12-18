@@ -1,12 +1,17 @@
 /**
  * `nemar zarr data-root` as a real subprocess through the CLI entry, with an isolated
- * NEMAR_CONFIG_DIR. Needs no network: the command only reads and writes the config file.
+ * NEMAR_CONFIG_DIR. Needs no network: the command only reads and writes the config file. The child
+ * is still pointed at a dead loopback address, so the notices read every command starts can never
+ * reach the production API from a config that names none (#2935).
+ *
+ * CI TIER: process. It spawns the CLI; offline.
  */
 
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { API_URL_OVERRIDE_ENV } from "../src/lib/api/client";
 
 setDefaultTimeout(60_000);
 
@@ -30,6 +35,7 @@ async function nemar(args: string[], extra: Record<string, string> = {}) {
       NEMAR_CONFIG_DIR: configDir,
       NEMAR_NO_UPDATE_CHECK: "1",
       NO_COLOR: "1",
+      [API_URL_OVERRIDE_ENV]: "http://127.0.0.1:9",
       ...extra,
     },
     stdin: "ignore",

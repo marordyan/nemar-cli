@@ -1579,7 +1579,9 @@ export function createDownloadCommand(): Command {
     )
     .option("--data-root <dir>", "With --zarr: data root for this run")
     .option("--level0-only", "With --zarr: leave out the downsampled views")
-    .option("-y, --yes", "With --zarr: confirm prompts (large downloads, -o)")
+    .option("--verify-local", "With --zarr: re-hash every file on disk against its record")
+    .option("--verify-remote", "With --zarr: compare every file's ETag with the server's")
+    .option("-y, --yes", "With --zarr: confirm prompts (large downloads, -o, --prune)")
     .option("--json", "With --zarr: print the report as JSON")
     .addHelpText(
       "after",
@@ -1654,6 +1656,8 @@ Examples:
         ["paths", paths.length > 0],
         ["--data-root", options.dataRoot !== undefined],
         ["--level0-only", options.level0Only === true],
+        ["--verify-local", options.verifyLocal === true],
+        ["--verify-remote", options.verifyRemote === true],
         ["--yes", options.yes === true],
         ["--json", options.json === true],
       ].filter(([, used]) => used);

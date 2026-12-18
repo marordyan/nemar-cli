@@ -566,6 +566,25 @@ What to download:
   --level0-only leaves out the downsampled views; --no-data fetches metadata only
   (index.json, the zarr.json files, events.parquet).
 
+Versions: the copy is re-converted in place, so a download is of one version and S3 never holds
+two. Running the same command again resumes the version in progress. When the dataset has a
+newer version, a plain re-run or --resume stops and says so; --update downloads the new version
+into its own folder, hard-linking the recordings whose conversion did not change (checked
+first; copied where links fail) and fetching the rest, and keeps the old version (marked
+superseded when it was incomplete). With no filters, --update repeats the selection recorded for
+the version it moves from. --resume continues the recorded selection only. Old versions are kept
+unless --update --prune deletes those the new version covers, after showing the space freed and
+asking (--yes without a terminal). Only one downloader runs per dataset at a time; prune waits
+behind no one.
+A downloaded copy is an immutable input: its files are read-only, and tools that process it
+write their output elsewhere.
+
+Verification: --verify-local re-hashes every file on disk against its record (finds damage that
+kept the size and time); --verify-remote compares every file's ETag with the server's (finds a
+copy that is intact but out of date). Either one fetches again what fails, then finishes as a
+normal run. A damaged file that other versions share by hard link is repaired in this version
+only, and the others are named in a warning.
+
 Size and space: the size is bounded from the metadata first. A run that fits and is under 50 GB
 starts at once. Otherwise the size is estimated and shown; above 50 GB you are asked (with no
 terminal, --yes is required). A run whose estimate plus 10% does not fit the free space is
@@ -605,6 +624,14 @@ zarrCommand
   .option("--require-complete", "Exit 1 when some selected recordings are missing (partial)")
   .option("--no-verify", "Skip the MD5 check of each file for this run (size is still checked)")
   .option("--level0-only", "Leave out the downsampled views")
+  .option("--resume", "Continue the version in progress (refused if the dataset was re-converted)")
+  .option(
+    "--update",
+    "Move to the dataset's current version, reusing unchanged recordings of the previous one",
+  )
+  .option("--prune", "With --update: delete older versions the new one covers (asks first)")
+  .option("--verify-local", "Re-hash every file on disk against its record")
+  .option("--verify-remote", "Compare every file's ETag with the server's")
   .option("--subjects <list>", "Comma-separated subjects (e.g. sub-01,02)")
   .option("--sessions <list>", "Comma-separated sessions (e.g. ses-pre,post)")
   .option("--tasks <list>", "Comma-separated tasks (e.g. rest,nback)")
@@ -612,7 +639,7 @@ zarrCommand
   .option("--datatypes <list>", "Comma-separated BIDS datatypes (e.g. eeg,emg)")
   .option(
     "-y, --yes",
-    "Confirm prompts (large downloads, -o); never overrides the free-space check",
+    "Confirm prompts (large downloads, -o, --prune); never overrides the free-space check",
   )
   .option("--json", "Print the report as JSON")
   .addHelpText("after", DOWNLOAD_HELP)

@@ -113,6 +113,28 @@ export function arrayKeysFromGroup(zarr: string, group: string, groupDoc: unknow
   ];
 }
 
+/** The arrays of a store's `events` group, in this order. */
+export const EVENTS_ARRAY_NAMES = ["onset", "duration", "code"] as const;
+
+/**
+ * `<zarr>/events/<name>/zarr.json` for the arrays of the store's `events` group, read from its
+ * `attributes.n_events`. The store root does not list the group, so it is always derived
+ * (`<zarr>/events/zarr.json`, see {@link deriveStoreKeys}); its arrays exist only when there
+ * is at least one event: a store with `n_events` 0 has the group and no arrays (observed on
+ * live stores, whose arrays answer 403). A missing `n_events`, or one that is not a
+ * non-negative integer, is invalid metadata and throws; it is never read as 0.
+ */
+export function eventsArrayKeys(zarr: string, eventsDoc: unknown): string[] {
+  assertSafeStorePath(zarr);
+  const n = attributesOf(eventsDoc, `${zarr}/events/zarr.json`).n_events;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 0) {
+    throw new ZarrKeyDerivationError(
+      `${zarr}/events/zarr.json attributes.n_events must be a non-negative integer`,
+    );
+  }
+  return n === 0 ? [] : EVENTS_ARRAY_NAMES.map((name) => `${zarr}/events/${name}/zarr.json`);
+}
+
 /** The most chunk keys one array may derive; the largest published array has far fewer. */
 export const MAX_CHUNK_KEYS_PER_ARRAY = 1_000_000;
 
@@ -203,7 +225,7 @@ export function chunkDigestsFromArray(arrayDoc: unknown): Record<string, string>
 /**
  * Every object key of one store (metadata documents and chunks), walking the
  * documents the way a downloader fetches them: root group, channel groups,
- * arrays, chunks. `docs` looks up an already fetched document by its full key
+ * arrays, chunks, and the `events` group the root does not list. `docs` looks up an already fetched document by its full key
  * (`<zarr>/<g>/0/zarr.json`); a missing one throws, so the caller fetches in
  * rounds or all up front. Keys are returned in derivation order, metadata
  * first.
@@ -235,6 +257,16 @@ export function deriveStoreKeys(
       arrays.push(path);
     }
   }
+  const eventsKey = `${zarr}/events/zarr.json`;
+  metadata.push(eventsKey);
+  for (const key of eventsArrayKeys(zarr, need(eventsKey))) {
+    metadata.push(key);
+    const path = key.slice(0, -"/zarr.json".length);
+    if ((need(key) as { node_type?: unknown } | null)?.node_type !== "array") {
+      throw new ZarrKeyDerivationError(`${key} should be array metadata (node_type "array")`);
+    }
+    arrays.push(path);
+  }
   const chunks = arrays.flatMap((path) => chunkKeysForArray(path, need(`${path}/zarr.json`)));
   return { metadata, chunks };
 }
@@ -265,6 +297,10 @@ const SHARD_INDEX_ENTRY_BYTES = 16;
 /** The crc32c word that ends a shard index. */
 const SHARD_INDEX_CRC_BYTES = 4;
 
+/** A zstd frame is never larger than its input plus `ceil(n / 255)` plus this (frame and block
+ *  headers); the library's own bound is tighter, this one is conservative. */
+const ZSTD_FRAME_SLACK = 64;
+
 const codecNames = (codecs: { name: string }[]): string => codecs.map((c) => c.name).join(",");
 
 function chunkShapeOf(config: unknown, rank: number): number[] | null {
@@ -283,7 +319,8 @@ function chunkShapeOf(config: unknown, rank: number): number[] | null {
  * A strict upper bound on the bytes ONE chunk object of this array can occupy, or null when
  * the codec chain is not one this function knows. It covers exactly what the converter writes:
  * `bytes` + `blosc`, optionally inside `sharding_indexed` with a `bytes` + `crc32c` index at
- * the end.
+ * the end, and the unsharded `bytes` + `zstd` of the `events` arrays (raw bytes plus
+ * `ceil(raw / 255)` plus 64: conservative against the real zstd bound).
  *
  * Every chunk counts at its full `chunk_shape`, because edge chunks are stored padded. A
  * blosc buffer is never larger than its raw bytes plus 16 (incompressible data is stored as
@@ -304,6 +341,10 @@ export function maxStoredBytesPerChunk(arrayDoc: unknown): number | null {
     codecNames(codecs) === "bytes,blosc" ? elements(inner) * itemBytes + BLOSC_MAX_OVERHEAD : null;
 
   if (codecNames(doc.codecs) === "bytes,blosc") return blosc(doc.codecs, outer);
+  if (codecNames(doc.codecs) === "bytes,zstd") {
+    const raw = elements(outer) * itemBytes;
+    return raw + Math.ceil(raw / 255) + ZSTD_FRAME_SLACK;
+  }
   if (doc.codecs.length !== 1 || doc.codecs[0]?.name !== "sharding_indexed") return null;
   const config = doc.codecs[0].configuration as
     | {
@@ -380,7 +421,19 @@ export const MANIFEST_FORMAT = "nemar-zarr-download";
 export const STORE_RECORDS_FORMAT = "nemar-zarr-download-store";
 export const MANIFEST_FORMAT_VERSION = 1;
 
-export const manifestAlgorithmSchema = z.enum(["md5-producer", "md5-etag", "sha256", "size"]);
+/**
+ * How an object was verified. `absent-fill` is no verification: the key answered 403, a
+ * compatibility heuristic accepted it as a chunk the converter never wrote (it reads as the
+ * fill value), and the record has size 0 and no file on disk. Added before the first release
+ * of the format, so `MANIFEST_FORMAT_VERSION` stays 1.
+ */
+export const manifestAlgorithmSchema = z.enum([
+  "md5-producer",
+  "md5-etag",
+  "sha256",
+  "size",
+  "absent-fill",
+]);
 export type ManifestAlgorithm = z.infer<typeof manifestAlgorithmSchema>;
 
 export const manifestStatusSchema = z.enum(["complete", "partial", "in_progress", "inconsistent"]);

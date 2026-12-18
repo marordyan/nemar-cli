@@ -1,5 +1,40 @@
 [
   {
+    "key": "events/code/c/0",
+    "size": 147,
+    "etag": "787525bbd519f18a98d8df02f40242c5"
+  },
+  {
+    "key": "events/code/zarr.json",
+    "size": 617,
+    "etag": "4689133da5480fa81c89cac02e421bb4"
+  },
+  {
+    "key": "events/duration/c/0",
+    "size": 26,
+    "etag": "4dd3e15b4ea5b744544d2409f0533ab2"
+  },
+  {
+    "key": "events/duration/zarr.json",
+    "size": 621,
+    "etag": "319b4ca7e1d7feac99cdfc19bc3b2edf"
+  },
+  {
+    "key": "events/onset/c/0",
+    "size": 823,
+    "etag": "413251fb541cced4b7ba609f81477d24"
+  },
+  {
+    "key": "events/onset/zarr.json",
+    "size": 621,
+    "etag": "319b4ca7e1d7feac99cdfc19bc3b2edf"
+  },
+  {
+    "key": "events/zarr.json",
+    "size": 226,
+    "etag": "d72a9aec0bc655212144830f4db5289f"
+  },
+  {
     "key": "meg_250hz/0/c/0/0",
     "size": 40428082,
     "etag": "b79f7f845caa690d843f3e5c3424d03b-5"

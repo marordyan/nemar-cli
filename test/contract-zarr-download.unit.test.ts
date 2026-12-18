@@ -19,6 +19,8 @@ import {
   chunkKeysForArray,
   deriveStoreKeys,
   groupKeysFromStoreRoot,
+  maxStoredBytesForArray,
+  maxStoredBytesPerChunk,
   parseDownloadManifest,
   parseStoreRecords,
   storeMetadataKeys,
@@ -60,7 +62,12 @@ describe("key derivation against real stores", () => {
         size: number;
         etag: string;
       }[];
-      expect(deriveAll(dir, zarr)).toEqual(captured.map((c) => c.key).sort());
+      // Keys the converter never wrote (an all-fill chunk) answer 403: derived, not captured.
+      const absentFile = join(dir, "absent.json");
+      const absent = new Set<string>(existsSync(absentFile) ? readJson(absentFile) : []);
+      expect(deriveAll(dir, zarr).filter((k) => !absent.has(k))).toEqual(
+        captured.map((c) => c.key).sort(),
+      );
       for (const c of captured) {
         expect(c.size).toBeGreaterThan(0);
         expect(c.etag).not.toBe("");
@@ -420,5 +427,76 @@ describe("manifest", () => {
 
   test("store records live beside the manifest under .nemar/stores", () => {
     expect(storeRecordsPath("sub-1/eeg/x.zarr")).toBe(".nemar/stores/sub-1/eeg/x.zarr.json");
+  });
+});
+
+describe("the events group", () => {
+  const dir = join(ROOT, "nm000329-calibration");
+  const { zarr } = readJson(join(dir, "store.json")) as { zarr: string };
+  const doc = (key: string) => readJson(join(dir, key.slice(zarr.length + 1)));
+  const eventsKey = `${zarr}/events/zarr.json`;
+
+  test("n_events positive: the group and its three arrays are derived, with their chunks", () => {
+    const { metadata, chunks } = deriveStoreKeys(zarr, doc);
+    for (const n of ["onset", "duration", "code"]) {
+      expect(metadata).toContain(`${zarr}/events/${n}/zarr.json`);
+      expect(chunks).toContain(`${zarr}/events/${n}/c/0`);
+    }
+    expect(metadata).toContain(eventsKey);
+  });
+
+  test("n_events 0: the group is derived and no array, no chunk", () => {
+    const { metadata, chunks } = deriveStoreKeys(zarr, (key) =>
+      key === eventsKey ? { ...doc(key), attributes: { n_events: 0, label_map: {} } } : doc(key),
+    );
+    expect(metadata).toContain(eventsKey);
+    expect(metadata.some((k) => k.includes("/events/") && k !== eventsKey)).toBe(false);
+    expect(chunks.some((k) => k.includes("/events/"))).toBe(false);
+  });
+
+  test("n_events missing or not a non-negative integer is invalid metadata, never 0", () => {
+    for (const attributes of [
+      {},
+      { n_events: "3" },
+      { n_events: -1 },
+      { n_events: 1.5 },
+      { n_events: null },
+    ]) {
+      expect(() =>
+        deriveStoreKeys(zarr, (key) =>
+          key === eventsKey ? { ...doc(key), attributes } : doc(key),
+        ),
+      ).toThrow(ZarrKeyDerivationError);
+    }
+  });
+
+  test("an events array whose document is not array metadata is refused", () => {
+    expect(() =>
+      deriveStoreKeys(zarr, (key) =>
+        key === `${zarr}/events/onset/zarr.json` ? { ...doc(key), node_type: "group" } : doc(key),
+      ),
+    ).toThrow(ZarrKeyDerivationError);
+  });
+});
+
+describe("maxStoredBytesPerChunk of bytes + zstd (the events arrays)", () => {
+  const doc = (n: number, dtype: string) => ({
+    zarr_format: 3,
+    node_type: "array",
+    shape: [n],
+    data_type: dtype,
+    chunk_grid: { name: "regular", configuration: { chunk_shape: [n] } },
+    chunk_key_encoding: { name: "default", configuration: { separator: "/" } },
+    fill_value: 0,
+    codecs: [{ name: "bytes", configuration: { endian: "little" } }, { name: "zstd" }],
+  });
+  test("raw bytes plus ceil(raw/255) plus 64, per chunk and per array", () => {
+    expect(maxStoredBytesPerChunk(doc(1, "float64"))).toBe(8 + 1 + 64);
+    expect(maxStoredBytesPerChunk(doc(1000, "int32"))).toBe(4000 + 16 + 64);
+    expect(maxStoredBytesForArray(doc(1000, "int32"))).toBe(4000 + 16 + 64);
+  });
+  test("another codec after bytes is still unknown", () => {
+    const other = { ...doc(10, "int32"), codecs: [{ name: "bytes" }, { name: "gzip" }] };
+    expect(maxStoredBytesPerChunk(other)).toBeNull();
   });
 });

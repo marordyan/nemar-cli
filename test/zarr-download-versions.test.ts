@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { CHUNK_DIGESTS_ATTRIBUTE } from "../shared/contract/zarr-download";
 import { ZarrSelectionError } from "../src/lib/zarr-download/plan";
 import { ZarrDownloadError } from "../src/lib/zarr-download/run";
+import { Gate } from "./helpers/s3-standin";
 import { md5, objectsOf, publishDataset } from "./helpers/zarr-dataset-standin";
 import { ID, STORES, createHarness, ready } from "./helpers/zarr-download-harness";
 import { inodeOf, reconvert, snapshot } from "./helpers/zarr-versions";
@@ -663,6 +664,80 @@ describe.skipIf(!ready)(
         inodeOf(level0Of(v1.versionDir, S2.zarr)),
       );
       expect(chunkGets(S2.zarr)).toEqual([]);
+    });
+  },
+);
+
+describe.skipIf(!ready)(
+  "a flag never claims more than is on disk when the kept level widens",
+  () => {
+    const flagsOf = (dir: string, zarr: string) => {
+      const st = h.manifestOf(dir).stores.find((x) => x.zarr === zarr);
+      return { state: st?.state, level0_complete: st?.level0_complete };
+    };
+
+    test("a filtered --update that widens a level-0-only version leaves the other stores not complete, and a later --update fills their views", async () => {
+      const a = await h.run({ level0Only: true });
+      const b = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
+      expect(b.versionId).toBe(a.versionId);
+      expect(b.status).toBe("in_progress");
+      const m = h.manifestOf(b.versionDir);
+      expect(m.status).toBe("in_progress");
+      expect(m.selection.level0_only).toBe(false);
+      // sub-01 (processed at the full level) is complete; sub-02's views are not on disk.
+      expect(flagsOf(b.versionDir, S1.zarr)).toEqual({ state: "complete", level0_complete: true });
+      expect(flagsOf(b.versionDir, S2.zarr)).toEqual({
+        state: "in_progress",
+        level0_complete: true,
+      });
+      expect(existsSync(join(b.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(false);
+      const u = await h.run({ mode: "update" });
+      expect(existsSync(join(u.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(true);
+      expect(flagsOf(u.versionDir, S2.zarr)).toEqual({ state: "complete", level0_complete: true });
+      expect(u.status).toBe("complete");
+      h.expectIdenticalToServer(u.versionDir);
+    });
+
+    test("--update --level0-only over a full kept selection ends every processed store level0_complete, never complete", async () => {
+      await h.run();
+      reconvert(h.stand, h.src, { changed: [S1.zarr] });
+      const w = await h.run({ mode: "update", level0Only: true });
+      expect(w.outcome).toBe("complete");
+      for (const z of [S1.zarr, S2.zarr, S3.zarr]) {
+        expect(flagsOf(w.versionDir, z), z).toEqual({
+          state: "in_progress",
+          level0_complete: true,
+        });
+      }
+      expect(w.stores.every((x) => x.state === "in_progress" && x.level0_complete)).toBe(true);
+      expect(w.status).toBe("in_progress");
+    });
+
+    test("a plain re-run widening level-0-only to full clears complete before the views are fetched", async () => {
+      const a = await h.run({ level0Only: true });
+      expect(flagsOf(a.versionDir, S1.zarr).state).toBe("complete");
+      const gate = new Gate();
+      h.stand.fault(`${ID}/zarr/${S1.zarr}/${h.viewChunk(S1.zarr)}`, {
+        kind: "hold",
+        afterBytes: 0,
+        gate,
+        times: 1,
+      });
+      const pending = h.run();
+      await gate.reached;
+      // The view fetch is held: the manifest on disk already claims no store is complete.
+      expect(h.manifestOf(a.versionDir).status).toBe("in_progress");
+      for (const z of [S1.zarr, S2.zarr, S3.zarr]) {
+        expect(flagsOf(a.versionDir, z), z).toEqual({
+          state: "in_progress",
+          level0_complete: true,
+        });
+      }
+      gate.release();
+      const r = await pending;
+      expect(r.status).toBe("complete");
+      expect(flagsOf(a.versionDir, S1.zarr)).toEqual({ state: "complete", level0_complete: true });
+      h.expectIdenticalToServer(a.versionDir);
     });
   },
 );

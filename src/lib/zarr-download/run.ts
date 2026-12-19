@@ -885,6 +885,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   const { level0Only, metadataOnly } = decision.work;
   const depthOf = (l: { level0Only: boolean; metadataOnly: boolean }): number =>
     l.metadataOnly ? 0 : l.level0Only ? 1 : 2;
+  const levelOfManifest = (m: DownloadManifest) => ({
+    level0Only: m.selection.level0_only,
+    metadataOnly: m.selection.metadata_only === true,
+  });
   const workNarrower = depthOf(decision.work) < depthOf(keptLevel);
   const workStores = new Set(resolved.stores.map((st) => st.zarr));
   const notInThisRun = keptResolved.stores.filter((st) => !workStores.has(st.zarr)).length;
@@ -1026,10 +1030,15 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       },
       platform,
     );
-    // `status` is measured against K: its unavailable recordings, and a run that worked at a
-    // shallower level than K keeps the version `in_progress`.
+    // `status` is measured against K: its unavailable recordings.
     manifest.setMissingRecordings(keptResolved.missing.length);
-    manifest.setNarrowerThanKept(workNarrower);
+    // A flag never claims more than is on disk: a kept level deeper than the one this folder
+    // was recorded at means a store's `complete` no longer holds (its views, or its level-0
+    // data, are not all there). Cleared, and written, before anything is fetched, linked or
+    // copied; `level0_complete` stays as it is.
+    if (previous !== null && depthOf(keptLevel) > depthOf(levelOfManifest(previous))) {
+      manifest.demoteComplete();
+    }
 
     await writeBytesAtomic(versionDir, "index.json", index.bytes, platform);
     counters.metadataFilesFetched++;
@@ -1988,8 +1997,13 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       if (ctx.outstanding !== 0) return;
       await ctx.records.flush();
       if (ctx.failure === null) {
+        // `complete` means every object of the KEPT level is on disk: a run working at a
+        // shallower level stops at level 0 (a store already complete stays so).
         manifest.update(ctx.zarr, {
-          state: "complete",
+          state:
+            workNarrower && manifest.get(ctx.zarr)?.state !== "complete"
+              ? "in_progress"
+              : "complete",
           bytes: ctx.records.totalBytes(),
           ...(metadataOnly ? {} : { level0_complete: true }),
         });

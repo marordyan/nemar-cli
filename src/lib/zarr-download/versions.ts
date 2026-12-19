@@ -115,6 +115,11 @@ export function selectionGiven(shape: SelectionShape): boolean {
   );
 }
 
+/** True when the user named recordings (filters, paths or links); a level flag alone does not. */
+export function namesRecordings(shape: SelectionShape): boolean {
+  return Object.keys(shape.filters).length > 0 || shape.prefixes.length > 0;
+}
+
 export function sameSelection(a: SelectionShape, b: SelectionShape): boolean {
   const sortedPrefixes = (p: string[]): string => JSON.stringify([...p].sort());
   return (
@@ -134,14 +139,23 @@ export function runSelectionOfManifest(manifest: DownloadManifest): {
   metadataOnly: boolean;
 } {
   const s = manifest.selection;
-  const one = (filters: unknown, prefixes: unknown, links: unknown): RunSelection => {
+  const one = (
+    filters: unknown,
+    prefixes: unknown,
+    links: unknown,
+    stores?: unknown,
+  ): RunSelection => {
     const f = normalFilters((filters ?? {}) as Record<string, unknown>);
     const p = Array.isArray(prefixes)
       ? prefixes.filter((x): x is string => typeof x === "string")
       : [];
     const l = Array.isArray(links) ? links.filter((x): x is string => typeof x === "string") : [];
+    const st = Array.isArray(stores)
+      ? stores.filter((x): x is string => typeof x === "string")
+      : [];
     return {
       filters: f as RunSelection["filters"],
+      ...(st.length > 0 ? { stores: st } : {}),
       ...(p.length > 0 ? { prefixes: p } : {}),
       ...(l.length > 0 ? { links: l } : {}),
     };
@@ -149,8 +163,9 @@ export function runSelectionOfManifest(manifest: DownloadManifest): {
   const parts = (s as { parts?: unknown }).parts;
   const selections =
     Array.isArray(parts) && parts.length > 0
-      ? parts.map((x: { filters?: unknown; prefixes?: unknown; links?: unknown }) =>
-          one(x.filters, x.prefixes, x.links),
+      ? parts.map(
+          (x: { filters?: unknown; prefixes?: unknown; links?: unknown; stores?: unknown }) =>
+            one(x.filters, x.prefixes, x.links, x.stores),
         )
       : [one(s.filters, recordedPrefixes(s), s.links)];
   return { selections, level0Only: s.level0_only, metadataOnly: s.metadata_only === true };
@@ -164,25 +179,33 @@ export function shapesOfManifest(manifest: DownloadManifest): SelectionShape[] {
 
 const isWhole = (sel: RunSelection): boolean =>
   Object.keys(normalFilters(sel.filters as Record<string, unknown>)).length === 0 &&
-  (sel.prefixes ?? []).length === 0;
+  (sel.prefixes ?? []).length === 0 &&
+  (sel.stores ?? []).length === 0;
 
 /**
  * What a plain re-run asks for: the union of the recorded selection and the one given. A part
  * that names nothing is the whole dataset, so the union is then everything.
  */
 export function unionSelections(recorded: RunSelection[], given: RunSelection): RunSelection[] {
-  const all = [...recorded, given];
-  if (all.some(isWhole)) return [all.find(isWhole) as RunSelection];
-  const seen = new Set<string>();
-  return all.filter((sel) => {
-    const key = JSON.stringify([
+  if (isWhole(given)) return [given];
+  const whole = recorded.find(isWhole);
+  if (whole) return [whole];
+  const keyOf = (sel: RunSelection): string =>
+    JSON.stringify([
       Object.entries(normalFilters(sel.filters as Record<string, unknown>)).sort(),
       [...(sel.prefixes ?? [])].sort(),
+      [...(sel.stores ?? [])].sort(),
     ]);
+  const seen = new Set<string>([keyOf(given)]);
+  // The given part is always the last one, and the very object the caller passed, so a part
+  // that was typed on this command line is told apart from a recorded one.
+  const kept = recorded.filter((sel) => {
+    const key = keyOf(sel);
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  return [...kept, given];
 }
 
 /** A level choice widens and never narrows: full beats level-0-only, which beats no-data. */

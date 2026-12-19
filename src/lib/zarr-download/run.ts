@@ -114,6 +114,7 @@ import {
   cleanRetired,
   freedSpace,
   listLocalVersions,
+  namesRecordings,
   pruneVerdict,
   readManifest,
   retireVersion,
@@ -290,6 +291,8 @@ export interface ZarrDownloadReport {
   reuse: ReuseReport;
   verification: VerificationReport;
   prune: PruneReport | null;
+  /** Recorded parts of the selection that no longer match anything in the new index. */
+  skippedSelections: SkippedSelection[];
   /** Retired folders an earlier prune left, removed by this run, and what is still there. */
   retired: { cleaned: number; remaining: string[] };
   versionId: string;
@@ -599,8 +602,12 @@ function decideVersion(args: {
 }): VersionDecision {
   const { mode, datasetId, datasetDir, versionId } = args;
   const hint = updateCommand(datasetId, args.root, datasetDir, args.explicitDir);
+  // With -o there is no saved root to fall back on: no terminal means --yes for the questions.
+  const yesNote = args.explicitDir ? " Without a terminal, add --yes." : "";
   const existing = listLocalVersions(datasetDir);
-  const others = existing.filter((v) => v !== versionId);
+  // Only versions OLDER than the live one are reuse sources or prune candidates: a newer folder
+  // (after the dataset was rolled back) is never touched.
+  const others = existing.filter((v) => v < versionId);
   const readOf = (v: string): ManifestRead => readManifest(join(datasetDir, "zarr", v));
   const newer = (read: ManifestRead): void => {
     if (read.kind === "newer") throw new ZarrDownloadError(read.message, "manifest-newer");
@@ -610,7 +617,7 @@ function decideVersion(args: {
   if (target) newer(target);
   if (target?.kind === "ok" && target.manifest.superseded_by) {
     throw new ZarrDownloadError(
-      `${versionId} was superseded by ${target.manifest.superseded_by} (the dataset was re-converted while it was incomplete) and is never resumed. Run \`${hint}\` to download the newer version, reusing what is unchanged.`,
+      `${versionId} was superseded by ${target.manifest.superseded_by} (the dataset was re-converted while it was incomplete) and is never resumed. Run \`${hint}\` to download the newer version, reusing what is unchanged.${yesNote}`,
       "superseded",
     );
   }
@@ -648,13 +655,18 @@ function decideVersion(args: {
         "nothing-to-update",
       );
     }
-    if (selectionGiven(givenShape)) return asGiven();
-    // No filters: the selection recorded in the version being continued, or in the one being
+    if (namesRecordings(givenShape)) return asGiven();
+    // No filters (a level flag alone does not name recordings): the selection recorded in the version being continued, or in the one being
     // moved from, applies to the new index again.
     const base =
       target?.kind === "ok" ? target : (previous?.read ?? ({ kind: "missing" } as const));
     const decided = recorded(base);
-    if (decided) return decided;
+    if (decided) {
+      // A level flag alone keeps the recorded recordings and takes its level from the flag.
+      return args.level0Only || args.metadataOnly
+        ? { ...decided, level0Only: args.level0Only, metadataOnly: args.metadataOnly }
+        : decided;
+    }
     if (target === null) {
       throw new ZarrDownloadError(
         `The manifest of ${latest} in ${datasetDir} is missing or unreadable, so what to update is not known. Name the recordings with --subjects and the other filters, or links.`,
@@ -681,12 +693,12 @@ function decideVersion(args: {
       (read.manifest.status === "complete" || read.manifest.status === "partial");
     if (!finished) {
       throw new ZarrDownloadError(
-        `${datasetId} was re-converted since this download started: the live version is ${versionId}, but ${latest} in ${datasetDir} is not complete, and the objects of ${latest} that were not downloaded no longer exist. Nothing was changed. Run \`${hint}\` to download ${versionId}, reusing the unchanged parts of ${latest}.`,
+        `${datasetId} was re-converted since this download started: the live version is ${versionId}, but ${latest} in ${datasetDir} is not complete, and the objects of ${latest} that were not downloaded no longer exist. Nothing was changed. Run \`${hint}\` to download ${versionId}, reusing the unchanged parts of ${latest}.${yesNote}`,
         "reconverted",
       );
     }
     throw new ZarrDownloadError(
-      `A newer version of ${datasetId} is available: ${versionId} (this folder has ${latest}). Nothing was downloaded. Run \`${hint}\` to move to it, reusing what is unchanged.`,
+      `A newer version of ${datasetId} is available: ${versionId} (this folder has ${latest}). Nothing was downloaded. Run \`${hint}\` to move to it, reusing what is unchanged.${yesNote}`,
       "newer-available",
     );
   }
@@ -714,26 +726,65 @@ function decideVersion(args: {
   return asGiven();
 }
 
-/** Resolve every part of a selection and unite the stores (index order) and the missing ones. A
- *  part that matches nothing is skipped as long as another matches. */
-function resolveUnion(index: ZarrIndex, parts: RunSelection[]): ResolvedSelection {
-  if (parts.length === 1) return resolveSelection(index, parts[0] as RunSelection);
+/** A recorded part of the selection that no longer resolves, and why. */
+export interface SkippedSelection {
+  selection: string;
+  reason: string;
+}
+
+/** A selection in words, for a note: `subjects=sub-05`, a path or link, or the whole dataset. */
+function describeSelection(sel: RunSelection): string {
+  const bits = [...Object.entries(sel.filters).filter(([, v]) => v !== undefined && v !== "")].map(
+    ([k, v]) => `${k}=${v}`,
+  );
+  bits.push(...(sel.prefixes ?? []), ...(sel.stores ?? []));
+  return bits.length > 0 ? bits.join(", ") : "the whole dataset";
+}
+
+/**
+ * Resolve every part of a selection and unite the stores (index order) and the missing ones.
+ * A part given on this command line (`given`, the same object) that matches nothing fails the
+ * run, so a typo never passes silently. A RECORDED part that no longer resolves (a subject
+ * removed upstream) is skipped and reported, as long as another part matches; when none does,
+ * the first error is raised.
+ */
+function resolveUnion(
+  index: ZarrIndex,
+  parts: RunSelection[],
+  given: RunSelection,
+): { resolved: ResolvedSelection; kept: RunSelection[]; skipped: SkippedSelection[] } {
+  if (parts.length === 1) {
+    return {
+      resolved: resolveSelection(index, parts[0] as RunSelection),
+      kept: parts,
+      skipped: [],
+    };
+  }
   const results: ResolvedSelection[] = [];
+  const kept: RunSelection[] = [];
+  const skipped: SkippedSelection[] = [];
   let firstError: unknown;
   for (const part of parts) {
     try {
       results.push(resolveSelection(index, part));
+      kept.push(part);
     } catch (err) {
       if (!(err instanceof ZarrSelectionError)) throw err;
+      if (part === given) throw err;
       firstError ??= err;
+      skipped.push({ selection: describeSelection(part), reason: err.message });
     }
   }
   if (results.length === 0) throw firstError;
   const wanted = new Set(results.flatMap((r) => r.stores.map((st) => st.zarr)));
   const missing = new Map(results.flatMap((r) => r.missing).map((m) => [m.path, m]));
   return {
-    stores: index.stores.filter((st) => wanted.has(st.zarr)),
-    missing: [...missing.values()],
+    resolved: {
+      stores: index.stores.filter((st) => wanted.has(st.zarr)),
+      missing: [...missing.values()],
+    },
+    kept,
+    skipped,
   };
 }
 
@@ -793,8 +844,12 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     metadataOnly: options.metadataOnly,
   });
   const { level0Only, metadataOnly } = decision;
-  const runSelection = decision.selections[decision.selections.length - 1] as RunSelection;
-  const resolved = resolveUnion(index.doc, decision.selections);
+  const {
+    resolved,
+    kept: keptSelections,
+    skipped: skippedSelections,
+  } = resolveUnion(index.doc, decision.selections, options.selection);
+  const runSelection = keptSelections[keptSelections.length - 1] as RunSelection;
 
   // With a dataset folder (`-o`), that folder is what must exist, be writable and be measured:
   // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
@@ -876,6 +931,9 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     const abort = new AbortController();
     const errors: string[] = [];
     const notes: string[] = [];
+    for (const k of skippedSelections) {
+      notes.push(`Skipped the recorded selection (${k.selection}): ${k.reason}`);
+    }
     const counters = {
       filesFetched: 0,
       filesSkipped: 0,
@@ -912,9 +970,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           ...(runSelection.links ? { links: runSelection.links } : {}),
           // A union (a re-run that added to the selection) records each part, so `--update`
           // can re-resolve every one against a newer index.
-          ...(decision.selections.length > 1
+          ...(keptSelections.length > 1
             ? {
-                parts: decision.selections.map((sel) => ({
+                parts: keptSelections.map((sel) => ({
+                  ...(sel.stores && sel.stores.length > 0 ? { stores: sel.stores } : {}),
                   filters: Object.fromEntries(
                     Object.entries(sel.filters).filter(([, v]) => v !== undefined),
                   ),
@@ -1569,7 +1628,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         if (spaceRefused) return false;
         if (linksBroken || (scope === "store" && ctx.copyStore)) return true;
         const copyBytes =
-          scope === "run" ? usable.reduce((n, c) => n + c.reuseRemaining, 0) : ctx.reuseRemaining;
+          scope === "run"
+            ? usable.reduce((n, c) => n + c.reuseRemaining, 0)
+            : // Cumulative: every store already copying still has bytes to copy, and so has this one.
+              usable.reduce((n, c) => (c === ctx || c.copyStore ? n + c.reuseRemaining : n), 0);
         const available = await freeNow();
         const fetchLeft = Math.max(
           0,
@@ -1720,7 +1782,17 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       }
       report.ran = true;
       for (const v of plan.versions) {
-        const retiredAt = await retireVersion(datasetDir, v.version, platform);
+        let retiredAt: Awaited<ReturnType<typeof retireVersion>>;
+        try {
+          retiredAt = await retireVersion(datasetDir, v.version, platform);
+        } catch (err) {
+          // The download is complete and must still be reported: this version stays.
+          report.kept.push({
+            version: v.version,
+            reason: `could not be retired (${errorCode(err) || "error"})`,
+          });
+          continue;
+        }
         report.removed.push({ version: v.version, bytesFreed: v.bytesFreed });
         report.bytesFreed += v.bytesFreed;
         if (!retiredAt.deleted) {
@@ -1730,6 +1802,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           );
         }
       }
+      report.ran = report.removed.length > 0;
       return report;
     }
 
@@ -1928,6 +2001,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         reuse,
         verification,
         prune,
+        skippedSelections,
         retired: { cleaned: retired.removed, remaining: retired.remaining },
         versionId,
         versionDir,

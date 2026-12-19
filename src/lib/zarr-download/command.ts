@@ -674,6 +674,11 @@ function versionLines(report: ZarrDownloadReport): string[] {
       `  ${plain(report.supersededVersion)} was incomplete and can no longer be finished; it is kept, marked as superseded by ${plain(report.versionId)}.`,
     );
   }
+  for (const k of report.skippedSelections) {
+    lines.push(
+      `  Skipped     recorded selection ${plain(k.selection)}: ${plain(k.reason)} (it is no longer in the dataset)`,
+    );
+  }
   const p = report.prune;
   if (p?.requested) {
     for (const x of p.removed) {

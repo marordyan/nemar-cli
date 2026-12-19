@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { CHUNK_DIGESTS_ATTRIBUTE } from "../shared/contract/zarr-download";
+import { ZarrSelectionError } from "../src/lib/zarr-download/plan";
 import { ZarrDownloadError } from "../src/lib/zarr-download/run";
 import { md5, objectsOf, publishDataset } from "./helpers/zarr-dataset-standin";
 import { ID, STORES, createHarness, ready } from "./helpers/zarr-download-harness";
@@ -391,6 +392,34 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
     h.expectIdenticalToServer(second.versionDir);
   });
 
+  test("a selection that matches nothing on this command line fails the run, as a typo must", async () => {
+    await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    const before = snapshot(h.root);
+    const err = await h.run({ selection: { filters: { subjects: "sub-99" } } }).catch((e) => e);
+    expect(err).toBeInstanceOf(ZarrSelectionError);
+    expect(snapshot(h.root)).toEqual(before);
+  });
+
+  test("--update skips a recorded part that no longer resolves, says so, and does not record it", async () => {
+    await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    const first = await h.run({ selection: { filters: { subjects: "sub-02" } } });
+    expect(h.manifestOf(first.versionDir).selection.parts).toHaveLength(2);
+    reconvert(h.stand, h.src, { removed: [S2.zarr] });
+    const w = await h.run({ mode: "update" });
+    expect(w.outcome).toBe("complete");
+    expect(stores(w)).toEqual([S1.zarr]);
+    expect(w.skippedSelections).toEqual([
+      { selection: "subjects=sub-02", reason: expect.any(String) },
+    ]);
+    expect(w.skippedSelections[0]?.reason.length).toBeGreaterThan(0);
+    expect(w.notes.filter((n) => n.includes("subjects=sub-02")).length).toBe(1);
+    const sel = h.manifestOf(w.versionDir).selection;
+    expect(sel.parts).toBeUndefined();
+    expect(sel.filters).toEqual({ subjects: "sub-01" });
+    // Nothing is skipped when everything resolves.
+    expect((await h.run({ mode: "update" })).skippedSelections).toEqual([]);
+  });
+
   test("a level choice widens and never narrows: full, then --level0-only, stays full", async () => {
     await h.run();
     const second = await h.run({ level0Only: true });
@@ -420,6 +449,18 @@ describe.skipIf(!ready)("--update and its selection", () => {
     });
     const x = await h.run({ mode: "update", selection: { filters: { subjects: "sub-03" } } });
     expect(x.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+  });
+
+  test("--update with only a level flag keeps the recorded recordings and takes the level from the flag", async () => {
+    await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
+    reconvert(h.stand, h.src, {});
+    const w = await h.run({ mode: "update", level0Only: true });
+    expect(w.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr]);
+    const sel = h.manifestOf(w.versionDir).selection;
+    expect(sel.level0_only).toBe(true);
+    expect(sel.filters).toEqual({ subjects: "sub-01,sub-02" });
+    expect(existsSync(join(w.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
+    expect(existsSync(join(w.versionDir, S3.zarr))).toBe(false);
   });
 
   test("a BIDS path or link selection is recorded and re-resolved by --update", async () => {

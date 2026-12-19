@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ZarrLockError, acquireDownloadLock } from "../src/lib/zarr-download/lock";
 import type { PrunePlan } from "../src/lib/zarr-download/run";
@@ -207,6 +207,58 @@ describe.skipIf(!ready)("--update --prune", () => {
       expect(w.prune?.removed.map((v) => v.version)).toEqual([v1.versionId]);
       expect(versions()).toEqual([w.versionId]);
     });
+  });
+});
+
+describe.skipIf(!ready)("prune that cannot retire a version", () => {
+  test.skipIf(process.getuid?.() === 0)(
+    "a retired folder that cannot be written keeps the version, and the finished download is still reported",
+    async () => {
+      const v1 = await h.run();
+      reconvert(h.stand, h.src, { changed: [S2.zarr] });
+      const dir = join(h.root, ID, ".nemar/retired");
+      mkdirSync(dir, { recursive: true });
+      chmodSync(dir, 0o555);
+      try {
+        const w = await h.run({
+          mode: "update",
+          prune: true,
+          confirmPrune: asks(true).confirmPrune,
+        });
+        expect(w.outcome).toBe("complete");
+        expect(w.status).toBe("complete");
+        expect(w.prune?.removed).toEqual([]);
+        expect(w.prune?.kept).toEqual([
+          { version: v1.versionId, reason: expect.stringMatching(/^could not be retired \(E/) },
+        ]);
+        expect(versions()).toContain(v1.versionId);
+        h.expectIdenticalToServer(w.versionDir);
+      } finally {
+        chmodSync(dir, 0o755);
+      }
+    },
+  );
+});
+
+describe.skipIf(!ready)("versions newer than the live one", () => {
+  test("are neither a reuse source nor a prune candidate", async () => {
+    const v1 = await h.run();
+    reconvert(h.stand, h.src, { changed: [S2.zarr] });
+    const newer = await h.run({ mode: "update" });
+    // The dataset is rolled back to a version between the two.
+    reconvert(h.stand, h.src, {
+      changed: [S3.zarr],
+      updated_utc: "2026-12-10T12:00:00Z",
+      source_commit: "c".repeat(40),
+    });
+    const w = await h.run({ mode: "update", prune: true, confirmPrune: asks(true).confirmPrune });
+    expect(w.versionId).not.toBe(newer.versionId);
+    expect(w.versionId < newer.versionId).toBe(true);
+    expect(w.previousVersion).toBe(v1.versionId);
+    expect(w.reuse.fromVersion).toBe(v1.versionId);
+    expect(w.prune?.removed.map((v) => v.version)).toEqual([v1.versionId]);
+    expect(w.prune?.kept).toEqual([]);
+    expect(versions()).toEqual([w.versionId, newer.versionId].sort());
   });
 });
 

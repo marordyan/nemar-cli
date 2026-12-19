@@ -125,6 +125,29 @@ describe.skipIf(!ready)("a link fails although the probe passed", () => {
     h.expectIdenticalToServer(w.versionDir);
   });
 
+  test("two stores that hit EMLINK are checked together: room for one store's copies is not enough", async () => {
+    const v1 = await versionAndUpdateSetup();
+    const bytesOf = (z: string) =>
+      chunkFiles(v1.versionDir, z).reduce((n, f) => n + statSync(f).size, 0);
+    const b1 = bytesOf(S1.zarr);
+    const b2 = bytesOf(S2.zarr);
+    let asked = 0;
+    const w = await h.run({
+      mode: "update",
+      // Every file at once, so a store that switched to copying still has files to copy when
+      // the next one switches.
+      jobs: 64,
+      // The plan and the first switch (sub-01 alone) see room; the second sees room for
+      // sub-02's copies and about half of sub-01's, but not both.
+      freeBytes: () => (++asked <= 2 ? 1e12 : Math.ceil((b2 + b1 / 2) * 1.1)),
+      link: failingLink("EMLINK", (source) => source.includes(S1.zarr) || source.includes(S2.zarr)),
+    });
+    expect(w).toMatchObject({ outcome: "failed", outOfSpace: true });
+    expect(w.reuse.linkFailure).toBe("EMLINK");
+    expect(w.reuse.extraSpaceNeeded).toBeGreaterThan(0);
+    expect(w.errors.join("\n")).toMatch(/Hard links failed \(EMLINK\) and copying/);
+  });
+
   test("with too little room for the copies nothing is copied, the run stops as a space failure naming the extra space, and a later run continues", async () => {
     const v1 = await versionAndUpdateSetup();
     let asked = 0;

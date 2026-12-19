@@ -621,6 +621,11 @@ function decideVersion(args: {
       "superseded",
     );
   }
+  // A folder newer than the live version is never resumed or touched; name it so --resume's refusal is not puzzling.
+  const newest = existing.filter((v) => v > versionId).at(-1);
+  const newerNote = newest
+    ? ` This folder has ${newest}, which is newer than the live version ${versionId} and is left as it is.`
+    : "";
   const latest = others.length > 0 ? (others[others.length - 1] as string) : null;
   const previous =
     latest === null
@@ -681,7 +686,7 @@ function decideVersion(args: {
     if (latest === null) {
       if (mode === "resume") {
         throw new ZarrDownloadError(
-          `There is no download of ${datasetId} in ${datasetDir} to resume. Run it without --resume to start one.`,
+          `There is no download of ${datasetId} in ${datasetDir} to resume.${newerNote} Run it without --resume to start one.`,
           "nothing-to-resume",
         );
       }
@@ -930,10 +935,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
 
     const abort = new AbortController();
     const errors: string[] = [];
+    // Skipped recorded selections are reported in report.skippedSelections, not repeated here.
     const notes: string[] = [];
-    for (const k of skippedSelections) {
-      notes.push(`Skipped the recorded selection (${k.selection}): ${k.reason}`);
-    }
     const counters = {
       filesFetched: 0,
       filesSkipped: 0,

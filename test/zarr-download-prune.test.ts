@@ -260,6 +260,21 @@ describe.skipIf(!ready)("versions newer than the live one", () => {
     expect(w.prune?.kept).toEqual([]);
     expect(versions()).toEqual([w.versionId, newer.versionId].sort());
   });
+
+  test("--resume with only a newer folder names it in the refusal", async () => {
+    const newer = await h.run();
+    // Rolled back to a version older than the only one on disk.
+    reconvert(h.stand, h.src, {
+      changed: [S3.zarr],
+      updated_utc: "2000-01-01T00:00:00Z",
+      source_commit: "d".repeat(40),
+    });
+    const err = await h.run({ mode: "resume" }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain("There is no download");
+    expect(err.message).toContain(newer.versionId);
+    expect(versions()).toEqual([newer.versionId]);
+  });
 });
 
 describe.skipIf(!ready)("prune and the download lock", () => {

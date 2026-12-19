@@ -65,6 +65,8 @@ export function readManifest(versionDir: string): ManifestRead {
 export interface SelectionShape {
   filters: Record<string, string>;
   prefixes: string[];
+  /** Store paths named directly (library callers; no command sets them today). */
+  stores: string[];
   level0Only: boolean;
   metadataOnly: boolean;
 }
@@ -100,6 +102,7 @@ export function shapeOfRun(
   return {
     filters: normalFilters(selection.filters as Record<string, unknown>),
     prefixes: selection.prefixes ?? [],
+    stores: selection.stores ?? [],
     level0Only,
     metadataOnly,
   };
@@ -110,14 +113,17 @@ export function selectionGiven(shape: SelectionShape): boolean {
   return (
     Object.keys(shape.filters).length > 0 ||
     shape.prefixes.length > 0 ||
+    shape.stores.length > 0 ||
     shape.level0Only ||
     shape.metadataOnly
   );
 }
 
-/** True when the user named recordings (filters, paths or links); a level flag alone does not. */
+/** True when the user named recordings (filters, paths, links or stores); a level flag alone does not. */
 export function namesRecordings(shape: SelectionShape): boolean {
-  return Object.keys(shape.filters).length > 0 || shape.prefixes.length > 0;
+  return (
+    Object.keys(shape.filters).length > 0 || shape.prefixes.length > 0 || shape.stores.length > 0
+  );
 }
 
 export function sameSelection(a: SelectionShape, b: SelectionShape): boolean {
@@ -126,6 +132,7 @@ export function sameSelection(a: SelectionShape, b: SelectionShape): boolean {
     JSON.stringify(Object.entries(a.filters).sort()) ===
       JSON.stringify(Object.entries(b.filters).sort()) &&
     sortedPrefixes(a.prefixes) === sortedPrefixes(b.prefixes) &&
+    sortedPrefixes(a.stores) === sortedPrefixes(b.stores) &&
     a.level0Only === b.level0Only &&
     a.metadataOnly === b.metadataOnly
   );

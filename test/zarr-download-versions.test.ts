@@ -412,7 +412,8 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
       { selection: "subjects=sub-02", reason: expect.any(String) },
     ]);
     expect(w.skippedSelections[0]?.reason.length).toBeGreaterThan(0);
-    expect(w.notes.filter((n) => n.includes("subjects=sub-02")).length).toBe(1);
+    // Reported once, in skippedSelections (the summary prints it from there), not also as a note.
+    expect(w.notes.filter((n) => n.includes("subjects=sub-02"))).toEqual([]);
     const sel = h.manifestOf(w.versionDir).selection;
     expect(sel.parts).toBeUndefined();
     expect(sel.filters).toEqual({ subjects: "sub-01" });
@@ -461,6 +462,13 @@ describe.skipIf(!ready)("--update and its selection", () => {
     expect(sel.filters).toEqual({ subjects: "sub-01,sub-02" });
     expect(existsSync(join(w.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
     expect(existsSync(join(w.versionDir, S3.zarr))).toBe(false);
+  });
+
+  test("--update with stores named directly uses them, not the recorded selection", async () => {
+    await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
+    reconvert(h.stand, h.src, {});
+    const w = await h.run({ mode: "update", selection: { filters: {}, stores: [S3.zarr] } });
+    expect(w.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
   });
 
   test("a BIDS path or link selection is recorded and re-resolved by --update", async () => {

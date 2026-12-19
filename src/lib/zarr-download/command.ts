@@ -621,6 +621,11 @@ function summaryLines(
       `  Missing     ${report.missingRecordings.length} selected recordings are listed by the index as failed or pending`,
     );
   }
+  if (report.notInThisRun > 0) {
+    lines.push(
+      `  Not in run  ${report.notInThisRun} recordings of the recorded selection were not part of this run; run \`--update\` without filters to bring them to ${plain(report.versionId)}`,
+    );
+  }
   for (const e of report.errors.slice(0, 5)) lines.push(`  Error: ${plain(e)}`);
   if (report.errors.length > 5) lines.push(`  ... and ${report.errors.length - 5} more errors`);
   for (const n of report.notes) lines.push(`  ${plain(n)}`);

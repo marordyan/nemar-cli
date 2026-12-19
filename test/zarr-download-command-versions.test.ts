@@ -191,6 +191,25 @@ describe.skipIf(!ready)("a plain re-run, --resume and --update at the command", 
     expect(human.result.report?.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr]);
   });
 
+  test("a filtered --update exits 0 with --require-complete, says what it left, and --json carries notInThisRun", async () => {
+    await cmd([ID]);
+    reconvert(h.stand, h.src, { changed: [S1.zarr] });
+    const human = await cmd([ID], { update: true, subjects: "sub-01", requireComplete: true });
+    expect(human.result.code).toBe(0);
+    expect(human.out.join("\n")).toMatch(
+      /2 recordings of the recorded selection were not part of this run; run `--update` without filters to bring them to /,
+    );
+    expect(human.result.report?.stores.map((z) => z.zarr)).toEqual([S1.zarr]);
+    expect(human.result.report?.status).toBe("in_progress");
+    reconvert(h.stand, h.src, {
+      changed: [S1.zarr],
+      updated_utc: "2026-12-12T11:00:00Z",
+      source_commit: "c".repeat(40),
+    });
+    const json = await cmd([ID], { update: true, subjects: "sub-01", json: true });
+    expect(JSON.parse(json.out.join("\n")).notInThisRun).toBe(2);
+  });
+
   test("--json with --update --prune --yes prints exactly one JSON document on standard output", async () => {
     await cmd([ID]);
     reconvert(h.stand, h.src, { changed: [S2.zarr] });

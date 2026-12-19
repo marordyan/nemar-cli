@@ -314,8 +314,11 @@ export interface ZarrDownloadReport {
    *  `--no-data` run is not reported as fetching nothing. */
   metadataFilesFetched: number;
   metadataBytesFetched: number;
+  /** The stores this run processed (not the whole kept selection). */
   stores: Array<{ zarr: string; state: StoreState; level0_complete: boolean }>;
-  /** Recordings the selection covers that `index.json` lists as failed or pending. */
+  /** Stores of the kept selection that this run did not process (a filtered `--update`). */
+  notInThisRun: number;
+  /** Recordings this run's selection covers that `index.json` lists as failed or pending. */
   missingRecordings: MissingRecording[];
   /** One per object or store that could not be completed, each naming it. */
   errors: string[];
@@ -559,10 +562,14 @@ function ensureWritableFolder(dir: string): void {
 interface VersionDecision {
   /** The newest older version folder: where `--update` reuses stores from (and may supersede). */
   previous: { version: string; dir: string; read: ManifestRead } | null;
-  /** The selection: one part, or several when a plain re-run added to an earlier one. */
+  /** The KEPT selection (K): every part the dataset folder has been asked for, and its level. It
+   *  only grows (a plain re-run or `--update` adds what it names; nothing narrows it). */
   selections: RunSelection[];
   level0Only: boolean;
   metadataOnly: boolean;
+  /** What THIS run processes (W): K, except for an `--update` that names recordings (only
+   *  those) or a level flag (K's recordings at that level). */
+  work: { selections: RunSelection[]; level0Only: boolean; metadataOnly: boolean };
   /** Every other version folder (prune candidates). */
   others: string[];
 }
@@ -632,25 +639,23 @@ function decideVersion(args: {
       ? null
       : { version: latest, dir: join(datasetDir, "zarr", latest), read: readOf(latest) };
   if (previous) newer(previous.read);
-  const keep = (): Omit<VersionDecision, "selections" | "level0Only" | "metadataOnly"> => ({
-    previous,
-    others,
-  });
-  const asGiven = (): VersionDecision => ({
+  const keep = (): Pick<VersionDecision, "previous" | "others"> => ({ previous, others });
+  /** K and W the same: the run does what is kept. */
+  const same = (
+    selections: RunSelection[],
+    level: { level0Only: boolean; metadataOnly: boolean },
+  ): VersionDecision => ({
     ...keep(),
-    selections: [args.selection],
-    level0Only: args.level0Only,
-    metadataOnly: args.metadataOnly,
+    selections,
+    level0Only: level.level0Only,
+    metadataOnly: level.metadataOnly,
+    work: { selections, level0Only: level.level0Only, metadataOnly: level.metadataOnly },
   });
+  const asGiven = (): VersionDecision => same([args.selection], args);
   const recorded = (read: ManifestRead): VersionDecision | null => {
     if (read.kind !== "ok") return null;
     const r = runSelectionOfManifest(read.manifest);
-    return {
-      ...keep(),
-      selections: r.selections,
-      level0Only: r.level0Only,
-      metadataOnly: r.metadataOnly,
-    };
+    return same(r.selections, r);
   };
 
   if (mode === "update") {
@@ -660,17 +665,38 @@ function decideVersion(args: {
         "nothing-to-update",
       );
     }
-    if (namesRecordings(givenShape)) return asGiven();
-    // No filters (a level flag alone does not name recordings): the selection recorded in the version being continued, or in the one being
-    // moved from, applies to the new index again.
+    // No recordings named: the selection recorded in the version being continued, or in the one
+    // being moved from, applies to the new index again. Recordings named: they are ADDED to that
+    // selection (it never narrows), and only they are processed in this run.
     const base =
       target?.kind === "ok" ? target : (previous?.read ?? ({ kind: "missing" } as const));
     const decided = recorded(base);
+    if (namesRecordings(givenShape)) {
+      if (!decided) return asGiven();
+      return {
+        ...keep(),
+        selections: unionSelections(decided.selections, args.selection),
+        ...widenLevel(decided, args),
+        work: {
+          selections: [args.selection],
+          level0Only: args.level0Only,
+          metadataOnly: args.metadataOnly,
+        },
+      };
+    }
     if (decided) {
-      // A level flag alone keeps the recorded recordings and takes its level from the flag.
-      return args.level0Only || args.metadataOnly
-        ? { ...decided, level0Only: args.level0Only, metadataOnly: args.metadataOnly }
-        : decided;
+      // A level flag alone keeps the recorded recordings: the kept level widens, never narrows,
+      // and this run works at the flag's level.
+      if (!(args.level0Only || args.metadataOnly)) return decided;
+      return {
+        ...decided,
+        ...widenLevel(decided, args),
+        work: {
+          selections: decided.selections,
+          level0Only: args.level0Only,
+          metadataOnly: args.metadataOnly,
+        },
+      };
     }
     if (target === null) {
       throw new ZarrDownloadError(
@@ -711,7 +737,7 @@ function decideVersion(args: {
     const was = shapesOfManifest(target.manifest);
     if (selectionGiven(givenShape) && !was.some((w) => sameSelection(givenShape, w))) {
       throw new ZarrDownloadError(
-        `--resume continues the selection recorded in ${versionId} only, and the selection given here differs from it. Nothing was changed. To add recordings to this version, leave out --resume; to replace the selection, run \`${hint}\` with the filters.`,
+        `--resume continues the selection recorded in ${versionId} only, and the selection given here differs from it. Nothing was changed. To add recordings, leave out --resume, or use --update with the filters.`,
         "selection-differs",
       );
     }
@@ -722,11 +748,7 @@ function decideVersion(args: {
     // the two, no filters meaning the whole dataset, and a level that widens and never narrows.
     const r = runSelectionOfManifest(target.manifest);
     const level = widenLevel(r, args);
-    return {
-      ...keep(),
-      selections: unionSelections(r.selections, args.selection),
-      ...level,
-    };
+    return same(unionSelections(r.selections, args.selection), level);
   }
   return asGiven();
 }
@@ -848,13 +870,25 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     level0Only: options.level0Only,
     metadataOnly: options.metadataOnly,
   });
-  const { level0Only, metadataOnly } = decision;
+  // K, the kept selection (recorded in the manifest and measured by `status`), and W, what this
+  // run processes. They differ only for an `--update` that names recordings or a level.
+  const keptLevel = { level0Only: decision.level0Only, metadataOnly: decision.metadataOnly };
   const {
-    resolved,
-    kept: keptSelections,
+    resolved: keptResolved,
+    kept: matchedSelections,
     skipped: skippedSelections,
   } = resolveUnion(index.doc, decision.selections, options.selection);
-  const runSelection = keptSelections[keptSelections.length - 1] as RunSelection;
+  const workIsKept = decision.work.selections === decision.selections;
+  const resolved = workIsKept
+    ? keptResolved
+    : resolveUnion(index.doc, decision.work.selections, options.selection).resolved;
+  const { level0Only, metadataOnly } = decision.work;
+  const depthOf = (l: { level0Only: boolean; metadataOnly: boolean }): number =>
+    l.metadataOnly ? 0 : l.level0Only ? 1 : 2;
+  const workNarrower = depthOf(decision.work) < depthOf(keptLevel);
+  const workStores = new Set(resolved.stores.map((st) => st.zarr));
+  const notInThisRun = keptResolved.stores.filter((st) => !workStores.has(st.zarr)).length;
+  const runSelection = matchedSelections[matchedSelections.length - 1] as RunSelection;
 
   // With a dataset folder (`-o`), that folder is what must exist, be writable and be measured:
   // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
@@ -914,7 +948,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       updatedOf: Map<string, string>;
     } | null => {
       const p = decision.previous;
-      if (mode !== "update" || p === null) return null;
+      if (p === null) return null;
       try {
         const doc = JSON.parse(readFileSync(join(p.dir, "index.json"), "utf8")) as {
           stores?: Array<{ zarr?: unknown; updated_utc?: unknown }>;
@@ -968,34 +1002,34 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         source_commit: index.doc.source_commit,
         selection: {
           filters,
-          stores: resolved.stores.map((s) => s.zarr),
-          level0_only: level0Only,
+          stores: keptResolved.stores.map((s) => s.zarr),
+          level0_only: keptLevel.level0Only,
           ...(runSelection.links ? { links: runSelection.links } : {}),
-          // A union (a re-run that added to the selection) records each part, so `--update`
-          // can re-resolve every one against a newer index.
-          ...(keptSelections.length > 1
-            ? {
-                parts: keptSelections.map((sel) => ({
-                  ...(sel.stores && sel.stores.length > 0 ? { stores: sel.stores } : {}),
-                  filters: Object.fromEntries(
-                    Object.entries(sel.filters).filter(([, v]) => v !== undefined),
-                  ),
-                  ...(sel.prefixes && sel.prefixes.length > 0 ? { prefixes: sel.prefixes } : {}),
-                  ...(sel.links ? { links: sel.links } : {}),
-                })),
-              }
-            : {}),
+          // Every part of the kept selection, each as given (a part that matches nothing in this
+          // index stays: it is reported each run and comes back if the recording does), so
+          // `--update` can re-resolve every one against a newer index.
+          parts: decision.selections.map((sel) => ({
+            ...(sel.stores && sel.stores.length > 0 ? { stores: sel.stores } : {}),
+            filters: Object.fromEntries(
+              Object.entries(sel.filters).filter(([, v]) => v !== undefined),
+            ),
+            ...(sel.prefixes && sel.prefixes.length > 0 ? { prefixes: sel.prefixes } : {}),
+            ...(sel.links ? { links: sel.links } : {}),
+          })),
           // Recorded so `--resume` can compare and `--update` can re-resolve a BIDS path too.
           ...(runSelection.prefixes && runSelection.prefixes.length > 0
             ? { prefixes: runSelection.prefixes }
             : {}),
-          ...(metadataOnly ? { metadata_only: true } : {}),
+          ...(keptLevel.metadataOnly ? { metadata_only: true } : {}),
         },
         previous,
       },
       platform,
     );
-    manifest.setMissingRecordings(resolved.missing.length);
+    // `status` is measured against K: its unavailable recordings, and a run that worked at a
+    // shallower level than K keeps the version `in_progress`.
+    manifest.setMissingRecordings(keptResolved.missing.length);
+    manifest.setNarrowerThanKept(workNarrower);
 
     await writeBytesAtomic(versionDir, "index.json", index.bytes, platform);
     counters.metadataFilesFetched++;
@@ -1751,7 +1785,10 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       }));
       if (candidates.length === 0) return report;
       if (outcome !== "complete" || status !== "complete") {
-        const why = `the new version ${versionId} is not complete (${outcome === "complete" ? status : outcome})`;
+        const why =
+          outcome === "complete" && (notInThisRun > 0 || workNarrower)
+            ? `the new version ${versionId} does not yet hold the whole recorded selection (this run updated only part of it); run \`--update\` without filters, then \`--prune\``
+            : `the new version ${versionId} is not complete (${outcome === "complete" ? status : outcome})`;
         report.kept = candidates.map((c) => ({ version: c.version, reason: why }));
         return report;
       }
@@ -2020,6 +2057,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           };
         }),
         missingRecordings: resolved.missing,
+        notInThisRun,
         errors,
         inconsistentStores,
         hadInfrastructureFailure: hadInfra,

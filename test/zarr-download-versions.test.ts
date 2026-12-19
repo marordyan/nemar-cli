@@ -303,7 +303,8 @@ describe.skipIf(!ready)("a plain re-run and --resume", () => {
       .run({ mode: "resume", selection: { filters: { subjects: "sub-02" } } })
       .catch((e) => e);
     expect(err.kind).toBe("selection-differs");
-    expect(err.message).toContain("--update");
+    expect(err.message).toContain("To add recordings, leave out --resume, or use --update");
+    expect(err.message).not.toContain("replace");
     expect(snapshot(h.root)).toEqual(before);
     const level = await h.run({ mode: "resume", level0Only: true }).catch((e) => e);
     expect(level.kind).toBe("selection-differs");
@@ -400,7 +401,7 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
     expect(snapshot(h.root)).toEqual(before);
   });
 
-  test("--update skips a recorded part that no longer resolves, says so, and does not record it", async () => {
+  test("--update skips a recorded part that no longer resolves, says so, and keeps it", async () => {
     await h.run({ selection: { filters: { subjects: "sub-01" } } });
     const first = await h.run({ selection: { filters: { subjects: "sub-02" } } });
     expect(h.manifestOf(first.versionDir).selection.parts).toHaveLength(2);
@@ -414,11 +415,29 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
     expect(w.skippedSelections[0]?.reason.length).toBeGreaterThan(0);
     // Reported once, in skippedSelections (the summary prints it from there), not also as a note.
     expect(w.notes.filter((n) => n.includes("subjects=sub-02"))).toEqual([]);
+    // The part stays in the kept selection; it matches nothing, so status and outcome ignore it.
     const sel = h.manifestOf(w.versionDir).selection;
-    expect(sel.parts).toBeUndefined();
-    expect(sel.filters).toEqual({ subjects: "sub-01" });
-    // Nothing is skipped when everything resolves.
-    expect((await h.run({ mode: "update" })).skippedSelections).toEqual([]);
+    expect(sel.parts).toEqual([
+      expect.objectContaining({ filters: { subjects: "sub-01" } }),
+      expect.objectContaining({ filters: { subjects: "sub-02" } }),
+    ]);
+    expect(sel.stores).toEqual([S1.zarr]);
+    expect(w.status).toBe("complete");
+    // It is reported again by the next run.
+    const again = await h.run({ mode: "update" });
+    expect(again.skippedSelections).toEqual([
+      { selection: "subjects=sub-02", reason: expect.any(String) },
+    ]);
+    // The producer restores the recording: the next update brings it back, and nothing is skipped.
+    reconvert(h.stand, h.src, {
+      changed: [S2.zarr],
+      updated_utc: "2026-12-12T11:00:00Z",
+      source_commit: "c".repeat(40),
+    });
+    const back = await h.run({ mode: "update" });
+    expect(stores(back)).toEqual([S1.zarr, S2.zarr]);
+    expect(back.skippedSelections).toEqual([]);
+    expect(back.status).toBe("complete");
   });
 
   test("a level choice widens and never narrows: full, then --level0-only, stays full", async () => {
@@ -430,7 +449,7 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
 });
 
 describe.skipIf(!ready)("--update and its selection", () => {
-  test("with no filters it re-applies the recorded selection to the new index; filters replace it", async () => {
+  test("with no filters it re-applies the recorded selection to the new index; filters are added to it", async () => {
     const v1 = await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
     reconvert(h.stand, h.src, { changed: [S2.zarr] });
     const w = await h.run({ mode: "update" });
@@ -442,7 +461,8 @@ describe.skipIf(!ready)("--update and its selection", () => {
     expect(inodeOf(join(w.versionDir, S1.zarr, h.level0Chunk(S1.zarr)))).toBe(
       inodeOf(join(v1.versionDir, S1.zarr, h.level0Chunk(S1.zarr))),
     );
-    // Another update with filters: they replace the recorded selection.
+    // Another update with filters: they are added to the kept selection (it never narrows), and
+    // only they are processed in this run.
     reconvert(h.stand, h.src, {
       changed: [S3.zarr],
       updated_utc: "2026-12-12T11:00:00Z",
@@ -450,25 +470,55 @@ describe.skipIf(!ready)("--update and its selection", () => {
     });
     const x = await h.run({ mode: "update", selection: { filters: { subjects: "sub-03" } } });
     expect(x.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    const m = h.manifestOf(x.versionDir);
+    expect(m.selection.stores).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+    expect(m.selection.parts).toEqual([
+      expect.objectContaining({ filters: { subjects: "sub-01,sub-02" } }),
+      expect.objectContaining({ filters: { subjects: "sub-03" } }),
+    ]);
+    // The run did all of its work, but the version does not hold the whole kept selection yet.
+    expect(x).toMatchObject({ outcome: "complete", status: "in_progress", notInThisRun: 2 });
+    expect(existsSync(join(x.versionDir, S1.zarr))).toBe(false);
   });
 
-  test("--update with only a level flag keeps the recorded recordings and takes the level from the flag", async () => {
+  test("--update with only a level flag keeps the recorded recordings and level, and works at the flag's level", async () => {
     await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
     reconvert(h.stand, h.src, {});
     const w = await h.run({ mode: "update", level0Only: true });
     expect(w.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr]);
     const sel = h.manifestOf(w.versionDir).selection;
-    expect(sel.level0_only).toBe(true);
+    // The kept level stays full: only this run works at level 0.
+    expect(sel.level0_only).toBe(false);
     expect(sel.filters).toEqual({ subjects: "sub-01,sub-02" });
+    expect(w.status).toBe("in_progress");
+    expect(w.outcome).toBe("complete");
     expect(existsSync(join(w.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
     expect(existsSync(join(w.versionDir, S3.zarr))).toBe(false);
   });
 
-  test("--update with stores named directly uses them, not the recorded selection", async () => {
+  test("--update with stores named directly processes them and keeps the recorded selection too", async () => {
     await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
     reconvert(h.stand, h.src, {});
     const w = await h.run({ mode: "update", selection: { filters: {}, stores: [S3.zarr] } });
     expect(w.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    expect(h.manifestOf(w.versionDir).selection.stores).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+    expect(w.notInThisRun).toBe(2);
+  });
+
+  test("a selection of named stores survives --resume and --update", async () => {
+    const first = await h.run({ selection: { filters: {}, stores: [S3.zarr] } });
+    expect(h.manifestOf(first.versionDir).selection.parts).toEqual([
+      expect.objectContaining({ stores: [S3.zarr] }),
+    ]);
+    // The same stores again, and none at all: both continue it, with no "selection differs".
+    const same = await h.run({ mode: "resume", selection: { filters: {}, stores: [S3.zarr] } });
+    expect(same.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    const none = await h.run({ mode: "resume" });
+    expect(none.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    reconvert(h.stand, h.src, { changed: [S3.zarr] });
+    const w = await h.run({ mode: "update" });
+    expect(w.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    expect(h.manifestOf(w.versionDir).selection.stores).toEqual([S3.zarr]);
   });
 
   test("a BIDS path or link selection is recorded and re-resolved by --update", async () => {
@@ -489,6 +539,47 @@ describe.skipIf(!ready)("--update and its selection", () => {
     expect(existsSync(join(w.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
   });
 
+  test("a filtered --update that names a subject outside the kept selection adds it", async () => {
+    await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    reconvert(h.stand, h.src, { changed: [S1.zarr] });
+    const w = await h.run({ mode: "update", selection: { filters: { subjects: "sub-03" } } });
+    expect(w.stores.map((s) => s.zarr)).toEqual([S3.zarr]);
+    const m = h.manifestOf(w.versionDir);
+    expect(m.selection.stores).toEqual([S1.zarr, S3.zarr]);
+    expect(m.selection.parts).toEqual([
+      expect.objectContaining({ filters: { subjects: "sub-01" } }),
+      expect.objectContaining({ filters: { subjects: "sub-03" } }),
+    ]);
+  });
+
+  test("a filtered --update of the version already on disk does not narrow it", async () => {
+    const v1 = await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
+    const w = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
+    expect(w.versionId).toBe(v1.versionId);
+    expect(w.stores.map((s) => s.zarr)).toEqual([S1.zarr]);
+    const m = h.manifestOf(w.versionDir);
+    expect(m.selection.stores).toEqual([S1.zarr, S2.zarr]);
+    expect(m.selection.level0_only).toBe(false);
+    expect(m.status).toBe("complete");
+    // A later update with no filters still brings both.
+    reconvert(h.stand, h.src, { changed: [S2.zarr] });
+    const u = await h.run({ mode: "update" });
+    expect(u.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr]);
+  });
+
+  test("--update --level0-only keeps the full level in the kept selection and fills in later", async () => {
+    await h.run();
+    reconvert(h.stand, h.src, { changed: [S1.zarr] });
+    const w = await h.run({ mode: "update", level0Only: true });
+    expect(h.manifestOf(w.versionDir).selection.level0_only).toBe(false);
+    expect(w).toMatchObject({ outcome: "complete", status: "in_progress" });
+    expect(existsSync(join(w.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
+    const u = await h.run({ mode: "update" });
+    expect(u.status).toBe("complete");
+    expect(existsSync(join(u.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(true);
+    h.expectIdenticalToServer(u.versionDir);
+  });
+
   test("with no earlier download there is nothing to update", async () => {
     const err = await h.run({ mode: "update" }).catch((e) => e);
     expect(err.kind).toBe("nothing-to-update");
@@ -501,3 +592,77 @@ describe.skipIf(!ready)("--update and its selection", () => {
     expect(w.previousVersion).toBeNull();
   });
 });
+
+describe.skipIf(!ready)(
+  "a filtered --update leaves the rest of the kept selection to a later run",
+  () => {
+    /** V1 holds everything; the dataset is re-converted (sub-01 changed); a filtered update follows. */
+    async function filteredUpdate() {
+      const v1 = await h.run();
+      reconvert(h.stand, h.src, { changed: [S1.zarr] });
+      const f = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
+      return { v1, f };
+    }
+    const level0Of = (dir: string, z: string) => join(dir, z, h.level0Chunk(z));
+
+    test("records the whole kept selection, stays in_progress, and its outcome is complete", async () => {
+      const { v1, f } = await filteredUpdate();
+      expect(f.versionId).not.toBe(v1.versionId);
+      expect(f.stores.map((s) => s.zarr)).toEqual([S1.zarr]);
+      expect(f).toMatchObject({ outcome: "complete", status: "in_progress", notInThisRun: 2 });
+      const m = h.manifestOf(f.versionDir);
+      expect(m.status).toBe("in_progress");
+      expect(m.selection.stores).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+      expect(m.selection.parts).toEqual([expect.objectContaining({ filters: {} })]);
+      expect(existsSync(join(f.versionDir, S2.zarr))).toBe(false);
+    });
+
+    test("--update without filters fills in the rest from V1 (same inode), then --prune removes V1", async () => {
+      const { v1, f } = await filteredUpdate();
+      const u = await h.run({
+        mode: "update",
+        prune: true,
+        confirmPrune: () => true,
+      });
+      expect(u.versionId).toBe(f.versionId);
+      expect(u.status).toBe("complete");
+      expect(u.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+      // V1 is the older version here, and was pruned once the new one held everything.
+      expect(u.prune?.removed.map((v) => v.version)).toEqual([v1.versionId]);
+      expect(existsSync(v1.versionDir)).toBe(false);
+      h.expectIdenticalToServer(u.versionDir);
+    });
+
+    test("--update without filters links the rest from V1", async () => {
+      const { v1 } = await filteredUpdate();
+      const u = await h.run({ mode: "update" });
+      expect(u.reuse.filesLinked).toBeGreaterThan(0);
+      expect(inodeOf(level0Of(u.versionDir, S2.zarr))).toBe(
+        inodeOf(level0Of(v1.versionDir, S2.zarr)),
+      );
+    });
+
+    test("--resume fills in the rest, also linking from V1", async () => {
+      const { v1 } = await filteredUpdate();
+      const u = await h.run({ mode: "resume" });
+      expect(u.status).toBe("complete");
+      expect(u.reuse.filesLinked).toBeGreaterThan(0);
+      expect(inodeOf(level0Of(u.versionDir, S3.zarr))).toBe(
+        inodeOf(level0Of(v1.versionDir, S3.zarr)),
+      );
+      h.expectIdenticalToServer(u.versionDir);
+    });
+
+    test("a plain re-run links from V1 instead of fetching again", async () => {
+      const { v1 } = await filteredUpdate();
+      h.stand.requestLog.length = 0;
+      const u = await h.run();
+      expect(u.status).toBe("complete");
+      expect(u.reuse.fromVersion).toBe(v1.versionId);
+      expect(inodeOf(level0Of(u.versionDir, S2.zarr))).toBe(
+        inodeOf(level0Of(v1.versionDir, S2.zarr)),
+      );
+      expect(chunkGets(S2.zarr)).toEqual([]);
+    });
+  },
+);

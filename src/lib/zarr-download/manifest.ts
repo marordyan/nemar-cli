@@ -61,6 +61,7 @@ export class ManifestWriter {
   private readonly summaries = new Map<string, StoreSummary>();
   private readonly extras: Record<string, unknown> = {};
   private missingRecordings = 0;
+  private narrowerThanKept = false;
   private requested = 0;
   private written = 0;
   private inflight: Promise<void> | null = null;
@@ -104,11 +105,19 @@ export class ManifestWriter {
     this.missingRecordings = count;
   }
 
+  /** This run worked at a shallower level than the kept selection: the version cannot be
+   *  `complete`, whatever the stores' flags say. */
+  setNarrowerThanKept(narrower: boolean): void {
+    this.narrowerThanKept = narrower;
+  }
+
   /** The status, measured against the selection (see the module doc of the contract). */
   status(): ManifestStatus {
     const selected = this.init.selection.stores.map((z) => this.summaries.get(z));
     if (selected.some((s) => s?.state === "inconsistent")) return "inconsistent";
-    if (selected.some((s) => s?.state !== "complete")) return "in_progress";
+    if (this.narrowerThanKept || selected.some((s) => s?.state !== "complete")) {
+      return "in_progress";
+    }
     return this.missingRecordings > 0 ? "partial" : "complete";
   }
 

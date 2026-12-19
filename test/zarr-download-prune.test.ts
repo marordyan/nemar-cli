@@ -136,10 +136,12 @@ describe.skipIf(!ready)("--update --prune", () => {
         {
           version: v1.versionId,
           reason: expect.stringContaining(
-            `2 recordings in ${v1.versionId} are not in the new version ${w.versionId}; run \`--update\` without filters`,
+            `the new version ${w.versionId} does not yet hold the whole recorded selection (this run updated only part of it); run \`--update\` without filters, then \`--prune\``,
           ),
         },
       ]);
+      // The filtered run did all of its work, but the version holds only part of what is kept.
+      expect(w.status).toBe("in_progress");
       expect(versions()).toContain(v1.versionId);
     });
 
@@ -150,8 +152,8 @@ describe.skipIf(!ready)("--update --prune", () => {
       const w = await h.run({ mode: "update", prune: true, confirmPrune, level0Only: true });
       expect(w.outcome).toBe("complete");
       expect(shown).toEqual([]);
-      expect(w.prune?.kept[0]?.reason).toContain("downsampled views");
-      expect(w.prune?.kept[0]?.reason).toContain("--level0-only");
+      expect(w.prune?.kept[0]?.reason).toContain("does not yet hold the whole recorded selection");
+      expect(w.status).toBe("in_progress");
       expect(versions()).toContain(v1.versionId);
     });
 
@@ -185,7 +187,9 @@ describe.skipIf(!ready)("--update --prune", () => {
         confirmPrune: asks(true).confirmPrune,
         selection: { filters: { subjects: "sub-01" } },
       });
-      expect(kept.prune?.kept[0]?.reason).toContain("1 recordings in");
+      expect(kept.prune?.kept[0]?.reason).toContain(
+        "does not yet hold the whole recorded selection",
+      );
       expect(versions()).toContain(v1.versionId);
     });
 

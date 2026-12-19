@@ -180,6 +180,9 @@ export async function renameIntoPlace(
     platform,
     () => {
       // A read-only target cannot be renamed over on Windows; it can on Linux and macOS.
+      // On Windows the read-only attribute belongs to the file, not to the name: clearing it here
+      // also clears it for every other version that hard-links this file (ADR 0185 decision 6).
+      // That gap is accepted and only simulated in tests.
       if (platform === "win32" && there !== null) chmodSync(dest, 0o666);
       renameSync(tmp, dest);
     },
@@ -197,6 +200,9 @@ export async function removeWithRetry(
   await withWindowsRetry(
     platform,
     () => {
+      // On Windows the read-only attribute belongs to the file, not to the name: clearing it here
+      // also clears it for every other version that hard-links this file (ADR 0185 decision 6).
+      // That gap is accepted and only simulated in tests.
       if (platform === "win32" && existsSync(path)) {
         try {
           chmodSync(path, 0o666);

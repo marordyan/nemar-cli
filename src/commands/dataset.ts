@@ -1546,7 +1546,10 @@ export function createDownloadCommand(): Command {
     .option("--no-data", "Download metadata only (skip large data files)")
     .option("--resume", "Resume a partial download into an existing clone")
     .option("--update", "Pull only the version diff into an existing clone")
-    .option("--prune", "With --update, drop annex objects that no longer exist upstream")
+    .option(
+      "--prune",
+      "With --update, drop annex objects that no longer exist upstream; with --zarr, delete older downloaded versions the new one covers (after asking)",
+    )
     .option("--subjects <list>", "Comma-separated subjects (e.g. sub-01,02)")
     .option("--sessions <list>", "Comma-separated sessions (e.g. ses-pre,post)")
     .option("--tasks <list>", "Comma-separated tasks (e.g. rest,nback)")

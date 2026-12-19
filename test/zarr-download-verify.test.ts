@@ -210,7 +210,7 @@ describe.skipIf(!ready)("--verify-remote", () => {
   });
 
   test("both flags combine with each other and with filters", async () => {
-    await h.run();
+    await h.run({ selection: only(S2) });
     const r = await h.run({ selection: only(S2), verifyLocal: true, verifyRemote: true });
     expect(r.stores.map((s) => s.zarr)).toEqual([S2.zarr]);
     expect(r.verification.local.filesChecked).toBeGreaterThan(0);

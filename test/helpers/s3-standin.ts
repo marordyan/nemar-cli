@@ -9,7 +9,8 @@
  *    object a multipart-style ETag (`"<hex>-3"`);
  *  - an ABSENT key answers 403, not 404 (anonymous `ListBucket` is denied, so S3 does not say
  *    whether a key exists);
- *  - `If-None-Match` is honoured (304), HEAD answers the headers, and a response body is
+ *  - `If-None-Match` is honoured (304), a single `Range` is answered 206 (the engine reads shards
+ *    that way), HEAD answers the headers, and a response body is
  *    streamed in small pieces so a test can stop a transfer part-way;
  *  - fault hooks, each applied to the next `times` requests for a key (all of them by default):
  *    `truncate` (the connection ends before the declared `Content-Length`), `short` (an honest
@@ -212,6 +213,30 @@ export async function startS3Standin(options: { port?: number } = {}): Promise<S
       bytes[Math.floor(bytes.length / 2)] ^= 0xff;
     }
     if (fault?.kind === "short") bytes = original.slice(0, fault.keepBytes);
+    // A single `Range` (`bytes=a-b`, `bytes=a-`, `bytes=-n`) is answered 206, as S3 does.
+    const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+    if (range && !fault && (range[1] !== "" || range[2] !== "")) {
+      const size = bytes.length;
+      const start = range[1] === "" ? Math.max(0, size - Number(range[2])) : Number(range[1]);
+      const end =
+        range[1] === "" || range[2] === "" ? size - 1 : Math.min(Number(range[2]), size - 1);
+      if (start >= size || start > end) {
+        res.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
+        return;
+      }
+      const part = bytes.subarray(start, end + 1);
+      res.writeHead(206, {
+        ...baseHeaders,
+        "Content-Length": String(part.length),
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+      });
+      if (req.method === "HEAD") {
+        res.end();
+        return;
+      }
+      await send(res, part, undefined);
+      return;
+    }
     res.writeHead(200, { ...baseHeaders, "Content-Length": String(bytes.length) });
     if (req.method === "HEAD") {
       res.end();

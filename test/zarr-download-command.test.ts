@@ -242,7 +242,7 @@ describe.skipIf(!ready)("what a link, a BIDS path and a filter select", () => {
 // ---------------------------------------------------------------------------
 
 describe.skipIf(!ready)("what --zarr refuses", () => {
-  test("BIDS-only options, --derivatives, OpenNeuro ids and flags built later are refused by name", async () => {
+  test("BIDS-only options, --derivatives, OpenNeuro ids and bad flag combinations are refused by name", async () => {
     const cases: Array<[Partial<ZarrDownloadCommandOptions>, string[], RegExp]> = [
       [{ include: "*.edf" }, [ID], /--include cannot be used with --zarr/],
       [{ exclude: "x" }, [ID], /--exclude/],
@@ -251,8 +251,13 @@ describe.skipIf(!ready)("what --zarr refuses", () => {
       [{ skipPortCheck: true }, [ID], /--skip-port-check/],
       [{ derivatives: true }, [ID], /--derivatives with --zarr is not available yet/],
       [{}, ["ds000248"], /OpenNeuro/],
-      [{ resume: true }, [ID], /--resume is not yet available/],
-      [{ update: true, prune: true }, [ID], /--update, --prune is not yet available/],
+      [{ resume: true, update: true }, [ID], /--resume and --update are mutually exclusive/],
+      [{ prune: true }, [ID], /--prune requires --update/],
+      [
+        { update: true, prune: true },
+        [ID],
+        /--prune deletes older versions and needs confirmation/,
+      ],
       [{ jobs: "0" }, [ID], /--jobs must be a whole number/],
     ];
     for (const [options, args, message] of cases) {
@@ -277,9 +282,17 @@ describe.skipIf(!ready)("what --zarr refuses", () => {
       ]);
       expect(r.exitCode, prefix.join(" ")).toBe(1);
       expect(r.stdout + r.stderr).toMatch(/--include cannot be used with --zarr/);
-      const resume = await cliRun([...prefix, ID, "--zarr", "--resume", "--data-root", h.root]);
-      expect(resume.exitCode).toBe(1);
-      expect(resume.stdout + resume.stderr).toMatch(/--resume is not yet available/);
+      const both = await cliRun([
+        ...prefix,
+        ID,
+        "--zarr",
+        "--resume",
+        "--update",
+        "--data-root",
+        h.root,
+      ]);
+      expect(both.exitCode).toBe(1);
+      expect(both.stdout + both.stderr).toMatch(/--resume and --update are mutually exclusive/);
     }
     expect(rootIsEmpty()).toBe(true);
   });

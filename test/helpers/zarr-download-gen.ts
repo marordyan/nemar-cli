@@ -15,7 +15,7 @@ export interface GeneratedStore {
   samples: number;
   chunk_samples: number;
   shard_samples: number;
-  kind?: "noise" | "flat" | "mixed" | "stretches";
+  kind?: "noise" | "smooth" | "flat" | "mixed" | "stretches";
   /** For `stretches`: shards of noise, then shards of flat signal, repeating. */
   noisy_shards?: number;
   flat_shards?: number;

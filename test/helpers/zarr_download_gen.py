@@ -6,7 +6,9 @@ spec = {"out": dir, "stores": [{"zarr": "sub-01/eeg/sub-01_task-x_eeg.zarr", "ch
         "samples": 9000, "chunk_samples": 500, "shard_samples": 3000, "kind": "noise",
         "seed": 1, "views": [1, 2]}]}
 
-kind: "noise" (full-range random int16, incompressible), "flat" (zeros), "mixed" (the first
+kind: "noise" (full-range random int16, incompressible), "smooth" (a random walk of small
+steps: compressible, so blosc really compresses it, which a reader that does not decode a
+stored-uncompressed frame needs), "flat" (zeros), "mixed" (the first
 half of the timeline flat, then alternating flat and noisy stretches), "stretches"
 (`noisy_shards` noisy shards then `flat_shards` flat ones, repeating).
 Optional keys of a store spec:
@@ -38,6 +40,9 @@ BLOSC = BloscCodec(cname="zstd", clevel=5, shuffle="shuffle")
 def signal(kind, channels, samples, rng, shard, spec=None):
     if kind == "flat":
         return np.zeros((channels, samples), dtype=np.int16)
+    if kind == "smooth":
+        steps = rng.integers(-3, 4, size=(channels, samples))
+        return np.cumsum(steps, axis=1).astype(np.int16)
     noise = rng.integers(-32768, 32767, size=(channels, samples), dtype=np.int16)
     if kind == "noise":
         return noise

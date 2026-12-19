@@ -106,9 +106,12 @@ describe.skipIf(!ready)("a new version", () => {
     });
     expect(w.reuse.filesLinked).toBe(chunkFiles(w.versionDir, S1.zarr).length * 2);
     expect(w.reuse.filesCopied).toBe(0);
-    // Without digests, 3 chunks per array are HEADed (the sample), nothing more.
-    expect(chunkHeads().length).toBeGreaterThan(0);
-    expect(chunkHeads().length).toBeLessThanOrEqual(2 * 3 * 5);
+    // Without digests, 3 chunks per STORE are HEADed (ADR 0185 decision 6), nothing more.
+    expect(chunkHeads().length).toBe(2 * 3);
+    expect(w.reuse.headRequests).toBe(2 * 3);
+    for (const z of [S1.zarr, S3.zarr]) {
+      expect(chunkHeads().filter((r) => r.key.includes(`/${z}/`)).length, z).toBe(3);
+    }
     // The old version is kept and untouched; it was complete, so it is not superseded.
     expect(existsSync(join(v1.versionDir, S1.zarr))).toBe(true);
     expect(h.manifestOf(v1.versionDir).superseded_by).toBeUndefined();
@@ -332,6 +335,67 @@ describe.skipIf(!ready)("a plain re-run and --resume", () => {
     expect(h.manifestOf(r.versionDir).status).toBe("complete");
     // The records still matched what was on disk, so only sub-02's chunks came again.
     expect(r.filesFetched).toBe(chunkFiles(r.versionDir, S2.zarr).length);
+  });
+});
+
+describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one", () => {
+  const stores = (r: { stores: { zarr: string }[] }) => r.stores.map((s) => s.zarr).sort();
+
+  test("sub-01, then --subjects sub-02, covers both; the manifest records the union", async () => {
+    const first = await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    const second = await h.run({ selection: { filters: { subjects: "sub-02" } } });
+    expect(second.versionId).toBe(first.versionId);
+    expect(stores(second)).toEqual([S1.zarr, S2.zarr]);
+    // Only what is new is fetched; sub-01 stays as it was.
+    expect(second.filesFetched).toBe(chunkFiles(second.versionDir, S2.zarr).length);
+    expect(chunkFiles(second.versionDir, S1.zarr).length).toBeGreaterThan(0);
+    const m = h.manifestOf(second.versionDir);
+    expect(m.status).toBe("complete");
+    expect(m.selection.parts).toEqual([
+      expect.objectContaining({ filters: { subjects: "sub-01" } }),
+      expect.objectContaining({ filters: { subjects: "sub-02" } }),
+    ]);
+    // Status is measured against the union: deleting a sub-02 file makes it incomplete.
+    // --update with no filters re-applies the union.
+    reconvert(h.stand, h.src, { changed: [S2.zarr] });
+    const u = await h.run({ mode: "update" });
+    expect(stores(u)).toEqual([S1.zarr, S2.zarr]);
+    // A resume with either part is accepted, with a different one it is refused.
+    const err = await h
+      .run({ mode: "resume", selection: { filters: { subjects: "sub-03" } } })
+      .catch((e) => e);
+    expect(err.kind).toBe("selection-differs");
+  });
+
+  test("a subset, then a plain re-run with no filters, gives the whole dataset", async () => {
+    const first = await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    const second = await h.run();
+    expect(second.versionId).toBe(first.versionId);
+    expect(stores(second)).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+    h.expectIdenticalToServer(second.versionDir);
+    const sel = h.manifestOf(second.versionDir).selection;
+    expect(sel.parts ?? [sel]).toEqual([expect.objectContaining({ filters: {} })]);
+    // And an update keeps the whole dataset.
+    reconvert(h.stand, h.src, { changed: [S2.zarr] });
+    const u = await h.run({ mode: "update" });
+    expect(stores(u)).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+  });
+
+  test("--level0-only, then a plain full re-run, gives full", async () => {
+    const first = await h.run({ level0Only: true });
+    expect(existsSync(join(first.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
+    const second = await h.run();
+    expect(second.versionId).toBe(first.versionId);
+    expect(h.manifestOf(second.versionDir).selection.level0_only).toBe(false);
+    expect(existsSync(join(second.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(true);
+    h.expectIdenticalToServer(second.versionDir);
+  });
+
+  test("a level choice widens and never narrows: full, then --level0-only, stays full", async () => {
+    await h.run();
+    const second = await h.run({ level0Only: true });
+    expect(h.manifestOf(second.versionDir).selection.level0_only).toBe(false);
+    expect(second.filesFetched).toBe(0);
   });
 });
 

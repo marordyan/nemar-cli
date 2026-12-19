@@ -92,16 +92,6 @@ function recordedPrefixes(selection: DownloadManifest["selection"]): string[] {
   return [];
 }
 
-export function shapeOfManifest(manifest: DownloadManifest): SelectionShape {
-  const s = manifest.selection;
-  return {
-    filters: normalFilters(s.filters),
-    prefixes: recordedPrefixes(s),
-    level0Only: s.level0_only,
-    metadataOnly: s.metadata_only === true,
-  };
-}
-
 export function shapeOfRun(
   selection: RunSelection,
   level0Only: boolean,
@@ -136,24 +126,73 @@ export function sameSelection(a: SelectionShape, b: SelectionShape): boolean {
   );
 }
 
-/** The run selection a manifest's recorded selection stands for (re-resolved by the caller). */
+/** The selections a manifest stands for: one, or the parts of a union (`selection.parts`, written
+ *  when a plain re-run added to an earlier selection). Each is re-resolved by the caller. */
 export function runSelectionOfManifest(manifest: DownloadManifest): {
-  selection: RunSelection;
+  selections: RunSelection[];
   level0Only: boolean;
   metadataOnly: boolean;
-  links: string[];
 } {
-  const shape = shapeOfManifest(manifest);
-  return {
-    selection: {
-      filters: shape.filters as RunSelection["filters"],
-      ...(shape.prefixes.length > 0 ? { prefixes: shape.prefixes } : {}),
-      ...(manifest.selection.links ? { links: manifest.selection.links } : {}),
-    },
-    level0Only: shape.level0Only,
-    metadataOnly: shape.metadataOnly,
-    links: manifest.selection.links ?? [],
+  const s = manifest.selection;
+  const one = (filters: unknown, prefixes: unknown, links: unknown): RunSelection => {
+    const f = normalFilters((filters ?? {}) as Record<string, unknown>);
+    const p = Array.isArray(prefixes)
+      ? prefixes.filter((x): x is string => typeof x === "string")
+      : [];
+    const l = Array.isArray(links) ? links.filter((x): x is string => typeof x === "string") : [];
+    return {
+      filters: f as RunSelection["filters"],
+      ...(p.length > 0 ? { prefixes: p } : {}),
+      ...(l.length > 0 ? { links: l } : {}),
+    };
   };
+  const parts = (s as { parts?: unknown }).parts;
+  const selections =
+    Array.isArray(parts) && parts.length > 0
+      ? parts.map((x: { filters?: unknown; prefixes?: unknown; links?: unknown }) =>
+          one(x.filters, x.prefixes, x.links),
+        )
+      : [one(s.filters, recordedPrefixes(s), s.links)];
+  return { selections, level0Only: s.level0_only, metadataOnly: s.metadata_only === true };
+}
+
+/** The shapes of every part of a manifest's selection (for `--resume`'s comparison). */
+export function shapesOfManifest(manifest: DownloadManifest): SelectionShape[] {
+  const r = runSelectionOfManifest(manifest);
+  return r.selections.map((sel) => shapeOfRun(sel, r.level0Only, r.metadataOnly));
+}
+
+const isWhole = (sel: RunSelection): boolean =>
+  Object.keys(normalFilters(sel.filters as Record<string, unknown>)).length === 0 &&
+  (sel.prefixes ?? []).length === 0;
+
+/**
+ * What a plain re-run asks for: the union of the recorded selection and the one given. A part
+ * that names nothing is the whole dataset, so the union is then everything.
+ */
+export function unionSelections(recorded: RunSelection[], given: RunSelection): RunSelection[] {
+  const all = [...recorded, given];
+  if (all.some(isWhole)) return [all.find(isWhole) as RunSelection];
+  const seen = new Set<string>();
+  return all.filter((sel) => {
+    const key = JSON.stringify([
+      Object.entries(normalFilters(sel.filters as Record<string, unknown>)).sort(),
+      [...(sel.prefixes ?? [])].sort(),
+    ]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** A level choice widens and never narrows: full beats level-0-only, which beats no-data. */
+export function widenLevel(
+  a: { level0Only: boolean; metadataOnly: boolean },
+  b: { level0Only: boolean; metadataOnly: boolean },
+): { level0Only: boolean; metadataOnly: boolean } {
+  const depth = (x: typeof a) => (x.metadataOnly ? 0 : x.level0Only ? 1 : 2);
+  const d = Math.max(depth(a), depth(b));
+  return { level0Only: d === 1, metadataOnly: d === 0 };
 }
 
 /** How much of a recording a version holds: nothing but metadata < level 0 < everything. */

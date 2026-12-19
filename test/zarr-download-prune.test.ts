@@ -174,6 +174,30 @@ describe.skipIf(!ready)("--update --prune", () => {
       expect(versions()).toEqual([w.versionId]);
     });
 
+    test("coverage sees the union of a selection that a re-run added to", async () => {
+      const v1 = await h.run({ selection: { filters: { subjects: "sub-01" } } });
+      await h.run({ selection: { filters: { subjects: "sub-02" } } });
+      reconvert(h.stand, h.src, { changed: [S2.zarr] });
+      // A 1-subject update does not cover the union.
+      const kept = await h.run({
+        mode: "update",
+        prune: true,
+        confirmPrune: asks(true).confirmPrune,
+        selection: { filters: { subjects: "sub-01" } },
+      });
+      expect(kept.prune?.kept[0]?.reason).toContain("1 recordings in");
+      expect(versions()).toContain(v1.versionId);
+    });
+
+    test("an update that re-applies the union covers it and prunes", async () => {
+      const v1 = await h.run({ selection: { filters: { subjects: "sub-01" } } });
+      await h.run({ selection: { filters: { subjects: "sub-02" } } });
+      reconvert(h.stand, h.src, { changed: [S2.zarr] });
+      const w = await h.run({ mode: "update", prune: true, confirmPrune: asks(true).confirmPrune });
+      expect(w.stores.map((s) => s.zarr).sort()).toEqual([S1.zarr, S2.zarr]);
+      expect(w.prune?.removed.map((v) => v.version)).toEqual([v1.versionId]);
+    });
+
     test("a store removed upstream does not block", async () => {
       const v1 = await h.run();
       reconvert(h.stand, h.src, { removed: [S3.zarr] });

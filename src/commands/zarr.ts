@@ -567,7 +567,8 @@ What to download:
   (index.json, the zarr.json files, events.parquet).
 
 Versions: the copy is re-converted in place, so a download is of one version and S3 never holds
-two. Running the same command again resumes the version in progress. When the dataset has a
+two. Running the same command again resumes the version in progress, and a different selection
+is added to the recorded one (a level choice only widens: full beats level 0 only). When the dataset has a
 newer version, a plain re-run or --resume stops and says so; --update downloads the new version
 into its own folder, hard-linking the recordings whose conversion did not change (checked
 first; copied where links fail) and fetching the rest, and keeps the old version (marked

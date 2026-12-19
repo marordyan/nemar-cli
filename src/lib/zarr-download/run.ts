@@ -89,7 +89,14 @@ import {
 } from "./fs-safe.js";
 import { type DownloadLock, type LockOwner, acquireDownloadLock, shellQuote } from "./lock.js";
 import { ManifestWriter } from "./manifest.js";
-import { type MissingRecording, type RunSelection, planStore, resolveSelection } from "./plan.js";
+import {
+  type MissingRecording,
+  type ResolvedSelection,
+  type RunSelection,
+  ZarrSelectionError,
+  planStore,
+  resolveSelection,
+} from "./plan.js";
 import { StoreRecordSet } from "./records.js";
 import {
   SPACE_MARGIN,
@@ -113,8 +120,10 @@ import {
   runSelectionOfManifest,
   sameSelection,
   selectionGiven,
-  shapeOfManifest,
   shapeOfRun,
+  shapesOfManifest,
+  unionSelections,
+  widenLevel,
 } from "./versions.js";
 
 export type ZarrDownloadErrorKind =
@@ -496,6 +505,9 @@ const isoMtime = (st: { mtimeMs: number }): string => new Date(st.mtimeMs).toISO
 
 const md5File = md5OfFile;
 
+/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0185 decision 6). */
+const STORE_SAMPLE = 3;
+
 const SPACE_CODES = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
 
 const encodeKey = (key: string): string => key.split("/").map(encodeURIComponent).join("/");
@@ -544,7 +556,8 @@ function ensureWritableFolder(dir: string): void {
 interface VersionDecision {
   /** The newest older version folder: where `--update` reuses stores from (and may supersede). */
   previous: { version: string; dir: string; read: ManifestRead } | null;
-  selection: RunSelection;
+  /** The selection: one part, or several when a plain re-run added to an earlier one. */
+  selections: RunSelection[];
   level0Only: boolean;
   metadataOnly: boolean;
   /** Every other version folder (prune candidates). */
@@ -607,13 +620,13 @@ function decideVersion(args: {
       ? null
       : { version: latest, dir: join(datasetDir, "zarr", latest), read: readOf(latest) };
   if (previous) newer(previous.read);
-  const keep = (): Omit<VersionDecision, "selection" | "level0Only" | "metadataOnly"> => ({
+  const keep = (): Omit<VersionDecision, "selections" | "level0Only" | "metadataOnly"> => ({
     previous,
     others,
   });
   const asGiven = (): VersionDecision => ({
     ...keep(),
-    selection: args.selection,
+    selections: [args.selection],
     level0Only: args.level0Only,
     metadataOnly: args.metadataOnly,
   });
@@ -622,7 +635,7 @@ function decideVersion(args: {
     const r = runSelectionOfManifest(read.manifest);
     return {
       ...keep(),
-      selection: r.selection,
+      selections: r.selections,
       level0Only: r.level0Only,
       metadataOnly: r.metadataOnly,
     };
@@ -678,16 +691,50 @@ function decideVersion(args: {
     );
   }
   if (mode === "resume" && target.kind === "ok") {
-    const was = shapeOfManifest(target.manifest);
-    if (selectionGiven(givenShape) && !sameSelection(givenShape, was)) {
+    const was = shapesOfManifest(target.manifest);
+    if (selectionGiven(givenShape) && !was.some((w) => sameSelection(givenShape, w))) {
       throw new ZarrDownloadError(
-        `--resume continues the selection recorded in ${versionId} only, and the selection given here differs from it. Nothing was changed. To download a different selection, run \`${hint}\` with the filters, or leave out --resume to add to this version.`,
+        `--resume continues the selection recorded in ${versionId} only, and the selection given here differs from it. Nothing was changed. To add recordings to this version, leave out --resume; to replace the selection, run \`${hint}\` with the filters.`,
         "selection-differs",
       );
     }
     return recorded(target) ?? asGiven();
   }
+  if (mode === "run" && target.kind === "ok") {
+    // A plain re-run ADDS its selection to the recorded one (ADR 0185 decision 4): the union of
+    // the two, no filters meaning the whole dataset, and a level that widens and never narrows.
+    const r = runSelectionOfManifest(target.manifest);
+    const level = widenLevel(r, args);
+    return {
+      ...keep(),
+      selections: unionSelections(r.selections, args.selection),
+      ...level,
+    };
+  }
   return asGiven();
+}
+
+/** Resolve every part of a selection and unite the stores (index order) and the missing ones. A
+ *  part that matches nothing is skipped as long as another matches. */
+function resolveUnion(index: ZarrIndex, parts: RunSelection[]): ResolvedSelection {
+  if (parts.length === 1) return resolveSelection(index, parts[0] as RunSelection);
+  const results: ResolvedSelection[] = [];
+  let firstError: unknown;
+  for (const part of parts) {
+    try {
+      results.push(resolveSelection(index, part));
+    } catch (err) {
+      if (!(err instanceof ZarrSelectionError)) throw err;
+      firstError ??= err;
+    }
+  }
+  if (results.length === 0) throw firstError;
+  const wanted = new Set(results.flatMap((r) => r.stores.map((st) => st.zarr)));
+  const missing = new Map(results.flatMap((r) => r.missing).map((m) => [m.path, m]));
+  return {
+    stores: index.stores.filter((st) => wanted.has(st.zarr)),
+    missing: [...missing.values()],
+  };
 }
 
 export async function runZarrDownload(options: ZarrDownloadOptions): Promise<ZarrDownloadReport> {
@@ -746,8 +793,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     metadataOnly: options.metadataOnly,
   });
   const { level0Only, metadataOnly } = decision;
-  const runSelection = decision.selection;
-  const resolved = resolveSelection(index.doc, runSelection);
+  const runSelection = decision.selections[decision.selections.length - 1] as RunSelection;
+  const resolved = resolveUnion(index.doc, decision.selections);
 
   // With a dataset folder (`-o`), that folder is what must exist, be writable and be measured:
   // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
@@ -863,6 +910,19 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           stores: resolved.stores.map((s) => s.zarr),
           level0_only: level0Only,
           ...(runSelection.links ? { links: runSelection.links } : {}),
+          // A union (a re-run that added to the selection) records each part, so `--update`
+          // can re-resolve every one against a newer index.
+          ...(decision.selections.length > 1
+            ? {
+                parts: decision.selections.map((sel) => ({
+                  filters: Object.fromEntries(
+                    Object.entries(sel.filters).filter(([, v]) => v !== undefined),
+                  ),
+                  ...(sel.prefixes && sel.prefixes.length > 0 ? { prefixes: sel.prefixes } : {}),
+                  ...(sel.links ? { links: sel.links } : {}),
+                })),
+              }
+            : {}),
           // Recorded so `--resume` can compare and `--update` can re-resolve a BIDS path too.
           ...(runSelection.prefixes && runSelection.prefixes.length > 0
             ? { prefixes: runSelection.prefixes }
@@ -1108,25 +1168,39 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         if (list) list.push(c);
         else arrays.set(array, [c]);
       }
+      // An array whose re-fetched zarr.json carries digests has every chunk compared with its
+      // record, no request. The arrays without them share ONE sample for the store: 3 chunks
+      // spread over them (level 0 first, then views and events), their ETag against the record.
+      const undigested: ReuseItem[][] = [];
       for (const items of arrays.values()) {
         if (items.some((c) => c.obj.producerDigest !== undefined)) {
-          // The array carries digests: every chunk against its record, no request.
           for (const c of items) {
             const want = producerMd5(c.obj.producerDigest);
             if (want === null || want !== c.record.digest) return false;
           }
-          continue;
+        } else {
+          undigested.push(items);
         }
-        // No digests: three chunks spread over the array, their ETag against the record.
-        const picks = [0, Math.floor((items.length - 1) / 2), items.length - 1]
-          .filter((i, at, all) => all.indexOf(i) === at)
-          .map((i) => items[i] as ReuseItem);
-        for (const c of picks) {
-          reuse.headRequests++;
-          const head = await headObject(fetcher, urlOf(c.obj.fullKey), abort.signal);
-          if (head.status !== 200 || head.etag === null || head.etag !== c.record.etag)
-            return false;
+      }
+      // Level 0 arrays first (the plan lists level 0 before events and views).
+      undigested.sort(
+        (a, b) =>
+          Number((b[0] as ReuseItem).obj.kind === "level0") -
+          Number((a[0] as ReuseItem).obj.kind === "level0"),
+      );
+      const picks: ReuseItem[] = [];
+      // Round 1: the first chunk of each array in turn; round 2: the last; round 3: the middle.
+      const pickAt = [() => 0, (n: number) => n - 1, (n: number) => Math.floor((n - 1) / 2)];
+      for (const at of pickAt) {
+        for (const items of undigested) {
+          const c = items[at(items.length)] as ReuseItem;
+          if (picks.length < STORE_SAMPLE && !picks.includes(c)) picks.push(c);
         }
+      }
+      for (const c of picks) {
+        reuse.headRequests++;
+        const head = await headObject(fetcher, urlOf(c.obj.fullKey), abort.signal);
+        if (head.status !== 200 || head.etag === null || head.etag !== c.record.etag) return false;
       }
       return true;
     }

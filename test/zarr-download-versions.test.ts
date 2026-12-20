@@ -11,12 +11,14 @@ import { describe, expect, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHUNK_DIGESTS_ATTRIBUTE } from "../shared/contract/zarr-download";
 import { ZarrSelectionError } from "../src/lib/zarr-download/plan";
@@ -384,6 +386,35 @@ describe.skipIf(!ready)("a plain re-run adds its selection to the recorded one",
     expect(stores(u)).toEqual([S1.zarr, S2.zarr, S3.zarr]);
   });
 
+  test("a typo on a plain re-run fails even when the kept selection is the whole dataset", async () => {
+    const typo = { filters: { subjects: "sub-99" } };
+    const fresh = mkdtempSync(join(tmpdir(), "zarr-run-typo-"));
+    const firstRunErr = await h.run({ root: fresh, selection: typo }).catch((e) => e);
+    rmSync(fresh, { recursive: true, force: true });
+    expect(firstRunErr).toBeInstanceOf(ZarrSelectionError);
+
+    const first = await h.run();
+    const manifestPath = join(first.versionDir, ".nemar/manifest.json");
+    const manifestBefore = readFileSync(manifestPath, "utf8");
+    const before = snapshot(h.root);
+    const err = await h.run({ selection: typo }).catch((e) => e);
+    expect(err).toBeInstanceOf(ZarrSelectionError);
+    expect(err.message).toBe(firstRunErr.message);
+    expect(snapshot(h.root)).toEqual(before);
+    expect(readFileSync(manifestPath, "utf8")).toBe(manifestBefore);
+  });
+
+  test("a plain re-run with a valid subject over a whole-dataset kept selection succeeds and keeps it whole", async () => {
+    const first = await h.run();
+    const second = await h.run({ selection: { filters: { subjects: "sub-01" } } });
+    expect(second.versionId).toBe(first.versionId);
+    expect(second.outcome).toBe("complete");
+    expect(stores(second)).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+    const sel = h.manifestOf(second.versionDir).selection;
+    expect(sel.parts).toEqual([expect.objectContaining({ filters: {} })]);
+    expect(sel.stores).toEqual([S1.zarr, S2.zarr, S3.zarr]);
+  });
+
   test("--level0-only, then a plain full re-run, gives full", async () => {
     const first = await h.run({ level0Only: true });
     expect(existsSync(join(first.versionDir, S1.zarr, h.viewChunk(S1.zarr)))).toBe(false);
@@ -669,37 +700,6 @@ describe.skipIf(!ready)(
 );
 
 describe.skipIf(!ready)(
-  "a flag never claims more than is on disk when the kept level widens",
-  () => {
-    const flagsOf = (dir: string, zarr: string) => {
-      const st = h.manifestOf(dir).stores.find((x) => x.zarr === zarr);
-      return { state: st?.state, level0_complete: st?.level0_complete };
-    };
-
-    test("a filtered --update that widens a level-0-only version leaves the other stores not complete, and a later --update fills their views", async () => {
-      const a = await h.run({ level0Only: true });
-      const b = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
-      expect(b.versionId).toBe(a.versionId);
-      expect(b.status).toBe("in_progress");
-      const m = h.manifestOf(b.versionDir);
-      expect(m.status).toBe("in_progress");
-      expect(m.selection.level0_only).toBe(false);
-      // sub-01 (processed at the full level) is complete; sub-02's views are not on disk.
-      expect(flagsOf(b.versionDir, S1.zarr)).toEqual({ state: "complete", level0_complete: true });
-      expect(flagsOf(b.versionDir, S2.zarr)).toEqual({
-        state: "in_progress",
-        level0_complete: true,
-      });
-      expect(existsSync(join(b.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(false);
-      const u = await h.run({ mode: "update" });
-      expect(existsSync(join(u.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(true);
-      expect(flagsOf(u.versionDir, S2.zarr)).toEqual({ state: "complete", level0_complete: true });
-      expect(u.status).toBe("complete");
-      h.expectIdenticalToServer(u.versionDir);
-    });
-
-    test("--update --level0-only over a full kept selection ends every processed store level0_complete, never complete", async () => {
-describe.skipIf(!ready)(
   "missing recordings: the outcome is this run's, the status is the kept selection's",
   () => {
     const failed = {
@@ -738,6 +738,37 @@ describe.skipIf(!ready)(
   },
 );
 
+describe.skipIf(!ready)(
+  "a flag never claims more than is on disk when the kept level widens",
+  () => {
+    const flagsOf = (dir: string, zarr: string) => {
+      const st = h.manifestOf(dir).stores.find((x) => x.zarr === zarr);
+      return { state: st?.state, level0_complete: st?.level0_complete };
+    };
+
+    test("a filtered --update that widens a level-0-only version leaves the other stores not complete, and a later --update fills their views", async () => {
+      const a = await h.run({ level0Only: true });
+      const b = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
+      expect(b.versionId).toBe(a.versionId);
+      expect(b.status).toBe("in_progress");
+      const m = h.manifestOf(b.versionDir);
+      expect(m.status).toBe("in_progress");
+      expect(m.selection.level0_only).toBe(false);
+      // sub-01 (processed at the full level) is complete; sub-02's views are not on disk.
+      expect(flagsOf(b.versionDir, S1.zarr)).toEqual({ state: "complete", level0_complete: true });
+      expect(flagsOf(b.versionDir, S2.zarr)).toEqual({
+        state: "in_progress",
+        level0_complete: true,
+      });
+      expect(existsSync(join(b.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(false);
+      const u = await h.run({ mode: "update" });
+      expect(existsSync(join(u.versionDir, S2.zarr, h.viewChunk(S2.zarr)))).toBe(true);
+      expect(flagsOf(u.versionDir, S2.zarr)).toEqual({ state: "complete", level0_complete: true });
+      expect(u.status).toBe("complete");
+      h.expectIdenticalToServer(u.versionDir);
+    });
+
+    test("--update --level0-only over a full kept selection ends every processed store level0_complete, never complete", async () => {
       await h.run();
       reconvert(h.stand, h.src, { changed: [S1.zarr] });
       const w = await h.run({ mode: "update", level0Only: true });

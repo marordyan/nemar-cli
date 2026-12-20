@@ -113,6 +113,7 @@ import {
   type ManifestRead,
   cleanRetired,
   freedSpace,
+  isWhole,
   listLocalVersions,
   namesRecordings,
   pruneVerdict,
@@ -774,12 +775,17 @@ function describeSelection(sel: RunSelection): string {
  * run, so a typo never passes silently. A RECORDED part that no longer resolves (a subject
  * removed upstream) is skipped and reported, as long as another part matches; when none does,
  * the first error is raised.
+ *
+ * `unionSelections` absorbs a given part into a recorded whole-dataset part, so `given` may not
+ * be among `parts`. It is then resolved on its own, only as a check, so a typo still fails the
+ * run; that result is not used.
  */
 function resolveUnion(
   index: ZarrIndex,
   parts: RunSelection[],
   given: RunSelection,
 ): { resolved: ResolvedSelection; kept: RunSelection[]; skipped: SkippedSelection[] } {
+  if (!parts.includes(given) && !isWhole(given)) resolveSelection(index, given);
   if (parts.length === 1) {
     return {
       resolved: resolveSelection(index, parts[0] as RunSelection),

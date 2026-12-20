@@ -184,7 +184,7 @@ export function shapesOfManifest(manifest: DownloadManifest): SelectionShape[] {
   return r.selections.map((sel) => shapeOfRun(sel, r.level0Only, r.metadataOnly));
 }
 
-const isWhole = (sel: RunSelection): boolean =>
+export const isWhole = (sel: RunSelection): boolean =>
   Object.keys(normalFilters(sel.filters as Record<string, unknown>)).length === 0 &&
   (sel.prefixes ?? []).length === 0 &&
   (sel.stores ?? []).length === 0;

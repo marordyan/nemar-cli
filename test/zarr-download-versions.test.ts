@@ -699,6 +699,45 @@ describe.skipIf(!ready)(
     });
 
     test("--update --level0-only over a full kept selection ends every processed store level0_complete, never complete", async () => {
+describe.skipIf(!ready)(
+  "missing recordings: the outcome is this run's, the status is the kept selection's",
+  () => {
+    const failed = {
+      path: "sub-02/eeg/sub-02_task-b_eeg.edf",
+      code: "unreadable",
+      reason: "unsupported format",
+    };
+    const withFailure = () =>
+      publishDataset(h.stand, {
+        id: ID,
+        dir: h.src,
+        stores: STORES,
+        events: true,
+        failures: [failed],
+      });
+
+    test("a failure of the kept selection outside a filtered --update leaves the outcome complete and the status partial", async () => {
+      await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
+      withFailure();
+      const w = await h.run({ mode: "update", selection: { filters: { subjects: "sub-01" } } });
+      expect(w.missingRecordings).toEqual([]);
+      expect(w.outcome).toBe("complete");
+      expect(w.status).toBe("partial");
+      expect(h.manifestOf(w.versionDir).status).toBe("partial");
+    });
+
+    test("the same failure inside an unfiltered --update makes the outcome and the status partial", async () => {
+      await h.run({ selection: { filters: { subjects: "sub-01,sub-02" } } });
+      withFailure();
+      const w = await h.run({ mode: "update" });
+      expect(w.missingRecordings).toHaveLength(1);
+      expect(w.outcome).toBe("partial");
+      expect(w.status).toBe("partial");
+      expect(h.manifestOf(w.versionDir).status).toBe("partial");
+    });
+  },
+);
+
       await h.run();
       reconvert(h.stand, h.src, { changed: [S1.zarr] });
       const w = await h.run({ mode: "update", level0Only: true });

@@ -22,13 +22,15 @@
 
 import { randomUUID } from "node:crypto";
 import { linkSync, rmSync, statfsSync, writeFileSync } from "node:fs";
-import { TMP_DIR, prepareDestination } from "./fs-safe.js";
+import { type LinkFunction, TMP_DIR, prepareDestination } from "./fs-safe.js";
 import type { PlannedObject } from "./types.js";
 
 /** HEAD requests an estimate may make in total, whatever the number of stores. */
 export const HEAD_BUDGET = 256;
 /** The fewest samples of a stratum that has objects. */
 export const MIN_SAMPLES_PER_STRATUM = 8;
+/** Headroom over the estimate that the free-space check demands (10%). */
+export const SPACE_MARGIN = 1.1;
 /** Fetch bytes above which a run needs confirmation. */
 export const CONFIRM_FETCH_BYTES = 50 * 1000 ** 3;
 
@@ -308,8 +310,7 @@ export function formatSizeReport(report: SizeReport): string[] {
   return lines;
 }
 
-/** Create a hard link: the seam the tests and PR 3.3 replace to simulate a link that fails. */
-export type LinkFunction = (existing: string, created: string) => void;
+export type { LinkFunction };
 
 /**
  * Do hard links work between two version folders? A scratch file under `fromVersion`'s

@@ -38,12 +38,19 @@ import type { DownloadFetcher } from "./fetch-object.js";
 import { ZarrLockError, breakLock, inspectLock } from "./lock.js";
 import { ZarrSelectionError } from "./plan.js";
 import {
+  type PrunePlan,
   type RetryTuning,
   ZarrDownloadError,
   type ZarrDownloadReport,
   runZarrDownload,
 } from "./run.js";
-import { CONFIRM_FETCH_BYTES, boundSettles, formatBytes, formatSizeReport } from "./size.js";
+import {
+  CONFIRM_FETCH_BYTES,
+  SPACE_MARGIN,
+  boundSettles,
+  formatBytes,
+  formatSizeReport,
+} from "./size.js";
 import type { SizeReport } from "./size.js";
 
 /** What the user typed. Option names are Commander's, so both commands pass them as they are. */
@@ -72,10 +79,16 @@ export interface ZarrDownloadCommandOptions {
   http?: boolean;
   skipPortCheck?: boolean;
   derivatives?: boolean;
-  // Options whose Zarr behaviour is built in PR 3.3: refused with a clear message until then.
+  /** Continue the version in progress (refused when the dataset was re-converted since). */
   resume?: boolean;
+  /** Move to the current version, reusing unchanged stores of the newest older one. */
   update?: boolean;
+  /** With `--update`: delete older versions the new one covers, after confirmation. */
   prune?: boolean;
+  /** Re-hash every file on disk against its record. */
+  verifyLocal?: boolean;
+  /** HEAD every file and compare its ETag with the record. */
+  verifyRemote?: boolean;
 }
 
 /** The terminal, the environment and the seams a test needs. Every field has a real default. */
@@ -104,9 +117,6 @@ export interface CommandResult {
 }
 
 const FILTER_NAMES = ["subjects", "sessions", "tasks", "runs", "datatypes"] as const;
-
-/** Bytes of headroom over the estimate that the free-space check demands. */
-const SPACE_MARGIN = 1.1;
 
 class Refusal extends Error {
   constructor(
@@ -275,20 +285,11 @@ function checkOptions(options: ZarrDownloadCommandOptions, hasPrefixes: boolean)
       "--derivatives with --zarr is not available yet: downloading NEMAR's derivatives is not built.",
     );
   }
-  const notYet = (
-    [
-      [options.resume, "--resume"],
-      [options.update, "--update"],
-      [options.prune, "--prune"],
-    ] as Array<[unknown, string]>
-  )
-    .filter(([v]) => v === true)
-    .map(([, n]) => n);
-  if (notYet.length > 0) {
-    throw new Refusal(
-      `${notYet.join(", ")} is not yet available with --zarr (new versions and pruning arrive in a later release).`,
-      "Running the same command again resumes an unfinished download of the same version.",
-    );
+  if (options.resume === true && options.update === true) {
+    throw new Refusal("--resume and --update are mutually exclusive.");
+  }
+  if (options.prune === true && options.update !== true) {
+    throw new Refusal("--prune requires --update.");
   }
   const filters = FILTER_NAMES.filter((n) => options[n] !== undefined);
   if (hasPrefixes && filters.length > 0) {
@@ -348,6 +349,14 @@ export async function runZarrDownloadCommand(
   try {
     const targets = parseTargets(args, options);
     checkOptions(options, targets.prefixes.length > 0);
+    if (options.prune === true && options.yes !== true && !terminal.isTTY) {
+      // Refused before anything is downloaded: the question comes after the new version is
+      // complete, and with no terminal there will be nobody to ask.
+      throw new Refusal(
+        "--prune deletes older versions and needs confirmation, and there is no terminal to ask.",
+        "Run it in a terminal, or pass --yes to confirm in advance.",
+      );
+    }
     const jobs = parseJobs(options.jobs);
     const root = await chooseRoot(options, targets.datasetId, env, terminal, say);
     if (root.saveOnStart) pendingSave = root.path;
@@ -365,6 +374,11 @@ export async function runZarrDownloadCommand(
       level0Only: options.level0Only === true,
       metadataOnly: options.data === false,
       verify: options.verify !== false,
+      mode: options.update === true ? "update" : options.resume === true ? "resume" : "run",
+      verifyLocal: options.verifyLocal === true,
+      verifyRemote: options.verifyRemote === true,
+      prune: options.prune === true,
+      confirmPrune: (plan) => confirmPrune(plan, options, terminal, say),
       ...(jobs !== undefined ? { jobs } : {}),
       ...(io.zarrBase !== undefined ? { zarrBase: io.zarrBase } : {}),
       ...(io.fetch ? { fetch: io.fetch } : {}),
@@ -461,6 +475,28 @@ async function chooseRoot(
     );
   }
   return { path: root.path, source: root.source };
+}
+
+/** The warning and the question before `--prune` deletes anything. */
+async function confirmPrune(
+  plan: PrunePlan,
+  options: ZarrDownloadCommandOptions,
+  terminal: Terminal,
+  say: (line: string) => void,
+): Promise<boolean> {
+  say(`--prune will delete these older versions (${plan.newVersion} is complete and covers them):`);
+  for (const v of plan.versions) {
+    say(`  ${plain(v.version)}  frees about ${formatBytes(v.bytesFreed)}`);
+  }
+  say(
+    `Frees about ${formatBytes(plan.totalBytesFreed)} in all. Files shared by hard link with the new version (or a version that stays) free nothing and are not counted.`,
+  );
+  say(
+    "Warning: any process reading these folders, such as a training job, will fail when it next opens a file.",
+  );
+  if (options.yes === true) return true;
+  if (!terminal.isTTY) return false;
+  return terminal.confirm(`Delete ${plan.versions.length} older version(s)?`);
 }
 
 /** What to do about the size figures; prints the report when there is something to decide. */
@@ -574,6 +610,7 @@ function summaryLines(
       );
     }
   }
+  lines.push(...versionLines(report));
   if (report.absentFillKeys > 0) {
     lines.push(
       `  Not written ${report.absentFillKeys} chunks the converter never wrote (read as zeros; identified by compatibility heuristics)`,
@@ -584,9 +621,86 @@ function summaryLines(
       `  Missing     ${report.missingRecordings.length} selected recordings are listed by the index as failed or pending`,
     );
   }
+  if (report.notInThisRun > 0) {
+    lines.push(
+      `  Not in run  ${report.notInThisRun} recordings of the recorded selection were not part of this run; run \`--update\` without filters to bring them to ${plain(report.versionId)}`,
+    );
+  }
+  if (report.workNarrower && report.status === "in_progress") {
+    lines.push(
+      `  Level       this run worked at a narrower level (--level0-only or --no-data) than the recorded selection, so ${plain(report.versionId)} stays in progress; run \`--update\` without a level flag to complete it`,
+    );
+  }
   for (const e of report.errors.slice(0, 5)) lines.push(`  Error: ${plain(e)}`);
   if (report.errors.length > 5) lines.push(`  ... and ${report.errors.length - 5} more errors`);
   for (const n of report.notes) lines.push(`  ${plain(n)}`);
+  return lines;
+}
+
+/** The lines for reuse, verification and prune (the same numbers are in `--json`). */
+function versionLines(report: ZarrDownloadReport): string[] {
+  const lines: string[] = [];
+  const r = report.reuse;
+  if (report.previousVersion !== null && report.mode === "update") {
+    lines.push(`  Updated from ${plain(report.previousVersion)}`);
+  }
+  if (r.fromVersion !== null && (r.storesChecked > 0 || r.filesLinked + r.filesCopied > 0)) {
+    lines.push(
+      `  Reused      ${r.storesReused} of ${r.storesChecked} stores checked against ${plain(r.fromVersion)}: ${r.filesLinked} files hard-linked (${formatBytes(r.bytesLinked)}), ${r.filesCopied} copied (${formatBytes(r.bytesCopied)})${
+        r.storesRejected.length > 0 ? `; ${r.storesRejected.length} changed and fetched whole` : ""
+      }`,
+    );
+    if (r.linkFailure !== null) {
+      lines.push(
+        `  Hard links failed (${plain(r.linkFailure)}); reused files were copied instead.`,
+      );
+    }
+    if (r.copiesRejected > 0) {
+      lines.push(
+        `  ${r.copiesRejected} copies did not match their record and were fetched instead`,
+      );
+    }
+  }
+  if (r.extraSpaceNeeded !== null) {
+    lines.push(
+      `  Copies need about ${formatBytes(r.extraSpaceNeeded)} more space than is free; nothing was copied`,
+    );
+  }
+  const v = report.verification;
+  if (v.local.requested) {
+    lines.push(
+      `  Verified    ${v.local.filesChecked} files re-hashed against their records, ${v.local.filesBad} bad (repaired by fetching them again)`,
+    );
+  }
+  if (v.remote.requested) {
+    lines.push(
+      `  Verified    ${v.remote.filesChecked} files compared with the server, ${v.remote.filesBad} changed${
+        v.remote.filesUnchecked > 0 ? `, ${v.remote.filesUnchecked} could not be compared` : ""
+      }`,
+    );
+  }
+  if (report.supersededVersion !== null) {
+    lines.push(
+      `  ${plain(report.supersededVersion)} was incomplete and can no longer be finished; it is kept, marked as superseded by ${plain(report.versionId)}.`,
+    );
+  }
+  for (const k of report.skippedSelections) {
+    lines.push(
+      `  Skipped     recorded selection ${plain(k.selection)}: ${plain(k.reason)} (it is no longer in the dataset)`,
+    );
+  }
+  const p = report.prune;
+  if (p?.requested) {
+    for (const x of p.removed) {
+      lines.push(`  Pruned      ${plain(x.version)} (freed about ${formatBytes(x.bytesFreed)})`);
+    }
+    for (const k of p.kept) lines.push(`  Kept        ${plain(k.version)}: ${plain(k.reason)}`);
+    if (p.removed.length === 0 && p.kept.length === 0)
+      lines.push("  Prune       no older versions");
+  }
+  if (report.retired.cleaned > 0) {
+    lines.push(`  Removed ${report.retired.cleaned} folders an earlier prune had retired`);
+  }
   return lines;
 }
 

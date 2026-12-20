@@ -104,6 +104,14 @@ export class ManifestWriter {
     this.missingRecordings = count;
   }
 
+  /** The kept level got deeper than this folder's recorded one: no store is `complete` any
+   *  more (`level0_complete` stays). The caller commits before any work. */
+  demoteComplete(): void {
+    for (const [z, s] of this.summaries) {
+      if (s.state === "complete") this.summaries.set(z, { ...s, state: "in_progress" });
+    }
+  }
+
   /** The status, measured against the selection (see the module doc of the contract). */
   status(): ManifestStatus {
     const selected = this.init.selection.stores.map((z) => this.summaries.get(z));

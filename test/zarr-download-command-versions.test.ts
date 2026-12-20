@@ -9,7 +9,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -224,6 +229,17 @@ describe.skipIf(!ready)("a plain re-run, --resume and --update at the command", 
     const plain = await cmd([ID], { update: true });
     expect(plain.result.report?.workNarrower).toBe(false);
     expect(plain.out.join("\n")).not.toMatch(/this run worked at a narrower level/);
+  });
+
+  test("--update --no-data over a complete version of the same index leaves it complete and prints no Level line", async () => {
+    const first = await cmd([ID]);
+    expect(first.result.report?.status).toBe("complete");
+    const narrow = await cmd([ID], { update: true, data: false });
+    expect(narrow.result.report?.status).toBe("complete");
+    expect(narrow.result.report?.versionId).toBe(first.result.report?.versionId as string);
+    expect(narrow.out.join("\n")).not.toMatch(/Level\s+this run worked at a narrower level/);
+    const json = await cmd([ID], { update: true, data: false, json: true });
+    expect(JSON.parse(json.out.join("\n")).workNarrower).toBe(true);
   });
 
   test("--json with --update --prune --yes prints exactly one JSON document on standard output", async () => {

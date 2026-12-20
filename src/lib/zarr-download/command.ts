@@ -626,7 +626,7 @@ function summaryLines(
       `  Not in run  ${report.notInThisRun} recordings of the recorded selection were not part of this run; run \`--update\` without filters to bring them to ${plain(report.versionId)}`,
     );
   }
-  if (report.workNarrower) {
+  if (report.workNarrower && report.status === "in_progress") {
     lines.push(
       `  Level       this run worked at a narrower level (--level0-only or --no-data) than the recorded selection, so ${plain(report.versionId)} stays in progress; run \`--update\` without a level flag to complete it`,
     );

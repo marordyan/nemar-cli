@@ -319,6 +319,9 @@ export interface ZarrDownloadReport {
   stores: Array<{ zarr: string; state: StoreState; level0_complete: boolean }>;
   /** Stores of the kept selection that this run did not process (a filtered `--update`). */
   notInThisRun: number;
+  /** This run worked at a shallower level than the kept selection (`--update --level0-only` or
+   *  `--no-data` over a deeper one), so the version stays in progress. */
+  workNarrower: boolean;
   /** Recordings this run's selection covers that `index.json` lists as failed or pending. */
   missingRecordings: MissingRecording[];
   /** One per object or store that could not be completed, each naming it. */
@@ -2078,6 +2081,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         }),
         missingRecordings: resolved.missing,
         notInThisRun,
+        workNarrower,
         errors,
         inconsistentStores,
         hadInfrastructureFailure: hadInfra,

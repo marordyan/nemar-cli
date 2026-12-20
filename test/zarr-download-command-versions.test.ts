@@ -210,6 +210,22 @@ describe.skipIf(!ready)("a plain re-run, --resume and --update at the command", 
     expect(JSON.parse(json.out.join("\n")).notInThisRun).toBe(2);
   });
 
+  test("--update --level0-only over a full download says why the version stays in progress; an unfiltered --update does not", async () => {
+    await cmd([ID]);
+    reconvert(h.stand, h.src, { changed: [S1.zarr] });
+    const narrow = await cmd([ID], { update: true, level0Only: true });
+    expect(narrow.result.report?.status).toBe("in_progress");
+    expect(narrow.result.report?.notInThisRun).toBe(0);
+    expect(narrow.out.join("\n")).toMatch(
+      /Level\s+this run worked at a narrower level \(--level0-only or --no-data\) than the recorded selection, so \S+ stays in progress; run `--update` without a level flag to complete it/,
+    );
+    const json = await cmd([ID], { update: true, level0Only: true, json: true });
+    expect(JSON.parse(json.out.join("\n")).workNarrower).toBe(true);
+    const plain = await cmd([ID], { update: true });
+    expect(plain.result.report?.workNarrower).toBe(false);
+    expect(plain.out.join("\n")).not.toMatch(/this run worked at a narrower level/);
+  });
+
   test("--json with --update --prune --yes prints exactly one JSON document on standard output", async () => {
     await cmd([ID]);
     reconvert(h.stand, h.src, { changed: [S2.zarr] });

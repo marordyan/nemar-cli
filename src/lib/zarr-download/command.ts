@@ -626,6 +626,11 @@ function summaryLines(
       `  Not in run  ${report.notInThisRun} recordings of the recorded selection were not part of this run; run \`--update\` without filters to bring them to ${plain(report.versionId)}`,
     );
   }
+  if (report.workNarrower) {
+    lines.push(
+      `  Level       this run worked at a narrower level (--level0-only or --no-data) than the recorded selection, so ${plain(report.versionId)} stays in progress; run \`--update\` without a level flag to complete it`,
+    );
+  }
   for (const e of report.errors.slice(0, 5)) lines.push(`  Error: ${plain(e)}`);
   if (report.errors.length > 5) lines.push(`  ... and ${report.errors.length - 5} more errors`);
   for (const n of report.notes) lines.push(`  ${plain(n)}`);

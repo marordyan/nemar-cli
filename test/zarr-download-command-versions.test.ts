@@ -10,10 +10,13 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -240,6 +243,39 @@ describe.skipIf(!ready)("a plain re-run, --resume and --update at the command", 
     expect(narrow.out.join("\n")).not.toMatch(/Level\s+this run worked at a narrower level/);
     const json = await cmd([ID], { update: true, data: false, json: true });
     expect(JSON.parse(json.out.join("\n")).workNarrower).toBe(true);
+  });
+
+  test("--update --level0-only over a complete version of the same index keeps every store complete", async () => {
+    const first = await cmd([ID]);
+    const narrow = await cmd([ID], { update: true, level0Only: true });
+    const report = narrow.result.report;
+    expect(report?.versionId).toBe(first.result.report?.versionId as string);
+    expect(report?.workNarrower).toBe(true);
+    expect(report?.status).toBe("complete");
+    expect(report?.stores.map((x) => x.state)).toEqual(["complete", "complete", "complete"]);
+    expect(narrow.out.join("\n")).toMatch(/3 complete of 3/);
+    expect(narrow.out.join("\n")).not.toMatch(/Level\s+this run worked at a narrower level/);
+  });
+
+  test("--update --level0-only repairs a corrupted level-0 chunk: that store stops at level 0, the others stay complete", async () => {
+    const first = await cmd([ID]);
+    const dir = join(h.root, ID, "zarr", first.result.report?.versionId as string);
+    const path = join(dir, S1.zarr, h.level0Chunk(S1.zarr));
+    chmodSync(path, 0o644);
+    const bytes = readFileSync(path);
+    bytes[0] = (bytes[0] as number) ^ 0xff;
+    writeFileSync(path, bytes);
+    const narrow = await cmd([ID], { update: true, level0Only: true });
+    expect(narrow.result.report?.status).toBe("in_progress");
+    expect(narrow.out.join("\n")).toMatch(/Level\s+this run worked at a narrower level/);
+    const manifest = JSON.parse(readFileSync(join(dir, ".nemar/manifest.json"), "utf8"));
+    const flags = (z: string) => {
+      const m = manifest.stores.find((x: { zarr: string }) => x.zarr === z);
+      return { state: m.state, level0_complete: m.level0_complete };
+    };
+    expect(flags(S1.zarr)).toEqual({ state: "in_progress", level0_complete: true });
+    expect(flags(S2.zarr)).toEqual({ state: "complete", level0_complete: true });
+    expect(existsSync(path)).toBe(true);
   });
 
   test("--json with --update --prune --yes prints exactly one JSON document on standard output", async () => {

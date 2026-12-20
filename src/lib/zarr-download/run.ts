@@ -499,6 +499,10 @@ interface StoreCtx {
   outstanding: number;
   level0Marked: boolean;
   level0Failed: boolean;
+  /** The manifest had this store `complete` when the run began (after any demotion for a
+   *  deeper kept level), and this run has found nothing wrong with it since. A narrower-level
+   *  run leaves such a store `complete`. */
+  wasComplete: boolean;
   failure: { kind: "failed" | "inconsistent"; reason: string } | null;
   chain: Promise<void>;
 }
@@ -1068,6 +1072,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       outstanding: 0,
       level0Marked: false,
       level0Failed: false,
+      wasComplete: manifest.get(s.zarr)?.state === "complete",
       failure: null,
       chain: Promise.resolve(),
     }));
@@ -1134,6 +1139,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     function fail(ctx: StoreCtx, kind: "failed" | "inconsistent", reason: string, infra: boolean) {
       if (kind === "failed" && infra) hadInfra = true;
       errors.push(reason);
+      ctx.wasComplete = false;
       if (ctx.failure === null || kind === "inconsistent") ctx.failure = { kind, reason };
     }
 
@@ -1149,6 +1155,12 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         );
       }
       fail(ctx, "failed", result.reason, result.infrastructure);
+    }
+
+    /** A check found something wrong with the store: it is no longer kept `complete`. */
+    async function invalidate(ctx: StoreCtx, scope: "level0" | "views"): Promise<void> {
+      ctx.wasComplete = false;
+      await manifest.invalidate(ctx.zarr, scope);
     }
 
     /** An inconsistent store has both flags cleared and is not fetched further. */
@@ -1175,7 +1187,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           if (there?.isFile() && there.size === info.size && (await md5File(dest)) === info.md5) {
             return "keep";
           }
-          await manifest.invalidate(ctx.zarr, scopeOf(kind));
+          await invalidate(ctx, scopeOf(kind));
           return "install";
         },
       });
@@ -1195,7 +1207,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
     /** Planning a store failed, so what the manifest claims about it was not checked: clear
      *  both flags (written before the run goes on) rather than leave a claim standing. */
     async function clearClaims(ctx: StoreCtx): Promise<void> {
-      if (ctx.failure?.kind === "failed") await manifest.invalidate(ctx.zarr, "level0");
+      if (ctx.failure?.kind === "failed") await invalidate(ctx, "level0");
     }
 
     // ----- verification and reuse ---------------------------------------------------------------
@@ -1413,8 +1425,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           if (obj.kind === "level0") badLevel0 = true;
           else badViews = true;
         }
-        if (badLevel0) await manifest.invalidate(ctx.zarr, "level0");
-        else if (badViews) await manifest.invalidate(ctx.zarr, "views");
+        if (badLevel0) await invalidate(ctx, "level0");
+        else if (badViews) await invalidate(ctx, "views");
         // Chunks the older version holds are taken over (after a check), instead of fetched.
         if (reuseSource && ctx.todo.length > 0) await planReuse(ctx, reuseSource);
         ctx.outstanding0 =
@@ -1704,7 +1716,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
           reuse.linkFailure ??= code;
           // The flags stay cleared: nothing of this store is claimed until a later run
           // (with space freed, or another data root) finishes it.
-          await manifest.invalidate(ctx.zarr, "level0");
+          await invalidate(ctx, "level0");
           const reason = `Hard links failed (${code}) and copying ${formatBytes(copyBytes)} of reused files needs about ${formatBytes(extra)} more space than is free. Nothing was copied.`;
           errors.push(reason);
           stop(
@@ -2000,7 +2012,12 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       ) {
         await ctx.records.flush();
         ctx.level0Marked = true;
-        manifest.update(ctx.zarr, { level0_complete: true, state: "in_progress" });
+        manifest.update(
+          ctx.zarr,
+          ctx.wasComplete
+            ? { level0_complete: true }
+            : { level0_complete: true, state: "in_progress" },
+        );
         if (commit) await manifest.commit();
       }
       if (ctx.outstanding !== 0) return;
@@ -2009,10 +2026,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
         // `complete` means every object of the KEPT level is on disk: a run working at a
         // shallower level stops at level 0 (a store already complete stays so).
         manifest.update(ctx.zarr, {
-          state:
-            workNarrower && manifest.get(ctx.zarr)?.state !== "complete"
-              ? "in_progress"
-              : "complete",
+          state: workNarrower && !ctx.wasComplete ? "in_progress" : "complete",
           bytes: ctx.records.totalBytes(),
           ...(metadataOnly ? {} : { level0_complete: true }),
         });

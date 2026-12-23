@@ -152,6 +152,36 @@ export function prepareDestination(
   return dest;
 }
 
+/**
+ * The file a READ of `key` under `versionDir` may open, or null when there is no such file (what
+ * S3 answers for an absent key). The key and the path are checked as {@link prepareDestination}
+ * checks them: {@link FsSafeError} for a key that is unsafe, a path that leaves the version
+ * directory through a symbolic link, or a symbolic link at the path itself. Creates nothing.
+ */
+export function resolveForRead(versionDir: string, key: string): string | null {
+  try {
+    assertSafeStorePath(key);
+  } catch (err) {
+    if (err instanceof ZarrKeyDerivationError) throw new FsSafeError(err.message);
+    throw err;
+  }
+  if (!existsSync(versionDir)) return null;
+  const path = join(versionDir, key);
+  if (!inside(realpathSync(versionDir), realpathSync(deepestExisting(dirname(path))))) {
+    throw new FsSafeError(`${key}: the path goes through a symbolic link out of the download`);
+  }
+  let there: Stats;
+  try {
+    there = lstatSync(path);
+  } catch (err) {
+    // Only "not there" is an absent key; a file that cannot be looked at is an error.
+    if (codeOf(err) === "ENOENT" || codeOf(err) === "ENOTDIR") return null;
+    throw err;
+  }
+  if (there.isSymbolicLink()) throw new FsSafeError(`${key}: a symbolic link is in the way`);
+  return there.isFile() ? path : null;
+}
+
 /** A fresh path under `<versionDir>/.nemar/tmp/`; the folder is created and must be real. */
 export function newTmpPath(versionDir: string): string {
   // The length rule is the destination's: a temporary name is short and is renamed away.

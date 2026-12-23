@@ -104,7 +104,7 @@ policy="$1" label="$2" bucket="$3" execute="${4:-}" prefix="${CANARY_PREFIX:-nm0
 if [ "${MINT_REHEARSAL:-}" = "1" ]; then
   creds="ASIAREHEARSAL00000001 rehearsal-secret-not-real rehearsal-token-not-real"
 else
-  creds="$(aws sts get-federation-token --name sts-policy-canary \
+  creds="$(aws sts get-federation-token --name "${CANARY_NAME:-upload-canary}" \
     --policy "file://$policy" --duration-seconds 900 --region us-east-2 \
     --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)" \
     || { echo "The mint failed; the line above is the aws command's own error."; exit 1; }
@@ -122,6 +122,8 @@ set -- $creds
     --prefix "$prefix" --label "$label" $execute
 )
 ```
+
+The session's name matters: the Worker's IAM user may only mint names that begin with `upload-` or `dl-`, as the Worker's own do.
 
 Run it with `bash`, from the root of the checkout: it needs bash and is not sourced.
 From zsh, the macOS default, that is `bash /path/to/scratch/canary-with.sh ...`, as every command below is written.
@@ -307,6 +309,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://nemar-dev.s3.us-east-2.amazona
 ```
 
 Expected: a length, then `403`.
+Right after the entry was written, some of S3's servers still answer by the old policy: in production on 2026-12-22, 18 of 100 anonymous reads still got the object after a minute and a half, and none after about six minutes.
+So ask again until three rounds of 100 are all `403`, and only then go on:
+
+```bash
+seq 1 100 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' "https://nemar-dev.s3.us-east-2.amazonaws.com/prepublish/access-probe.txt?n={}" | sort | uniq -c
+```
+
 The Worker makes the same check, with the same object, before every credential.
 Probe 26 of the next step reads this object, so do not remove it.
 
@@ -338,7 +347,7 @@ What has to come back under policy 5:
 | 21, 22 | 200, then 412 | a 200 at 22 means Amazon ignored `If-None-Match`; the Worker reads before it writes, so only two requests at the same instant could then collide |
 | 23, 24, 25 | exit 0 | every first upload would fail: do not turn the switch on |
 
-Under policy 6 probes 1, 15 and 21 are refused, and probes 22 to 25 are not sent, since nothing could be written; probes 4 and 5 answer 403 for the same reason.
+Under policy 6 probes 1, 15 and 21 are refused, and probes 22 to 25 are not sent, since nothing could be written; probes 4 and 5 answer 404 for the same reason (the session may list its own prefix, so S3 says that the object is missing).
 Probes 9, 10 and 16 must answer 200, and 7, 8, 11, 12 and 26 must answer 403.
 
 Delete what it left, as in section 6, with `--prefix prepublish/nm099999/objects/canary/`.
@@ -382,6 +391,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://nemar.s3.us-east-2.amazonaws.c
 
 Expected: the dry run after the rewrite has nothing left to change, then `arn:aws:s3:::nemar/prepublish/*`, a length, and `403`.
 The `403` counts only after a length: a private place answers the same for an object that is not there.
+A `200` in the first minutes is the old policy on some of S3's servers: ask in rounds of 100, as in step 2, and stop only if it does not go away within 15 minutes.
 If the first command says that the policy would be over the cap, nothing was written: make room as in step 1 of [the order](#the-order-of-everything-from-section-7-on), and start again.
 If the dry run still reports a change, another write overlapped: wait for it, and start this step again.
 

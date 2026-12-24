@@ -4,8 +4,9 @@
  *
  *  - `<data_base><key>` is `<version>/<key>`; the exact `index.events_parquet` URL is
  *    `<version>/events.parquet`. Any other URL throws: a local request never reaches the network.
- *  - Keys are checked as the downloader checks them (no `..`, no symbolic link, nothing outside
- *    the folder).
+ *  - Keys are checked by `resolveForRead`. Refused: an unsafe key (`..`, an absolute path), a
+ *    symbolic link at the final path, and any path that leaves the version folder. A link to a
+ *    DIRECTORY that stays inside the folder is followed.
  *  - GET answers 200, or 206 with `Content-Range` for `bytes=a-b`, `bytes=a-` and `bytes=-N`;
  *    HEAD answers `Content-Length`. A missing file answers 403, as S3 does for an absent key.
  *  - Nothing is cached. Each file is opened once per request, so what one answer holds is one

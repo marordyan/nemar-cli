@@ -8,11 +8,12 @@
  *  - Offline: the newest usable version, with its own `index.json` as the index.
  *
  * A version folder is usable when its manifest parses and it carries no `superseded_by`. A
- * manifest written by a newer nemar is skipped with a warning. Offline, a folder whose own
- * `index.json` cannot be used is skipped with a warning too: there is nothing to read it by.
+ * manifest written by a newer nemar, or one that cannot be read, is skipped with a warning.
+ * Offline, a folder whose own `index.json` cannot be used is skipped with a warning too: there is
+ * nothing to read it by. A `zarr` folder that cannot be listed counts as no copy, with a warning.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type DownloadManifest, zarrVersionId } from "../../../shared/contract/zarr-download.js";
 import { DATASET_ID_RE, type ZarrIndex } from "../../../shared/contract/zarr-index.js";
@@ -51,20 +52,43 @@ export interface ChooseCopyOptions {
 
 const warned = new Set<string>();
 
+function warnOnce(warn: (message: string) => void, folder: string, why: string): void {
+  if (warned.has(folder)) return;
+  warned.add(folder);
+  warn(`Not reading the downloaded copy in ${folder}: ${why}`);
+}
+
+/** {@link listLocalVersions}, which throws when `<datasetDir>/zarr` is a file or cannot be
+ *  listed: here that warns and answers none, so the dataset reads remotely. */
+export function localVersionsOf(
+  datasetDir: string,
+  warn: (message: string) => void = console.warn,
+): string[] {
+  const zarrDir = join(datasetDir, "zarr");
+  try {
+    // `existsSync` in the listing would read a refused stat as "not there".
+    statSync(zarrDir);
+    return listLocalVersions(datasetDir);
+  } catch (err) {
+    const code = (err as { code?: string }).code;
+    if (code !== "ENOENT") warnOnce(warn, zarrDir, `it cannot be listed (${code ?? String(err)})`);
+    return [];
+  }
+}
+
 export function chooseCopy(options: ChooseCopyOptions): CopyChoice {
   const { root, rootSource, datasetId, live } = options;
   if (!DATASET_ID_RE.test(datasetId)) return { kind: "none" };
   const datasetDir = join(root, datasetId);
-  const versions = listLocalVersions(datasetDir);
-  const warnOnce = (versionDir: string, why: string): void => {
-    if (warned.has(versionDir)) return;
-    warned.add(versionDir);
-    (options.warn ?? console.warn)(`Not reading the downloaded copy in ${versionDir}: ${why}`);
-  };
+  const warn = options.warn ?? console.warn;
+  const versions = localVersionsOf(datasetDir, warn);
   const dirOf = (version: string): string => join(datasetDir, "zarr", version);
   const usableManifest = (version: string): DownloadManifest | null => {
     const read = readManifest(dirOf(version));
-    if (read.kind === "newer") warnOnce(dirOf(version), read.message);
+    if (read.kind === "newer") warnOnce(warn, dirOf(version), read.message);
+    if (read.kind === "unreadable") {
+      warnOnce(warn, dirOf(version), "its manifest cannot be read");
+    }
     if (read.kind !== "ok" || read.manifest.superseded_by !== undefined) return null;
     return read.manifest;
   };
@@ -85,7 +109,7 @@ export function chooseCopy(options: ChooseCopyOptions): CopyChoice {
       if (manifest === null) continue;
       const index = readCopyIndex(dirOf(version), datasetId);
       if (index === null) {
-        warnOnce(dirOf(version), "its index.json is missing or not usable");
+        warnOnce(warn, dirOf(version), "its index.json is missing or not usable");
         continue;
       }
       return usable(version, manifest, index);

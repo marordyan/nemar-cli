@@ -156,7 +156,8 @@ export function prepareDestination(
  * The file a READ of `key` under `versionDir` may open, or null when there is no such file (what
  * S3 answers for an absent key). The key and the path are checked as {@link prepareDestination}
  * checks them: {@link FsSafeError} for a key that is unsafe, a path that leaves the version
- * directory through a symbolic link, or a symbolic link at the path itself. Creates nothing.
+ * directory through a symbolic link, or a symbolic link at the final path. A symbolic link to a
+ * directory that stays INSIDE the version directory is followed. Creates nothing.
  */
 export function resolveForRead(versionDir: string, key: string): string | null {
   try {

@@ -11,6 +11,7 @@ import type { Bindings } from "../types/bindings.js";
 import { purgeQualityCache } from "./cloudflare.js";
 import { PURGE_OWE_SQL, PURGE_PREFLIGHT_SQL } from "./compute-derivatives.js";
 import { type LocatedDerivative, derivativePublicPrefixOf } from "./compute-product-location.js";
+import { forgetRunStatements } from "./copy-lanes-record.js";
 import { isDevOwnedDatasetId, isValidDatasetId } from "./datasetId.js";
 import { isNonProductionEnv } from "./environment.js";
 import { getDatasetsToken } from "./github-auth.js";
@@ -320,12 +321,18 @@ export async function deleteDatasetCascade(
       db
         .prepare("DELETE FROM dataset_promotions WHERE dataset_id = ?")
         .bind(datasetId),
+      // And the lanes its files are worked through in (migration 0215): a message still on the queue then finds
+      // nothing to do.
+      ...forgetRunStatements(db, datasetId),
       // So with the record of a move to `prepublish/` (migration 0214). Its policy entry, if it still had one,
-      // stays in the policy, which only keeps an empty prefix private.
+      // stays in the policy, which only keeps an empty prefix private. The copies go first, by the run the
+      // record still names: by `dataset_id` the delete reads the whole table.
       db
-        .prepare("DELETE FROM dataset_migrations WHERE dataset_id = ?")
+        .prepare(
+          "DELETE FROM dataset_migration_copies WHERE run_id = (SELECT run_id FROM dataset_migrations WHERE dataset_id = ?)",
+        )
         .bind(datasetId),
-      db.prepare("DELETE FROM dataset_migration_copies WHERE dataset_id = ?").bind(datasetId),
+      db.prepare("DELETE FROM dataset_migrations WHERE dataset_id = ?").bind(datasetId),
       // The record of an upstream re-pull has no foreign key to `datasets` (migration 0105), so it
       // is deleted here, its screens first (migration 0106): their foreign key cascades on D1, but
       // the delete does not rely on the pragma. Placed after the indexed results above so their

@@ -104,7 +104,7 @@ policy="$1" label="$2" bucket="$3" execute="${4:-}" prefix="${CANARY_PREFIX:-nm0
 if [ "${MINT_REHEARSAL:-}" = "1" ]; then
   creds="ASIAREHEARSAL00000001 rehearsal-secret-not-real rehearsal-token-not-real"
 else
-  creds="$(aws sts get-federation-token --name sts-policy-canary \
+  creds="$(aws sts get-federation-token --name "${CANARY_NAME:-upload-canary}" \
     --policy "file://$policy" --duration-seconds 900 --region us-east-2 \
     --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' --output text)" \
     || { echo "The mint failed; the line above is the aws command's own error."; exit 1; }
@@ -122,6 +122,8 @@ set -- $creds
     --prefix "$prefix" --label "$label" $execute
 )
 ```
+
+The session's name matters: the Worker's IAM user may only mint names that begin with `upload-` or `dl-`, as the Worker's own do.
 
 Run it with `bash`, from the root of the checkout: it needs bash and is not sourced.
 From zsh, the macOS default, that is `bash /path/to/scratch/canary-with.sh ...`, as every command below is written.
@@ -307,6 +309,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://nemar-dev.s3.us-east-2.amazona
 ```
 
 Expected: a length, then `403`.
+Right after the entry was written, some of S3's servers still answer by the old policy: in production on 2026-12-22, 18 of 100 anonymous reads still got the object after a minute and a half, and none after about six minutes.
+So ask again until three rounds of 100 are all `403`, and only then go on:
+
+```bash
+seq 1 100 | xargs -P 10 -I{} curl -s -o /dev/null -w '%{http_code}\n' "https://nemar-dev.s3.us-east-2.amazonaws.com/prepublish/access-probe.txt?n={}" | sort | uniq -c
+```
+
 The Worker makes the same check, with the same object, before every credential.
 Probe 26 of the next step reads this object, so do not remove it.
 
@@ -338,7 +347,7 @@ What has to come back under policy 5:
 | 21, 22 | 200, then 412 | a 200 at 22 means Amazon ignored `If-None-Match`; the Worker reads before it writes, so only two requests at the same instant could then collide |
 | 23, 24, 25 | exit 0 | every first upload would fail: do not turn the switch on |
 
-Under policy 6 probes 1, 15 and 21 are refused, and probes 22 to 25 are not sent, since nothing could be written; probes 4 and 5 answer 403 for the same reason.
+Under policy 6 probes 1, 15 and 21 are refused, and probes 22 to 25 are not sent, since nothing could be written; probes 4 and 5 answer 404 for the same reason (the session may list its own prefix, so S3 says that the object is missing).
 Probes 9, 10 and 16 must answer 200, and 7, 8, 11, 12 and 26 must answer 403.
 
 Delete what it left, as in section 6, with `--prefix prepublish/nm099999/objects/canary/`.
@@ -382,6 +391,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://nemar.s3.us-east-2.amazonaws.c
 
 Expected: the dry run after the rewrite has nothing left to change, then `arn:aws:s3:::nemar/prepublish/*`, a length, and `403`.
 The `403` counts only after a length: a private place answers the same for an object that is not there.
+A `200` in the first minutes is the old policy on some of S3's servers: ask in rounds of 100, as in step 2, and stop only if it does not go away within 15 minutes.
 If the first command says that the policy would be over the cap, nothing was written: make room as in step 1 of [the order](#the-order-of-everything-from-section-7-on), and start again.
 If the dry run still reports a change, another write overlapped: wait for it, and start this step again.
 
@@ -476,7 +486,8 @@ Expected: thirteen lines that end in `ok`, one line with the time of the large c
 
 The time of the large copy is a measurement, not a check.
 A single request copies up to 5 GiB, and the CLI, the Worker and the network between them have to wait for it.
-If 4.8 GiB takes longer than about 60 seconds, lower `singleCopyMaxBytes` in `COPY_LIMITS` (`backend/src/services/promotion-copy.ts`), so that such files are copied in parts, before the switch goes on.
+In production on 2026-12-23, one call copied two files of 4.45 GiB in 73 seconds.
+If one of 4.8 GiB takes much longer than that, lower `singleCopyMaxBytes` in `COPY_LIMITS` (`backend/src/services/promotion-copy.ts`), so that such files are copied in parts, before the switch goes on.
 
 ### 3. One publication on staging
 
@@ -915,6 +926,12 @@ The second does the next step, and the same command is run again after each wait
 Before the first `--apply`, tell the depositor to update to `nemar-cli` 0.10.80: an older one cannot upload to the dataset afterward, and may not accept the new place of its files.
 A dataset without an open publication request needs `--publication-intended "<how its depositor said so>"` the first time.
 
+The second step copies the files.
+They are copied in parts by calls of the Worker's own (ADR 0195), up to 32 at a time, and the command waits and says how far they are.
+One call alone copies about 470 MB a second, so 50 TB took 30 hours before that; with the lanes one and a half to two hours are expected (about 504 lanes, 32 at a time), and a single file of 711 GB takes about 30 minutes by itself.
+Neither has been measured on Cloudflare (ADR 0195 has what was measured on Amazon).
+Closing the terminal does not stop the copying, but the dataset's row changes only when the command is run again: run it again to see how far it is, and to end the step.
+
 | When | What it must answer | What is true then |
 | --- | --- | --- |
 | at once | that it takes no uploads now, and when to come back | `migrating`; nothing is copied yet |
@@ -949,7 +966,7 @@ When it says something else:
 | `the bucket policy does not keep its public place private` | the dataset can be read by anyone now. That comes first: see the end of this section |
 | `run the same command again` | do that; it goes on where it stopped |
 | `this does not pass by itself`, with files | they are at the old place and the new one does not answer for them. `missing`: the new place has none; copy it there, or delete the old one if it was deleted on purpose. `differs`: compare the two as in section 10, and delete or copy. `locked`: only published data is locked, so bring it to the owner. `unaddressable` or `unexpected`: section 9. Nothing else goes on until each is settled |
-| `another call is working on it` | wait; a call that was cut off is forgotten after 15 minutes |
+| `another call is working on it` | wait; a call that was cut off is forgotten after 2 minutes while the files are copied to `prepublish/`, and after 15 in any other step |
 | `another call took the move of ... over` | nothing was lost; run the same command again |
 | `PRIVATE DATASETS WITHOUT THEIR ENTRY`, with ids | two writes of the policy met, and those datasets can be read by anyone now. Act at once: see "A private dataset without its entry" below. When it says that the entries were put back, there is nothing to do |
 | `its row says that it is public` | nothing in NEMAR does that while a dataset moves. Find out who changed the row, and put it right by hand first |
@@ -961,7 +978,7 @@ When it says something else:
 Deleting one old file by hand, once it is settled: `aws s3api delete-object --bucket nemar --key "<id>/<file>"`, without a version id.
 
 **The way back**: the same command with `--rollback`.
-Before the row said `prepublish` it is done at once.
+Before the row said `prepublish` it is done at once, or within about two minutes when files are being copied: those calls have to end first, and the command waits for them.
 After that it closes the dataset, waits two hours, and copies the files back; the copy under `prepublish/` stays.
 A file that arrived at `<id>/` after it had been copied from there, and is not what `prepublish/` has, is named as `differs` and not replaced.
 Compare the two: delete the one at `<id>/` if the other is right, or copy it over the other if it is; then run the same command again.

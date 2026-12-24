@@ -536,7 +536,9 @@ export function registerPublishRoutes(admin: AdminRouter): void {
    *                         bucket_policy_full.
    *   409 promotion_stopped, or 500 when trying again may help  the promotion stopped under way. Body
    *                         `{ error: <sentence>, code, promotion: { phase, key } }`; the same
-   *                         approval with `resume` goes on. The key is only in that field.
+   *                         approval with `resume` goes on. The key is only in that field. 409 also when
+   *                         what may help was tried by the lanes until they gave up (ADR 0195), as for
+   *                         promotion_not_checked above: a person asks again, and not a client by itself.
    *   409 approval_closed_during_run  the request was closed (denied, blocked again or filed
    *                         again) while the run ran, or when a resumed run whose steps are all
    *                         done found a request that is not `approving`: the steps HAVE run, the

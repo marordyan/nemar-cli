@@ -8,6 +8,9 @@
  * {@link MovingWorld.exposed}. A test that publishes the dataset, or plants an exposure, says so.
  *
  * Two hours are not waited for: {@link MovingWorld.later} moves the record's times back.
+ *
+ * The queue of the lanes (ADR 0195) is not bound unless a test says so ({@link MovingWorld.bound}); then it delivers
+ * when the test says so (`driven-queue.ts`).
  */
 
 import { rmSync } from "node:fs";
@@ -24,8 +27,12 @@ import {
   buildPublicAccessPolicy,
   isDatasetPrivate,
 } from "../../src/services/bucket-policy";
+import type { LaneLimits } from "../../src/services/copy-lanes";
+import type { CopyLimits } from "../../src/services/promotion-copy";
 import { hashApiKey } from "../../src/services/token";
 import type { Bindings } from "../../src/types/bindings";
+import { realD1 } from "./d1";
+import { type DrivenQueue, drivenQueue } from "./driven-queue";
 import { markDatasetScreensClean } from "./identifier-screen";
 import {
   BUCKET,
@@ -90,7 +97,19 @@ export interface MovingWorld extends PromotedWorld {
   screensClean(id: string): void;
   /** Run `fn` right before the nth call of `op` from now on is handled. */
   next(op: Parameters<PromotedWorld["s3"]["beforeOp"]>[0], fn: () => void, nth?: number): void;
-  limits: Record<string, number>;
+  limits: Partial<CopyLimits> & { lanes?: Partial<LaneLimits> };
+  /** While true, the queue of the lanes is bound. */
+  bound: boolean;
+  queue: DrivenQueue;
+  /** Stands before the database when it is set. */
+  d1: ((real: D1Database) => D1Database) | null;
+  /** The bindings as they are now, with {@link limits}: what a call and a delivery get. */
+  bindings(extra?: Partial<Bindings>): Bindings;
+  /** Hand a request to the Worker, as the address of the API would. */
+  handle(request: Request, extra?: Partial<Bindings>): Promise<Response>;
+  /** The run of a dataset's lanes, and the lanes. */
+  run(id: string): Record<string, string | number | null> | null;
+  lanes(id: string): Array<Record<string, string | number | null>>;
 }
 
 /** What a stranger reads, by the policy as it is stored. */
@@ -161,6 +180,24 @@ export async function startMovingWorld(): Promise<MovingWorld> {
     },
     exposed,
     limits: {},
+    bound: false,
+    queue: drivenQueue(),
+    d1: null,
+    bindings: (extra = {}) =>
+      base.env({
+        PROMOTION_TEST_LIMITS: JSON.stringify(world.limits),
+        ...(world.d1 ? { DB: world.d1(realD1(db)) } : {}),
+        ...(world.bound ? { COPY_LANES: world.queue.queue } : {}),
+        ...extra,
+      }),
+    handle: async (request, extra) =>
+      worker.fetch(request, world.bindings(extra), {
+        waitUntil: (p: Promise<unknown>) => background.push(p.catch(() => {})),
+        passThroughOnException: () => {},
+      } as unknown as ExecutionContext),
+    run: (id) => db.query("SELECT * FROM copy_runs WHERE dataset_id = ?").get(id) as never,
+    lanes: (id) =>
+      db.query("SELECT * FROM copy_lanes WHERE dataset_id = ? ORDER BY lane").all(id) as never,
     mayBePublic: (id) => void watched.delete(id),
     legacy(id, files, row = {}) {
       const { source, destination } = migrationRoots(id);
@@ -212,7 +249,7 @@ export async function startMovingWorld(): Promise<MovingWorld> {
       return { old: source, moved: destination };
     },
     async call(method, path, body, opts = {}) {
-      const response = await worker.fetch(
+      const response = await world.handle(
         new Request(`https://api.nemar.org${path}`, {
           method,
           headers: {
@@ -223,11 +260,7 @@ export async function startMovingWorld(): Promise<MovingWorld> {
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         }),
-        base.env({ PROMOTION_TEST_LIMITS: JSON.stringify(world.limits), ...opts.env }),
-        {
-          waitUntil: (p: Promise<unknown>) => background.push(p.catch(() => {})),
-          passThroughOnException: () => {},
-        } as unknown as ExecutionContext,
+        opts.env,
       );
       const answer = { status: response.status, body: (await response.json()) as Answer["body"] };
       look();

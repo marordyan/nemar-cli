@@ -13,7 +13,9 @@
  *     publication begins; every reader goes on reading `<id>/`.
  *  3. *Wait* until sessions from before are over.
  *  4. *Copy*, comparing each file, until a pass over the source finds nothing new; record the new place on the
- *     git-annex branch; then the row to `prepublish`.
+ *     git-annex branch; then the row to `prepublish`. With a queue bound the copying is done in lanes, many at a
+ *     time, by calls of their own (`copy-lanes.ts`, ADR 0195), and the command waits and reports; without one, by
+ *     the command's own calls. What is done to a file is the same code.
  *  5. *Wait* again, for downloads signed for the old place.
  *  6. *Clear.* Copy what arrived at the old place meanwhile, then delete each old file that the new one answers
  *     for, until a listing of `<id>/` names nothing.
@@ -22,7 +24,8 @@
  * THE ENTRY IN THE BUCKET POLICY OUTLIVES THE OLD FILES. The bucket is public but for what the policy names, and
  * after step 4 the row alone no longer says that private files are at `<id>/`. The record does.
  *
- * THE WAY BACK. Before step 4 ends only the row and the branch go back, because `<id>/` is complete. After it, files
+ * THE WAY BACK. Before step 4 ends only the row and the branch go back, because `<id>/` is complete, once no lane
+ * is at work any more. After it, files
  * may have been added to `prepublish/<id>/` or deleted at `<id>/`, so it is a copy again: the entry is recorded and
  * written first and `<id>/` is proven private, then the row goes to `returning`, which lets nothing in, and only
  * then is anything copied. The copy under `prepublish/` stays for a person to delete.
@@ -39,6 +42,8 @@ import { archivesPrefix, migrationRoots } from "../../../shared/storage-location
 import type { Bindings } from "../types/bindings.js";
 import { AnnexRepointRefused, checkRecordedPlace, recordPlace } from "./annex-repoint.js";
 import { BucketPolicyFullError, isDatasetPrivate } from "./bucket-policy.js";
+import { forgetRun, forgetRunStatements } from "./copy-lanes-record.js";
+import { type CallBudget, callBudget, driveStage, endMoveLanes } from "./copy-lanes.js";
 import { getDatasetsToken } from "./github-auth.js";
 import {
   TAG,
@@ -54,6 +59,8 @@ import {
   type Actor,
   HELD_SQL,
   Hold,
+  LANES_LEASE,
+  LEASE,
   LeaseLost,
   type Move,
   NOT_STOPPED_SQL,
@@ -70,7 +77,13 @@ import {
   step,
   whyNotMovable,
 } from "./migration-record.js";
-import { OldFilesStay, type OldKeptBecause, annexedAt, deleteOldFiles } from "./old-files.js";
+import {
+  type OldFilesCall,
+  OldFilesStay,
+  type OldKeptBecause,
+  annexedAt,
+  deleteOldFiles,
+} from "./old-files.js";
 import { PrepublishNotPrivateError, assertPrepublishPrivate } from "./prepublish.js";
 import {
   BoundedRun,
@@ -79,7 +92,7 @@ import {
   FIRST_CURSOR,
   type KeptFiles,
   type KeptPublic,
-  type MoveKind,
+  MOVE,
   PromotionStop,
   checkStagedFiles,
   copyStagedFiles,
@@ -108,9 +121,6 @@ import {
   judgeStaged,
 } from "./staged-copy.js";
 import { loadStorageRoot } from "./storage-root.js";
-
-/** Nothing under `prepublish/` is ever locked, and nothing of an unpublished dataset is. */
-const MOVE: MoveKind = { locks: false, which: "stored", place: "the new storage" };
 
 const RUNBOOK = "section 16 of .context/sts-policy-canary-runbook.md";
 
@@ -278,9 +288,10 @@ async function leased(
   call: MigrationCall,
   seen: Move,
   work: (work: Work) => Promise<Said>,
+  length = LEASE,
 ): Promise<Said> {
   const { env, datasetId } = call;
-  const lease = await leaseMove(env.DB, datasetId);
+  const lease = await leaseMove(env.DB, datasetId, length);
   if (lease === null) {
     throw new Refused("migration_busy", "another call is working on it; try again in some minutes");
   }
@@ -295,7 +306,7 @@ async function leased(
     assertStillPrivate(move);
     const repo = move.github_repo?.split("/")[1];
     if (!repo) throw new Refused("not_movable", "it has no repository");
-    const hold = new Hold(env.DB, datasetId, lease, move.storage_location);
+    const hold = new Hold(env.DB, datasetId, lease, move.storage_location, length);
     return await work({ call, move, repo, pat: await getDatasetsToken(env), hold });
   } finally {
     await releaseMove(env.DB, datasetId, lease);
@@ -425,7 +436,10 @@ function progressOf<At extends Progress["at"]>(
 }
 
 const iso = (at: string | null): string | null => at && `${at.replace(" ", "T")}Z`;
-const copied = (cursor: CopyCursor) => ({ files: cursor.objects, bytes: cursor.bytes });
+const copied = (cursor: Pick<CopyCursor, "objects" | "bytes">) => ({
+  files: cursor.objects,
+  bytes: cursor.bytes,
+});
 
 const waiting = (step: string, until: string | null, why: string): Said => ({
   state: "waiting",
@@ -453,7 +467,7 @@ async function goOn(call: MigrationCall, move: Move, execute: boolean): Promise<
           "Its files would be copied to prepublish/ and compared, its new place recorded on its git-annex branch, and its row changed.",
         );
       }
-      return leased(call, move, copyThere);
+      return leased(call, move, copyThere, call.env.COPY_LANES ? LANES_LEASE : LEASE);
     case "clear":
       if (!move.clear_now) return waiting("clear", move.clear_from, SESSIONS);
       if (!execute) {
@@ -622,19 +636,72 @@ async function assertAllCovered(env: Bindings, run: CopyRun): Promise<void> {
   throw new PromotionStop("objects", uncovered, why, false);
 }
 
+/** How far the copying of step 4 is. `done` when a whole pass found nothing to copy. */
+type Copying = Pick<CopyCursor, "pass" | "objects" | "bytes"> & { done: boolean };
+
+/** One call's worth of the copying, by this call itself. */
+async function copyHere({ call: { env }, move, hold }: Work, run: CopyRun): Promise<Copying> {
+  const from = progressOf(move, "copy")?.cursor ?? FIRST_CURSOR;
+  const { done, cursor } = await copyStagedFiles(run, from);
+  // At the end from the start again: when what follows fails, the next call looks at the source once more.
+  await saveProgress(env.DB, hold, { at: "copy", cursor: done ? FIRST_CURSOR : cursor });
+  return { ...cursor, done };
+}
+
+/**
+ * The copying in lanes: see to it that they are at work, and wait a little. They go on without this call, and the
+ * next one joins them, because their run has the id of the move.
+ */
+async function copyInLanes({ call, move, hold }: Work, budget: CallBudget): Promise<Copying> {
+  const { env, datasetId } = call;
+  const runId = move.run_id;
+  if (runId === null) throw new Error("the record of its move has no id");
+  const lanes = await driveStage({
+    env,
+    datasetId,
+    kind: "move",
+    stage: "copy",
+    runId,
+    lease: hold.lease,
+    requestId: null,
+    // Whoever runs the command is told once of what stopped the lanes, also when nobody was waiting then.
+    follows: runId,
+    budget,
+  });
+  if (lanes.kind === "stopped") {
+    const { phase, key, reason, retry, needs } = lanes.stop;
+    throw new PromotionStop(
+      phase as PromotionStop["phase"],
+      key,
+      reason,
+      retry,
+      undefined,
+      needs as PromotionStop["needs"],
+    );
+  }
+  // Another call may have taken the move while this one waited. What follows is this one's own work again.
+  if (lanes.kind === "done") await hold.keep();
+  else await hold.check();
+  // Nothing of a cursor: a Worker without the queue begins with the first file.
+  await saveProgress(env.DB, hold, null);
+  // Called off by a rollback that was not gone on with: the next call begins them anew.
+  if (lanes.kind === "gone") return { done: false, pass: 1, objects: 0, bytes: 0 };
+  return { done: lanes.kind === "done", pass: lanes.pass, ...lanes.done };
+}
+
 /** Step 4: copy until nothing is new, record the new place, and take the row to `prepublish`. */
 async function copyThere(work: Work): Promise<Said> {
   const { call, move, hold } = work;
   const { env, datasetId, actor } = call;
   const db = env.DB;
+  const budget = callBudget(env);
   const run = moveRun(env, datasetId, "there", "migrating", hold);
   await assertPrepublishPrivate(run.options);
   await holdEntry(env, datasetId);
   const uuid = await promoteMarker(run);
-  const from = progressOf(move, "copy")?.cursor ?? FIRST_CURSOR;
-  const { done, cursor } = await copyStagedFiles(run, from);
-  // At the end from the start again: when what follows fails, the next call looks at the source once more.
-  await saveProgress(db, hold, { at: "copy", cursor: done ? FIRST_CURSOR : cursor });
+  const { done, ...cursor } = env.COPY_LANES
+    ? await copyInLanes(work, budget)
+    : await copyHere(work, run);
   if (!done) {
     return {
       state: "more",
@@ -643,7 +710,13 @@ async function copyThere(work: Work): Promise<Said> {
       progress: copied(cursor),
     };
   }
-  await assertAllCovered(env, run);
+  try {
+    await assertAllCovered(env, run);
+  } catch (err) {
+    // Whoever puts it in its place may put it among the files: they are all looked at again then.
+    if (env.COPY_LANES && move.run_id !== null) await forgetRun(db, { run_id: move.run_id });
+    throw err;
+  }
   const turn = () =>
     step(
       db,
@@ -663,6 +736,7 @@ async function copyThere(work: Work): Promise<Said> {
               WHERE dataset_id = ? AND changes() > 0`,
           )
           .bind(datasetId),
+        ...forgetRunStatements(db, datasetId, { kind: "move", stage: "copy", now: "prepublish" }),
       ],
       copied(cursor),
     );
@@ -733,6 +807,7 @@ async function clear(work: Work): Promise<Said> {
       .bind(datasetId),
   );
   const forEachFile = atMostAtOnce(run.limits.inFlight);
+  const deleting: OldFilesCall = { db, io: run.io, pat };
   let done = false;
   while (!done && !run.spent) {
     const page = await listObjectsAfter(run.io, run.source, at.after);
@@ -743,13 +818,7 @@ async function clear(work: Work): Promise<Said> {
       let verdicts: Awaited<ReturnType<typeof deleteOldFiles>>;
       await hold.check();
       try {
-        verdicts = await deleteOldFiles(
-          { db, io: run.io, pat },
-          datasetId,
-          group,
-          at.after,
-          forEachFile,
-        );
+        verdicts = await deleteOldFiles(deleting, datasetId, group, at.after, forEachFile);
       } catch (err) {
         if (!(err instanceof OldFilesStay) || err.how !== "moved-back") throw err;
         return recordAgain(work, run);
@@ -1015,6 +1084,14 @@ async function takeBack(call: MigrationCall, move: Move, execute: boolean): Prom
 /** Before the row said `prepublish`: nothing was written there but copies. */
 async function abandon(work: Work): Promise<Said> {
   const { env, datasetId } = work.call;
+  const atWork = await endMoveLanes(env, datasetId);
+  if (atWork > 0) {
+    return {
+      state: "more",
+      step: "rollback",
+      message: `Ending the copying to prepublish/ first: ${atWork} part(s) of it are still at work, for about two minutes at the most.`,
+    };
+  }
   await holdEntry(env, datasetId);
   const { source } = migrationRoots(datasetId);
   const turn = () => rowToPublic(work, "migrating", "");

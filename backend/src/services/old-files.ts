@@ -3,7 +3,8 @@
  * function that deletes them. NOTHING ELSE IN THE WORKER DELETES THERE FILE BY FILE, and this never deletes
  * anything of a dataset that was ever published.
  *
- * It takes a dataset id and a group of listed files, and asks everything itself, anew for each group:
+ * It takes a dataset id and a group of listed files, and asks everything itself, anew for each group but for
+ * GitHub, which a call asks once, before its first delete:
  *
  *  - of the dataset: its row says `prepublish`; the record of its move is open and not being taken back; it is
  *    private and was never published; the sessions and signed URLs from before are over; and origin's git-annex
@@ -98,27 +99,44 @@ export async function annexedAt(io: S3Io, root: StorageRoot): Promise<AnnexedDat
   };
 }
 
+/** What one call deletes with, group after group. A call makes its own and does not keep it. */
+export interface OldFilesCall {
+  readonly db: D1Database;
+  readonly io: S3Io;
+  readonly pat: string;
+  /**
+   * The place that origin's git-annex branch was seen to name in this call, set by {@link deleteOldFiles}. GitHub
+   * allows an App some thousand requests an hour for all datasets together, and asked for every 50 files a dozen
+   * large ones used that up in minutes. A call begins no group after about twenty seconds.
+   */
+  recorded?: StorageRoot;
+}
+
 /**
  * Delete those of a group of old files, in key order, that the files under `prepublish/` answer for; `after` is the
  * old key before the first. Throws an {@link OldFilesStay} before any delete unless the dataset's own conditions
  * hold, and for any request that fails.
  */
 export async function deleteOldFiles(
-  { db, io, pat }: { db: D1Database; io: S3Io; pat: string },
+  call: OldFilesCall,
   datasetId: string,
   group: readonly ListedObject[],
   after: string | null,
   forEachFile: ForEachFile,
 ): Promise<OldVerdict[]> {
+  const { db, io, pat } = call;
   const { source, destination } = migrationRoots(datasetId);
   const standing = await db.prepare(STANDING_SQL).bind(datasetId).first<Standing>();
   const why = whyTheyStay(standing);
   if (why !== null || standing === null) throw new OldFilesStay("refused", `${why}`);
   const repo = standing.github_repo?.split("/")[1];
   if (!repo) throw new OldFilesStay("refused", "its row names no repository");
-  const dataset = await annexedAt(io, destination);
-  if ((await checkRecordedPlace(repo, pat, dataset, destination)) === "elsewhere") {
-    throw new OldFilesStay("moved-back", "its git-annex branch names the old place again");
+  if (call.recorded !== destination) {
+    const dataset = await annexedAt(io, destination);
+    if ((await checkRecordedPlace(repo, pat, dataset, destination)) === "elsewhere") {
+      throw new OldFilesStay("moved-back", "its git-annex branch names the old place again");
+    }
+    call.recorded = destination;
   }
 
   // The end of the move, in milliseconds. D1 records whole seconds.

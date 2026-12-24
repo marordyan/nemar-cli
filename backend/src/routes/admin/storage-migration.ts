@@ -89,12 +89,16 @@ export function registerStorageMigrationRoutes(admin: AdminRouter): void {
         );
       }
     }
-    const { status, body: said } = await migrationCall({
+    const call = migrationCall({
       env: c.env,
       actor: { userId: c.get("user").id },
       datasetId,
       request,
     });
+    // With the queue bound, a call whose caller has gone away comes to its end: it hands the work to the lanes, which
+    // need no caller, and gives the move back (ADR 0195).
+    if (c.env.COPY_LANES) c.executionCtx.waitUntil(call.catch(() => {}));
+    const { status, body: said } = await call;
     return c.json(said, status);
   });
 }

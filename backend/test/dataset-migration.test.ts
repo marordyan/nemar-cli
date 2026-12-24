@@ -31,7 +31,7 @@ import {
   lookProblem,
   runMovedDatasetsLook,
 } from "../src/services/migration-entry";
-import { beginMove } from "../src/services/migration-record";
+import { beginMove, copiesOf } from "../src/services/migration-record";
 import { OldFilesStay, deleteOldFiles } from "../src/services/old-files";
 import { promoteForApproval } from "../src/services/promotion";
 import {
@@ -47,6 +47,7 @@ import { atMostAtOnce } from "../src/services/staged-copy";
 import { policyWriteContext } from "../src/services/storage-policy-alert";
 import { applyDatasetVisibility } from "../src/services/visibility";
 import { sendsTo, withMailCapture } from "./helpers/cloudflare-email";
+import { interceptingD1 } from "./helpers/d1";
 import { type Answer, type MovingWorld, startMovingWorld } from "./helpers/moving-dataset";
 import { ADMIN_MAIL, BUCKET, DAY, UUID, sha256Key, text } from "./helpers/promoted-dataset";
 
@@ -1279,6 +1280,38 @@ describe("the delete of old files", () => {
     expectMoved();
   });
 
+  test("GitHub is asked once a call, however many groups go, and again at the beginning of the next", async () => {
+    await moved(many(400));
+    w.limits = { requests: 450 };
+    const asked = () => w.git.log.filter((line) => line.endsWith("/contents/remote.log")).length;
+    const deleted = () => w.s3.opCount("DeleteObject");
+    // One that does not come to the end: there GitHub is asked once more.
+    const call = async () => {
+      const was = { asked: asked(), deleted: deleted() };
+      const answer = await w.move(ID);
+      expect(answer.body, JSON.stringify(answer.body)).toMatchObject({
+        state: "more",
+        step: "clear",
+      });
+      return { asked: asked() - was.asked, deleted: deleted() - was.deleted };
+    };
+    let first = await call();
+    while (first.deleted === 0) first = await call();
+    expect(first.deleted).toBeGreaterThanOrEqual(100);
+    expect(first.asked).toBe(1);
+    expect(w.live(OLD).length).toBeGreaterThan(50);
+
+    const later = Math.floor(Date.now() / 1000) + 600;
+    w.pushRemoteLine(ID, w.stagedLine(ID, later).replace(NEW, OLD));
+    expect((await call()).deleted).toBe(0);
+    expect(recorded()).toBe(`${NEW}objects/`);
+    const next = await call();
+    expect(next).toMatchObject({ asked: 1 });
+    expect(next.deleted).toBeGreaterThan(0);
+    await finish();
+    expectMoved();
+  }, 120_000);
+
   test("the job that deletes staged copies does not touch the dataset", async () => {
     legacy();
     await reach("done");
@@ -1307,6 +1340,23 @@ describe("taken back", () => {
       expectMoved();
     },
   );
+
+  test("a file named after that by a call that was cut off is forgotten when the next move begins", async () => {
+    legacy();
+    await reach("migrating");
+    expect(state(await rollback())).toBe("done");
+    const env = w.env();
+    const count = () => w.db.query("SELECT COUNT(*) AS n FROM dataset_migration_copies").get();
+    await copiesOf(env.DB, ID).remember([{ name: "a", etag: "1" }]);
+    expect(count()).toEqual({ n: 1 });
+    expect(await beginMove(env.DB, { userId: null }, ID, null)).toBe(true);
+    expect(count()).toEqual({ n: 0 });
+    expect(w.audits(ID)).toEqual(["begun", "rolled_back", "begun"]);
+    // Of the move under way nothing is forgotten by a beginning that is refused.
+    await copiesOf(env.DB, ID).remember([{ name: "a", etag: "1" }]);
+    expect(await beginMove(env.DB, { userId: null }, ID, null)).toBe(false);
+    expect(count()).toEqual({ n: 1 });
+  });
 
   test("after the branch had the new place, and before the row had", async () => {
     legacy();
@@ -1482,6 +1532,7 @@ describe("moved, and then published", () => {
       repoName: ID,
       pat: "standin",
       approverId: 1,
+      requestId: 0,
       continuation: undefined,
       onStart,
     });
@@ -1598,8 +1649,31 @@ test("a dataset that is deleted on its way: both places and its record go, and i
   w.later(id, 3);
   await w.through(id);
   expect(w.where(id).storage_location).toBe("prepublish");
-  const result = await deleteDatasetCascade(w.env().DB, w.env(), id);
+  const copies = () => w.db.query("SELECT dataset_id FROM dataset_migration_copies").all();
+  await copiesOf(w.env().DB, id).remember([{ name: "a", etag: "1" }]);
+  w.db.run("INSERT INTO dataset_migration_copies VALUES ('of another', 'a', '1', 'xx098702')");
+  const forgetting: string[] = [];
+  const watched = interceptingD1(
+    w.env().DB,
+    () => {},
+    (batch) => {
+      forgetting.push(
+        ...batch
+          .map(({ sql }) => sql)
+          .filter((sql) => sql.includes("FROM dataset_migration_copies")),
+      );
+    },
+  );
+  const result = await deleteDatasetCascade(watched, w.env(), id);
   expect(result.steps.d1).toMatchObject({ success: true });
+  expect(copies()).toEqual([{ dataset_id: "xx098702" }]);
+  // By the run, never through the whole table: D1 bills the rows read.
+  expect(forgetting).toHaveLength(1);
+  expect(w.db.query(`EXPLAIN QUERY PLAN ${forgetting[0]}`).all()).toContainEqual(
+    expect.objectContaining({
+      detail: "SEARCH dataset_migration_copies USING PRIMARY KEY (run_id=?)",
+    }),
+  );
   expect([...w.live(`${id}/`), ...w.live(`prepublish/${id}/`)]).toEqual([]);
   expect(w.moveRecord(id)).toBeNull();
   expect(w.hasEntry(id)).toBe(true);

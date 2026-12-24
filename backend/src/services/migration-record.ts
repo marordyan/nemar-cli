@@ -32,21 +32,28 @@ export const JOB_WAIT = "+7 hours";
  * How long a dataset is held by a call that says nothing more: then another may take it up. A {@link Hold} renews it.
  * A single copy is given up after 10 minutes, so one that began while the hold was sure ends within this.
  */
-const LEASE = "+15 minutes";
+export const LEASE = "+15 minutes";
+
+/**
+ * The same for a call that has the files copied in lanes (ADR 0195). They go on without it and each has a lease of its
+ * own, so what this one guards is short: one that was cut off must not keep the next from joining them.
+ */
+export const LANES_LEASE = "+2 minutes";
 
 /** How old the proof of a hold may be, in milliseconds, for one more write of a file. */
 const SURE_MS = 60_000;
 
 /**
  * Whether the dataset, or any version of it, was ever published, by everything that would show it. Its files
- * at `<id>/` are then locked and part of a DOI, and never leave.
+ * at `<id>/` are then locked and part of a DOI, and never leave. `+pr.status` keeps SQLite on the dataset's
+ * index: by status it reads every published request for each dataset.
  */
 export const EVER_PUBLISHED_SQL = `(d.first_published_at IS NOT NULL OR d.withdrawn_at IS NOT NULL
   OR d.concept_doi IS NOT NULL OR d.latest_version_doi IS NOT NULL
   OR EXISTS (SELECT 1 FROM dataset_versions v WHERE v.dataset_id = d.dataset_id)
   OR EXISTS (SELECT 1 FROM dataset_promotions p WHERE p.dataset_id = d.dataset_id)
   OR EXISTS (SELECT 1 FROM publication_requests pr
-              WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published'))`;
+              WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published'))`;
 
 /**
  * Whether an approval is running, was just sent to its workflow, or has changed something and stopped, or a direct
@@ -226,7 +233,8 @@ const audit = (db: D1Database, actor: Actor, step: string, datasetId: string, de
 
 /**
  * One step of a move: `change`, its audit row, and then `rest`, each only if the one before it changed a row.
- * In one batch, so a step is never recorded without its audit row or the other way around.
+ * In one batch, so a step is never recorded without its audit row or the other way around. `before` runs ahead of
+ * them in that batch, whether or not `change` then changes a row.
  */
 export async function step(
   db: D1Database,
@@ -236,9 +244,15 @@ export async function step(
   change: D1PreparedStatement,
   rest: D1PreparedStatement[] = [],
   details?: object,
+  before: D1PreparedStatement[] = [],
 ): Promise<boolean> {
-  const [changed] = await db.batch([change, audit(db, actor, name, datasetId, details), ...rest]);
-  return (changed?.meta.changes ?? 0) > 0;
+  const results = await db.batch([
+    ...before,
+    change,
+    audit(db, actor, name, datasetId, details),
+    ...rest,
+  ]);
+  return (results[before.length]?.meta.changes ?? 0) > 0;
 }
 
 /**
@@ -274,6 +288,17 @@ export async function beginMove(
         .bind(datasetId, actor.userId, intended),
     ],
     { publication_intended: intended },
+    // A call cut off from an earlier move, now taken back, may have named files after that one was forgotten.
+    // Its `run_id` is about to be replaced, and nothing would find them afterwards.
+    [
+      db
+        .prepare(
+          `DELETE FROM dataset_migration_copies
+            WHERE run_id = (SELECT run_id FROM dataset_migrations
+                             WHERE dataset_id = ? AND rolled_back_at IS NOT NULL)`,
+        )
+        .bind(datasetId),
+    ],
   );
 }
 
@@ -281,16 +306,20 @@ export async function beginMove(
  * Hold a dataset's move for one call: a second call, or a publication, must not work on it at the same time. Null
  * when another call holds it, or it is being published. The lease ends by itself, for a call that was cut off.
  */
-export async function leaseMove(db: D1Database, datasetId: string): Promise<string | null> {
+export async function leaseMove(
+  db: D1Database,
+  datasetId: string,
+  length = LEASE,
+): Promise<string | null> {
   const lease = crypto.randomUUID();
   const taken = await db
     .prepare(
-      `UPDATE dataset_migrations SET lease = ?1, lease_until = datetime('now', '${LEASE}')
+      `UPDATE dataset_migrations SET lease = ?1, lease_until = datetime('now', ?3)
         WHERE dataset_id = ?2 AND (lease_until IS NULL OR lease_until <= datetime('now'))
           AND EXISTS (SELECT 1 FROM datasets d
                        WHERE d.dataset_id = ?2 AND d.storage_location <> 'promoting')`,
     )
-    .bind(lease, datasetId)
+    .bind(lease, datasetId, length)
     .run();
   return (taken.meta.changes ?? 0) > 0 ? lease : null;
 }
@@ -337,19 +366,26 @@ export class Hold {
     readonly lease: string,
     /** Where the row says the dataset is, for as long as this call works on it. */
     private readonly location: StorageLocation,
+    private length = LEASE,
   ) {}
+
+  /** {@link check}, and hold it for the whole {@link LEASE} from now on: the call does the work itself again. */
+  async keep(): Promise<void> {
+    this.length = LEASE;
+    await this.check();
+  }
 
   /** Renew the lease if it is this call's still and the row is where it was; {@link LeaseLost} if not. */
   async check(): Promise<void> {
     const now = Date.now();
     const renewed = await this.db
       .prepare(
-        `UPDATE dataset_migrations SET lease_until = datetime('now', '${LEASE}')
+        `UPDATE dataset_migrations SET lease_until = datetime('now', ?4)
           WHERE dataset_id = ?1 AND lease = ?2
             AND EXISTS (SELECT 1 FROM datasets d WHERE d.dataset_id = ?1 AND d.storage_location = ?3
                          AND d.visibility = 'private')`,
       )
-      .bind(this.datasetId, this.lease, this.location)
+      .bind(this.datasetId, this.lease, this.location, this.length)
       .run();
     if ((renewed.meta.changes ?? 0) === 0) throw new LeaseLost(this.datasetId);
     this.sureSince = now;
@@ -386,8 +422,15 @@ export async function saveProgress(
 /** Names in one statement: a parameter holds 2 MB, and a key 1 KB. */
 const NAMES_AT_ONCE = 500;
 
-/** `dataset_migration_copies` for the one move of a dataset that is under way: see migration 0214. */
-export function copiesOf(db: D1Database, datasetId: string): OldCopies {
+/**
+ * `dataset_migration_copies` for the one move of a dataset that is under way: see migration 0214. With `runId` only
+ * while that is the one, for a call that may have outlived its move.
+ */
+export function copiesOf(
+  db: D1Database,
+  datasetId: string,
+  runId: string | null = null,
+): OldCopies {
   const ofRun = "(SELECT run_id FROM dataset_migrations WHERE dataset_id = ?1)";
   return {
     async remember(files) {
@@ -396,9 +439,10 @@ export function copiesOf(db: D1Database, datasetId: string): OldCopies {
           .prepare(
             `INSERT OR IGNORE INTO dataset_migration_copies (run_id, name, etag, dataset_id)
              SELECT ${ofRun}, json_extract(value, '$.name'), json_extract(value, '$.etag'), ?1
-               FROM json_each(?2)`,
+               FROM json_each(?2)
+              WHERE ?3 IS NULL OR ?3 = ${ofRun}`,
           )
-          .bind(datasetId, JSON.stringify(files.slice(i, i + NAMES_AT_ONCE)))
+          .bind(datasetId, JSON.stringify(files.slice(i, i + NAMES_AT_ONCE)), runId)
           .run();
       }
     },
@@ -415,10 +459,16 @@ export function copiesOf(db: D1Database, datasetId: string): OldCopies {
   };
 }
 
-/** Forget them, as the last statement of a batch whose first changed a row. */
+/**
+ * Forget them, as the last statement of a batch whose first changed a row. By the run, which the primary key
+ * begins with: by `dataset_id` it reads the whole table. {@link beginMove} forgets those of an earlier run.
+ */
 export const forgetCopies = (db: D1Database, datasetId: string): D1PreparedStatement =>
   db
-    .prepare("DELETE FROM dataset_migration_copies WHERE dataset_id = ? AND changes() > 0")
+    .prepare(
+      `DELETE FROM dataset_migration_copies
+        WHERE run_id = (SELECT run_id FROM dataset_migrations WHERE dataset_id = ?) AND changes() > 0`,
+    )
     .bind(datasetId);
 
 export async function recordStop(

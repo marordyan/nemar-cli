@@ -622,6 +622,24 @@ max_batch_size = 25
 max_retries = 5
 dead_letter_queue = "nemar-email-events-dlq"
 
+# Turns of the lanes a publication's files are copied in (ADR 0195, #3343): the approval sends one message a
+# lane, and this same Worker consumes them, one turn an invocation (max_batch_size = 1), at most 32 at a time for
+# all datasets together. Without these blocks the approval copies the files itself, one call after the other.
+# The queues must exist before the deploy that carries these blocks, or the deploy fails: `nemar-copy-lanes` and
+# its dead-letter queue `nemar-copy-lanes-dlq` (production), and `nemar-copy-lanes-dev` and
+# `nemar-copy-lanes-dev-dlq` (dev). A turn that fails is not a retry of its message (services/copy-lanes.ts):
+# max_retries is for a call that was cut off, or could not reach the database.
+[[queues.producers]]
+binding = "COPY_LANES"
+queue = "nemar-copy-lanes"
+
+[[queues.consumers]]
+queue = "nemar-copy-lanes"
+max_batch_size = 1
+max_concurrency = 32
+max_retries = 20
+dead_letter_queue = "nemar-copy-lanes-dlq"
+
 # Development environment (SCCN account)
 [env.dev]
 name = "nemar-api-dev"
@@ -771,6 +789,19 @@ queue = "nemar-email-events-dev"
 max_batch_size = 25
 max_retries = 5
 dead_letter_queue = "nemar-email-events-dev-dlq"
+
+# The lanes of a publication's files for dev (not inherited from top-level). Same shape as the production blocks
+# above, on the dev queues (names listed there), which must exist before the next dev deploy.
+[[env.dev.queues.producers]]
+binding = "COPY_LANES"
+queue = "nemar-copy-lanes-dev"
+
+[[env.dev.queues.consumers]]
+queue = "nemar-copy-lanes-dev"
+max_batch_size = 1
+max_concurrency = 32
+max_retries = 20
+dead_letter_queue = "nemar-copy-lanes-dev-dlq"
 
 # Observability for dev (not inherited from top-level)
 [env.dev.observability]

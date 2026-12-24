@@ -1300,8 +1300,8 @@ export function registerPublicationRoutes(datasetRoutes: DatasetsRouter): void {
         // original notification did: an admin reading only the resend must
         // not approve an anonymous release believing it is a publication.
         // The screen columns ride along so the reminder carries the result as
-        // stored (epic #1610 phase 4).
-        "SELECT id, status, updated_at, anonymous, identifier_screen_status, identifier_screen_report FROM publication_requests WHERE dataset_id = ? AND status = 'requested' ORDER BY requested_at DESC LIMIT 1",
+        // stored (epic #1610 phase 4). `+status` keeps SQLite on the dataset's index.
+        "SELECT id, status, updated_at, anonymous, identifier_screen_status, identifier_screen_report FROM publication_requests WHERE dataset_id = ? AND +status = 'requested' ORDER BY requested_at DESC LIMIT 1",
       )
       .bind(datasetId)
       .first<{

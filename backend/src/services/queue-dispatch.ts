@@ -1,5 +1,6 @@
 import type { Bindings } from "../types/bindings";
 import type { BroadcastOutboxMessage } from "./broadcast";
+import { type CopyLaneMessage, handleCopyLaneMessage, isCopyLaneMessage } from "./copy-lanes";
 import { handleEmailEventBatch, isEmailEventMessage } from "./email-events";
 import { handleOutboxBatch, isBroadcastOutboxMessage } from "./email-outbox";
 
@@ -14,11 +15,14 @@ import { handleOutboxBatch, isBroadcastOutboxMessage } from "./email-outbox";
 export async function dispatchQueueBatch(batch: MessageBatch<unknown>, env: Bindings) {
   const broadcasts: Message<BroadcastOutboxMessage>[] = [];
   const emailEvents: Message<unknown>[] = [];
+  const copyLanes: Message<CopyLaneMessage>[] = [];
   for (const message of batch.messages) {
     if (isBroadcastOutboxMessage(message.body)) {
       broadcasts.push(message as Message<BroadcastOutboxMessage>);
     } else if (isEmailEventMessage(message.body)) {
       emailEvents.push(message);
+    } else if (isCopyLaneMessage(message.body)) {
+      copyLanes.push(message as Message<CopyLaneMessage>);
     } else {
       // Stable tag: alert on "[queue] unrecognised message".
       console.warn(`[queue] unrecognised message queue=${batch.queue}; acking`);
@@ -27,4 +31,6 @@ export async function dispatchQueueBatch(batch: MessageBatch<unknown>, env: Bind
   }
   if (broadcasts.length > 0) await handleOutboxBatch(broadcasts, env, batch.queue);
   if (emailEvents.length > 0) await handleEmailEventBatch(emailEvents, env, batch.queue);
+  // One a batch, by the queue's configuration: a turn is budgeted for a whole invocation.
+  for (const message of copyLanes) await handleCopyLaneMessage(message, env, batch.queue);
 }

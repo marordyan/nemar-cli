@@ -499,12 +499,13 @@ export async function runImportRecovery(
       open_request_at: string | null;
     }>();
 
+  // `+pr.status` keeps SQLite on the dataset's index: by status it reads every published request.
   const row = await db
     .prepare(
       `SELECT d.visibility, d.concept_doi, d.latest_version_doi, d.owner_user_id,
               (SELECT COUNT(*) FROM dataset_versions v WHERE v.dataset_id = d.dataset_id) AS version_count,
               EXISTS(SELECT 1 FROM publication_requests pr
-                     WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published') AS published
+                     WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published') AS published
          FROM datasets d WHERE d.dataset_id = ?`,
     )
     .bind(datasetId)

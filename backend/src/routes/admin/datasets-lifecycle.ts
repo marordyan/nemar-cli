@@ -31,6 +31,7 @@ import {
   runAvailabilitySummaryPasses,
   writeAvailabilityReport,
 } from "../../services/availability-report";
+import { forgetRunStatements } from "../../services/copy-lanes-record";
 import { stampDatasetIntegrity, writeVersionHed } from "../../services/dataset-metadata-columns";
 import {
   DatasetReindexError,
@@ -1611,6 +1612,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
         db.prepare("DELETE FROM dataset_versions WHERE dataset_id = ?").bind(datasetId),
         db.prepare("DELETE FROM publication_requests WHERE dataset_id = ?").bind(datasetId),
         db.prepare("DELETE FROM dataset_promotions WHERE dataset_id = ?").bind(datasetId),
+        ...forgetRunStatements(db, datasetId),
         db
           .prepare(
             "DELETE FROM dataset_collaborators WHERE dataset_id IN (SELECT id FROM datasets WHERE dataset_id = ?)",

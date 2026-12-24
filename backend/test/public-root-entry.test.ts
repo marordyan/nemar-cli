@@ -113,6 +113,12 @@ const COMPARED: Record<string, Array<[comparison: string, moving: string]>> = {
   "backend/src/services/archive-retry.ts": [
     ["IN ('public', 'prepublish')", "left out: its archive job would refuse to write"],
   ],
+  "backend/src/services/copy-lanes-record.ts": [
+    ["= 'prepublish'", "no look before a promotion: its lanes end, and their run is forgotten"],
+    ["= 'promoting'", "no copying of a promotion goes on"],
+    ["= 'public'", "no lock step after a promotion goes on"],
+    ["= 'migrating'", "the lanes of its own move go on; at returning they end"],
+  ],
   "backend/src/services/dataset-migration.ts": [
     ["= 'migrating'", "the copy is done: to prepublish, by the call that holds it"],
     ["= 'prepublish'", "of the decade: neither waits for its entry alone"],
@@ -189,8 +195,9 @@ test("every SQL that compares a location is known, and what a moving dataset is 
 });
 
 test("a query for private datasets by their location is built from the one that knows of moves", () => {
-  // The beginning and the end of a move, and the list of what has not moved, ask something else.
+  // The beginning, the lanes and the end of a move, and the list of what has not moved, ask something else.
   const others = [
+    "backend/src/services/copy-lanes-record.ts",
     "backend/src/services/dataset-migration.ts",
     "backend/src/services/migration-record.ts",
   ];

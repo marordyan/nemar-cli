@@ -10,7 +10,7 @@
  *
  * Real engine: every migration on bun:sqlite behind realD1, real Hono dispatch through the real
  * middleware with a real hashed token, the stateful GitHub stand-in on 127.0.0.1 reached through
- * `NEMAR_GITHUB_API_URL`, and a local Resend (helpers/resend.ts) that takes the real email send.
+ * `NEMAR_GITHUB_API_URL`, and the recording EMAIL binding that takes the real email send.
  * The failure is a real one: a trigger makes the database refuse the delete of the account's upload
  * permissions, which aborts the whole dataset-grant batch, as a D1 error would.
  */
@@ -21,13 +21,13 @@ import { Hono } from "hono";
 import { adminRoutes } from "../src/routes/admin";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { nextTestDatasetId } from "./helpers/fixture-ids";
 import {
   type CollaboratorStandIn,
   startCollaboratorStandIn,
 } from "./helpers/github-collaborators-standin";
-import { type CapturedEmail, sendsTo, withFakeResend } from "./helpers/resend";
 
 const PAT = "fx2929-standin-token";
 const OWNER_KEY = "fx2929-owner-key-0123456789abcdef0123456789abcdef";
@@ -139,7 +139,7 @@ function env(d1: D1Database = realD1(db)): Bindings {
     DB: d1,
     ENVIRONMENT: "test",
     GITHUB_ADMIN_PAT: PAT,
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     // One exact address: the revoked account's, so its revocation email passes the delivery fence.
     DEV_EMAIL_ALLOWLIST: TARGET_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
@@ -161,7 +161,7 @@ async function post(
 
 const revoke = (d1?: D1Database) => post("/admin/revoke/fx2929-target", OWNER_KEY, d1);
 
-const revocationEmails = (calls: CapturedEmail[]) =>
+const revocationEmails = (calls: SentMail[]) =>
   sendsTo(calls, TARGET_EMAIL).filter((s) => s.subject.includes(REVOKED_SUBJECT));
 
 /** The database refuses to delete the target's upload permissions, which aborts the whole batch. */
@@ -202,7 +202,7 @@ beforeEach(async () => {
 
 describe("the dataset-grant batch fails after the revocation committed", () => {
   test("the first revoke answers 500 naming what is left; revoking again finishes it, with one email and one user_revoked row", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const allow = refuseGrantRemoval();
 
       const first = await revoke();
@@ -277,7 +277,7 @@ describe("the dataset-grant batch fails after the revocation committed", () => {
   });
 
   test("a repeat whose batch fails too answers 500 with what is left, sends nothing and records nothing", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const allow = refuseGrantRemoval();
       expect((await revoke()).status).toBe(500);
       expect(revocationEmails(calls)).toHaveLength(1);
@@ -305,7 +305,7 @@ describe("the dataset-grant batch fails after the revocation committed", () => {
 
 describe("GitHub fails during the revoke", () => {
   test("the removals stay owed, and revoking again does them instead of answering 409", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       github.failEverything = 500;
 
       const first = await revoke();
@@ -334,7 +334,10 @@ describe("GitHub fails during the revoke", () => {
 describe("what a repeat says", () => {
   test("GitHub still down: the answer names how many removals are still owed, not 'finished'", async () => {
     github.failEverything = 500;
-    expect((await revoke()).status).toBe(200);
+    await withMailCapture(async (calls) => {
+      expect((await revoke()).status).toBe(200);
+      expect(revocationEmails(calls)).toHaveLength(1);
+    });
 
     const repeat = await revoke();
 
@@ -352,7 +355,10 @@ describe("what a repeat says", () => {
        VALUES (?, 'Owned Fixture', ?, ?, 0, 'private', 'active')`,
     ).run(owned, targetId, `nemarDatasets/${owned}`);
     github.addCollaborator(owned, TARGET_LOGIN, "maintain");
-    expect((await revoke()).status).toBe(200);
+    await withMailCapture(async (calls) => {
+      expect((await revoke()).status).toBe(200);
+      expect(revocationEmails(calls)).toHaveLength(1);
+    });
     expect(openOwed()).toBe(0);
 
     const repeat = await revoke();
@@ -368,7 +374,7 @@ describe("what a repeat says", () => {
 
 describe("two revokes that both read the account as approved", () => {
   test("only the one whose status write committed sends the email and writes user_revoked", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The other revoke commits between this request's read of the account and its batch.
       let landed = false;
       const racing = interceptingD1(
@@ -405,7 +411,7 @@ describe("two revokes that both read the account as approved", () => {
 
 describe("the request that committed is cut off after its commit", () => {
   test("a repeat records the revocation and sends the one email the first request never sent", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The first request commits the revocation and then never gets further: its dataset-grant
       // batch never answers, as when the client hangs up and the Worker is cancelled.
       let reachedGrants: () => void = () => {};
@@ -492,7 +498,7 @@ async function revokeCutOff(): Promise<void> {
 
 describe("the revocation email is sent once", () => {
   test("a username given after the revoke does not make the record look missing", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // Revoked while it had no username: its row is keyed on the numeric id.
       db.query("UPDATE users SET username = NULL WHERE id = ?").run(targetId);
       expect((await post(`/admin/revoke/by-id/${targetId}`, OWNER_KEY)).status).toBe(200);
@@ -510,7 +516,7 @@ describe("the revocation email is sent once", () => {
   });
 
   test("the record of an earlier revocation does not stand for a later one", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await revoke()).status).toBe(200);
       expect(revocationEmails(calls)).toHaveLength(1);
       // Time passes; the account is approved again, then revoked again and cut off after the commit.
@@ -533,7 +539,7 @@ describe("the revocation email is sent once", () => {
   });
 
   test("a repeat that lands between the commit and the email: one email in all", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The repeat runs, through the real route, just before the committing request's claim.
       let landed: { status: number; body: Record<string, unknown> } | null = null;
       const racing = interceptingD1(realD1(db), async (sql) => {

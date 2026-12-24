@@ -10,7 +10,7 @@
  * The target user carries no aws_iam_username (so the IAM-revocation
  * branch is skipped -- no AWS calls), no dataset_collaborators rows and no
  * owned datasets (so the GitHub-removal loop has nothing to iterate -- no
- * GitHub calls), and RESEND_API_KEY is left unset with ENVIRONMENT="test"
+ * GitHub calls), and the EMAIL binding is absent with ENVIRONMENT="test"
  * and no DEV_EMAIL_ALLOWLIST, so the new #957 delivery fence
  * (services/email.ts) refuses the revocation email before any network
  * call, landing on the existing "email failed, non-fatal" catch branch
@@ -88,7 +88,7 @@ function env(): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
   } as Bindings;
 }
 

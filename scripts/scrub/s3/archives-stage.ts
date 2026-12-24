@@ -21,6 +21,7 @@
 
 import { rm } from "node:fs/promises";
 import path from "node:path";
+import { archivesPrefix, publicStorageRoot, zarrPrefix } from "../../../shared/storage-location";
 import { parsePlan } from "../contract";
 import {
   EXIT,
@@ -70,7 +71,7 @@ export async function dropArchivesStage(o: DropArchivesOptions): Promise<number>
   checkDataset(plan.dataset);
   requireCompletePlan(plan);
   const dataset = plan.dataset;
-  const prefix = `${dataset}/archives/`;
+  const prefix = archivesPrefix(publicStorageRoot(dataset));
   // A proof from an earlier run must not outlive this one: it holds only once this run ends well.
   await rm(path.join(o.dir, "archives-dropped.json"), { force: true });
 
@@ -80,7 +81,7 @@ export async function dropArchivesStage(o: DropArchivesOptions): Promise<number>
   await checkScrubProofs(o.dir, plan, planBytes, o, refusals);
 
   return withCtx(o, plan.bucket, async (ctx) => {
-    const zarrCurrent = await hasCurrentKey(ctx, `${dataset}/zarr/`);
+    const zarrCurrent = await hasCurrentKey(ctx, zarrPrefix(publicStorageRoot(dataset)));
     await checkZarrProof(o.dir, dataset, planBytes, zarrCurrent, refusals);
 
     const found = await listPrefixVersions(ctx, prefix);

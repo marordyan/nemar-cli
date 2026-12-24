@@ -42,6 +42,7 @@ import { JOB_ENVIRONMENT_HELP, JOB_PATHS_SUMMARY } from "../lib/compute/job-envi
 import { type Prepared, prepareSubmission } from "../lib/compute/prepare.js";
 import { uploadBundle } from "../lib/compute/upload.js";
 import { READ_TIMEOUT_MS, type WaitOutcome, waitForJob } from "../lib/compute/wait.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 import { suFixed } from "./compute-read.js";
 
@@ -148,25 +149,22 @@ function estimate(prepared: Prepared): number | null {
   }
 }
 
-function printDryRun(prepared: Prepared, json: boolean): void {
+async function printDryRun(prepared: Prepared, json: boolean): Promise<void> {
   const spec = prepared.request.spec;
   const hold = estimate(prepared);
   if (json) {
-    console.log(
-      JSON.stringify(
-        {
-          dry_run: true,
-          request: prepared.request,
-          archive: prepared.bundle
-            ? { size: prepared.bundle.size, sha256: prepared.bundle.sha256 }
-            : null,
-          files: prepared.bundle ? prepared.bundle.manifest.files.length : 0,
-          content_bytes: prepared.bundle ? prepared.bundle.contentBytes : 0,
-          estimated_hold_milli: hold,
-        },
-        null,
-        2,
-      ),
+    await writeJson(
+      {
+        dry_run: true,
+        request: prepared.request,
+        archive: prepared.bundle
+          ? { size: prepared.bundle.size, sha256: prepared.bundle.sha256 }
+          : null,
+        files: prepared.bundle ? prepared.bundle.manifest.files.length : 0,
+        content_bytes: prepared.bundle ? prepared.bundle.contentBytes : 0,
+        estimated_hold_milli: hold,
+      },
+      2,
     );
     return;
   }
@@ -362,7 +360,7 @@ export const submitCommand = new Command("submit")
       const prepared = result.prepared;
 
       if (o.dryRun) {
-        printDryRun(prepared, json);
+        await printDryRun(prepared, json);
         return;
       }
       if (!requireSignedIn()) return;
@@ -444,7 +442,7 @@ async function send(prepared: Prepared, o: SubmitOptions, json: boolean): Promis
   }
 
   if (!o.wait) {
-    if (json) console.log(JSON.stringify(answer, null, 2));
+    if (json) await writeJson(answer, 2);
     else {
       console.log(
         chalk.dim(`  Watch it: nemar compute status ${jobId}   Logs: nemar compute logs ${jobId}`),
@@ -525,7 +523,7 @@ async function waitAndReport(
   });
   if (json) {
     const final: unknown = latest ?? lastAnswer;
-    console.log(JSON.stringify(final, null, 2));
+    await writeJson(final, 2);
   }
   reportOutcome(outcome, jobId, json);
 }

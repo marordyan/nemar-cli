@@ -81,10 +81,11 @@ import { serveRecordingViews } from "../services/quality-serve.js";
 import type { Bindings } from "../types/bindings.js";
 
 const DERIVATIVE_FIELDS = `cd.key, cd.dataset_id, cd.recipe, cd.version, cd.recipe_version, cd.input, cd.retention, cd.stored_at,
-       cd.quality_plugins, cd.checkpoint_map, cd.job_id, cd.location, COALESCE(e.epoch, 0) AS epoch`;
+       cd.quality_plugins, cd.checkpoint_map, cd.job_id, cd.location, j.image_digest, COALESCE(e.epoch, 0) AS epoch`;
 
 const GATED_FROM = `FROM datasets d
   JOIN compute_derivatives cd ON cd.dataset_id = d.dataset_id AND cd.recipe = ?2
+  LEFT JOIN compute_jobs j ON cd.checkpoint_map IS NULL AND j.id = cd.job_id
   LEFT JOIN dataset_quality_epochs e ON e.dataset_id = d.dataset_id
  WHERE d.dataset_id = ?1 AND ${QUALITY_DATASET_GATE_SQL}`;
 

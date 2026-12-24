@@ -16,7 +16,6 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { findRecipe } from "../../shared/compute-recipes";
 import { runComputeAdvanceCron } from "../src/services/compute-advance";
 import {
   type TerminalPlan,
@@ -49,6 +48,7 @@ import {
 import {
   drive,
   finishAtTapis,
+  fixtureRecipe,
   floorOutputs,
   fundPipelines,
   seedEegDataset,
@@ -71,9 +71,9 @@ beforeEach(async () => {
   await fx.reset();
 }, COMPUTE_RESET_BUDGET_MS);
 
-const floor = findRecipe("nemar-floor");
+const floor = fixtureRecipe("nemar-floor");
 if (!floor) throw new Error("no nemar-floor");
-const ica = findRecipe("nemar-ica");
+const ica = fixtureRecipe("nemar-ica");
 if (!ica) throw new Error("no nemar-ica");
 const ADMIN = { kind: "admin", userId: 1 } as const;
 
@@ -279,6 +279,7 @@ describe("a dataset that keeps failing", () => {
     word: string,
     chargedMilli: number,
     ageDays = 0,
+    detail: string | null = null,
   ): Promise<void> {
     const dispatched = await dispatchPipelineJob(env, {
       recipe: "nemar-floor",
@@ -287,9 +288,9 @@ describe("a dataset that keeps failing", () => {
     });
     if (!dispatched.ok) throw new Error(`not dispatched: ${JSON.stringify(dispatched)}`);
     await env.DB.prepare(
-      "UPDATE compute_jobs SET state = 'failed', failure_code = ?2, charged_milli = ?3 WHERE id = ?1",
+      "UPDATE compute_jobs SET state = 'failed', failure_code = ?2, charged_milli = ?3, failure_detail = ?4 WHERE id = ?1",
     )
-      .bind(dispatched.jobId, word, chargedMilli)
+      .bind(dispatched.jobId, word, chargedMilli, detail)
       .run();
     await syncPipelineStamps(env);
     await env.DB.prepare(
@@ -323,6 +324,38 @@ describe("a dataset that keeps failing", () => {
     expect(await pipelineCandidates(env, floor, 10)).toHaveLength(1);
     await env.DB.prepare("DELETE FROM compute_pipeline_stamps").run();
     await failedRun(env, "staging_failed", 0);
+    expect(await pipelineCandidates(env, floor, 10)).toHaveLength(1);
+  });
+
+  test("a consumed failure keeps its own stamp word and cooldown with a platform detail", async () => {
+    const env = await world(["nm000104"]);
+    await failedRun(env, "result_upload_failed", 0, 0, "upload_failed");
+    expect(
+      await env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps").first(),
+    ).toEqual({ refusal_code: "result_upload_failed" });
+    expect(await pipelineCandidates(env, floor, 10)).toHaveLength(0);
+  });
+
+  test("a declared platform detail keeps the charged job's cooldown", async () => {
+    const env = await world(["nm000104"]);
+    await failedRun(env, "runtime_error", 2500, 1, "scratch_unavailable");
+    expect(
+      await env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps").first(),
+    ).toEqual({ refusal_code: "platform_failure" });
+    // Past the interruption backoff, the charge still keeps the dataset out of the queue.
+    expect(await pipelineCandidates(env, floor, 10)).toHaveLength(0);
+    await env.DB.prepare(
+      "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', '-8 days')",
+    ).run();
+    expect(await pipelineCandidates(env, floor, 10)).toHaveLength(1);
+  });
+
+  test("a platform code with a detail declared for a different code keeps its own stamp word", async () => {
+    const env = await world(["nm000104"]);
+    await failedRun(env, "code_fetch_failed", 0, 0, "scratch_unavailable");
+    expect(
+      await env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps").first(),
+    ).toEqual({ refusal_code: "code_fetch_failed" });
     expect(await pipelineCandidates(env, floor, 10)).toHaveLength(1);
   });
 
@@ -680,6 +713,7 @@ describe("the dry run", () => {
     expect(dry.config).toEqual({
       compute_enabled: true,
       runtime_image: true,
+      release: "none",
       pipelines_account: true,
       tapis_configured: true,
     });
@@ -710,6 +744,7 @@ describe("the dry run", () => {
     expect(dry.config).toEqual({
       compute_enabled: false,
       runtime_image: false,
+      release: "none",
       pipelines_account: true,
       tapis_configured: true,
     });

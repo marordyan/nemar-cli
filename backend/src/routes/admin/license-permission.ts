@@ -47,7 +47,6 @@
  *   502 lineage_unavailable (no open request, and the lineage could not be computed now)
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { INVALID_DATASET_ID_MESSAGE } from "../../../../shared/contract/publication.js";
 import {
@@ -70,6 +69,7 @@ import {
   permissionBasisOf,
 } from "../../../../shared/license-permission.js";
 import { AUDIT_IF_PREVIOUS_CHANGED_SQL, auditLogParams } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { ACTIVE_REQUEST_TAIL_SQL } from "../../services/approval-dispatch";
 import { isValidDatasetId } from "../../services/datasetId";
 import { currentDatasetLineage } from "../../services/license-evidence";

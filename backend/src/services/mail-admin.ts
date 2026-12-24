@@ -652,7 +652,6 @@ async function sendAndRecord(
       ticket.requester_email,
       subject,
       textToHtml(text),
-      env.RESEND_API_KEY ?? "",
       from,
       replyTo,
       isDev,

@@ -13,11 +13,12 @@
  *    record the detail; a clean 'ready' clears zarr_failed_at.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { zarrFailureColumns } from "../backend/src/routes/callbacks/zarr-ready";
+import { freshDb } from "../backend/test/helpers/d1";
 
 describe("zarrFailureColumns (#774)", () => {
   test("clean run: no errors -> cleared, hadErrors false", () => {
@@ -152,50 +153,20 @@ describe("zarrFailureColumns (#774)", () => {
   });
 });
 
-describe("migration 0046 + zarr-ready handler SQL", () => {
-  let db: Database;
-
-  beforeEach(() => {
-    db = new Database(":memory:");
-    // Minimal datasets slice the zarr-ready UPDATEs touch (zarr_* columns from
-    // 0035/0038), then apply the ACTUAL 0046 migration on top.
-    db.run(`
-      CREATE TABLE datasets (
-        dataset_id TEXT PRIMARY KEY,
-        zarr_status TEXT,
-        zarr_converted_at TEXT,
-        zarr_store_count INTEGER,
-        zarr_index_etag TEXT,
-        zarr_source_commit TEXT,
-        zarr_checked_at TEXT
-      );
-    `);
-    const m0046 = readFileSync(
-      join(import.meta.dir, "..", "backend/src/db/migrations/0046_dataset_zarr_failures.sql"),
-      "utf8",
-    );
-    db.run(m0046);
-    db.run("INSERT INTO datasets (dataset_id, zarr_status) VALUES ('on007523', NULL)");
-  });
-
-  const READY_SQL = `UPDATE datasets
-     SET zarr_status='ready', zarr_converted_at=datetime('now'), zarr_store_count=?,
-         zarr_index_etag=?, zarr_source_commit=?, zarr_errors=?, zarr_failure_count=?,
-         zarr_deterministic=?, zarr_data_failures=?,
-         zarr_failed_at = CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END
-     WHERE dataset_id=?`;
-  const FAILED_SQL = `UPDATE datasets
-     SET zarr_status='failed', zarr_errors=?, zarr_failure_count=?, zarr_deterministic=?,
-         zarr_data_failures=?, zarr_failed_at=datetime('now')
-     WHERE dataset_id=?`;
-  const CONVERTING_SQL = `UPDATE datasets
-     SET zarr_status='pending', zarr_errors=NULL, zarr_failure_count=NULL,
-         zarr_deterministic=NULL, zarr_data_failures=NULL, zarr_failed_at=NULL
-     WHERE dataset_id=?`;
-  const row = () =>
-    db.query("SELECT * FROM datasets WHERE dataset_id='on007523'").get() as Record<string, unknown>;
+describe("migration 0046", () => {
+  const migrations = join(import.meta.dir, "..", "backend/src/db/migrations");
+  const migration = "0046_dataset_zarr_failures.sql";
+  const earlierMigrations = readdirSync(migrations)
+    .filter((file) => file.endsWith(".sql") && file < migration)
+    .sort();
+  const migrationSql = readFileSync(join(migrations, migration), "utf8");
 
   test("migration adds the 5 failure columns + the index", () => {
+    const db = freshDb(earlierMigrations);
+    db.run(
+      "INSERT INTO datasets (dataset_id, name, owner_user_id) VALUES ('on007523', 'Zarr fixture', 1)",
+    );
+    db.exec(migrationSql);
     const cols = (db.query("PRAGMA table_info(datasets)").all() as { name: string }[]).map(
       (r) => r.name,
     );
@@ -214,7 +185,36 @@ describe("migration 0046 + zarr-ready handler SQL", () => {
       )
       .get();
     expect(idx).toBeTruthy();
+    db.close();
   });
+});
+
+describe("zarr-ready handler SQL", () => {
+  let db: Database;
+
+  beforeEach(() => {
+    db = freshDb();
+    db.run(
+      "INSERT INTO datasets (dataset_id, name, owner_user_id) VALUES ('on007523', 'Zarr fixture', 1)",
+    );
+  });
+
+  const READY_SQL = `UPDATE datasets
+     SET zarr_status='ready', zarr_converted_at=datetime('now'), zarr_store_count=?,
+         zarr_index_etag=?, zarr_source_commit=?, zarr_errors=?, zarr_failure_count=?,
+         zarr_deterministic=?, zarr_data_failures=?,
+         zarr_failed_at = CASE WHEN ? = 1 THEN datetime('now') ELSE NULL END
+     WHERE dataset_id=?`;
+  const FAILED_SQL = `UPDATE datasets
+     SET zarr_status='failed', zarr_errors=?, zarr_failure_count=?, zarr_deterministic=?,
+         zarr_data_failures=?, zarr_failed_at=datetime('now')
+     WHERE dataset_id=?`;
+  const CONVERTING_SQL = `UPDATE datasets
+     SET zarr_status='pending', zarr_errors=NULL, zarr_failure_count=NULL,
+         zarr_deterministic=NULL, zarr_data_failures=NULL, zarr_failed_at=NULL
+     WHERE dataset_id=?`;
+  const row = () =>
+    db.query("SELECT * FROM datasets WHERE dataset_id='on007523'").get() as Record<string, unknown>;
 
   test("partial ready run records detail + stamps zarr_failed_at", () => {
     const f = zarrFailureColumns({

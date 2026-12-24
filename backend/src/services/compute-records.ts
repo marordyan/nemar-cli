@@ -47,7 +47,6 @@
  *    files whatever the owner's limit (set against a figure a tenth of that, so now conservative).
  */
 
-import { findRecipe } from "../../../shared/compute-recipes.js";
 import { type ComputeState, LIVE_COMPUTE_STATES } from "../../../shared/compute-state.js";
 import {
   COMPUTE_DOT_SEGMENT_RE,
@@ -292,7 +291,7 @@ type Written = "written" | "present" | "conflict";
  * whatever it holds. The head comes first so a bucket that does not honour the conditional write is
  * still not asked to overwrite; the conditional write is for the race between the head and the put.
  */
-async function putOnce(
+export async function putOnce(
   bucket: R2Bucket,
   key: string,
   bytes: Uint8Array,
@@ -1138,26 +1137,35 @@ const OUTPUTS_BODY_FLOOR_BYTES = 1024 * 1024;
 /** What a Worker can read and parse as one JSON body: 64 MiB, under the platform's request limit. */
 export const OUTPUTS_BODY_CEILING_BYTES = 64 * 1024 * 1024;
 
-/** The recipe of the pipeline stamp that names a job, the newest when a hold shares it. */
-export const JOB_PIPELINE_RECIPE_SQL =
-  "SELECT recipe FROM compute_pipeline_stamps WHERE job_id = ?1 ORDER BY id DESC LIMIT 1";
+/** The job's release and newest pipeline stamp when a hold shares the job. */
+const JOB_PIPELINE_RECIPE_SQL = `SELECT s.recipe, s.recipe_version AS version,
+    j.image_digest AS imageDigest
+  FROM compute_pipeline_stamps s JOIN compute_jobs j ON j.id = s.job_id
+  WHERE s.job_id = ?1 ORDER BY s.id DESC LIMIT 1`;
 
 /**
  * The most outputs a job may list (owner decision of 2026-11-23): a NEMAR pipeline job (source `pipeline`, named
  * by a pipeline stamp) whose recipe declares its own `resultLimits` may list up to the recipe's `maxFiles`,
  * which RAISES the limit and never lowers it (an owner's policy above the recipe's value still applies); every
  * other job, a person's and a partner's included, is held to the owner's policy `maxFiles`. Never above
- * `COMPUTE_MAX_OUTPUT_FILES`. A database fault throws, so the caller answers as it does for a policy it
- * cannot read.
+ * `COMPUTE_MAX_OUTPUT_FILES`. A non-retryable release refusal grants no recipe-specific increase.
+ * A transient release read or database fault throws, so the caller can defer the decision.
  */
 export async function resultMaxFilesFor(
-  db: D1Database,
+  env: Pick<Bindings, "DB" | "COMPUTE_RECORDS">,
   job: { id: string; source: string },
   policyMaxFiles: number,
 ): Promise<number> {
   if (job.source !== "pipeline") return policyMaxFiles;
-  const row = await db.prepare(JOB_PIPELINE_RECIPE_SQL).bind(job.id).first<{ recipe: string }>();
-  const own = row ? findRecipe(row.recipe)?.resultLimits?.maxFiles : undefined;
+  const row = await env.DB.prepare(JOB_PIPELINE_RECIPE_SQL)
+    .bind(job.id)
+    .first<{ recipe: string; version: string; imageDigest: string | null }>();
+  if (!row) return policyMaxFiles;
+  // The resolver reads release objects stored through this module.
+  const { runRecipe } = await import("./pipeline-release-resolve.js");
+  const lookup = await runRecipe(env, row);
+  if (lookup.kind === "later") throw new Error(lookup.word);
+  const own = lookup.kind === "recipe" ? lookup.recipe.resultLimits?.maxFiles : undefined;
   return own === undefined
     ? policyMaxFiles
     : Math.max(policyMaxFiles, Math.min(own, COMPUTE_MAX_OUTPUT_FILES));

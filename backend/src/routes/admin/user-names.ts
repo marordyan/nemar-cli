@@ -21,10 +21,10 @@
  * to two name columns, and only for rows that have none.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { BackfillNameOutcome } from "../../../../shared/contract/publication.js";
 import { auditLogStatement } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { fetchOrcidName, orcidPubBase } from "../../services/orcid-auth";
 import type { AdminRouter } from "./shared";
 

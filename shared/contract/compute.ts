@@ -560,7 +560,10 @@ const ENV_VALUE_RE = /^[ -~]*$/;
 export const computeEnvValueSchema = z.string().max(256).regex(ENV_VALUE_RE);
 
 /** The environment a job asks for: names from the allowlist only, each a short printable value. */
-export const computeJobEnvSchema = z.record(z.enum(JOB_ENV_ALLOWLIST), computeEnvValueSchema);
+export const computeJobEnvSchema = z.partialRecord(
+  z.enum(JOB_ENV_ALLOWLIST),
+  computeEnvValueSchema,
+);
 
 // --- The job specification ---------------------------------------------------------------------
 
@@ -663,7 +666,7 @@ export function computeIsWellFormed(text: string): boolean {
  * exists on text the node cannot pass on. An environment value needs no such check: it is printable
  * ASCII, which holds no surrogate.
  */
-const processText = <T extends z.ZodTypeAny>(schema: T) =>
+const processText = <T extends z.ZodType<string>>(schema: T) =>
   schema.refine(computeIsWellFormed, {
     message: "a lone surrogate is not text a process argument can carry",
   });
@@ -694,9 +697,13 @@ export const COMPUTE_SERVING_INDEX_MAX_BYTES = 64 * 1024 * 1024;
  * tag is staged when that commit is ahead of the tag by NEMAR-owned metadata only (ADR 0144); otherwise the word
  * says why not: `index_behind_tag` (the tag is ahead of the index's commit), `index_diverged` (neither contains
  * the other, or the repository does not have the index's commit), `index_content_changed` (a path between them
- * is not NEMAR-owned metadata), `index_delta_unlisted` (GitHub lists too many changed files to show them all).
+ * is not NEMAR-owned metadata), `index_delta_unlisted` (the full delta could not be established within the
+ * listing and file limits). For the Zarr source check, a truncated or oversized recursive attribute listing
+ * is unverifiable with this word. A complete listing or compare naming more attribute files than NEMAR reads
+ * is a mismatch with the same word.
  * `source_commit_differs` is the word ADR 0141 recorded before the comparison existed. The others say the index or
- * GitHub could not be read, or the copy could not be kept.
+ * GitHub could not be read, or the copy could not be kept. For serving-index staging, each reason records an
+ * absent index, so the job can proceed without a staging fault.
  */
 export const SERVING_INDEX_ABSENT_REASONS = [
   "no_index",
@@ -1096,6 +1103,43 @@ const ComputeRunnersPolicySchema = z
 
 export type ComputeRunnersPolicy = z.infer<typeof ComputeRunnersPolicySchema>;
 
+export const PIPELINE_RELEASE_LABEL_RE = /^[0-9A-Za-z._+-]{1,64}$/;
+export const PIPELINE_RELEASE_HASH_RE = /^[0-9a-f]{64}$/;
+const pipelineReleaseImage = z
+  .object({
+    digest: z.string().regex(COMPUTE_IMAGE_DIGEST_RE),
+    manifest_sha256: z.string().regex(PIPELINE_RELEASE_HASH_RE),
+  })
+  .strict();
+export const PipelineCanarySettingsSchema = z
+  .object({
+    datasets: z.array(z.string().regex(COMPUTE_DATASET_ID_RE)).min(1).max(10),
+    recipes: z
+      .array(z.string().regex(/^[a-z0-9-]{1,64}$/))
+      .min(1)
+      .max(8),
+    input: z.enum(["zarr", "bids"]),
+  })
+  .strict();
+export type PipelineCanarySettings = z.infer<typeof PipelineCanarySettingsSchema>;
+const pipelineCanary = PipelineCanarySettingsSchema.extend({
+  candidate: pipelineReleaseImage.optional(),
+});
+export const PipelineRecomputeSchema = z.enum(["none", "new", "all"]);
+export type PipelineRecompute = z.infer<typeof PipelineRecomputeSchema>;
+export const DEFAULT_PIPELINE_RECOMPUTE = "new" satisfies PipelineRecompute;
+export const INVALID_PIPELINE_RECOMPUTE = "Use --recompute none, new or all.";
+
+const PipelineReleasePointerSchema = z
+  .object({
+    provider: z.literal("nemar"),
+    release: z.string().regex(PIPELINE_RELEASE_LABEL_RE),
+    images: z.object({ cuda: pipelineReleaseImage, cpu: pipelineReleaseImage.optional() }).strict(),
+    recompute: PipelineRecomputeSchema.optional(),
+  })
+  .strict();
+export type PipelineReleasePointer = z.infer<typeof PipelineReleasePointerSchema>;
+
 /**
  * Everything the owner sets without a deploy, validated strictly on every write
  * (`nemar admin compute policy set`, owner only, audited). A partition that has a ceiling here is
@@ -1121,6 +1165,13 @@ export const ComputePolicySchema = z
       .object({
         dailyJobCap: safeInt(0, 100_000),
         maxLiveJobs: z.object({ cpu: safeInt(0, 1000), gpu: safeInt(0, 1000) }).strict(),
+        /**
+         * Dispatch uses CUDA for every recipe (owner, 2026-11-27). CPU is recorded only.
+         * A pre-release Worker without the forward-read shim finds a policy with this key unreadable.
+         */
+        release: PipelineReleasePointerSchema.optional(),
+        canary: pipelineCanary.optional(),
+        revoked: z.array(z.string().regex(COMPUTE_IMAGE_DIGEST_RE)).max(64).optional(),
       })
       .strict(),
     clients: z.record(z.string().regex(CLIENT_ID_RE), ComputeClientCapsSchema),
@@ -1207,6 +1258,20 @@ export const ComputePolicySchema = z
       .optional(),
   })
   .strict();
+
+/**
+ * Reads provider and publication settings written by 0.10.79 and later Workers.
+ * A 0.10.78 policy write drops `pipelines.providers` and unknown members of `pipelines.release`
+ * written by a later Worker. Re-apply those settings after rolling forward.
+ */
+export const ComputePolicyReadSchema = ComputePolicySchema.extend({
+  pipelines: ComputePolicySchema.shape.pipelines
+    .extend({
+      providers: z.unknown().optional(),
+      release: PipelineReleasePointerSchema.strip().optional(),
+    })
+    .transform(({ providers: _providers, ...pipelines }) => pipelines),
+});
 
 export type ComputePolicy = z.infer<typeof ComputePolicySchema>;
 
@@ -1295,7 +1360,13 @@ export const LauncherResultSchema = z
   .object({
     job_id: jobIdSchema,
     failure_code: z.enum(LAUNCHER_FAILURE_CODES).nullable(),
-    detail: z.string().regex(COMPUTE_WORD_RE).nullable(),
+    detail: z
+      .string()
+      .regex(COMPUTE_WORD_RE)
+      .nullable()
+      .describe(
+        "A launcher detail word. runner_stopping under runtime_error means the runner service stopped.",
+      ),
     exit_number: z.number().int(),
     entry_exit_code: entryExitCodeSchema,
   })

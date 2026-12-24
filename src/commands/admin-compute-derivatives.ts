@@ -40,6 +40,7 @@ import {
 } from "../lib/api/compute.js";
 import { ApiError } from "../lib/api/errors.js";
 import { YES_DESCRIPTION, YES_OPTION, confirm } from "../lib/confirm.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 /** The most datasets one sync may name: the Worker's `DERIVATIVE_SYNC_DATASETS_MAX`, which it enforces. */
@@ -325,7 +326,7 @@ derivativesCommand
       const query = params.toString();
       const res = await get(`/admin/compute/derivatives${query ? `?${query}` : ""}`, ListSchema);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (res.derivatives.length === 0) say("No derivatives.");
@@ -350,7 +351,7 @@ derivativesCommand
     try {
       const res = await get(`/admin/compute/derivatives/${key}`, ShowSchema);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       const r = res.derivative;
@@ -420,7 +421,7 @@ derivativesCommand
           o.allowPartial === true ? { class: klass, allow_partial: true } : { class: klass },
           PromoteSchema,
         );
-        if (json) console.log(JSON.stringify(res, null, 2));
+        if (json) await writeJson(res, 2);
         else {
           say(`raised to ${word(res.derivative.retention)}: ${rowLine(res.derivative)}`);
           for (const parent of res.parents ?? []) {
@@ -485,7 +486,7 @@ derivativesCommand
     try {
       const res = await post("/admin/compute/derivatives/sync", body, DerivativeSyncResponseSchema);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(
@@ -580,7 +581,7 @@ derivativesCommand
           o.reference,
         );
         if (json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         const r = res.derivative;
@@ -632,7 +633,7 @@ derivativesCommand
         if (!json) say(relocateLine(res));
         if (o.untilDone !== true || res.step === "done") break;
         if (call >= RELOCATE_MAX_CALLS) {
-          if (json) console.log(JSON.stringify(answers, null, 2));
+          if (json) await writeJson(answers, 2);
           failMessage(
             `The relocation is not done after ${RELOCATE_MAX_CALLS} calls; run the command again to go on.`,
             { json, answered: true },
@@ -641,9 +642,9 @@ derivativesCommand
         }
       }
     } catch (err) {
-      if (json && answers.length > 0) console.log(JSON.stringify(answers, null, 2));
+      if (json && answers.length > 0) await writeJson(answers, 2);
       failRequest(err, json, "Could not relocate the derivative.");
       return;
     }
-    if (json) console.log(JSON.stringify(o.untilDone === true ? answers : answers[0], null, 2));
+    if (json) await writeJson(o.untilDone === true ? answers : answers[0], 2);
   });

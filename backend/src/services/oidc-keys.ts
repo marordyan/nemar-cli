@@ -98,7 +98,7 @@ function requireSecret(env: Pick<Bindings, "OIDC_SECRET">): string {
   return secret;
 }
 
-const textBytes = (s: string): Uint8Array => new TextEncoder().encode(s);
+const textBytes = (s: string) => new TextEncoder().encode(s);
 
 // ---------------------------------------------------------------------------------------------
 // Key generation

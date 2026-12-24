@@ -7,7 +7,8 @@
  * username: each piece is `true` or `false`, the environment is one of three words, and the two
  * calls are `ok`, `unconfigured`, `skipped` or the KIND of the error they failed with
  * (`TapisError.kind`, never its message). The names of what is missing (`TAPIS_PASSWORD:missing`)
- * are the Worker's own binding names, which this repository publishes.
+ * are the Worker's own binding names, which this repository publishes. `storage.results_stored`
+ * reports only aggregate byte totals.
  *
  * ONE MINT AND ONE HEALTH CALL, made now: the token is minted afresh (`mintTapisToken`, which asks
  * Tapis whatever the cache holds and keeps nothing), so the answer is about the credential, not
@@ -25,9 +26,11 @@
  * `valid`. The reference itself is never echoed.
  */
 
+import type { ComputePolicy } from "../../../shared/contract/compute";
 import type { ComputeStatusResponse } from "../../../shared/contract/compute-admin";
 import type { Bindings } from "../types/bindings";
 import { CANCEL_PENDING_FAILED_SQL, COPY_ABANDONED_COUNT_SQL } from "./compute-lifecycle";
+import { STORED_RESULTS_SQL } from "./compute-outputs";
 import { PARTNER_CAPPED_NO_FINAL_SQL } from "./compute-partner-excess";
 import { pipelinesAccountId } from "./compute-pipeline";
 import { ComputePolicyUnreadable, getPolicy } from "./compute-policy";
@@ -130,18 +133,36 @@ async function attentionCounts(
 /** The tenant ceiling and its counts, and whether the owner's policy could not be read (then no facts). */
 interface TenantRead {
   facts: TenantFacts | null;
+  policy: ComputePolicy | null;
   unreadable: boolean;
 }
 
 async function readTenant(db: D1Database): Promise<TenantRead> {
   try {
-    return { facts: await tenantFacts(db, (await getPolicy(db)).policy), unreadable: false };
+    const { policy } = await getPolicy(db);
+    return { facts: await tenantFacts(db, policy), policy, unreadable: false };
   } catch (err) {
     // Only an unreadable policy is a finding; a database fault is the route's own failure.
     if (!(err instanceof ComputePolicyUnreadable)) throw err;
     console.error("[compute-status] policy unreadable: version", err.version);
-    return { facts: null, unreadable: true };
+    return { facts: null, policy: null, unreadable: true };
   }
+}
+
+async function storedResults(
+  db: D1Database,
+  policy: ComputePolicy | null,
+): Promise<NonNullable<ComputeStatusResponse["storage"]["results_stored"]> | null> {
+  if (policy === null) return null;
+  const row = await db
+    .prepare(STORED_RESULTS_SQL)
+    .bind(`-${policy.retention.resultsDays} days`)
+    .first<{ first_party: number; others: number }>();
+  return {
+    first_party_bytes: row?.first_party ?? 0,
+    others_bytes: row?.others ?? 0,
+    total_limit_bytes: policy.resultLimits.maxStoredBytesTotal,
+  };
 }
 
 /** Whether any pool of the platform's budget `key` has a grant: a hold on a person's job needs `people`. */
@@ -200,7 +221,10 @@ export async function computeStatus(
     platformGranted(env.DB, "pipelines"),
     readTenant(env.DB),
   ]);
-  const attention = await attentionCounts(env.DB, tenant);
+  const [attention, resultsStored] = await Promise.all([
+    attentionCounts(env.DB, tenant),
+    storedResults(env.DB, tenant.policy),
+  ]);
 
   return {
     switches: {
@@ -220,6 +244,7 @@ export async function computeStatus(
       records_binding: Boolean(env.COMPUTE_RECORDS),
       results_binding: Boolean(env.COMPUTE_RESULTS),
       signing_configured: computeS3(env) !== null,
+      results_stored: resultsStored,
     },
     // PRESENCE ONLY, never a value. The ACCESS reports wait until BOTH are set (`accessReportConfig`), so
     // the answer says each: a key without a resource name must not read as "configured".

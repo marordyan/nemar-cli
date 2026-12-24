@@ -1,7 +1,7 @@
 # ADR 0086: Publication requests are screened for identifiers in CI, and the admin mail waits for the verdict
 
 **Status:** accepted
-**Amended by:** ADR 0157 (on an OpenNeuro mirror the server records the acknowledgment itself)
+**Amended by:** ADR 0157 (on an OpenNeuro mirror the server records the acknowledgment itself); superseded in part by ADR 0188
 **Date:** 2026-10-05
 **Owner:** Seyed Yahya Shirazi
 

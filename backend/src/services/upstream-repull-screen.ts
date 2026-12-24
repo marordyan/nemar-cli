@@ -4,7 +4,7 @@
  *
  * A re-pull makes no publication request, so the identifier screen gates its merge instead: it is
  * dispatched with `ref=<head sha>` and a callback bound to the re-pull row, and a merge needs it
- * `clear` or carrying an administrator's recorded acknowledgment (ADR 0086). The workflow and the
+ * `clear` or carrying a recorded acknowledgment. The workflow and the
  * report are the publication screen's (`run-identifier-screen`, `shared/identifier-screen-report.ts`);
  * the row is `upstream_repull_screens` (migration 0106), one per screened commit of one of the
  * re-pull's two pull requests, and the token is a kind of its own.
@@ -24,6 +24,7 @@
  * them into a pass.
  */
 
+import { OPENNEURO_MIRROR_ID_RE } from "../../../shared/content-recovery-report.js";
 import {
   DATASET_STATUSES,
   type ScreenGate,
@@ -41,7 +42,13 @@ import {
   type RepullRow,
   TERMINAL_STATUSES,
 } from "../../../shared/repull-state.js";
+import {
+  type ImportAttestationRow,
+  attestedKeySetOf,
+  repullScreenAttested,
+} from "../../../shared/upstream-ack.js";
 import { AUDIT_IF_PREVIOUS_CHANGED_SQL, auditLogParams } from "../db/audit-log.js";
+import { SYSTEM_USER_ID } from "../lib/constants.js";
 import type { Bindings } from "../types/bindings.js";
 import { getDatasetsAuth } from "./github-auth.js";
 import { signIdentifierRepullCallbackToken } from "./github/callback-tokens.js";
@@ -136,6 +143,10 @@ const SCREEN_FAILED_SQL = `UPDATE upstream_repull_screens
 const SCREEN_ACK_SQL = `UPDATE upstream_repull_screens
   SET ack_by = ?, ack_reason = ?, ack_at = datetime('now')
   WHERE id = ? AND status = ? AND ack_at IS NULL`;
+
+const ATTESTED_SCREEN_ACK_SQL = `${SCREEN_ACK_SQL} AND report = ?
+  AND EXISTS (SELECT 1 FROM upstream_repulls WHERE id = upstream_repull_screens.repull_id
+    AND status NOT IN (${TERMINAL_LIST}) AND counts = ?)`;
 
 // ----------------------------------------------------------------------------
 // Rows and views
@@ -443,6 +454,106 @@ export async function storeRepullScreenResult(
   return { stored: true, state, error };
 }
 
+type AttestedRepullScreenAck =
+  | { status: "acknowledged" | "retry" }
+  | {
+      status: "not-covered";
+      cause:
+        | "dataset-ineligible"
+        | "screen-unavailable"
+        | "attestation-not-carried"
+        | "report-mismatch"
+        | "attestation-missing"
+        | "attestation-malformed"
+        | "key-set-mismatch"
+        | "screen-ineligible"
+        | "screen-changed";
+    };
+
+/**
+ * Record the acknowledgment from "The server acknowledges a mirror's unchecked FIF recordings
+ * only by their attested annex keys". The write binds the exact report and the plan counts read.
+ */
+export async function acknowledgeAttestedRepullScreen(
+  db: D1Database,
+  { datasetId, screenId }: { datasetId: string; screenId: number },
+): Promise<AttestedRepullScreenAck> {
+  if (!OPENNEURO_MIRROR_ID_RE.test(datasetId)) {
+    return { status: "not-covered", cause: "dataset-ineligible" };
+  }
+  try {
+    const row = await db
+      .prepare(
+        `SELECT s.repull_id, s.pr, s.sha, s.status, s.report, r.counts
+         FROM upstream_repull_screens s JOIN upstream_repulls r ON r.id = s.repull_id
+         WHERE s.id = ? AND r.dataset_id = ? AND r.status NOT IN (${TERMINAL_LIST})
+           AND s.status = 'unchecked' AND s.ack_at IS NULL`,
+      )
+      .bind(screenId, datasetId)
+      .first<
+        Pick<RepullScreenRow, "repull_id" | "pr" | "sha" | "status" | "report"> & { counts: string }
+      >();
+    if (!row) return { status: "not-covered", cause: "screen-unavailable" };
+    if (JSON.parse(row.counts)?.fif_attestation_carried !== 1) {
+      return { status: "not-covered", cause: "attestation-not-carried" };
+    }
+    const report = readStoredReport(row.report);
+    if (!report?.scan || report.head !== row.sha || report.scan.id !== datasetId) {
+      return { status: "not-covered", cause: "report-mismatch" };
+    }
+
+    const job = await db
+      .prepare(
+        `SELECT status, scrub_unchecked_keys, scrub_unchecked_digest, scrub_unchecked, scrub_unchecked_total
+         FROM import_jobs WHERE dataset_id = ? AND source = 'openneuro'`,
+      )
+      .bind(datasetId)
+      .first<ImportAttestationRow>();
+    const attestation = await attestedKeySetOf(job);
+    if (attestation.kind === "none") return { status: "not-covered", cause: "attestation-missing" };
+    if (attestation.kind === "malformed") {
+      return { status: "not-covered", cause: "attestation-malformed" };
+    }
+
+    const { count, digest } = attestation.keySet;
+    const short = report.scan.fif_short_keys;
+    if (short?.count !== count || short.digest !== digest) {
+      return { status: "not-covered", cause: "key-set-mismatch" };
+    }
+    if (!repullScreenAttested(report, attestation.keySet)) {
+      return { status: "not-covered", cause: "screen-ineligible" };
+    }
+    const reason = `Server: the ${count} FIF recording(s) NEMAR could not read are exactly the annex keys the import attested unchecked; nothing else in this screen needs a person.`;
+    const results = await db.batch([
+      db
+        .prepare(ATTESTED_SCREEN_ACK_SQL)
+        .bind(SYSTEM_USER_ID, reason, screenId, row.status, row.report, row.counts),
+      db.prepare(AUDIT_IF_PREVIOUS_CHANGED_SQL).bind(
+        ...auditLogParams({
+          userId: SYSTEM_USER_ID,
+          action: "repull_screen_acknowledged",
+          resourceType: "upstream_repull",
+          resourceId: String(row.repull_id),
+          details: JSON.stringify({
+            dataset_id: datasetId,
+            pr: row.pr,
+            sha: row.sha,
+            screen_state: row.status,
+            automated: true,
+            via: "repull-attested-fif",
+            fif_unchecked: { keys: count, digest },
+          }),
+        }),
+      ),
+    ]);
+    return results[0]?.meta?.changes === 1
+      ? { status: "acknowledged" }
+      : { status: "not-covered", cause: "screen-changed" };
+  } catch {
+    return { status: "retry" };
+  }
+}
+
 // ----------------------------------------------------------------------------
 // The gate
 // ----------------------------------------------------------------------------
@@ -468,9 +579,8 @@ export type RepullScreenGate =
  * Whether the screen bound to the re-pull lets `sha` of pull request `pr` go on (to its gates and
  * to its merge), for the administrator `actorId`. No network, no writes.
  *
- * `clear` passes. `acknowledge` passes only with a reason recorded on this very screen by the same
- * administrator, the publication path's rule (ADR 0086): a reason another administrator recorded
- * does not stand in for this one's. `blocks` never passes and cannot be acknowledged. `wait` and
+ * `clear` passes. `acknowledge` passes with the acting administrator's own recorded reason, or
+ * for any actor when the server recorded the attested key set. `blocks` never passes and cannot be acknowledged. `wait` and
  * `rerun` (no screen, an error, no report by the deadline) never pass. A verdict whose report does
  * not name `sha` is `unverified`. An `xx` dataset is exempt.
  *
@@ -519,7 +629,7 @@ export async function repullScreenGate(
         "The screen produced no verdict for this commit; dispatch it again and wait for its report.",
       );
     case "acknowledge":
-      if (row.ack_at === null || row.ack_by !== args.actorId) {
+      if (row.ack_at === null || (row.ack_by !== args.actorId && row.ack_by !== SYSTEM_USER_ID)) {
         return refuse(
           "acknowledge",
           "An administrator must look at what the screen reported and record a reason for this commit before it goes on.",
@@ -536,7 +646,7 @@ export async function repullScreenGate(
     view.gate === "acknowledge"
       ? {
           sql: "EXISTS (SELECT 1 FROM upstream_repull_screens WHERE id = ? AND status = ? AND ack_at IS NOT NULL AND ack_by = ?)",
-          binds: [row.id, row.status, args.actorId],
+          binds: [row.id, row.status, row.ack_by],
         }
       : {
           sql: "EXISTS (SELECT 1 FROM upstream_repull_screens WHERE id = ? AND status = ?)",
@@ -556,6 +666,7 @@ export async function acknowledgeRepullScreenRow(
   db: D1Database,
   args: { row: RepullScreenRow; datasetId: string; adminUserId: number; reason: string },
 ): Promise<boolean> {
+  if (args.adminUserId === SYSTEM_USER_ID) return false;
   const { row } = args;
   const results = await db.batch([
     db.prepare(SCREEN_ACK_SQL).bind(args.adminUserId, args.reason, row.id, row.status),

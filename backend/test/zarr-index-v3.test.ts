@@ -24,6 +24,7 @@ import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Hono } from "hono";
+import { publicStorageRoot } from "../../shared/storage-location";
 import v3Fixture from "../../test/fixtures/zarr-index-v3.json";
 import {
   parseZarrReadyBody,
@@ -697,11 +698,13 @@ describe("getZarrIndex reads raw v1 and v3 JSON off the wire", () => {
   async function readIndex(body: unknown) {
     const server = Bun.serve({
       port: 0,
-      fetch: () =>
-        new Response(JSON.stringify(body), {
-          status: 200,
-          headers: { "Content-Type": "application/json", ETag: '"abc123"' },
-        }),
+      fetch: (req) =>
+        new URL(req.url).pathname === `/${DATASET}/zarr/index.json`
+          ? new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { "Content-Type": "application/json", ETag: '"abc123"' },
+            })
+          : new Response("another key", { status: 400 }),
     });
     const realFetch = globalThis.fetch;
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -714,7 +717,7 @@ describe("getZarrIndex reads raw v1 and v3 JSON off the wire", () => {
       return realFetch(input as RequestInfo, init);
     }) as typeof fetch;
     try {
-      return await getZarrIndex(options, DATASET);
+      return await getZarrIndex(options, publicStorageRoot(DATASET));
     } finally {
       globalThis.fetch = realFetch;
       server.stop(true);

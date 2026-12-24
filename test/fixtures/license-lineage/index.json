@@ -412,10 +412,20 @@
     "case": "figshare-collection-v1",
     "registry": "figshare",
     "method": "GET",
-    "path": "/v2/collections/6979581/articles?page_size=11",
-    "url": "https://api.figshare.com/v2/collections/6979581/articles?page_size=11",
+    "path": "/v2/collections/6979581/articles?page_size=100&page=1",
+    "url": "https://api.figshare.com/v2/collections/6979581/articles?page_size=100&page=1",
     "status": 200,
     "file": "43-figshare-collection-articles.json",
+    "fetched_at": "2026-11-27T17:30:07Z"
+  },
+  {
+    "case": "figshare-collection-v1",
+    "registry": "figshare",
+    "method": "GET",
+    "path": "/v2/collections/6979581/articles?page_size=100&page=2",
+    "url": "https://api.figshare.com/v2/collections/6979581/articles?page_size=100&page=2",
+    "status": 200,
+    "file": "figshare-collection-page2-empty.json",
     "fetched_at": "2026-11-27T17:30:07Z"
   },
   {
@@ -562,10 +572,20 @@
     "case": "figshare-collection",
     "registry": "figshare",
     "method": "GET",
-    "path": "/v2/collections/3307977/articles?page_size=11",
-    "url": "https://api.figshare.com/v2/collections/3307977/articles?page_size=11",
+    "path": "/v2/collections/3307977/articles?page_size=100&page=1",
+    "url": "https://api.figshare.com/v2/collections/3307977/articles?page_size=100&page=1",
     "status": 200,
     "file": "58-figshare-collection-3307977-articles.json",
+    "fetched_at": "2026-11-27T17:30:32Z"
+  },
+  {
+    "case": "figshare-collection",
+    "registry": "figshare",
+    "method": "GET",
+    "path": "/v2/collections/3307977/articles?page_size=100&page=2",
+    "url": "https://api.figshare.com/v2/collections/3307977/articles?page_size=100&page=2",
+    "status": 200,
+    "file": "figshare-collection-page2-empty.json",
     "fetched_at": "2026-11-27T17:30:32Z"
   },
   {

@@ -95,7 +95,6 @@ function harness(overrides: Record<string, unknown> = {}): Harness {
     DB: realD1(db),
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
     EMAIL_OUTBOX: queue.queue,
     FROM_EMAIL: "NEMAR Staging <noreply@staging.nemar.test>",
@@ -936,7 +935,6 @@ describe("what a group send must name", () => {
     await expect(
       sendBroadcast(
         realD1(db),
-        "",
         "n@nemar.test",
         {
           sentById: ownerId,
@@ -1107,7 +1105,6 @@ describe("the one-click header allowlist", () => {
     const env = {
       ENVIRONMENT: "development",
       DEV_EMAIL_ALLOWLIST: "@nemar.test",
-      EMAIL_PROVIDER: "cloudflare",
       EMAIL: binding,
       API_BASE_URL: "https://api.nemar.org",
     };
@@ -1116,7 +1113,6 @@ describe("the one-click header allowlist", () => {
         "a@nemar.test",
         "s",
         "<p>h</p>",
-        "",
         "n@nemar.test",
         undefined,
         true,

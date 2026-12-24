@@ -5,6 +5,7 @@ plan_patches is exercised with a real resolver function, not a fake)."""
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from catalog_standin import base_url, serve_catalog  # type: ignore[import-not-found]
 from generate_zarr import power_line_frequency_for  # type: ignore[import-not-found]
 from patch_power_line_frequency import (  # type: ignore[import-not-found]  # noqa: E402
     current_electrode_positions,
@@ -129,7 +131,9 @@ class TestCurrentValueDescriptions(unittest.TestCase):
         self.assertIsNone(current_value_descriptions({"attributes": None}))
 
     def test_none_when_not_a_dict(self):
-        self.assertIsNone(current_value_descriptions({"attributes": {"value_descriptions": "oops"}}))
+        self.assertIsNone(
+            current_value_descriptions({"attributes": {"value_descriptions": "oops"}})
+        )
 
 
 class TestSetValueDescriptions(unittest.TestCase):
@@ -184,6 +188,47 @@ class TestSetElectrodePositions(unittest.TestCase):
         set_electrode_positions(doc, {"Cz": [0.0, 0.0, 88.0]}, "", "")
         self.assertEqual(doc["attributes"]["electrode_coordinate_system"], "")
         self.assertEqual(doc["attributes"]["electrode_coordinate_units"], "")
+
+
+class TestPublicDatasetsOnly(unittest.TestCase):
+    """`--dataset` names any id, so each one is checked before its index is read."""
+
+    SCRIPT = Path(__file__).resolve().parent / "patch_power_line_frequency.py"
+
+    def run_script(self, status: int, visibility: str) -> tuple[int, str, str]:
+        server, _ = serve_catalog(
+            lambda did: (status, {"dataset": {"dataset_id": did, "visibility": visibility}})
+        )
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "aws.log"
+            aws = Path(tmp) / "aws"
+            aws.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\nexit 1\n')
+            aws.chmod(0o755)
+            done = subprocess.run(
+                [sys.executable, str(self.SCRIPT), "--dataset", "on000001", "--apply"]
+                + ["--api-base", base_url(server)],
+                env={**os.environ, "PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"},
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            return done.returncode, done.stdout, log.read_text() if log.exists() else ""
+
+    def test_a_dataset_that_is_not_public_is_refused_before_s3(self):
+        for status, visibility in ((200, "private"), (404, "public")):
+            with self.subTest(status=status, visibility=visibility):
+                rc, out, aws_calls = self.run_script(status, visibility)
+                self.assertEqual(rc, 1, out)
+                self.assertIn("on000001: REFUSED", out)
+                self.assertEqual(aws_calls, "")
+
+    def test_a_public_dataset_is_read(self):
+        rc, out, aws_calls = self.run_script(200, "public")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("/on000001/zarr/index.json", aws_calls)
 
 
 if __name__ == "__main__":

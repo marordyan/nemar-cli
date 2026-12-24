@@ -26,6 +26,7 @@
  *
  * Epic #618 / phase 3 (#621). Companion: nemarOrg/website#63/#64/#65.
  */
+import { toBareVersion, toVersionTag } from "../../../shared/contract/version.js";
 import type { Bindings } from "../types/bindings";
 import { withheldWhileAnonymous } from "./anonymity";
 import { readPipelineExtensions } from "./compute-pipeline-progress";
@@ -40,7 +41,8 @@ import {
 } from "./data-router";
 import { parseNemarMetadata } from "./datacite";
 import { ORG_NAME } from "./github";
-import { isS3ReadRefusal, loadSummary, s3OptionsFromEnv } from "./s3";
+import { isS3ReadRefusal, loadSummary, s3OptionsFromEnv, versionArtifactKey } from "./s3";
+import { type StorageLocationRow, storageRootOf } from "./storage-root";
 
 export interface CatalogRow {
   dataset_id: string;
@@ -325,7 +327,7 @@ export function pickVersion(
 ): string | null {
   if (versionRows.length === 0) return null;
   if (requested) {
-    const stripped = requested.startsWith("v") ? requested.slice(1) : requested;
+    const stripped = toBareVersion(requested);
     const match = versionRows.find((v) => v.version === stripped);
     if (match) return match.version;
     // Asked for an unknown version: fall through to latest rather than 404 the
@@ -499,28 +501,31 @@ export async function buildPageBundle(
   // latest-version-current 'ready' from one that predates a newer published
   // version -- see its own comment for the nm000284 incident this guards.
   const archiveRow = await env.DB.prepare(
-    `SELECT archive_status, archive_size, archive_skip_reason,
+    `SELECT dataset_id, storage_location, archive_status, archive_size, archive_skip_reason,
             json_extract(sweep_stamps, '$.archive_checked_at') AS archive_checked_at
        FROM datasets WHERE dataset_id = ?`,
   )
     .bind(datasetId)
-    .first<{
-      archive_status: string | null;
-      archive_size: number | null;
-      archive_skip_reason: string | null;
-      archive_checked_at: string | null;
-    }>();
+    .first<
+      StorageLocationRow & {
+        archive_status: string | null;
+        archive_size: number | null;
+        archive_skip_reason: string | null;
+        archive_checked_at: string | null;
+      }
+    >();
+  // Gone since the gate answered: refused here, because its storage location is gone with it.
+  if (!archiveRow) throw new DatasetNotPublicError(datasetId);
+  const root = storageRootOf(archiveRow);
   const landingPayload = buildLandingPayload({
     datasetId,
     versionRows,
-    archive: archiveRow
-      ? {
-          status: archiveRow.archive_status,
-          size: archiveRow.archive_size,
-          skip_reason: archiveRow.archive_skip_reason,
-          checked_at: archiveRow.archive_checked_at,
-        }
-      : undefined,
+    archive: {
+      status: archiveRow.archive_status,
+      size: archiveRow.archive_size,
+      skip_reason: archiveRow.archive_skip_reason,
+      checked_at: archiveRow.archive_checked_at,
+    },
   });
   const resolvedVersion = pickVersion(versionParam, versionRows);
 
@@ -530,9 +535,9 @@ export async function buildPageBundle(
   const summaryPromise: Promise<unknown> =
     versionForSummary === null
       ? Promise.resolve(null) // no published version yet
-      : loadSummary(s3OptionsFromEnv(env), datasetId, versionForSummary).then((raw) => {
+      : loadSummary(s3OptionsFromEnv(env), root, versionForSummary).then((raw) => {
           if (raw === null) return null;
-          const where = `dataset=${datasetId} version=${versionForSummary} s3_key=${datasetId}/version/v${versionForSummary.replace(/^v/, "")}-summary.json`;
+          const where = `dataset=${datasetId} version=${versionForSummary} s3_key=${versionArtifactKey(root, toVersionTag(versionForSummary), "-summary")}`;
           let parsed: unknown;
           try {
             parsed = JSON.parse(raw);

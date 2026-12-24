@@ -23,7 +23,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
+import { allowLiveHosts } from "./helpers/network-guard";
 import { LIVE_TARGET_BLOCKED } from "./setup";
+
+allowLiveHosts(
+  ["data-test.nemar.org", "raw.githubusercontent.com"],
+  "Read brokered staging bytes and verify the raw GitHub control.",
+);
 
 const PRIVATE_REPO_EXEMPLAR = "xx099904";
 const ENTRY = join(import.meta.dir, "..", "src", "index.ts");

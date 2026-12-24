@@ -30,7 +30,11 @@ import { collaboratorListResponseSchema } from "../../shared/contract/collaborat
 import worker from "../src/index";
 import { datasetRoutes } from "../src/routes/datasets";
 import { reconcileCollaborators } from "../src/services/github/collaborators";
-import { mirrorReconcileRemovals, resolveRepoCollaborators } from "../src/services/repo-spec";
+import {
+  mirrorReconcileRemovals,
+  resolveApprovedWriters,
+  resolveRepoCollaborators,
+} from "../src/services/repo-spec";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, realD1, wrapD1 } from "./helpers/d1";
@@ -673,7 +677,7 @@ describe("the daily sweep in production", () => {
       github_user_id: 910_320,
       github_login: "c2-person-",
     });
-    expect(result).toMatchObject({ accepted_without_push: 1 });
+    expect(result).toMatchObject({ accepted_below_tier: 1 });
     // Stamped, so it does not stay first in line for every run after this one.
     expect(row(dataset, person).github_checked_at).toMatch(SQLITE_TIME);
   });
@@ -1013,6 +1017,50 @@ describe("the repository reconcile no longer undoes a refused handle (#2928)", (
       .writes()
       .filter((r) => r.method === "PUT")
       .map((r) => r.path.split("/").pop());
+
+  test("the repository reconcile uses the dataset tier and preserves direct roles when it is missing", async () => {
+    const dataset = addDataset();
+    const otherDataset = addDataset();
+    const entries = [
+      { login: "c2-read-", stored: "read", current: "write", wanted: "pull" },
+      { login: "c2-write-", stored: "read_write", current: "read", wanted: "push" },
+      { login: "c2-unknown-reader-", stored: null, current: "read", wanted: null },
+      { login: "c2-unknown-writer-", stored: null, current: "write", wanted: null },
+    ];
+    for (const [index, { login, stored, current }] of entries.entries()) {
+      const userId = addUser(`c2-tier-${index}`, login);
+      github.addUser(login, 921_000 + index);
+      grant(dataset, userId);
+      grant(otherDataset, userId);
+      db.query("UPDATE user_s3_permissions SET permission = 'read' WHERE s3_prefix = ?").run(
+        otherDataset,
+      );
+      if (stored === null) {
+        db.query("DELETE FROM user_s3_permissions WHERE user_id = ? AND s3_prefix = ?").run(
+          userId,
+          dataset,
+        );
+      } else {
+        db.query(
+          "UPDATE user_s3_permissions SET permission = ? WHERE user_id = ? AND s3_prefix = ?",
+        ).run(stored, userId, dataset);
+      }
+      github.addCollaborator(dataset, login, current);
+    }
+    const writers = await resolveApprovedWriters(realD1(db), dataset);
+    expect(writers).toEqual(
+      expect.arrayContaining(
+        entries.map(({ login, wanted }) => ({ login, githubUserId: null, role: wanted })),
+      ),
+    );
+    expect(writers).toHaveLength(entries.length);
+
+    const result = await reconcile(dataset);
+
+    expect(result).toMatchObject({ demoted: ["c2-read-"], promoted: ["c2-write-"], removed: [] });
+    expect([...result.untouched].sort()).toEqual(["c2-unknown-reader-", "c2-unknown-writer-"]);
+    expect(puts()).toEqual(["c2-write-", "c2-read-"]);
+  });
 
   test("a row stamped absent for a recorded account is not invited under the profile's handle", async () => {
     // What `github_handle_changed` leaves: the grant was confirmed for account 920001, which is

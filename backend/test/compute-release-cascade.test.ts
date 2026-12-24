@@ -106,7 +106,7 @@ afterAll(async () => {
 function routeEnv(): Bindings {
   return fx.env({
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
     WEB_SESSION_COOKIE_DOMAIN: "",
   });
 }
@@ -787,13 +787,13 @@ describe("the compute statements are in the SAME batch as the credential revocat
   }
 
   const engines = (): Array<{ name: string; env: Bindings }> => [
-    { name: "bun:sqlite", env: fx.env({ ENVIRONMENT: "test", RESEND_API_KEY: "" }) },
+    { name: "bun:sqlite", env: fx.env({ ENVIRONMENT: "test", EMAIL: undefined }) },
     {
       name: "Miniflare D1",
       env: fx.env({
         DB: fx.harness.d1 as D1Database,
         ENVIRONMENT: "test",
-        RESEND_API_KEY: "",
+        EMAIL: undefined,
       }),
     },
   ];

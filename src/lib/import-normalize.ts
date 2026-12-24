@@ -26,6 +26,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { objectKey, publicStorageRoot } from "../../shared/storage-location.js";
 import { type S3CredentialSource, isRefreshingCredentialSource } from "./aws-credential-source.js";
 import { configureLargefiles, gitAnnexAdd, unstageTrackedPaths } from "./git-annex/init.js";
 import { buildLargefilesExpression } from "./git-annex/policy.js";
@@ -439,7 +440,7 @@ export async function normalizeUnannexedData(args: {
       key: f.key,
       sourceUrl: null,
       source: null,
-      destUri: `s3://${bucket}/${nemarId}/objects/${f.key}`,
+      destUri: `s3://${bucket}/${objectKey(publicStorageRoot(nemarId), f.key)}`,
       origin: "local",
     });
   }
@@ -636,7 +637,7 @@ export async function normalizeImportedTree(args: {
         key,
         sourceUrl: null,
         source: null,
-        destUri: `s3://${args.bucket}/${args.nemarId}/objects/${key}`,
+        destUri: `s3://${args.bucket}/${objectKey(publicStorageRoot(args.nemarId), key)}`,
         origin: "local",
       });
     }

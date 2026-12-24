@@ -14,6 +14,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { storageRootDatasetId } from "../../shared/storage-location";
 import { ANONYMOUS_AUTHORS_LABEL } from "../src/services/anonymity";
 import {
   ANONYMITY_MAX_VERSION_IDENTIFIERS,
@@ -34,6 +35,7 @@ import {
 import { isPlaceholderAuthor } from "../src/services/submission-minimums";
 import type { Bindings } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
+import { startS3ManifestStandin } from "./helpers/s3-manifest-standin";
 
 const OWNER = {
   username: "aklovelace",
@@ -367,7 +369,14 @@ describe("what the verdict means", () => {
     seed(db, "nm000930", { authors: "Lovelace, Ada" });
     const seams = { ...cleanSeams() };
     seams.getIdentifierImpl = undefined;
-    seams.fetchZarrIndexImpl = undefined;
+    served.set("zarr/index.json", { body: "", status: 403 });
+    seams.fetchZarrIndexImpl = async (root) => {
+      const index = await fetch(
+        `http://127.0.0.1:${fileServer.port}/fixture/${storageRootDatasetId(root)}/main/zarr/index.json`,
+      );
+      if (!index.ok) throw new Error(`zarr index GET ${index.status}`);
+      return index.text();
+    };
     const res = await runAnonymitySweep(env(db), { seams });
     expect(res.results[0].status).toBe("findings");
     expect(res.results[0].unchecked).toContain("zarr_index");
@@ -1273,6 +1282,61 @@ describe("the Zarr index, which is served publicly", () => {
     expect(stamp(db, "nm000990").anonymity_status).toBe("unverifiable");
     db.close();
   });
+
+  // The default reader, over an S3 stand-in: the index is read where the row says the data is.
+  test.each([
+    ["public", "nm000994", "/nm000994/zarr/index.json", false],
+    ["prepublish", "nm000995", "/prepublish/nm000995/zarr/index.json", true],
+    ["promoting", "nm000996", "/prepublish/nm000996/zarr/index.json", true],
+  ])(
+    "a %s deposit's index is read at its root (MUTATION: publicStorageRoot)",
+    async (location, id, path, signed) => {
+      const s3 = startS3ManifestStandin();
+      const db = freshDb();
+      try {
+        seed(db, id);
+        db.run("UPDATE datasets SET storage_location = ? WHERE dataset_id = ?", [location, id]);
+        const bindings = {
+          ...env(db),
+          S3_BUCKET: "nemar",
+          AWS_REGION: "us-east-2",
+          AWS_ACCESS_KEY_ID: "test-access-key",
+          AWS_SECRET_ACCESS_KEY: "test-secret-key",
+          S3_ENDPOINT_URL: s3.url,
+        } as Bindings;
+        const verdict = async () => {
+          db.run("UPDATE datasets SET sweep_stamps = NULL");
+          const seams = { ...cleanSeams(), fetchZarrIndexImpl: undefined };
+          const [result] = (await runAnonymitySweep(bindings, { seams })).results;
+          return {
+            findings: result.findings.map((f) => f.check),
+            unread: result.unchecked.includes("zarr_index"),
+          };
+        };
+        s3.put(path, JSON.stringify({ citation: "Lovelace, Ada (2026). NEMAR." }), {
+          private: signed,
+        });
+        expect(await verdict()).toEqual({
+          findings: ["zarr_index_names_depositor"],
+          unread: false,
+        });
+        // Refused: a gap, never "no store".
+        s3.setFixedStatus(path, 403);
+        expect(await verdict()).toEqual({ findings: [], unread: true });
+        s3.setFixedStatus(path, null);
+        s3.remove(path);
+        expect(await verdict()).toEqual({ findings: [], unread: false });
+        expect(s3.log.map((r) => [r.method, r.path, r.signed, r.status])).toEqual([
+          ["GET", path, signed, 200],
+          ["GET", path, signed, 403],
+          ["GET", path, signed, 404],
+        ]);
+      } finally {
+        s3.stop();
+        db.close();
+      }
+    },
+  );
 
   test("an ORCID baked into a public index is a finding, whoever it belongs to", async () => {
     const db = freshDb();

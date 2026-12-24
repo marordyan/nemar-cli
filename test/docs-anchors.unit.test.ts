@@ -148,7 +148,14 @@ describe("the walk of the copy module", () => {
     expect(entries("NOTE_COPY")?.sort()).toEqual(Object.keys(copy.NOTE_COPY).sort());
     // A group, one level down, with its function member probed.
     expect(entries("LOCAL_COPY")?.sort()).toEqual(
-      ["committed", "noHistory", "server", "supersededAbsent", "workingTree"].sort(),
+      [
+        "committed",
+        "noHistory",
+        "partialCloneHistory",
+        "server",
+        "supersededAbsent",
+        "workingTree",
+      ].sort(),
     );
   });
 
@@ -229,6 +236,11 @@ describe("the generated reference", () => {
     expect(generated).toContain(
       "the subject, measurement info and annotation blocks of FIF files (.fif and .fif.gz, and the gzip header's file name and comment), never the signal data",
     );
+  });
+
+  test("the local partial-clone entry uses its human label rather than its member name", () => {
+    expect(generated).toContain("- **a partial clone.**");
+    expect(generated).not.toContain("partialCloneHistory");
   });
 
   test("every walked entry is rendered: its anchor is a heading id, once, with its words", () => {

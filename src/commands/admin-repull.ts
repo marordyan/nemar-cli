@@ -46,6 +46,7 @@ import { ApiError, errorDetail } from "../lib/api/errors.js";
 import { getConfigDir } from "../lib/config.js";
 import { confirm } from "../lib/confirm.js";
 import { markReportedExit, markUsageExit } from "../lib/debug-log.js";
+import { writeJson, writeJsonText } from "../lib/json-output.js";
 import { adminGitHubToken, githubApiBase } from "../lib/pr-review-approve.js";
 import { defaultPlanPath, planFileJson, writePlanFile } from "../lib/repull/digest.js";
 import { EXECUTE_STATUSES } from "../lib/repull/execute/advance.js";
@@ -229,12 +230,9 @@ repullCommand
       if (outcome.workdir) out(`Scratch clones kept at ${outcome.workdir}`);
       if (!outcome.planned) {
         if (json) {
-          console.log(
-            JSON.stringify(
-              { planned: false, reason: outcome.reason, preflight: outcome.preflight },
-              null,
-              2,
-            ),
+          await writeJson(
+            { planned: false, reason: outcome.reason, preflight: outcome.preflight },
+            2,
           );
         } else {
           console.log(`Nothing was planned for ${datasetId}: ${outcome.reason}.`);
@@ -259,7 +257,7 @@ repullCommand
         return;
       }
       if (json) {
-        process.stdout.write(planFileJson(file));
+        await writeJsonText(planFileJson(file));
       } else if (options.counts) {
         process.stdout.write(countsMarkdown(file));
         out(`Plan file: ${path}`);
@@ -433,7 +431,7 @@ repullCommand
           out: (line) => out(line),
         });
         if (json) {
-          console.log(JSON.stringify({ repull: row, stopped_at: stoppedAt }, null, 2));
+          await writeJson({ repull: row, stopped_at: stoppedAt }, 2);
         } else {
           console.log(
             `Re-pull #${row.id} of ${row.dataset_id} is ${row.status}${row.pr_number ? `: pull request #${row.pr_number} of ${row.branch}` : ""}.`,

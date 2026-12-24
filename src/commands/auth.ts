@@ -20,7 +20,7 @@ import chalk from "chalk";
 import { Command, InvalidArgumentError } from "commander";
 import inquirer from "inquirer";
 import ora from "ora";
-import { accountCopy } from "../../shared/contract/account-copy.js";
+import { accountCopy, fillCopy } from "../../shared/contract/account-copy.js";
 import type { ApiKeySummary } from "../../shared/contract/device-auth.js";
 import {
   COMMUNITY_MAIL_CATEGORIES,
@@ -367,6 +367,7 @@ async function writeSignedInAccount(
   // caught below like any other failure) -- what that foreknowledge skips
   // is only the confirmation line, since there is nothing meaningfully
   // "replaced" about a key that was already dead.
+  let replacedSameName = false;
   if (
     keyInfo.source === "device" &&
     previous?.keySource === "device" &&
@@ -376,6 +377,7 @@ async function writeSignedInAccount(
     try {
       await revokeApiKey(previous.keyId);
       if (!oldKeyKnownDead) {
+        replacedSameName = previous.keyName === keyInfo.key.name;
         console.log(chalk.dim("  (replaced this machine's previous key)"));
       }
     } catch (error) {
@@ -387,6 +389,14 @@ async function writeSignedInAccount(
           `  Could not revoke this machine's previous key (${errorDetail(error)}); it stays active until you run \`nemar auth keys revoke ${previous.keyId}\`.`,
         ),
       );
+    }
+  }
+
+  if (keyInfo.source === "device") {
+    const { name, name_live_count: count } = keyInfo.key;
+    const remainingCount = (count ?? 1) - Number(replacedSameName);
+    if (name !== null && remainingCount > 1) {
+      printSameNameKeys(name, remainingCount, true);
     }
   }
 
@@ -1875,13 +1885,24 @@ Examples:
 // key); this group is for looking at or managing the whole set, including
 // another machine's.
 
+function printSameNameKeys(name: string, count: number, indented = false): void {
+  const sentence = fillCopy(accountCopy("cli.keys.same_name_live"), { name, count: String(count) });
+  console.log(indented ? chalk.yellow(`  ${sentence}`) : sentence);
+}
+
+/** Shared row marker for self-service and admin key lists. */
+export function formatSharedKeyNameMarker(count: number | undefined): string {
+  return count !== undefined && count > 1 ? chalk.dim(` (${count} live keys share this name)`) : "";
+}
+
 /** One row of `nemar auth keys`. Exported so the rendering is testable
  *  without parsing terminal output. */
 export function formatKeyRow(key: ApiKeySummary): string {
   const name = key.name || chalk.dim("(unnamed)");
   const marker = key.current ? chalk.dim(" (this machine)") : "";
+  const sharedName = formatSharedKeyNameMarker(key.name_live_count);
   const lastUsed = key.last_used_at ? key.last_used_at.slice(0, 10) : "never";
-  return `  ${chalk.cyan(String(key.id))}  ${name}${marker}\n      ${key.prefix}...  created ${key.created_at.slice(0, 10)}, last used ${lastUsed}`;
+  return `  ${chalk.cyan(String(key.id))}  ${name}${marker}${sharedName}\n      ${key.prefix}...  created ${key.created_at.slice(0, 10)}, last used ${lastUsed}`;
 }
 
 /** `nemar auth keys` (also the group's default action -- no subcommand). */
@@ -1895,7 +1916,15 @@ export async function keysListAction(): Promise<void> {
       console.log(chalk.yellow("No keys on this account"));
       return;
     }
-    for (const key of keys) console.log(formatKeyRow(key));
+    const sharedNames = new Map<string, number>();
+    for (const key of keys) {
+      console.log(formatKeyRow(key));
+      const { name, name_live_count: count } = key;
+      if (name !== null && count !== undefined && count > 1) {
+        sharedNames.set(name, count);
+      }
+    }
+    for (const [name, count] of sharedNames) printSameNameKeys(name, count);
   } catch (error) {
     failWithApiError(spinner, error, "Could not fetch keys");
   }

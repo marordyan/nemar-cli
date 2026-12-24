@@ -1,8 +1,7 @@
 /**
  * Broadcast email service
  *
- * Handles sending admin announcements to user groups via Resend batch API, or one
- * message per recipient through the Cloudflare binding when EMAIL_PROVIDER=cloudflare.
+ * Sends admin announcements via the Cloudflare binding, one message per recipient.
  * Supports markdown body converted to styled HTML matching NEMAR email templates.
  */
 
@@ -20,18 +19,18 @@ import {
   BROADCAST_SEND_TIMEOUT_MS,
   type EmailDeliveryEnv,
   MailHeaderError,
-  type ResolvedEmailProvider,
-  applyDevWrap,
   ignoredDomainEntrySuffix,
   isEmailDeliveryAllowed,
+  isMailConfigured,
   redactAddressIn,
   redactRecipient,
-  resolveEmailProvider,
   sendEmail,
   validateMailHeaders,
 } from "./email";
 import { categoryMailHeaders } from "./mail-footer";
 import { MailLinkSecretUnsetError, mailUnsubscribeUrl, requireMailLinkSecret } from "./mail-links";
+
+const QUEUE_BATCH_SIZE = 100;
 
 export type RecipientGroup = "all" | "admins" | "members";
 
@@ -122,10 +121,10 @@ export interface BroadcastResult {
   failure_count: number;
   failed_recipients: string[];
   /** Recipients withheld by the non-production delivery fence (issue #957) --
-   *  never attempted, distinct from a real Resend failure in failure_count.
+   *  never attempted, distinct from a binding failure in failure_count.
    *  0 in production, where the fence never engages. */
   suppressed_count: number;
-  /** Set when the send was aborted before reaching the provider (e.g. missing key or binding). */
+  /** Set when the send was aborted before reaching the EMAIL binding. */
   error?: string;
 }
 
@@ -193,13 +192,7 @@ export function categorizedSendBlockers(
   category: MailCategory,
 ): CategorizedSendBlocker[] {
   const blockers: CategorizedSendBlocker[] = [];
-  let provider: string | undefined;
-  try {
-    provider = resolveEmailProvider(env).provider;
-  } catch {
-    provider = undefined;
-  }
-  if (provider !== "cloudflare" || !env?.EMAIL_OUTBOX) blockers.push("outbox_required");
+  if (!isMailConfigured(env) || !env?.EMAIL_OUTBOX) blockers.push("outbox_required");
   if (category !== RECALL_CATEGORY) {
     try {
       requireMailLinkSecret(env ?? {});
@@ -220,9 +213,6 @@ export function categorizedSendBlockers(
   }
   return blockers;
 }
-
-const RESEND_BATCH_URL = "https://api.resend.com/emails/batch";
-const BATCH_SIZE = 100;
 
 /**
  * Resolve a single user recipient by username.
@@ -366,19 +356,6 @@ export function buildBroadcastHtml(
   `;
 }
 
-interface ResendBatchItem {
-  from: string;
-  to: string[];
-  subject: string;
-  html: string;
-  reply_to?: string;
-}
-
-interface ResendBatchResponseItem {
-  id?: string;
-  error?: string;
-}
-
 /**
  * The queued path: record the audit row as `queued` with the allowed count, then enqueue one
  * {@link BroadcastOutboxMessage} per allowed recipient (the consumer, services/email-outbox.ts,
@@ -477,8 +454,8 @@ async function enqueueBroadcast(
 
   let queued = 0;
   try {
-    for (let i = 0; i < allowedRecipients.length; i += BATCH_SIZE) {
-      const chunk = allowedRecipients.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < allowedRecipients.length; i += QUEUE_BATCH_SIZE) {
+      const chunk = allowedRecipients.slice(i, i + QUEUE_BATCH_SIZE);
       await queue.sendBatch(
         chunk.map((to) => {
           const userId = params.category ? params.userIds?.get(to.trim().toLowerCase()) : undefined;
@@ -541,11 +518,8 @@ async function enqueueBroadcast(
 }
 
 /**
- * Send broadcast emails via Resend batch API in chunks of 100, or, when
- * EMAIL_PROVIDER=cloudflare (staging), one message per allowed recipient through the
- * same single-send path as every other mail (sequential: the allow-listed set is
- * tiny there, and each send is bounded by `sendTimeoutMs` so a hung binding cannot hold the
- * admin request; announcements move to a Queue in phase 2 of epic #1893).
+ * Queue broadcast emails when the outbox is available. Otherwise send one bounded call per
+ * allowed recipient through the same Cloudflare binding as transactional mail.
  * Records result in the broadcast_emails audit table.
  *
  * `env` (issue #957) is the SAME delivery-level fence services/email.ts's
@@ -553,14 +527,11 @@ async function enqueueBroadcast(
  * second hand-copied check -- `nemar admin notify` is the highest-blast-
  * radius manual email flow (a whole recipient group, up to all ~609 real
  * dev-D1 addresses, in one call), so this is exactly the path #957 named.
- * Fenced recipients are filtered out BEFORE any batch is built or any
- * fetch fires; they land in the `suppressed_count` return field, never in
- * `failed_recipients` (that field means "Resend rejected this one", not
- * "never attempted") and never logged with a full address.
+ * Fenced recipients are filtered before any send, counted as suppressed, and never logged
+ * with a full address.
  */
 export async function sendBroadcast(
   db: D1Database,
-  resendApiKey: string,
   fromEmail: string,
   params: {
     sentById: number;
@@ -592,9 +563,7 @@ export async function sendBroadcast(
   if (!params.category && !params.group.startsWith("user:")) {
     throw new Error(`sendBroadcast: a group send ("${params.group}") must name a category`);
   }
-  // Guard: the provider must be configured before iterating recipients. A missing or blank
-  // Resend key, an unusable EMAIL_PROVIDER, or a Cloudflare provider with no binding would
-  // silently record every recipient as a failure while returning 200 to the caller.
+  // Refuse missing configuration before recording any recipient outcomes.
   const unconfigured = (reason: string): BroadcastResult => {
     console.error(`[broadcast] ${reason}; aborting send`, {
       group: params.group,
@@ -611,14 +580,8 @@ export async function sendBroadcast(
       error: "email_service_unconfigured",
     };
   };
-  let resolved: ResolvedEmailProvider;
-  try {
-    resolved = resolveEmailProvider(env);
-  } catch (error) {
-    return unconfigured(error instanceof Error ? error.message : String(error));
-  }
-  if (resolved.provider === "resend" && !resendApiKey?.trim()) {
-    return unconfigured("RESEND_API_KEY is not configured");
+  if (!isMailConfigured(env)) {
+    return unconfigured("the EMAIL send_email binding is not configured");
   }
 
   if (params.category) {
@@ -668,7 +631,7 @@ export async function sendBroadcast(
   }
 
   // With nothing allowed there is nothing to queue; the inline path records the empty send.
-  if (resolved.provider === "cloudflare" && env?.EMAIL_OUTBOX && allowedRecipients.length > 0) {
+  if (env?.EMAIL_OUTBOX && allowedRecipients.length > 0) {
     return enqueueBroadcast(
       db,
       env.EMAIL_OUTBOX,
@@ -680,85 +643,19 @@ export async function sendBroadcast(
 
   const bodyHtml = markdownToEmailHtml(params.bodyMarkdown);
   const html = buildBroadcastHtml(params.subject, bodyHtml);
-  const wrapped = applyDevWrap(params.subject, html, isDev);
   const failedRecipients: string[] = [];
   let totalSent = 0;
 
-  if (resolved.provider === "cloudflare") {
-    // sendEmail applies the fence and the [DEV] wrap itself, so it is handed the unwrapped
-    // subject and body.
-    for (const to of allowedRecipients) {
-      try {
-        await sendEmail(
-          to,
-          params.subject,
-          html,
-          resendApiKey,
-          fromEmail,
-          replyTo,
-          isDev,
-          env,
-          sendTimeoutMs,
-        );
-        totalSent++;
-      } catch (error) {
-        failedRecipients.push(to);
-        const reason = error instanceof Error ? error.message : String(error);
-        console.error("Broadcast send error:", redactAddressIn(reason, to));
-      }
-    }
-  }
-
-  // Send in chunks of BATCH_SIZE -- only the allow-listed subset. The Cloudflare path above
-  // has already sent them one at a time, so it hands this loop nothing.
-  const batchRecipients = resolved.provider === "cloudflare" ? [] : allowedRecipients;
-  for (let i = 0; i < batchRecipients.length; i += BATCH_SIZE) {
-    const chunk = batchRecipients.slice(i, i + BATCH_SIZE);
-    const batch: ResendBatchItem[] = chunk.map((email) => ({
-      from: fromEmail,
-      to: [email],
-      subject: wrapped.subject,
-      html: wrapped.html,
-      ...(replyTo ? { reply_to: replyTo } : {}),
-    }));
-
+  // sendEmail applies the fence and the [DEV] wrap itself, so it is handed the unwrapped
+  // subject and body.
+  for (const to of allowedRecipients) {
     try {
-      const response = await fetch(RESEND_BATCH_URL, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(batch),
-      });
-
-      if (!response.ok) {
-        // Entire batch failed
-        failedRecipients.push(...chunk);
-        console.error(`Broadcast batch failed (${response.status}): ${await response.text()}`);
-        continue;
-      }
-
-      const result = (await response.json()) as { data: ResendBatchResponseItem[] };
-      if (result.data) {
-        for (let j = 0; j < result.data.length; j++) {
-          if (result.data[j].error) {
-            failedRecipients.push(chunk[j]);
-          } else {
-            totalSent++;
-          }
-        }
-        // Treat any recipients not covered by the response as failures
-        if (result.data.length < chunk.length) {
-          failedRecipients.push(...chunk.slice(result.data.length));
-        }
-      } else {
-        console.warn("[broadcast] Resend response missing data array, assuming success for chunk");
-        totalSent += chunk.length;
-      }
+      await sendEmail(to, params.subject, html, fromEmail, replyTo, isDev, env, sendTimeoutMs);
+      totalSent++;
     } catch (error) {
-      failedRecipients.push(...chunk);
-      console.error("Broadcast batch error:", error);
+      failedRecipients.push(to);
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error("Broadcast send error:", redactAddressIn(reason, to));
     }
   }
 

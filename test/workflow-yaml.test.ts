@@ -290,24 +290,23 @@ describe("the repo's own test workflow routes changes to jobs", () => {
     jobs: Record<string, { if?: string; outputs?: Record<string, string>; steps?: unknown[] }>;
   };
 
-  const filterNames = (): string[] => {
-    const steps = (workflow.jobs.changes.steps ?? []) as { with?: { filters?: string } }[];
-    const filters = steps.find((s) => s.with?.filters)?.with?.filters ?? "";
-    // Top-level keys of the filters block: `name:` at zero indentation.
-    return [...filters.matchAll(/^(\w+):/gm)].map((m) => m[1]);
-  };
+  const steps = (workflow.jobs.changes.steps ?? []) as { with?: { filters?: string } }[];
+  const filtersText = steps.find((s) => s.with?.filters)?.with?.filters;
+  // Parsed, not searched: each glob must sit under its filter key, not merely appear somewhere in the block.
+  const filters = (parse(filtersText ?? "") ?? {}) as Record<string, string[]>;
+  const filterNames = Object.keys(filters);
 
   test("every declared filter is exported as a job output", () => {
     // A filter with no output is unreadable by every downstream `if:`, which
     // evaluates to false and skips the job -- the same silent nothing.
     const outputs = Object.keys(workflow.jobs.changes.outputs ?? {});
-    for (const name of filterNames()) {
+    for (const name of filterNames) {
       expect(outputs).toContain(name);
     }
   });
 
   test("shared/** has a filter, and gates the jobs that compile it", () => {
-    expect(filterNames()).toContain("shared");
+    expect(filterNames).toContain("shared");
     expect(unitPureDue(workflow)).toContain("steps.filter.outputs.shared == 'true'");
     expect(workflow.jobs["integration-dev"]?.if ?? "").toContain("outputs.shared == 'true'");
     expectDueJobs(workflow);
@@ -319,25 +318,38 @@ describe("the repo's own test workflow routes changes to jobs", () => {
     // that runs the test, so it must be wired. `lint` is wired too, but that is convention
     // (the two `if:` conditions stay identical), not a requirement: a job skipped by its
     // `if:` reports Success and does not block a required check.
-    expect(filterNames()).toContain("workflows");
+    expect(filterNames).toContain("workflows");
     expect(unitPureDue(workflow)).toContain("steps.filter.outputs.workflows == 'true'");
     expectDueJobs(workflow);
-    const filtersText = (workflow.jobs.changes.steps as { with?: { filters?: string } }[]).find(
-      (s) => s.with?.filters,
-    )?.with?.filters;
-    // Parsed, not searched: the globs must sit under the `workflows:` key, not merely appear
-    // somewhere in the block (under another filter, or in a comment).
-    const filters = parse(filtersText ?? "") as Record<string, string[]>;
     expect(filters.workflows).toEqual(
       expect.arrayContaining([".github/workflows/**", ".github/dataset-workflows/**"]),
     );
   });
 
+  for (const [name, manifest, lockfile] of [
+    ["cli", "package.json", "bun.lock"],
+    ["backend", "backend/package.json", "backend/bun.lock"],
+  ]) {
+    test(`${lockfile} alone selects the same job filters as ${manifest}`, () => {
+      const matchingFilters = (path: string) =>
+        filterNames.filter((filter) =>
+          filters[filter].some((glob) => new Bun.Glob(glob).match(path)),
+        );
+      const manifestFilters = matchingFilters(manifest);
+      expect(manifestFilters).toContain(name);
+      expect(matchingFilters(lockfile)).toEqual(manifestFilters);
+      // The backend tree glob also matches its lockfile. Pin the explicit entries.
+      expect(filters[name]).toContain(lockfile);
+      expect(unitPureDue(workflow)).toContain(`steps.filter.outputs.${name} == 'true'`);
+      expectDueJobs(workflow);
+    });
+  }
+
   test("the source trees the jobs build all have a filter", () => {
     // If a new top-level source directory appears without one, it is invisible
     // to CI. Keep this list in step with what the jobs actually compile.
     for (const name of ["cli", "backend", "tests", "shared", "zarr"]) {
-      expect(filterNames()).toContain(name);
+      expect(filterNames).toContain(name);
     }
   });
 });

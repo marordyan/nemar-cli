@@ -28,8 +28,8 @@ import { Miniflare } from "miniflare";
 import { NEMAR_API_RPC_ENTRYPOINT } from "../../shared/contract/private-site.js";
 import { hashApiKey } from "../src/services/token";
 import { hashCookieId } from "../src/services/web-session";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 import { bundleWorkerModules, wranglerCompatibility } from "./helpers/worker-bundle";
 
 const API_KEY = "nm_rpc-entry-test-key-0123456789abcdef012345";
@@ -152,9 +152,11 @@ beforeAll(() => {
 const kept = keepMiniflareForFile({
   start: () => {
     const { date, flags } = wranglerCompatibility();
-    return startMiniflare(
-      () =>
+    return startMiniflareWithD1Template(
+      ["nemar-db-rpc-entry-test"],
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           workers: [
             {
               name: "nemar-api",
@@ -176,8 +178,6 @@ const kept = keepMiniflareForFile({
         }),
       async (mf) => {
         const d1 = (await mf.getD1Database("DB", "nemar-api")) as unknown as D1Database;
-
-        await applyMigrations(d1, migrationFiles());
 
         await d1
           .prepare(

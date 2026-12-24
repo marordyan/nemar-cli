@@ -80,8 +80,7 @@ export function applyConceptDoiToDescription(
     changed = true;
   }
 
-  // A published dataset needs a Version; the orchestrator defaults it here so
-  // create_tag does not have to write a separate [skip ci] commit.
+  // A published dataset needs a Version before create_tag reads the description.
   if (!next.Version) {
     next.Version = "1.0.0";
     changed = true;

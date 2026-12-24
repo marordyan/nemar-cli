@@ -1031,6 +1031,11 @@ export type LocalScannerKind = "checkout" | "release";
  * here; the other statements name counts and fixed words.
  */
 export const LOCAL_COPY = {
+  partialCloneHistory: local(
+    "This is a partial clone; Git objects needed to screen earlier commits may be absent.",
+    "the repository's locally available history",
+    "Fetch the missing Git objects with git fetch --refetch --no-filter <remote> (using your promisor remote), or clone without --filter, then run the screen again.",
+  ),
   constantNameRemedy: CONSTANT_NAME_REMEDY,
   constantName: (field: string, subjectCount: number) =>
     `The field ${field} carries this name for ${subjectCount} subjects.`,
@@ -1089,6 +1094,6 @@ export const LOCAL_COPY = {
     local(
       `${count} recording${count === 1 ? "" : "s"} from earlier commits ${count === 1 ? "has" : "have"} no content on this machine, so ${count === 1 ? "it was" : "they were"} not read and the screen is incomplete (content-absent); the server reads ${count === 1 ? "it" : "them"} from storage.`,
       "the paths of earlier commits only",
-      "Fetch the old content (git annex get --all) and run the screen again, or leave it to the server's screen.",
+      "Fetch the old content (nemar dataset get --all) and run the screen again, or leave it to the server's screen.",
     ),
 } as const;

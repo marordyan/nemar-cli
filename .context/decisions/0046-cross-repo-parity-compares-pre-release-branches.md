@@ -58,6 +58,21 @@ a copy change in one repo must land on the counterpart's pre-release branch
 first, or the PR that introduces it goes red.
 That was already true before this ADR and is unchanged by it.
 
+## Amendment 2026-12-17
+
+For nemar-cli account-copy PRs only, this amends the obligation to land the
+counterpart's copy first when adding a shared key.
+A shared account-copy key absent from both website `staging` and nemar-cli
+`origin/dev` is a pending mirror.
+Ordinary nemar-cli PRs report pending keys and pass this check.
+The gate fails if it cannot read the `origin/dev` copy, if the website lacks a shared
+key already on `origin/dev`, or if strings differ for any shared key on both sides.
+PRs targeting `main` and runs with `NEMAR_ACCOUNT_COPY_STRICT=1` also fail on pending mirrors.
+Both repositories still compare against the counterpart's pre-release branch.
+
+Land the website mirror immediately after the epic reaches nemar-cli `dev`.
+Until the mirror lands on website `staging`, parity on nemar-cli `dev` is red by design.
+
 ## Alternatives considered
 
 - **Fall back to the pre-release branch only when the file is absent from
@@ -81,3 +96,4 @@ That was already true before this ADR and is unchanged by it.
 - Deadlock observed 2026-09-06 on nemar-cli #1276 and website#314,
   the v0.9.16 / v0.2.8 promotion of epic #1250.
 - Reported as #1277; fixed by #1278 here and website#315.
+- [`test/account-copy-parity.test.ts`](../../test/account-copy-parity.test.ts) checks pending mirrors and release strictness.

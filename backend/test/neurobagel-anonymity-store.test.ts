@@ -7,7 +7,7 @@
  * that broke its own rule, which is the case the invariant is for) and the sweep must find
  * them by listing the real bucket. The other boundaries (GitHub's repository API, EZID, the
  * Zarr index, the raw file host) are the sweep's own DI seams, as in `anonymity-sweep.test.ts`;
- * mail goes through the real mail code to a real local server (`withFakeResend`).
+ * mail goes through the real sender to the recorded EMAIL binding.
  *
  * What must hold:
  *   - a deposit with any object in the store, or its id anywhere in the index, is a finding of
@@ -34,13 +34,13 @@ import {
   artifactName,
 } from "../src/services/neurobagel-store";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { realD1 } from "./helpers/d1";
 import {
   type Harness,
   NEUROBAGEL_RESET_BUDGET_MS,
   startHarness,
 } from "./helpers/neurobagel-harness";
-import { type CapturedEmail, sendsTo, withFakeResend } from "./helpers/resend";
 
 let h: Harness;
 let fileServer: ReturnType<typeof Bun.serve>;
@@ -159,8 +159,8 @@ describe("the Neurobagel store invariant", () => {
     seedOwner();
     await plantArtifact(DEPOSIT, "jsonld");
 
-    const mail: CapturedEmail[] = await withFakeResend(async (calls) => {
-      const res = await runAnonymitySweep(env({ RESEND_API_KEY: "re_test" }), { seams: seams() });
+    const mail: SentMail[] = await withMailCapture(async (calls) => {
+      const res = await runAnonymitySweep(env({ EMAIL: CAPTURE_EMAIL }), { seams: seams() });
       expect(res.with_findings).toBe(1);
       const finding = res.results[0]?.findings.find((f) => f.check === NEUROBAGEL_STORE_CHECK);
       expect(finding?.severity).toBe("invariant");

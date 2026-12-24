@@ -25,21 +25,37 @@
  *      a cancel-requested job; the statements' text;
  *  (e) lifecycle: records that never landed are replayed, a waiting job's cancel ends in SQL and frees its
  *      tuple and its slot, the records copy, the two attention words, and a cancel-requested `unreported`
- *      row that DM-05's revoke left.
+ *      row that DM-05's revoke left;
+ *  (f) eligible dispatch: (a) the unsized test kills claiming an unsized stamp, (b) the fills-room test
+ *      kills using Tapis room, (c) the recompute test kills ignoring none, (d) the held-tuple test kills
+ *      removing the preflight hold, and (e) the unserved-pool test kills removing the no_runner stop.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import {
-  COMPUTE_RECIPES,
   RECIPE_INPUTS,
+  RECIPE_TRAITS,
   findRecipe,
   jobByteBound,
   recipeRunsInput,
 } from "../../shared/compute-recipes";
-import { LAUNCHER_FILES } from "../../shared/contract/compute";
+import {
+  DEFAULT_COMPUTE_POLICY,
+  LAUNCHER_FILES,
+  type PipelineRecompute,
+} from "../../shared/contract/compute";
 import { ComputeStatusResponseSchema } from "../../shared/contract/compute-admin";
 import {
   LaunchSpecSchema,
@@ -61,12 +77,18 @@ import { getJob } from "../src/services/compute-jobs";
 import { LAUNCH_DATASET_LIMITS, UNCOPIED_TERMINAL_SQL } from "../src/services/compute-lifecycle";
 import { RUNNER_TERMINAL_TRANSITION_SQL } from "../src/services/compute-lifecycle";
 import {
+  PIPELINE_CANDIDATES_SQL,
+  PIPELINE_CANDIDATES_SQL_NONPROD,
+  RETRY_COOLDOWN_DAYS,
   dispatchPipelineJob,
+  getStamp,
   pipelineDryRun,
   poolOfRecipe,
   recipeJobSpec,
+  runnerCandidatesSql,
   syncPipelineStamps,
 } from "../src/services/compute-pipeline";
+import { dispatchRunnerEligible } from "../src/services/compute-pipeline-runner-queue";
 import { recordKey, sha256Hex } from "../src/services/compute-records";
 import {
   CLAIM_RUNNER_JOB_DISK_SQL,
@@ -87,16 +109,23 @@ import {
   registerRunner,
   resolveRunnerAccess,
 } from "../src/services/compute-runners";
+import { admitRelease, promoteRelease } from "../src/services/pipeline-release";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { COMPUTE_KEYS, seedComputeUsers } from "./helpers/compute-app";
-import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
+import {
+  COMPUTE_RESET_BUDGET_MS,
+  type ComputeHarness,
+  startComputeHarness,
+} from "./helpers/compute-harness";
 import {
   type LifecycleFixture,
+  RUNTIME_IMAGE,
   RUNTIME_IMAGE_DIGEST,
   startLifecycleFixture,
 } from "./helpers/compute-lifecycle-fixture";
 import { seedEegDataset, seedPipelinesAccount } from "./helpers/compute-pipeline-fixture";
 import { roundTripD1, seedUser, setPolicy } from "./helpers/compute-seed";
+import { wrapD1 } from "./helpers/d1";
 import {
   type GithubCompareStandin,
   startGithubCompareStandin,
@@ -202,9 +231,9 @@ const FLOOR_MINUTES = (findRecipe("nemar-floor") as NonNullable<ReturnType<typeo
 let seq = 0;
 
 /** A public EEG dataset with a ready Zarr serving copy, and its id. */
-async function dataset(e: Bindings = env): Promise<string> {
+async function dataset(e: Bindings = env, owner?: number): Promise<string> {
   const id = `nm${String(1000 + ++seq).padStart(6, "0")}`;
-  await seedEegDataset(e, id);
+  await seedEegDataset(e, id, { owner });
   github.tag(id, "v1.0.0", COMMIT);
   github.index(id, sizedServingIndex(COMMIT));
   await e.DB.prepare(
@@ -267,6 +296,324 @@ async function runner(
   if (access.kind !== "ok") throw new Error("no access");
   return { id: runnerId, token: issued.accessToken, principal: access.runner };
 }
+
+describe("the promoted Zarr runner queue", () => {
+  const recipe = "nemar-floor";
+  const releaseVersion = "9.9.9-test";
+  const limit = 10;
+  let harness: ComputeHarness | undefined;
+
+  afterEach(async () => {
+    await harness?.dispose();
+    harness = undefined;
+  }, 30_000);
+
+  async function world(recompute: PipelineRecompute | null = "all", registered = true) {
+    harness = await startComputeHarness({ withD1: true });
+    const db = harness.d1 as D1Database;
+    const e = harness.env({
+      DB: db,
+      ENVIRONMENT: "development",
+      COMPUTE_ENABLED: "1",
+      COMPUTE_RUNNERS_ENABLED: "1",
+      COMPUTE_RUNTIME_IMAGE: RUNTIME_IMAGE,
+      API_BASE_URL: base,
+    });
+    const owner = await seedUser(db, { role: "owner" });
+    const actor = { kind: "admin", userId: owner } as const;
+    await seedPipelinesAccount(e);
+    // A Tapis room read would stop at zero. The runner queue has three slots.
+    await setPolicy(db, owner, {
+      pipelines: { ...DEFAULT_COMPUTE_POLICY.pipelines, dailyJobCap: 0 },
+      runners: { maxLiveJobs: { cpu: 3, gpu: 8 } },
+    });
+    const digest = `sha256:${"f1".repeat(32)}`;
+    const manifestRaw = await Bun.file(
+      new URL("../../test/fixtures/pipeline-release/engine-unseen.print.txt", import.meta.url),
+    ).text();
+    await admitRelease(e, {
+      ref: `ghcr.io/nemarorg/nemar-python@${digest}`,
+      manifestRaw,
+      release: "0.1.12-test",
+      userId: owner,
+      apply: true,
+    });
+    const promote = (scope: PipelineRecompute) =>
+      promoteRelease(e, owner, { cuda: digest, recompute: scope, accept: true, apply: true });
+    if (recompute !== null) await promote(recompute);
+    if (registered) await runner(e, {}, owner);
+    const seed = () => dataset(e, owner);
+    const dispatchQueue = () => dispatchRunnerEligible(e, { recipe, limit, actor });
+    const snapshot = async () => {
+      const jobs = await db
+        .prepare(
+          `SELECT s.dataset_id, s.input, s.recipe_version, j.id, j.executor, j.accounting, j.memory_mb, j.state
+         FROM compute_jobs j JOIN compute_pipeline_stamps s ON s.job_id = j.id ORDER BY s.dataset_id`,
+        )
+        .all<{ dataset_id: string; id: string; memory_mb: number; state: string }>();
+      return jobs.results;
+    };
+    return { db, e, actor, seed, dispatchQueue, promote, snapshot };
+  }
+
+  async function unsizedDataset(seed: () => Promise<string>) {
+    const id = await seed();
+    github.index(id, {
+      source_commit: COMMIT,
+      store_count: 1,
+      stores: [{ groups: [{ modality: "EEG" }] }],
+    });
+    return id;
+  }
+
+  test("fills runner room in ID order, regardless of Tapis caps, and refills a freed slot", async () => {
+    const { db, e, seed, dispatchQueue, snapshot } = await world();
+    const unsized = await unsizedDataset(seed);
+    const datasets: string[] = [];
+    for (let i = 0; i < 5; i++) datasets.push(await seed());
+    const namedMemory = [];
+    for (const datasetId of datasets.slice(0, 3)) {
+      const dry = await pipelineDryRun(e, { recipe, datasetId, executor: "runner" });
+      if (!dry.ok) throw new Error(dry.code);
+      namedMemory.push(dry.would_dispatch[0]?.memory_mb);
+    }
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 3,
+      stoppedBy: "live_cap",
+      skipped: { index_unsized: 1 },
+      room: { live_cap: 3, live_left: 3 },
+    });
+    const first = await snapshot();
+    expect(first.map(({ dataset_id }) => dataset_id)).toEqual(datasets.slice(0, 3));
+    expect(first.map(({ memory_mb }) => memory_mb)).toEqual(namedMemory);
+    for (const job of first) {
+      expect(job).toMatchObject({
+        executor: "runner",
+        accounting: "none",
+        input: "zarr",
+        recipe_version: releaseVersion,
+      });
+    }
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 0,
+      stoppedBy: "live_cap",
+      room: { live_left: 0 },
+    });
+    // Finish the job and its stamp so the next slot belongs to the next dataset.
+    await db.batch([
+      db.prepare("UPDATE compute_jobs SET state = 'finished' WHERE id = ?1").bind(first[0]?.id),
+      db
+        .prepare("UPDATE compute_pipeline_stamps SET state = 'succeeded' WHERE job_id = ?1")
+        .bind(first[0]?.id),
+    ]);
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 1,
+      stoppedBy: "live_cap",
+      skipped: { index_unsized: 1 },
+    });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual(datasets.slice(0, 4));
+    expect(
+      await db
+        .prepare("SELECT id FROM compute_pipeline_stamps WHERE dataset_id = ?1")
+        .bind(unsized)
+        .first(),
+    ).toBeNull();
+  }, 30_000);
+
+  test("skips the unsized index on every attempt without claiming a stamp", async () => {
+    const { db, seed, dispatchQueue } = await world();
+    const id = await unsizedDataset(seed);
+    for (let i = 0; i < 2; i++) {
+      expect(await dispatchQueue()).toMatchObject({
+        dispatched: 0,
+        skipped: { index_unsized: 1 },
+        results: [],
+      });
+      expect(
+        await db
+          .prepare("SELECT id FROM compute_pipeline_stamps WHERE dataset_id = ?1")
+          .bind(id)
+          .first(),
+      ).toBeNull();
+    }
+  }, 30_000);
+
+  test("pages past eleven unsized indexes to dispatch three jobs in ID order", async () => {
+    const { db, seed, dispatchQueue, snapshot } = await world();
+    for (let i = 0; i < 11; i++) await unsizedDataset(seed);
+    const sized = [await seed(), await seed(), await seed()];
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 3,
+      stoppedBy: "live_cap",
+      skipped: { index_unsized: 11 },
+    });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual(sized);
+    expect(
+      await db.prepare("SELECT id FROM compute_pipeline_stamps WHERE state = 'refused'").first(),
+    ).toBeNull();
+  }, 30_000);
+
+  test("stops after reading 50 serving indexes even when none size a job", async () => {
+    const { seed, dispatchQueue, snapshot } = await world();
+    for (let i = 0; i < 50; i++) await unsizedDataset(seed);
+    await seed();
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 0,
+      skipped: { index_unsized: 50 },
+      stoppedBy: "scan_budget",
+    });
+    expect(await snapshot()).toEqual([]);
+  }, 30_000);
+
+  test("counts a memory refusal without duplicating its stamp and retries with a larger runner", async () => {
+    const { db, e, actor, seed, dispatchQueue, snapshot } = await world();
+    const oversized = await seed();
+    github.index(oversized, sizedServingIndex(COMMIT, { channels: 46, samples: 21_595_500 }));
+    for (let i = 0; i < 2; i++) {
+      expect(await dispatchQueue()).toMatchObject({
+        dispatched: 0,
+        skipped: { needs_runner_memory: 1 },
+      });
+    }
+    const refusals = await db
+      .prepare("SELECT state, refusal_code FROM compute_pipeline_stamps WHERE dataset_id = ?")
+      .bind(oversized)
+      .all();
+    expect(refusals.results).toEqual([{ state: "refused", refusal_code: "needs_runner_memory" }]);
+    await runner(e, { memory_mb: 128_000 }, actor.userId);
+    expect(await dispatchQueue()).toMatchObject({ dispatched: 1, skipped: {} });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual([oversized]);
+  }, 30_000);
+
+  test("an unserved pool stops with no_runner before writing anything", async () => {
+    const { db, seed, dispatchQueue, snapshot } = await world("all", false);
+    await seed();
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 0,
+      stoppedBy: "no_runner",
+      results: [],
+    });
+    expect(await snapshot()).toEqual([]);
+    expect(await db.prepare("SELECT id FROM compute_pipeline_stamps").first()).toBeNull();
+  }, 30_000);
+
+  test("honors recompute none, then new and all over a previously succeeded Zarr dataset", async () => {
+    const { db, e, actor, seed, dispatchQueue, promote, snapshot } = await world(null);
+    const covered = await seed();
+    const previous = await dispatchPipelineJob(e, {
+      recipe,
+      datasetId: covered,
+      actor,
+      executor: "runner",
+    });
+    if (!previous.ok) throw new Error(previous.code);
+    await db.batch([
+      db.prepare("UPDATE compute_jobs SET state = 'finished' WHERE id = ?1").bind(previous.jobId),
+      db
+        .prepare("UPDATE compute_pipeline_stamps SET state = 'succeeded' WHERE id = ?1")
+        .bind(previous.stampId),
+    ]);
+    const fresh = await seed();
+    await promote("none");
+    expect(await dispatchQueue()).toMatchObject({ dispatched: 0, stoppedBy: "recompute_none" });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual([covered]);
+    await promote("new");
+    expect(await dispatchQueue()).toMatchObject({ dispatched: 1 });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual([covered, fresh]);
+    await promote("all");
+    expect(await dispatchQueue()).toMatchObject({ dispatched: 1 });
+    expect((await snapshot()).map(({ dataset_id }) => dataset_id)).toEqual([
+      covered,
+      covered,
+      fresh,
+    ]);
+  }, 30_000);
+
+  test("a held Zarr tuple ends the queue before it reads room or attempts a dataset", async () => {
+    const { db, seed, dispatchQueue, snapshot } = await world();
+    const id = await seed();
+    const failed = await seed();
+    expect(await dispatchQueue()).toMatchObject({ dispatched: 2 });
+    await db
+      .prepare(
+        "UPDATE compute_pipeline_stamps SET state = 'failed', refusal_code = 'tuple_mismatch' WHERE dataset_id = ?1",
+      )
+      .bind(id)
+      .run();
+    await db
+      .prepare(
+        "UPDATE compute_jobs SET state = 'cancelled' WHERE id = (SELECT job_id FROM compute_pipeline_stamps WHERE dataset_id = ?)",
+      )
+      .bind(failed)
+      .run();
+    await seed();
+    expect(await dispatchQueue()).toMatchObject({
+      dispatched: 0,
+      stoppedBy: "registry_drift",
+      room: null,
+      results: [],
+    });
+    expect(await snapshot()).toHaveLength(2);
+    expect(
+      await db
+        .prepare("SELECT state FROM compute_pipeline_stamps WHERE dataset_id = ?")
+        .bind(failed)
+        .first(),
+    ).toMatchObject({ state: "failed" });
+  }, 30_000);
+
+  test("racing runner queues cannot exceed the live INSERT guard", async () => {
+    const { seed, dispatchQueue, snapshot } = await world();
+    for (let i = 0; i < 6; i++) await seed();
+    const runs = await Promise.all([dispatchQueue(), dispatchQueue()]);
+    const jobs = await snapshot();
+    expect(jobs).toHaveLength(3);
+    expect(jobs.every(({ state }) => state === "created")).toBe(true);
+    expect(runs.reduce((sum, run) => sum + run.dispatched, 0)).toBe(jobs.length);
+    expect(runs.map(({ stoppedBy }) => stoppedBy)).toContain("over_concurrency");
+  }, 30_000);
+
+  test("pins both Tapis candidate statements with the shared failure policy", () => {
+    const hash = (sql: string) => new Bun.CryptoHasher("sha256").update(sql).digest("hex");
+    expect(hash(PIPELINE_CANDIDATES_SQL)).toBe(
+      "018c7ae526652b00b423a44d21ac5b1cc6d764e5e697d9fb6cfbd9f89276896a",
+    );
+    expect(hash(PIPELINE_CANDIDATES_SQL_NONPROD)).toBe(
+      "6c41463a8fb5b792694e267497729b66f968ca0db3badb56d8b42500064f3b94",
+    );
+  });
+
+  test("the Zarr candidate statements seek into the stamps index in both scopes", async () => {
+    const { db, seed } = await world();
+    await seed();
+    for (const ENVIRONMENT of ["production", "development"] as const) {
+      for (const scope of ["all", "new"] as const) {
+        const statement = runnerCandidatesSql({ ENVIRONMENT }, scope);
+        const { results } = await db
+          .prepare(`EXPLAIN QUERY PLAN ${statement}`)
+          .bind(
+            "",
+            recipe,
+            releaseVersion,
+            "eegprep@9.9.9",
+            limit,
+            "-7 days",
+            3,
+            "zarr",
+            ...(scope === "new" ? ["[]"] : []),
+          )
+          .all<{ detail: string }>();
+        const stampAliases = scope === "new" ? ["s", "n", "f", "c", "r"] : ["s", "n", "f", "c"];
+        const plan = results.map(({ detail }) => detail);
+        for (const alias of stampAliases) {
+          expect(plan.some((line) => line.startsWith(`SEARCH ${alias} USING INDEX `))).toBe(true);
+          expect(plan.some((line) => line.startsWith(`SCAN ${alias}`))).toBe(false);
+        }
+        console.info(`EXPLAIN runner candidates (${ENVIRONMENT}, ${scope}): ${plan.join(" | ")}`);
+      }
+    }
+  }, 30_000);
+});
 
 interface Reply {
   status: number;
@@ -509,6 +856,75 @@ const failing = (n: number): R2Bucket => {
 // --- (a) The claim -----------------------------------------------------------------------------------------
 
 describe("the claim", () => {
+  test.each([{}, { free_disk_bytes: 100 * 1024 ** 3 }])(
+    "a revoked waiting digest is skipped without reordering other jobs (%j)",
+    async (disk) => {
+      const revoked = await dispatch();
+      const alternative = `sha256:${"f".repeat(64)}`;
+      const nonRevoked = {
+        ...env,
+        COMPUTE_RUNTIME_IMAGE: CUDA_REF.replace(CUDA_DIGEST, alternative),
+      };
+      const first = await dispatch(nonRevoked);
+      const second = await dispatch(nonRevoked);
+      await age(revoked, "created_at", "-3 minutes");
+      await age(first, "created_at", "-2 minutes");
+      await age(second, "created_at", "-1 minutes");
+      const by = await runner();
+      const policy = (revoked: string[]) => ({
+        pipelines: { ...DEFAULT_COMPUTE_POLICY.pipelines, revoked },
+      });
+      await setPolicy(env.DB, ids.owner, policy([RUNTIME_IMAGE_DIGEST]));
+      const picked = RunnerClaimResponseSchema.parse((await claim(by, 3, disk)).body);
+      expect(picked.jobs.map(({ id }) => id)).toEqual([first, second]);
+      expect(await row(revoked)).toMatchObject({
+        state: "created",
+        runner_claimed_at: null,
+        claim_attempts: 0,
+      });
+      await setPolicy(env.DB, ids.owner, policy([]));
+      const next = RunnerClaimResponseSchema.parse((await claim(by, 1, disk)).body);
+      expect(next.jobs.map(({ id }) => id)).toEqual([revoked]);
+    },
+  );
+
+  test.each([undefined, 100 * 1024 ** 3])(
+    "a revocation committed between claim statements stops the next lease (disk %s)",
+    async (disk) => {
+      const by = await runner();
+      const first = await dispatch();
+      const waiting = await dispatch();
+      await age(first, "created_at", "-2 minutes");
+      await age(waiting, "created_at", "-1 minutes");
+      let claims = 0;
+      const db = wrapD1(env.DB, async (query) => {
+        if (query.includes("claim_attempts = claim_attempts + 1") && ++claims === 2)
+          await setPolicy(env.DB, ids.owner, {
+            pipelines: { ...DEFAULT_COMPUTE_POLICY.pipelines, revoked: [RUNTIME_IMAGE_DIGEST] },
+          });
+      });
+      const answered = await claimRunnerJobs({ ...env, DB: db }, by.principal, 2, disk);
+      expect(answered.jobs.map(({ id }) => id)).toEqual([first]);
+      expect(await row(waiting)).toMatchObject({ state: "created", runner_claimed_at: null });
+    },
+  );
+
+  test("an unreadable policy leaves every job unclaimed even without a free-disk figure", async () => {
+    const by = await runner();
+    const id = await dispatch();
+    await env.DB.prepare("INSERT INTO compute_policy (policy_json, set_by) VALUES ('{}', ?1)")
+      .bind(ids.owner)
+      .run();
+    const result = await claim(by);
+    expect(result.status).toBe(200);
+    expect(RunnerClaimResponseSchema.parse(result.body).jobs).toEqual([]);
+    expect(await row(id)).toMatchObject({
+      state: "created",
+      runner_claimed_at: null,
+      claim_attempts: 0,
+    });
+  });
+
   test("answers the lease, the specification and the image, and records the claim (MUTATION: drop the launch digest write)", async () => {
     const r = await runner();
     const jobId = await dispatch();
@@ -847,6 +1263,150 @@ describe("one job's whole run through the routes", () => {
     }
   });
 
+  test("platform interruptions back off, allow a retry, and hold at five", async () => {
+    const datasetId = await dataset();
+    const r = await runner();
+    const jobId = await dispatch(env, datasetId);
+    const first = await claimOne(r);
+    expect(first.id).toBe(jobId);
+    const dispatchEligible = () =>
+      dispatchRunnerEligible(env, {
+        recipe: "nemar-floor",
+        limit: 1,
+        actor: { kind: "admin", userId: ids.admin },
+      });
+    const stampOf = (id: string) =>
+      env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps WHERE job_id = ?1")
+        .bind(id)
+        .first();
+
+    let entry = first;
+    const reports = [
+      ["terminated", "runner_interrupted", "runner_stopping"],
+      ["runner_stopping", "runner_interrupted"],
+      ["scratch_unavailable", "platform_failure"],
+      ["scratch_unavailable", "platform_failure"],
+      ["runner_stopping", "runner_interrupted"],
+    ] as const;
+    for (const [index, [detail, stampWord, stoppedFor]] of reports.entries()) {
+      const interrupted = await complete(r, entry.id, entry.lease_id, {
+        exit_number: 13,
+        launcher_failure_code: "runtime_error",
+        launcher_detail: detail,
+        stopped_for: stoppedFor,
+      });
+      expect([interrupted.status, interrupted.body.state]).toEqual([200, "failed"]);
+      await flush();
+      expect(await row(entry.id)).toMatchObject({
+        failure_code: "runtime_error",
+        failure_detail: stoppedFor ?? detail,
+        platform_failure: 1,
+      });
+      await syncPipelineStamps(env);
+      expect(await stampOf(entry.id)).toEqual({ refusal_code: stampWord });
+      await sql(
+        "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', '-59 minutes') WHERE job_id = ?1",
+        entry.id,
+      );
+      expect((await dispatchEligible()).scanned).toBe(0);
+      await sql(
+        "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', '-61 minutes') WHERE job_id = ?1",
+        entry.id,
+      );
+      const retried = await dispatchEligible();
+      if (index === reports.length - 1) {
+        expect(retried.scanned).toBe(0);
+        break;
+      }
+      expect(retried.dispatched).toBe(1);
+      const result = retried.results[0];
+      if (!result?.ok) throw new Error("retry did not dispatch");
+      expect(await getStamp(env.DB, result.stampId)).toMatchObject({ dataset_id: datasetId });
+      entry = await claimOne(r);
+      expect(entry.id).toBe(result.jobId);
+    }
+
+    // The named path bypasses the automatic retry hold.
+    expect(await dispatch(env, datasetId)).not.toBe(entry.id);
+    await sql(
+      `INSERT INTO dataset_versions (dataset_id, version, doi, provider, created_at)
+       VALUES (?1, '2.0.0', ?2, 'ezid', datetime('now'))`,
+      datasetId,
+      `10.82901/nemar.${datasetId}.v2.0.0`,
+    );
+    github.tag(datasetId, "v2.0.0", COMMIT);
+    const nextVersion = await dispatchEligible();
+    expect(nextVersion.dispatched).toBe(1);
+    const result = nextVersion.results[0];
+    if (!result?.ok) throw new Error("new version did not dispatch");
+    expect(await getStamp(env.DB, result.stampId)).toMatchObject({ version: "v2.0.0" });
+  });
+
+  test("a plain terminated entry uses the dataset failure cooldown", async () => {
+    const { r, entry, jobId } = await claimed();
+    const ended = await complete(r, entry.id, entry.lease_id, {
+      exit_number: 13,
+      launcher_failure_code: "runtime_error",
+      launcher_detail: "terminated",
+    });
+    expect([ended.status, ended.body.state]).toEqual([200, "failed"]);
+    await flush();
+    expect(await row(entry.id)).toMatchObject({
+      failure_code: "runtime_error",
+      failure_detail: "terminated",
+      platform_failure: 0,
+    });
+    const dispatchEligible = () =>
+      dispatchRunnerEligible(env, {
+        recipe: "nemar-floor",
+        limit: 1,
+        actor: { kind: "admin", userId: ids.admin },
+      });
+    expect((await dispatchEligible()).scanned).toBe(0);
+    expect(
+      await env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps WHERE job_id = ?1")
+        .bind(jobId)
+        .first(),
+    ).toEqual({ refusal_code: "runtime_error" });
+    await sql(
+      "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', '-61 minutes') WHERE job_id = ?1",
+      jobId,
+    );
+    expect((await dispatchEligible()).scanned).toBe(0);
+    await sql(
+      "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', ?1) WHERE job_id = ?2",
+      `-${RETRY_COOLDOWN_DAYS + 1} days`,
+      jobId,
+    );
+    expect((await dispatchEligible()).dispatched).toBe(1);
+  });
+
+  test("the runner stop reason survives a launcher document that says terminated", async () => {
+    const { r, jobId, entry } = await claimed();
+    const up = await uploadAs(entry, {
+      result: {
+        failure_code: "runtime_error",
+        detail: "terminated",
+        exit_number: 13,
+        entry_exit_code: -15,
+      },
+    });
+    expect(up.outputs).toBe(200);
+    const ended = await complete(r, jobId, entry.lease_id, {
+      exit_number: 13,
+      launcher_failure_code: "runtime_error",
+      launcher_detail: "terminated",
+      stopped_for: "runner_stopping",
+    });
+    await flush();
+    expect([ended.status, ended.body.state]).toEqual([200, "failed"]);
+    expect(await row(jobId)).toMatchObject({
+      failure_code: "runtime_error",
+      failure_detail: "runner_stopping",
+      entry_exit_code: -15,
+    });
+  });
+
   test("an entry that exited non-zero: a trusted result.json's entry exit code is kept and a declared terminal exit ends the stamp nothing_to_process; an untrusted one keeps none (#2065)", async () => {
     const failed = {
       failure_code: "runtime_error",
@@ -1017,6 +1577,24 @@ describe("leases and deadlines", () => {
       failure_detail: "lease_expired",
       charged_milli: 0,
     });
+    await syncPipelineStamps(env);
+    expect(
+      await env.DB.prepare("SELECT refusal_code FROM compute_pipeline_stamps WHERE job_id = ?1")
+        .bind(jobId)
+        .first(),
+    ).toEqual({ refusal_code: "runner_lost" });
+    const dispatchEligible = () =>
+      dispatchRunnerEligible(env, {
+        recipe: "nemar-floor",
+        limit: 1,
+        actor: { kind: "admin", userId: ids.admin },
+      });
+    expect((await dispatchEligible()).scanned).toBe(0);
+    await sql(
+      "UPDATE compute_pipeline_stamps SET updated_at = datetime('now', '-61 minutes') WHERE job_id = ?1",
+      jobId,
+    );
+    expect((await dispatchEligible()).dispatched).toBe(1);
   });
 
   test("a heartbeat renews an unreported job's lease, so a runner that is still alive is not given up on (MUTATION: renew only live-state rows other than unreported)", async () => {
@@ -1573,7 +2151,9 @@ describe("the recipe of a runner job is the recipe's", () => {
 /**
  * `nemar-ica` over the Zarr serving copy on a runner (portable compute card Q1z): its job is the GPU pool's, so a
  * runner of that pool with a GPU claims it and one registered there with none does not. The image is the CUDA one,
- * the one `COMPUTE_RUNTIME_IMAGE` pins for every recipe (`test/fixtures/nemar-recipe-version.json`).
+ * the single image `COMPUTE_RUNTIME_IMAGE` pins for every recipe; here it is `CUDA_REF` (nemar-process v0.1.12's CUDA
+ * image, a test value, not the deployed pin). The `test/fixtures/nemar-recipe-version*.json` files record CPU images'
+ * prints, not this image.
  */
 describe("nemar-ica's Zarr job is claimed by a runner with a GPU in its pool", () => {
   /** An administrator's runner dispatch of nemar-ica over a fresh dataset's serving copy, and its job id. */
@@ -2585,7 +3165,7 @@ describe("a floor job's memory is sized from its dataset's serving index (ADR 01
     expect(RunnerClaimResponseSchema.parse((await claim(r, 3)).body).jobs).toHaveLength(0);
     // A dataset whose index lists no stores is granted the registry's figure, which this runner cannot hold at all.
     const other = await runner(env, { memory_mb: 8192 });
-    const unsized = await dispatch();
+    const unsized = await dispatch(env, await sizedDataset(smallIndex(0)));
     expect((await row(unsized)).memory_mb).toBe(16384);
     const answered = RunnerClaimResponseSchema.parse((await claim(other, 3)).body)
       .jobs as unknown as Claimed[];
@@ -2610,14 +3190,118 @@ describe("a floor job's memory is sized from its dataset's serving index (ADR 01
     expect(dry).toMatchObject({ would_dispatch: [], blocked: { code: "index_unsized" } });
   });
 
-  test("a sized job whose records never landed is replayed with the same figure, so its digest matches (MUTATION: drop the sizes from the rebuilt specification)", async () => {
+  const large = { n_channels: 49, n_samples: 10_498_750 };
+  const larger = { n_channels: 46, n_samples: 21_595_500 };
+  const run = (id: string, dryRun = false) =>
+    admin("POST", "/compute/pipeline/run", "admin", {
+      recipe: "nemar-floor",
+      dataset: id,
+      executor: "runner",
+      dry_run: dryRun,
+    });
+
+  test("a live 96 GiB CPU registration admits a 54,784 MiB job and the dry run previews the same grant (MUTATION: cap the grant at 16 GiB)", async () => {
+    await runner(env, { memory_mb: 16_384 });
+    const bigRunner = await runner(env, { memory_mb: 98_304 });
+    const id = await sizedDataset(smallIndex(1, large));
+    expect((await run(id, true)).body).toMatchObject({
+      ok: true,
+      would_dispatch: [
+        { dataset_id: id, version: "v1.0.0", memory_mb: 54_784, memory_basis: "sized" },
+      ],
+    });
+    const jobId = await dispatch(env, id);
+    expect((await row(jobId)).memory_mb).toBe(54_784);
+    expect(await count("SELECT COUNT(*) AS n FROM compute_jobs")).toBe(1);
+
+    await revokeRunner(bigRunner.id);
+    const duplicate = await run(id);
+    expect([duplicate.status, duplicate.body.code]).toEqual([409, "live_attempt_exists"]);
+  });
+
+  test("needs_runner_memory names 104,960 MiB, records a refusal, and admits a later dispatch with a bigger runner (MUTATION: drop the refusal or use a fixed runner limit)", async () => {
+    await runner(env, { memory_mb: 16_384 });
+    await runner(env, { memory_mb: 98_304 });
+    const id = await sizedDataset(smallIndex(1, larger));
+    const refused = await run(id);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({
+      ok: false,
+      code: "needs_runner_memory",
+      error:
+        "That dataset's largest recording needs more memory than any live CPU runner has (memory_mb says how much), so no job was made; register a larger runner, or wait for the chunked floor.",
+      dataset_id: id,
+      version: "v1.0.0",
+      stamp_id: expect.any(Number),
+      memory_mb: 104_960,
+    });
+    const stamps = await env.DB.prepare(
+      "SELECT state, refusal_code, job_id FROM compute_pipeline_stamps WHERE dataset_id = ?",
+    )
+      .bind(id)
+      .all();
+    expect(stamps.results).toEqual([
+      { state: "refused", refusal_code: "needs_runner_memory", job_id: null },
+    ]);
+    expect(await count("SELECT COUNT(*) AS n FROM compute_jobs")).toBe(0);
+
+    const preview = await run(id, true);
+    expect(preview.status).toBe(200);
+    expect(preview.body).toMatchObject({
+      ok: true,
+      would_dispatch: [],
+      blocked: {
+        code: "needs_runner_memory",
+        blocked_by: [],
+        version: "v1.0.0",
+        memory_mb: 104_960,
+      },
+    });
+    await runner(env, { memory_mb: 131_072 });
+    expect((await row(await dispatch(env, id))).memory_mb).toBe(104_960);
+  });
+
+  test("revoked CPU and live GPU registrations do not raise the CPU limit (MUTATION: drop the revoke or pool term)", async () => {
+    await runner(env, { memory_mb: 16_384 });
+    const revoked = await runner(env, { memory_mb: 98_304 });
+    expect((await revokeRunner(revoked.id)).status).toBe(200);
+    await runner(env, { pool: "gpu", gpus: 1, memory_mb: 200_000 });
+    const id = await sizedDataset(smallIndex(1, large));
+    const refused = await run(id);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      ok: false,
+      code: "needs_runner_memory",
+      memory_mb: 54_784,
+    });
+    expect((await run(id, true)).body).toMatchObject({
+      would_dispatch: [],
+      blocked: { code: "needs_runner_memory", memory_mb: 54_784 },
+    });
+  });
+
+  test("without a CPU registration whose owner still stands, the live memory limit falls back to 16 GiB", async () => {
+    await runner(env, { memory_mb: 98_304 });
+    await sql("UPDATE users SET role = 'admin' WHERE id = ?1", ids.owner);
+    const smallId = await sizedDataset(smallIndex(8, { n_channels: 60, n_samples: 1_000_000 }));
+    expect((await row(await dispatch(env, smallId))).memory_mb).toBe(16_384);
+    const largeId = await sizedDataset(smallIndex(1, large));
+    expect((await run(largeId)).body).toMatchObject({
+      ok: false,
+      code: "needs_runner_memory",
+      memory_mb: 54_784,
+    });
+  });
+
+  test("a job above 16 GiB replays its stored grant after the large runner is revoked (MUTATION: omit the stored grant from the rebuilt specification)", async () => {
     const bad = fx.env({
       ENVIRONMENT: "development",
       COMPUTE_RUNNERS_ENABLED: "1",
       API_BASE_URL: base,
       COMPUTE_RECORDS: failing(2),
     });
-    const id = await sizedDataset(smallIndex(3));
+    const largeRunner = await runner(env, { memory_mb: 98_304 });
+    const id = await sizedDataset(smallIndex(1, large));
     const made = await dispatchPipelineJob(bad, {
       recipe: "nemar-floor",
       datasetId: id,
@@ -2626,10 +3310,12 @@ describe("a floor job's memory is sized from its dataset's serving index (ADR 01
     });
     expect(made.ok && made.recordsWritten).toBe(false);
     const jobId = (made as { jobId: string }).jobId;
-    expect((await row(jobId)).memory_mb).toBe(3072);
+    expect((await row(jobId)).memory_mb).toBe(54_784);
+    expect((await revokeRunner(largeRunner.id)).status).toBe(200);
     await age(jobId, "created_at", "-6 minutes");
     expect((await sweepRunnerLeases(env)).replayed).toBe(1);
     expect((await row(jobId)).records_written_at).not.toBeNull();
+    expect((await row(jobId)).memory_mb).toBe(54_784);
   });
 });
 
@@ -2639,11 +3325,11 @@ describe("a signal recipe's job is bounded by its dataset's stores, and a runner
   const GIB = 1024 ** 3;
   const signalSeam = globalThis as { NEMAR_SIGNAL_RECIPES?: unknown };
 
-  /** An index of three EEG stores of 64 channels whose `int16` level 0 sums to exactly 30 GiB. */
+  /** An index of 120 EEG stores of 64 channels whose `int16` level 0 sums to exactly 30 GiB. */
   const thirtyGibIndex = (over: Record<string, unknown> = {}) => ({
     source_commit: COMMIT,
-    store_count: 3,
-    stores: Array.from({ length: 3 }, (_, i) => ({
+    store_count: 120,
+    stores: Array.from({ length: 120 }, (_, i) => ({
       path: `sub-${i}/eeg/sub-${i}_task-rest_eeg.set`,
       zarr: `sub-${i}/eeg/sub-${i}_task-rest_eeg.zarr`,
       groups: [
@@ -2652,7 +3338,7 @@ describe("a signal recipe's job is bounded by its dataset's stores, and a runner
           modality: "EEG",
           rate: 250,
           n_channels: 64,
-          n_samples: 83_886_080,
+          n_samples: 2_097_152,
           ...over,
         },
       ],
@@ -2841,12 +3527,16 @@ describe("a signal recipe's job is bounded by its dataset's stores, and a runner
     ).toHaveLength(1);
   });
 
-  test("a claim that states none runs the statement it ran before; one that states it, the free-disk text (MUTATION: one statement for both)", () => {
+  test("both runner claim forms read revocations twice and the disk form checks the byte bound", () => {
     expect(claimRunnerJobSql({ ENVIRONMENT: "production" } as Bindings)).toBe(CLAIM_RUNNER_JOB_SQL);
     expect(claimRunnerJobSql({ ENVIRONMENT: "production" } as Bindings, true)).toBe(
       CLAIM_RUNNER_JOB_DISK_SQL,
     );
-    expect(CLAIM_RUNNER_JOB_SQL).not.toContain("?10");
+    expect(CLAIM_RUNNER_JOB_SQL).not.toContain("<= ?10");
+    const currentRevocations =
+      "(SELECT policy_json FROM compute_policy ORDER BY version DESC LIMIT 1), '$.pipelines.revoked'";
+    expect(CLAIM_RUNNER_JOB_SQL.split(currentRevocations)).toHaveLength(3);
+    expect(CLAIM_RUNNER_JOB_DISK_SQL.split(currentRevocations)).toHaveLength(3);
     expect(CLAIM_RUNNER_JOB_DISK_SQL).toContain("<= ?10");
     // The job's own bound and the held jobs' bounds, over the picked row and the written row.
     expect(CLAIM_RUNNER_JOB_DISK_SQL.split("?11 + COALESCE")).toHaveLength(5);
@@ -3026,7 +3716,7 @@ describe("a signal recipe's job is bounded by its dataset's stores, and a runner
       // the records bucket. Every input a runner runs, of every recipe, is checked through the dispatch's own
       // builder: the members `buildLaunch` copies into the launch must stage nothing.
       let checked = 0;
-      for (const recipe of COMPUTE_RECIPES) {
+      for (const recipe of RECIPE_TRAITS) {
         for (const input of RECIPE_INPUTS) {
           if (!recipeRunsInput(recipe, input, "runner")) continue;
           const spec = recipeJobSpec(recipe, {

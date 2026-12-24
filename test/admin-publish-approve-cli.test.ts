@@ -3,7 +3,7 @@
  *
  * The real command (`bun run src/index.ts ...`) against the real backend app, over a real D1
  * (`helpers/admin-publish-cli.ts`). What the command printed, what it posted and what the backend
- * recorded are all read from where they really are; GitHub and Resend are the only stand-ins, and
+ * recorded are all read from where they really are; GitHub and the EMAIL binding are the only stand-ins, and
  * no NEMAR answer is canned, so a refusal in these tests is one the Worker or the command made.
  *
  * Two kinds of test, named so a red one says what is missing:
@@ -28,7 +28,7 @@
  * (the "run is for the request the command read" rows).
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 
@@ -50,6 +50,11 @@ import {
   REVIEW_GATE_REFUSAL_TEXT,
   reviewGateRefusalText,
 } from "../shared/publication-review";
+import {
+  PUBLICATION_STEPS,
+  PUBLICATION_STEP_LABELS,
+  stepsForRelease,
+} from "../shared/publication-steps";
 import { type CliResult, startPublishCli } from "./helpers/admin-publish-cli";
 import {
   DATASET,
@@ -91,6 +96,22 @@ beforeEach(async () => {
   adminId = await h.admin("approveradmin", ADMIN_KEY);
   h.setEnv({ PUBLICATION_REVIEW_ENABLED: "1" });
 });
+
+const NAMED_BANNER = `This will run the following ${PUBLICATION_STEPS.length}-step orchestrator:`;
+
+/** The banner, and under it the steps the release runs: each once, in their order, numbered from 1. */
+function expectStepList(stdout: string, banner: string, anonymous: boolean): void {
+  const lines = stdout.split("\n");
+  const at = lines.findIndex((line) => line.includes(banner));
+  expect(at, stdout).toBeGreaterThanOrEqual(0);
+  // Two columns, read down the left one and then the right one.
+  const end = lines.findIndex((line, i) => i > at && !/^ {3}[ \d]\d\. /.test(line));
+  const rows = lines.slice(at + 1, end).map((line) => line.split(/ {2,}(?=\d+\. )/).slice(1));
+  const listed = [...rows.map((row) => row[0]), ...rows.flatMap((row) => row.slice(1))];
+  expect(listed).toEqual(
+    stepsForRelease(anonymous).map((step, i) => `${i + 1}. ${PUBLICATION_STEP_LABELS[step]}`),
+  );
+}
 
 /** Everything the command printed. The spinner writes its verdict to standard error. */
 const output = (r: CliResult) => `${r.stdout}\n${r.stderr}`;
@@ -139,7 +160,7 @@ describe("the command decides: a pass", () => {
     expect(r.stdout).toContain("Gate: enforced");
     expect(r.stdout).toContain(NOT_ASSESSED_LINE);
     // The banner is still the step list the request will run.
-    expect(r.stdout).toContain("This will run the following 17-step orchestrator:");
+    expectStepList(r.stdout, NAMED_BANNER, false);
   });
 
   test("--force over a pass sends nothing: there is nothing to override", async () => {
@@ -702,21 +723,29 @@ describe("the command decides: the banner names the kind of request from the rev
 
     const r = await approve(["--resume"]);
 
-    expect(r.stdout).toContain(ANONYMOUS_BANNER);
+    expectStepList(r.stdout, ANONYMOUS_BANNER, true);
     expect(r.stdout).not.toContain(UNKNOWN_BANNER);
     // The detail carries `anonymous`, so the command did not ask a second source.
     expect(h.requests.some((c) => c.path === STATUS_PATH)).toBe(false);
   });
 
-  test("a named publication is named from the detail too, with no status read", async () => {
-    const requestId = seedGolden();
-    seedReport(requestId);
+  // Where its data is stored makes no difference to the list: the step that moves staged data is among
+  // them, and says "if any".
+  test.each(["public", "prepublish"])(
+    "a named publication is named from the detail too, with no status read: data at %s",
+    async (location) => {
+      const requestId = seedGolden();
+      seedReport(requestId);
+      h.db
+        .query("UPDATE datasets SET storage_location = ? WHERE dataset_id = ?")
+        .run(location, DATASET);
 
-    const r = await approve(["--resume"]);
+      const r = await approve(["--resume"]);
 
-    expect(r.stdout).toContain("This will run the following 17-step orchestrator:");
-    expect(h.requests.some((c) => c.path === STATUS_PATH)).toBe(false);
-  });
+      expectStepList(r.stdout, NAMED_BANNER, false);
+      expect(h.requests.some((c) => c.path === STATUS_PATH)).toBe(false);
+    },
+  );
 
   test("with no detail to read, the status read decides, and a failing one says it could not", async () => {
     const requestId = seedGolden({ anonymous: true });
@@ -745,7 +774,11 @@ describe("the command decides: the banner names the kind of request from the rev
     });
     const neither = await approve(["--resume"]);
     expect(neither.stdout).toContain(UNKNOWN_BANNER);
-    expect(neither.stdout).toContain("lists all 17 steps; an anonymous release runs fewer");
+    expectStepList(
+      neither.stdout,
+      `lists all ${PUBLICATION_STEPS.length} steps; an anonymous release runs fewer`,
+      false,
+    );
   });
 });
 

@@ -25,9 +25,163 @@ import {
   type ComputeRefusalCode,
   RUNNER_REFUSAL_STATUS,
 } from "../compute-state.js";
-import type { ComputePool } from "./compute.js";
+import {
+  type ComputePool,
+  INVALID_PIPELINE_RECOMPUTE,
+  PipelineRecomputeSchema,
+} from "./compute.js";
 
 // --- Words -----------------------------------------------------------------------------------
+
+/**
+ * Every refusal word of a pipeline release, with its HTTP status and its sentence, declared once (ADR 0118):
+ * the owner's release routes answer with these (the Worker's `RELEASE_ERRORS` is this table plus the policy's
+ * own `policy_changed`), and a pipeline run refused over its release answers the words of
+ * `PIPELINE_RUN_RELEASE_REFUSALS` with the same status and sentence. Each sentence is true of every
+ * route that sends its word, so it says nothing about a dispatch a release command never makes.
+ */
+export const PIPELINE_RELEASE_REFUSALS = {
+  /** The compute gate's answer to a non-owner, and the policy insert's when its own owner check refuses. */
+  owner_only: { status: 403, sentence: "Only an owner can do that." },
+  invalid_body: { status: 400, sentence: "The release request body is invalid." },
+  invalid_recompute: { status: 400, sentence: INVALID_PIPELINE_RECOMPUTE },
+  invalid_digest: {
+    status: 400,
+    sentence: "Use an image digest of the form sha256:<64 lowercase hex digits>.",
+  },
+  invalid_image: { status: 400, sentence: "Use a digest-only image reference." },
+  image_not_first_party: {
+    status: 400,
+    sentence: "Use a nemarorg/nemar-python image from GitHub Container Registry.",
+  },
+  invalid_manifest: { status: 400, sentence: "The image's manifest is invalid." },
+  sif_digest_required: { status: 400, sentence: "A version 1 manifest requires a SIF digest." },
+  sif_digest_refused: { status: 400, sentence: "A version 0 print cannot name a SIF digest." },
+  invalid_sif_digest: {
+    status: 400,
+    sentence: "Use a SIF digest of the form sha256:<64 lowercase hex digits>.",
+  },
+  release_label_differs: {
+    status: 400,
+    sentence: "The release label differs from the image's manifest.",
+  },
+  flavor_differs: { status: 400, sentence: "The image flavor differs from the image's manifest." },
+  provider_not_first_party: {
+    status: 400,
+    sentence: "The image's manifest must name the nemar provider.",
+  },
+  invalid_release: {
+    status: 400,
+    sentence:
+      "Use a release label of 1 to 64 letters, digits, dots, underscores, plus signs or hyphens.",
+  },
+  invalid_note: { status: 400, sentence: "A note must be 1 to 500 characters." },
+  invalid_policy: { status: 400, sentence: "The resulting policy is invalid." },
+  release_exists: {
+    status: 409,
+    sentence: "This image digest already has a different release object.",
+  },
+  release_unknown: { status: 404, sentence: "No release object exists for that digest." },
+  release_unreadable: { status: 409, sentence: "The release object cannot be read." },
+  release_tampered: {
+    status: 409,
+    sentence: "The release object does not match its digest or manifest hash.",
+  },
+  current_release_unreadable: {
+    status: 409,
+    sentence: "The policy's current release object is missing or altered; run release clear.",
+  },
+  /** A promotion's CUDA or CPU slot, or a canary candidate (always the CUDA slot), names the other flavor. */
+  release_flavor: { status: 409, sentence: "The release object's flavor does not match its slot." },
+  /** A release command over a revoked digest, or a run whose promoted or candidate image is revoked. */
+  release_revoked: { status: 409, sentence: "This image digest is revoked." },
+  release_revoked_while_current: {
+    status: 409,
+    sentence: "Move the current release pointer before revoking an image it names.",
+  },
+  release_tuple_shared: {
+    status: 409,
+    sentence: "The candidate must change a recipe version or the engine for each shared tuple.",
+  },
+  release_not_candidate: {
+    status: 409,
+    sentence: "This digest is not the policy's canary candidate.",
+  },
+  no_canary_policy: { status: 409, sentence: "The policy has no canary datasets and recipes." },
+  canary_not_passed: {
+    status: 409,
+    sentence: "The canary has not passed. Use --accept to promote this release anyway.",
+  },
+  release_clear_waiting_jobs: {
+    status: 409,
+    sentence: "Cancel the waiting jobs of revoked images before clearing the release.",
+  },
+  release_mismatch: {
+    status: 409,
+    sentence: "The CUDA and CPU images must name the same release.",
+  },
+  release_incompatible: {
+    status: 409,
+    sentence: "The release is incompatible with the compiled recipe offer.",
+  },
+  owner_changes_need_accept: {
+    status: 409,
+    sentence: "Accept the owner-class changes with --accept to promote this release.",
+  },
+  release_current: { status: 409, sentence: "The policy already names this release." },
+  no_previous_release: {
+    status: 409,
+    sentence: "There is no previous release pointer to restore.",
+  },
+  no_release: { status: 409, sentence: "The policy has no release pointer to clear." },
+  /**
+   * The release record store is not bound, or the promoted or candidate release object is absent, unreadable or
+   * altered: the same word for each, so the sentence names no one cause.
+   */
+  release_unavailable: {
+    status: 503,
+    sentence:
+      "The pipeline release cannot be read or verified. See nemar admin compute release show.",
+  },
+  /** The promoted release recomputes nothing over the eligible datasets. */
+  recompute_none: {
+    status: 409,
+    sentence:
+      "The promoted release recomputes nothing (recompute none); run one dataset with --dataset, or promote with another scope.",
+  },
+  /** The promoted release does not offer this recipe. */
+  recipe_not_in_release: {
+    status: 422,
+    sentence: "The promoted pipeline release does not include this recipe; nothing was dispatched.",
+  },
+  /** The run's bound manifest does not offer the version recorded on its stamp. */
+  release_recipe_mismatch: {
+    status: 409,
+    sentence:
+      "The run's bound release does not offer its recorded recipe version. This mismatch is permanent.",
+  },
+} as const satisfies Record<string, { status: number; sentence: string }>;
+
+export type PipelineReleaseRefusal = keyof typeof PIPELINE_RELEASE_REFUSALS;
+
+/** Whether a word from a response is one of the release words (a CLI matches on the type, not on a copy). */
+export const isPipelineReleaseRefusal = (word: unknown): word is PipelineReleaseRefusal =>
+  typeof word === "string" && Object.hasOwn(PIPELINE_RELEASE_REFUSALS, word);
+
+/** The release words a pipeline run can be refused with; each is in `COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS`. */
+export const PIPELINE_RUN_RELEASE_REFUSALS = [
+  "release_unavailable",
+  "recompute_none",
+  "release_revoked",
+  "release_tuple_shared",
+  "release_not_candidate",
+  "release_unknown",
+  "release_flavor",
+  "recipe_not_in_release",
+  "release_recipe_mismatch",
+] as const satisfies readonly PipelineReleaseRefusal[];
+
+export type PipelineRunReleaseRefusal = (typeof PIPELINE_RUN_RELEASE_REFUSALS)[number];
 
 /** Whose pool it is: a person, one of NEMAR's two platform budgets, or a partner client. */
 export const COMPUTE_POOL_HOLDER_KINDS = ["account", "platform", "partner"] as const;
@@ -105,6 +259,9 @@ export const COMPUTE_ADMIN_ERROR_CODES = [
   "target_has_no_pool",
   "owner_not_proven",
   "partner_reservations_open",
+  "release_pointer_changed",
+  "release_revoked_while_current",
+  "policy_changed",
   // ADR 0134 phase 4a (#2326): the pipeline grid's drill-down names a stamp that does not exist.
   "stamp_not_found",
 ] as const;
@@ -142,6 +299,9 @@ export const COMPUTE_ADMIN_ERROR_STATUS = {
   target_has_no_pool: 409,
   owner_not_proven: 409,
   partner_reservations_open: 409,
+  release_pointer_changed: 409,
+  release_revoked_while_current: PIPELINE_RELEASE_REFUSALS.release_revoked_while_current.status,
+  policy_changed: 409,
   stamp_not_found: 404,
 } as const satisfies Record<ComputeAdminErrorCode, number>;
 
@@ -308,6 +468,15 @@ export const ComputeStatusResponseSchema = z
         records_binding: z.boolean(),
         results_binding: z.boolean(),
         signing_configured: z.boolean(),
+        results_stored: z
+          .object({
+            first_party_bytes: z.number().int().nonnegative(),
+            others_bytes: z.number().int().nonnegative(),
+            total_limit_bytes: z.number().int().nonnegative(),
+          })
+          .passthrough()
+          .nullable()
+          .optional(),
       })
       .passthrough(),
     /**
@@ -364,7 +533,7 @@ export const ComputeStatusResponseSchema = z
      * `policy_unreadable` (1 when the stored owner policy cannot be read, which fails every hold, run and
      * limit closed; then `tenant` is absent).
      */
-    attention: z.record(z.unknown()).optional(),
+    attention: z.record(z.string(), z.unknown()).optional(),
     /**
      * NEMAR's tenant-wide ceiling on live jobs (issue #2121, phase P2): the owner's `ceiling`, the slots
      * `occupied` by NEMAR's own count (live jobs and the orphans not yet canceled), the count `by_class`
@@ -558,8 +727,8 @@ export const COMPUTE_PIPELINE_STATUS_PAGE_MAX = 200;
 export interface ComputePipelineRunRequest {
   recipe: string;
   /**
-   * Who runs the job: `tapis` (the default) or `runner` (ADR 0121). A recipe lists the executors it may
-   * be dispatched to, and a runner run names one dataset, not the queue.
+   * Who runs the job: `tapis` (the default) or `runner`. A recipe lists the executors it supports.
+   * A runner run names one dataset or uses `eligible` to take the runner queue over Zarr.
    */
   executor?: ComputeExecutor;
   /**
@@ -603,6 +772,16 @@ export const COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS = {
   recipe_not_automatic: 422,
   recipe_placeholder: 422,
   registry_drift: 409,
+  // The release words a run can be refused with: their statuses are the release table's.
+  release_unavailable: PIPELINE_RELEASE_REFUSALS.release_unavailable.status,
+  recompute_none: PIPELINE_RELEASE_REFUSALS.recompute_none.status,
+  release_revoked: PIPELINE_RELEASE_REFUSALS.release_revoked.status,
+  release_tuple_shared: PIPELINE_RELEASE_REFUSALS.release_tuple_shared.status,
+  release_not_candidate: PIPELINE_RELEASE_REFUSALS.release_not_candidate.status,
+  release_unknown: PIPELINE_RELEASE_REFUSALS.release_unknown.status,
+  release_flavor: PIPELINE_RELEASE_REFUSALS.release_flavor.status,
+  recipe_not_in_release: PIPELINE_RELEASE_REFUSALS.recipe_not_in_release.status,
+  release_recipe_mismatch: PIPELINE_RELEASE_REFUSALS.release_recipe_mismatch.status,
   /** A Zarr recipe over a version older than the newest, whose copy the row does not describe (DM-06). */
   zarr_version_not_newest: 422,
   /** A Zarr recipe over a dataset whose copy is not `ready` with a store. */
@@ -638,6 +817,10 @@ export const COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS = {
   version_tag_absent: 409,
   /** The runners switch is off (portable compute): the status is the runner protocol's, declared once. */
   runners_disabled: RUNNER_REFUSAL_STATUS.runners_disabled,
+  /** Exhaustive stop words. The eligible queue reports these in a successful response as `stopped_by`. */
+  no_runner: 409,
+  live_cap: 409,
+  scan_budget: 409,
   daily_cap_reached: 409,
   create_failed: 502,
   run_failed: 500,
@@ -647,12 +830,29 @@ export const COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS = {
    * dispatched and a `refused` stamp records the word.
    */
   index_unsized: 409,
+  /** The largest recording needs a larger CPU runner. A `refused` stamp records the word. */
+  needs_runner_memory: 409,
 } as const;
 
 /** Every word a pipeline run can be refused with. */
 export type ComputePipelineRefusal =
   | ComputeRefusalCode
   | keyof typeof COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS;
+
+/** The sentence of each release word a pipeline run can be refused with, from the one release table. */
+export const PIPELINE_RELEASE_REFUSAL_SENTENCES = Object.fromEntries(
+  PIPELINE_RUN_RELEASE_REFUSALS.map((word) => [word, PIPELINE_RELEASE_REFUSALS[word].sentence]),
+) as {
+  readonly [K in PipelineRunReleaseRefusal]: (typeof PIPELINE_RELEASE_REFUSALS)[K]["sentence"];
+};
+
+export const PIPELINE_RUNNER_STOP_SENTENCES = {
+  runners_disabled: "Runners are not switched on.",
+  no_runner: "No live runner is registered for this pool.",
+  live_cap: "The runner pool has reached its live cap.",
+  scan_budget:
+    "The run read its 50 serving indexes without filling the room; run it again, or repair the unsized indexes it skipped.",
+} as const;
 
 /**
  * The HTTP status of each word a pipeline run is refused with, declared once so no route picks its own.
@@ -680,6 +880,8 @@ export const ComputePipelineResultSchema = z
     records_written: z.boolean().optional(),
     code: z.string().optional(),
     blocked_by: z.array(z.string()).optional(),
+    /** For `needs_runner_memory`, the MiB needed to run the largest recording at width one. */
+    memory_mb: z.number().int().positive().optional(),
     /**
      * A Zarr source refusal's reason (`zarr_source_mismatch`, `zarr_source_unverifiable`), or the fault of a
      * `serving_index_deferred` or a `source_commit_deferred`: a fixed word.
@@ -725,7 +927,7 @@ export type ComputePipelineRunnerRoom = z.infer<typeof ComputePipelineRunnerRoom
  * a dry run has the estimate, the config a real run needs, what would be dispatched and what blocks the
  * rest. Every field of the other kind is optional, so one schema reads both, and the response is open.
  */
-export const ComputePipelineRunResponseSchema = z
+const ComputePipelineRunResponseBaseSchema = z
   .object({
     ok: z.boolean(),
     dry_run: z.boolean(),
@@ -733,13 +935,14 @@ export const ComputePipelineRunResponseSchema = z
     results: z.array(ComputePipelineResultSchema).optional(),
     dispatched: z.number().int().optional(),
     stopped_by: z.string().nullable().optional(),
-    /** For a run over the eligible datasets, live or dry: the room it had and what bounded it. */
-    room: ComputePipelineRoomSchema.optional(),
-    /** Who the run was for (`tapis` or `runner`); absent from an older Worker, which has only Tapis. */
-    executor: z.string().optional(),
     /** What the run read (`bids` or `zarr`); absent from a Worker from before inputs, whose runs all read `bids`. */
     input: z.string().optional(),
-    /** For a runner run, live or dry: the room under the runners' live cap (there is no `room`). */
+    recompute: PipelineRecomputeSchema.optional(),
+    /** Runner queue candidates skipped because their serving index did not size every EEG store. */
+    unsized: z.number().int().nonnegative().optional(),
+    /** Runner queue skips by refusal word. */
+    skipped: z.record(z.string(), z.number().int().nonnegative()).optional(),
+    /** For a named runner dry run: the room under the runners' live cap. */
     runner_room: ComputePipelineRunnerRoomSchema.optional(),
     /** True when the run was made and the Worker could not write its audit row: nothing is lost but the row. */
     audit_pending: z.boolean().optional(),
@@ -749,6 +952,7 @@ export const ComputePipelineRunResponseSchema = z
       .object({
         compute_enabled: z.boolean(),
         runtime_image: z.boolean(),
+        release: z.enum(["none", "ok", "unavailable"]).optional(),
         pipelines_account: z.boolean(),
         /** Portable compute: `computeRunnersEnabled`; optional for an older Worker. */
         runners_enabled: z.boolean().optional(),
@@ -777,12 +981,28 @@ export const ComputePipelineRunResponseSchema = z
         blocked_by: z.array(z.string()),
         version: z.string().optional(),
         reason: z.string().optional(),
+        /** For `needs_runner_memory`, the MiB needed to run the largest recording at width one. */
+        memory_mb: z.number().int().positive().optional(),
       })
       .passthrough()
       .optional(),
-    blocked_by_term: z.record(z.unknown()).optional(),
+    blocked_by_term: z.record(z.string(), z.unknown()).optional(),
   })
   .passthrough();
+
+export const ComputePipelineRunResponseSchema = z.union([
+  ComputePipelineRunResponseBaseSchema.extend({
+    executor: z.literal("runner"),
+    /** The runner queue's free live slots and cap. */
+    room: ComputePipelineRunnerRoomSchema.optional(),
+  }),
+  ComputePipelineRunResponseBaseSchema.extend({
+    /** Older Workers only support Tapis and omit the executor. */
+    executor: z.literal("tapis").optional(),
+    /** The Tapis run's room and the limit that bounded it. */
+    room: ComputePipelineRoomSchema.optional(),
+  }),
+]);
 
 export type ComputePipelineRunResponse = z.infer<typeof ComputePipelineRunResponseSchema>;
 
@@ -844,6 +1064,8 @@ export const COMPUTE_PIPELINE_GRID_STATUSES = [
   "stalled",
   "finished",
   "failed",
+  "interrupted",
+  "held",
 ] as const;
 
 /** The mark of a cell (`pipelineCellMark` in shared/compute-checkpoints.ts). */
@@ -857,6 +1079,8 @@ export const COMPUTE_PIPELINE_CELL_MARKS = [
   "passed",
   "failed",
   "skipped",
+  "interrupted",
+  "held",
 ] as const;
 
 /** What reconciliation decided for a run that ended (migration 0156's words). */
@@ -958,14 +1182,14 @@ export const ComputePipelineGridRowSchema = z
      * One cell per column, keyed by checkpoint; parse each with {@link ComputePipelineCellSchema}. Open
      * here so a key a newer Worker adds at this level never breaks the page.
      */
-    cells: z.record(z.object({}).passthrough()),
+    cells: z.record(z.string(), z.object({}).passthrough()),
   })
   .passthrough();
 
 export type ComputePipelineGridRow = z.infer<typeof ComputePipelineGridRowSchema>;
 
 /** Counts by grid status, every status present (zero when none); a number per word. */
-const byStatus = z.record(z.unknown());
+const byStatus = z.record(z.string(), z.unknown());
 
 /**
  * A recipe's coverage over the eligible datasets: `covered` is a succeeded run at the dataset's newest
@@ -1014,9 +1238,17 @@ export const ComputePipelineGridResponseSchema = z
 
 export type ComputePipelineGridResponse = z.infer<typeof ComputePipelineGridResponseSchema>;
 
-/** One day of the failure trend (UTC): failed runs that ended that day, out of all runs that ended. */
+/**
+ * One day of the failure trend (UTC). `value` counts failed runs excluding interruptions;
+ * `total` counts all ended runs. New Workers also return `interrupted` separately.
+ */
 export const ComputePipelineTrendPointSchema = z
-  .object({ at: z.string(), value: z.number().int(), total: z.number().int() })
+  .object({
+    at: z.string(),
+    value: z.number().int(),
+    total: z.number().int(),
+    interrupted: z.number().int().optional(),
+  })
   .passthrough();
 
 /** `GET /admin/compute/pipeline/coverage`: one card per recipe, each with its daily failure trend. */
@@ -1025,9 +1257,13 @@ export const ComputePipelineCoverageResponseSchema = z
     as_of: z.string(),
     days: z.number().int(),
     recipes: z.array(
-      ComputePipelineRecipeSummarySchema.extend({
-        trend: z.array(ComputePipelineTrendPointSchema),
-      }).passthrough(),
+      z.discriminatedUnion("offered", [
+        ComputePipelineRecipeSummarySchema.extend({
+          offered: z.literal(true),
+          trend: z.array(ComputePipelineTrendPointSchema),
+        }),
+        z.object({ recipe: z.string(), offered: z.literal(false) }).passthrough(),
+      ]),
     ),
   })
   .passthrough();
@@ -1302,7 +1538,7 @@ export const ComputeAccountReportResponseSchema = z
       })
       .passthrough(),
     // Each value is an open object (`jobs`, `charged_milli`, `unsettled`, `open_hold_milli`): a word the Worker adds is kept.
-    by_pool: z.record(z.object({}).passthrough()),
+    by_pool: z.record(z.string(), z.object({}).passthrough()),
     /**
      * Runner jobs, kept APART from the service-unit totals above (ADR 0121: a runner-reported core-hour is
      * never added to an SU total): `totals` and `by_pool` count `accounting = 'su'` jobs only. `core_hours`
@@ -1386,7 +1622,7 @@ export const ComputeRunnersUsageResponseSchema = z
           revoked: z.boolean(),
           jobs: z.number().int(),
           // Fixed state word to count; open, so a state the Worker adds is kept as it came.
-          by_state: z.record(z.unknown()),
+          by_state: z.record(z.string(), z.unknown()),
           wall_seconds: z.number().int(),
           cpu_seconds: z.number().int(),
           core_hours: z.number(),
@@ -1483,7 +1719,7 @@ export const ComputeAccessReportsResponseSchema = z
         .passthrough(),
     ),
     // Fixed word to count; open, so a word the Worker adds is kept as it came.
-    failed_by_word: z.record(z.unknown()),
+    failed_by_word: z.record(z.string(), z.unknown()),
     next_after: z.string().nullable(),
   })
   .passthrough();
@@ -1676,3 +1912,151 @@ export const DerivativeSyncResponseSchema = z
   .passthrough();
 
 export type DerivativeSyncResponse = z.infer<typeof DerivativeSyncResponseSchema>;
+
+const releasePointerView = z
+  .object({
+    release: z.string(),
+    recompute: PipelineRecomputeSchema.optional(),
+    images: z
+      .object({
+        cuda: z.object({ digest: z.string() }).passthrough(),
+        cpu: z.object({ digest: z.string() }).passthrough().optional(),
+      })
+      .passthrough(),
+  })
+  .passthrough();
+const releaseObjectView = z
+  .object({
+    release: z.string(),
+    flavor: z.string(),
+    image: z.object({ ref: z.string(), digest: z.string() }).passthrough(),
+    manifest_format: z.string().optional(),
+    manifest_text: z.string(),
+    sif_digest: z.string().optional(),
+  })
+  .passthrough();
+const releaseChanges = z.array(
+  z.object({ recipe: z.string(), change: z.string(), class: z.string() }).passthrough(),
+);
+const releaseDiffView = z
+  .object({
+    changes: z.array(z.object({ recipe: z.string(), fields: z.array(z.string()) }).passthrough()),
+    refusals: z.array(z.string()),
+    classification: releaseChanges.optional(),
+  })
+  .passthrough();
+const releasePair = z.object({ dataset_id: z.string(), recipe: z.string() });
+const canaryVerdicts = ["no_canary_policy", "passed", "failed", "pending"] as const;
+export const ComputeCanaryVerdictSchema = z
+  .object({
+    verdict: z.enum(canaryVerdicts),
+    pairs: z.array(
+      releasePair
+        .extend({
+          stamp_id: z.number().nullable(),
+          state: z.string().nullable(),
+          refusal_code: z.string().nullable(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+export const ComputeReleaseCanaryResponseSchema = z
+  .object({
+    dry_run: z.boolean(),
+    image_file: z.string(),
+    stopped: z.boolean().optional(),
+    pairs: z.array(
+      releasePair
+        .extend({
+          result: z.enum([
+            "would_dispatch",
+            "waiting_for_runner",
+            "records_not_written",
+            "not_tried",
+            ...(Object.keys(COMPUTE_PIPELINE_REFUSAL_STATUS) as ComputePipelineRefusal[]),
+          ]),
+          job_id: z.string().optional(),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
+export const ComputeReleaseAdmitResponseSchema = z
+  .object({
+    object: releaseObjectView,
+    dry_run: z.boolean(),
+    created: z.boolean().optional(),
+  })
+  .passthrough();
+export const ComputeReleaseShowResponseSchema = z
+  .object({
+    object: releaseObjectView.nullable(),
+    verification: z.enum(["verified", "tampered", "unreadable"]),
+    diff: releaseDiffView.optional(),
+    canary: ComputeCanaryVerdictSchema.optional(),
+    waiting_revoked_jobs: z.number().optional(),
+  })
+  .passthrough();
+export const ComputeReleaseListResponseSchema = z
+  .object({
+    current: releasePointerView.nullable(),
+    releases: z.array(
+      z
+        .object({
+          digest: z.string(),
+          release: z.string(),
+          flavor: z.string(),
+          admitted_at: z.string(),
+          verdict: z.enum([...canaryVerdicts, "not_read", "unavailable"]).optional(),
+        })
+        .passthrough(),
+    ),
+    history: z.array(
+      z
+        .object({
+          version: z.number().int(),
+          created_at: z.string(),
+          pointer: z.union([releasePointerView, z.literal("unreadable")]).nullable(),
+        })
+        .passthrough(),
+    ),
+    truncated: z.boolean(),
+  })
+  .passthrough();
+export const ComputeReleaseChangeResponseSchema = z
+  .object({
+    dry_run: z.boolean(),
+    pointer: releasePointerView.nullable(),
+    version: z.number().int().optional(),
+    policy: z.object({}).passthrough().optional(),
+  })
+  .passthrough();
+export const ComputeReleasePromoteResponseSchema = ComputeReleaseChangeResponseSchema.extend({
+  diff: releaseDiffView,
+  objects: z.array(releaseObjectView),
+  canary: ComputeCanaryVerdictSchema.optional(),
+  recompute: z
+    .object({
+      chosen: PipelineRecomputeSchema,
+      upper_bound: z.literal(true).optional(),
+      counts: z.array(
+        z
+          .object({
+            recipe: z.string(),
+            input: z.string(),
+            new: z.number().int().nonnegative(),
+            all: z.number().int().nonnegative(),
+          })
+          .passthrough(),
+      ),
+    })
+    .passthrough()
+    .optional(),
+});
+export const ComputeReleaseCandidateResponseSchema = ComputeReleaseChangeResponseSchema.extend({
+  candidate: z.object({ digest: z.string(), manifest_sha256: z.string() }).passthrough(),
+  changes: releaseChanges.optional(),
+});

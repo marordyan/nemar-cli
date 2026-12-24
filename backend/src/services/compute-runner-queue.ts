@@ -66,7 +66,6 @@
 import {
   type RecipeInput,
   type ZarrCommitAttestation,
-  findRecipe,
   jobByteBound,
 } from "../../../shared/compute-recipes.js";
 import {
@@ -76,6 +75,7 @@ import {
   LAUNCHER_EXIT_FIRST,
   LAUNCHER_FAILURE_CODES,
   type LauncherFailureCode,
+  RUNNER_STOPPING_DETAIL,
   type RunnerLostDetail,
   canTransitionCompute,
   isPlatformFailure,
@@ -95,7 +95,6 @@ import {
   type RunnerHeartbeatRequest,
 } from "../../../shared/contract/compute-runner.js";
 import type { Bindings } from "../types/bindings.js";
-import type { FloorStoreSize } from "./compute-floor-memory.js";
 import { type ComputeJobRow, getJob, writeRecords } from "./compute-jobs.js";
 import {
   CANCEL_PENDING_FAILED_MINUTES,
@@ -125,10 +124,11 @@ import {
   randomHex,
   toProtocolTimestamp,
 } from "./compute-runners.js";
-import { readRuntimeImage } from "./compute-runtime-image.js";
+import { type ImageFacts, imageFacts, readRuntimeImage } from "./compute-runtime-image.js";
 import { LIVE_STATES_SQL, TERMINAL_STATES_SQL } from "./compute-state-sql.js";
 import { readLauncherDocs, verifyResults } from "./compute-verify.js";
 import { isNonProductionEnv } from "./environment.js";
+import { boundObject, runRecipe } from "./pipeline-release-resolve.js";
 import type { TapisJob } from "./tapis/client.js";
 import { checkZarrSource } from "./zarr-source-check.js";
 
@@ -198,6 +198,9 @@ const diskTerm = (a: string): string => `
       AND (SELECT COALESCE(SUM(${boundOf("l")}), 0) FROM compute_jobs l
      WHERE l.runner_id = ?1 AND l.executor = 'runner' AND l.state IN (${LIVE_STATES_SQL})) + ${boundOf(a)} <= ?10`;
 
+const revokedImages = `SELECT value FROM json_each(
+  (SELECT policy_json FROM compute_policy ORDER BY version DESC LIMIT 1), '$.pipelines.revoked')`;
+
 /**
  * The terms that make a job claimable, over the alias `a` of `compute_jobs`: a waiting runner job
  * (`created`, unclaimed, records landed, no cancel recorded, claims left) of the runner's pool that fits what
@@ -215,6 +218,7 @@ const claimable = (
       AND ${a}.state = 'created' AND ${a}.runner_claimed_at IS NULL
       AND ${a}.records_written_at IS NOT NULL AND ${a}.cancel_requested_at IS NULL
       AND ${a}.claim_attempts < ?5
+      AND (${a}.image_digest IS NULL OR ${a}.image_digest NOT IN (${revokedImages}))
       AND ${a}.pool = ?6
       AND ${held("l.cores_per_node")} + ${a}.cores_per_node <= ?7
       AND ${held("COALESCE(l.memory_mb, 0)")} + COALESCE(${a}.memory_mb, 0) <= ?8
@@ -228,7 +232,8 @@ const claimable = (
  * minted from it), `?5` the most claims, `?6` pool, `?7` cores, `?8` memory in MB, `?9` GPUs.
  *
  * The WHERE clause, in words: the oldest waiting job that fits and whose dataset is still eligible (the
- * subselect), and that same row still waiting (the repeated terms), and ONLY WHILE the registration is
+ * subselect), and that same row still waiting (the repeated terms). Both read image revocations from the
+ * latest policy in the UPDATE itself. A claim wins ONLY WHILE the registration is
  * unrevoked and its registering owner is still an approved, undeleted owner (`compute_runners` joined to
  * `users`). So a claim that passed `runnerAccess` before a revoke, or before the owner was demoted or
  * deleted, and commits after, changes no row. `meta.changes = 1` is the winner test: D1 serialises two
@@ -260,7 +265,7 @@ export const CLAIM_RUNNER_JOB_SQL_NONPROD = claimSql(PIPELINE_ELIGIBLE_SQL_NONPR
 
 /**
  * The claim of a runner that states its disk: {@link CLAIM_RUNNER_JOB_SQL} with the free-disk term, `?10` the stated
- * bytes and `?11` the policy's `maxJobBytes` (card SIG1c).
+ * bytes and `?11` the policy's `maxJobBytes`.
  */
 export const CLAIM_RUNNER_JOB_DISK_SQL = claimSql(PIPELINE_ELIGIBLE_SQL, true);
 
@@ -419,19 +424,15 @@ export async function claimRunnerJobs(
     console.error("[compute-runner-queue] launch_unconfigured");
     return { jobs };
   }
-  // The runner's disk for products, and the policy's bound a job adds its signal bytes to: read once a claim.
-  let disk: { bytes: number; policyMaxJobBytes: number } | null = null;
-  if (freeDiskBytes !== undefined) {
-    try {
-      const { policy } = await getPolicy(db);
-      disk = { bytes: freeDiskBytes, policyMaxJobBytes: policy.resultLimits.maxJobBytes };
-    } catch (err) {
-      console.error(`[compute-runner-queue] claim_policy_unreadable class=${errorClassName(err)}`);
-      return { jobs };
-    }
+  let policy: Awaited<ReturnType<typeof getPolicy>>["policy"];
+  try {
+    ({ policy } = await getPolicy(db));
+  } catch (err) {
+    console.error(`[compute-runner-queue] claim_policy_unreadable class=${errorClassName(err)}`);
+    return { jobs };
   }
   // The environment's own text: the production predicate unless ENVIRONMENT is recognized as not production.
-  const claimStatement = claimRunnerJobSql(env, disk !== null);
+  const claimStatement = claimRunnerJobSql(env, freeDiskBytes !== undefined);
   for (let i = 0; i < freeSlots; i++) {
     const leaseId = randomHex(16);
     let won: Awaited<ReturnType<D1PreparedStatement["run"]>>;
@@ -448,7 +449,7 @@ export async function claimRunnerJobs(
           runner.cores,
           runner.memory_mb,
           runner.gpus,
-          ...(disk === null ? [] : [disk.bytes, disk.policyMaxJobBytes]),
+          ...(freeDiskBytes === undefined ? [] : [freeDiskBytes, policy.resultLimits.maxJobBytes]),
         )
         .run();
     } catch (err) {
@@ -488,17 +489,17 @@ export async function claimRunnerJobs(
       // A launch that stages bytes on the runner's disk, for a claim that states its disk: the statement admitted it
       // on its bound alone and counts no staged bytes for the jobs held, so the job is given back uncounted and
       // nothing more is handed in this answer (card NP4, fail closed).
-      if (disk !== null && built.launch.stagedBytes > 0) {
+      if (freeDiskBytes !== undefined && built.launch.stagedBytes > 0) {
         await db.prepare(RELEASE_CLAIM_SQL).bind(job.id, leaseId).run();
         console.error("[compute-runner-queue] claim_disk_staged_uncounted");
         break;
       }
       // Read before the launch's digest is written, so a read that throws leaves no launch recorded.
       const diskBytes =
-        disk === null
+        freeDiskBytes === undefined
           ? null
           : jobDiskBytes(
-              disk.policyMaxJobBytes,
+              policy.resultLimits.maxJobBytes,
               await jobSignalBytes(db, job),
               built.launch.stagedBytes,
             );
@@ -591,7 +592,7 @@ export async function heartbeatRunnerJob(
   if (!row || row.lease_expires_at === null) return { ok: false, refusal: "lease_lost" };
   // Live progress (ADR 0134) is stored after the renewal, in a batch of its own, and never at its cost.
   if (body.progress) {
-    await recordHeartbeatProgress(db, {
+    await recordHeartbeatProgress(env, {
       jobId: body.job_id,
       runnerId: runner.id,
       leaseId: body.lease_id,
@@ -616,6 +617,7 @@ export type RunnerEnd =
       exit: number;
       code: LauncherFailureCode | null;
       detail: string | null;
+      stoppedFor?: RunnerCompleteRequest["stopped_for"];
     }
   /** Outputs completed and the runner is silent: the verification the Tapis path runs for a `FINISHED` job. */
   | { kind: "verify" }
@@ -658,11 +660,12 @@ function declaredTogether(code: LauncherFailureCode, detail: string | null): boo
  * the runner's); then the runner's own code and detail only if they are declared together; then the code the
  * exit number names; and else `runner_lost` `lease_expired` (nothing to say what happened). The entry's own exit
  * code is answered only with a code taken from the trusted `result.json` (#2065); every other answer has none.
+ * A runner stop identifies the cause of a runtime error even if the launcher recorded only `terminated`.
  */
 async function resolveRunnerFailure(
   env: Bindings,
   job: ComputeJobRow,
-  report: { exit: number; code: LauncherFailureCode | null; detail: string | null },
+  report: Extract<RunnerEnd, { kind: "complete" }>,
 ): Promise<{
   code: ComputeFailureCode;
   detail: ComputeFailureDetail | null;
@@ -671,6 +674,10 @@ async function resolveRunnerFailure(
 }> {
   const refusal = resultRefusalOf(job.failure_detail);
   if (refusal !== null) return { code: "result_upload_failed", detail: refusal, mismatch: false };
+  const named = launcherCodeOfExit(report.exit);
+  const stopping =
+    (report.code ?? named) === "runtime_error" &&
+    (report.stoppedFor === RUNNER_STOPPING_DETAIL || report.detail === RUNNER_STOPPING_DETAIL);
   let mismatch = false;
   if (env.COMPUTE_RESULTS) {
     const docs = await readLauncherDocs(
@@ -690,17 +697,20 @@ async function resolveRunnerFailure(
       } else if (result.failure_code !== null) {
         return {
           code: result.failure_code,
-          detail: result.detail as ComputeFailureDetail | null,
+          detail:
+            stopping && result.failure_code === "runtime_error"
+              ? RUNNER_STOPPING_DETAIL
+              : (result.detail as ComputeFailureDetail | null),
           mismatch,
           entryExitCode: result.entry_exit_code,
         };
       }
     }
   }
+  if (stopping) return { code: "runtime_error", detail: RUNNER_STOPPING_DETAIL, mismatch };
   if (report.code !== null && declaredTogether(report.code, report.detail)) {
     return { code: report.code, detail: report.detail as ComputeFailureDetail | null, mismatch };
   }
-  const named = launcherCodeOfExit(report.exit);
   if (named !== null) return { code: named, detail: null, mismatch };
   return {
     code: "runner_lost",
@@ -869,6 +879,7 @@ export async function completeRunnerJob(
     exit: body.exit_number,
     code: body.launcher_failure_code,
     detail: body.launcher_detail,
+    stoppedFor: body.stopped_for,
   });
   let won = await commitRunnerPlan(env, job, decided);
   if (!won) {
@@ -1053,9 +1064,11 @@ export const RUNNER_COPY_ABANDONED_SQL = `SELECT COUNT(*) AS n FROM compute_jobs
     AND ended_at < datetime('now', '-${RECORDS_COPY_RETRY_DAYS} days')`;
 
 /**
- * Waiting runner rows whose records never landed and are still not repaired well past the give-up window: the
- * sweep replays them and then ends them, so a positive count says the sweep is not running or is starved. The
- * count of `runner_records_unwritten`.
+ * The count of `runner_records_unwritten` covers waiting runner rows whose records are still unwritten well
+ * past the give-up window. A positive count can mean the sweep is stalled or starved, or a Zarr source stays
+ * unverifiable. A truncated or oversized tree at a pinned commit can keep every replay unreachable and its
+ * stamp dispatched. We accept the load of retrying every five minutes because few rows are affected and
+ * each read is bounded.
  */
 export const RUNNER_RECORDS_UNWRITTEN_SQL = `SELECT COUNT(*) AS n FROM compute_jobs
   WHERE executor = 'runner' AND state = 'created' AND runner_claimed_at IS NULL
@@ -1119,33 +1132,69 @@ const emptySweep = (): RunnerSweepResult => ({
 
 /**
  * A waiting job's specification, rebuilt the way the dispatch built it from the job's own stamp (the tuple the
- * dispatch claimed: dataset, version tag, recipe and the input it reads), the configured runtime image and,
+ * dispatch claimed: dataset, version tag, recipe and the input it reads), the image the job recorded and,
  * for a Zarr input, the commit attestation the source check gives NOW (a call to GitHub and the serving
- * index). Null when any of it is gone. Only a candidate: the caller accepts it only when its digest is the
- * one the row holds.
+ * index). The memory grant comes from the job row. A candidate is accepted only when its digest matches
+ * the one the row holds.
  */
 async function rebuiltSpec(
   env: Bindings,
-  jobId: string,
-): Promise<
-  { kind: "spec"; spec: ReturnType<typeof recipeJobSpec> } | { kind: "mismatch" | "unreachable" }
-> {
+  job: Pick<ComputeJobRow, "id" | "memory_mb" | "image_digest" | "spec_digest">,
+): Promise<{ kind: "spec"; text: string } | { kind: "mismatch" | "unreachable" }> {
   const stamp = await env.DB.prepare(
-    "SELECT dataset_id, version, recipe, input FROM compute_pipeline_stamps WHERE job_id = ?1",
+    `SELECT s.dataset_id, s.version, s.recipe, s.recipe_version, s.input,
+            (SELECT d.storage_location FROM datasets d WHERE d.dataset_id = s.dataset_id) AS storage_location
+       FROM compute_pipeline_stamps s WHERE s.job_id = ?1`,
   )
-    .bind(jobId)
-    .first<{ dataset_id: string; version: string; recipe: string; input: RecipeInput }>();
-  const recipe = stamp === null ? null : findRecipe(stamp.recipe);
-  // A job no stamp names, or a recipe the registry lost, can never be rebuilt: a real mismatch.
-  if (stamp === null || recipe === null) return { kind: "mismatch" };
-  const image = readRuntimeImage(env);
-  if (image.state !== "ok") return { kind: "unreachable" };
+    .bind(job.id)
+    .first<{
+      dataset_id: string;
+      version: string;
+      recipe: string;
+      recipe_version: string;
+      input: RecipeInput;
+      storage_location: string | null;
+    }>();
+  if (stamp === null) return { kind: "mismatch" };
+  const release = job.image_digest === null ? undefined : await boundObject(env, job.image_digest);
+  const lookup = await runRecipe(
+    env,
+    {
+      recipe: stamp.recipe,
+      version: stamp.recipe_version,
+      imageDigest: job.image_digest,
+    },
+    release,
+  );
+  if (lookup.kind === "later") return { kind: "unreachable" };
+  // A missing or damaged bound object can be restored. It does not prove a spec mismatch.
+  if (lookup.kind === "unknown")
+    return { kind: lookup.word === undefined ? "mismatch" : "unreachable" };
+  const { recipe } = lookup;
+  const configured = readRuntimeImage(env);
+  let image: ImageFacts | null = configured.state === "ok" ? configured : null;
+  let alternate: ImageFacts | null = null;
+  if (job.image_digest !== null) {
+    if (release?.kind === "bound") {
+      image = imageFacts(release.object.image.ref);
+      if (
+        configured.state === "ok" &&
+        configured.digest === job.image_digest &&
+        configured.ref !== image?.ref
+      ) {
+        alternate = configured;
+      }
+    } else if (image !== null && image.digest !== job.image_digest) {
+      return { kind: "mismatch" };
+    }
+  }
+  if (image === null) return { kind: "unreachable" };
   let zarrSource: ZarrCommitAttestation | null = null;
-  // The stores the floor's memory was sized from at dispatch (ADR 0163), read again from the same index: an index
-  // that changed since sizes another figure, so the digest differs and the job is a mismatch, never a guess.
-  let storeSizes: FloorStoreSize[] | null = null;
   if (stamp.input === "zarr") {
-    const checked = await checkZarrSource(env, stamp.dataset_id, stamp.version);
+    // No dataset row: there is nowhere to read its index from, which decides nothing.
+    if (stamp.storage_location === null) return { kind: "unreachable" };
+    const { dataset_id, storage_location } = stamp;
+    const checked = await checkZarrSource(env, { dataset_id, storage_location }, stamp.version);
     if (!checked.ok) {
       // A source that could not be reached or read is not a mismatch: nothing is decided from it.
       return { kind: checked.code === "zarr_source_mismatch" ? "mismatch" : "unreachable" };
@@ -1156,24 +1205,28 @@ async function rebuiltSpec(
       equivalence: checked.equivalence,
       deltaPaths: checked.deltaPaths,
     };
-    storeSizes = checked.storeSizes;
   }
-  try {
-    return {
-      kind: "spec",
-      spec: recipeJobSpec(recipe, {
+  for (const candidate of alternate === null ? [image] : [image, alternate]) {
+    let spec: ReturnType<typeof recipeJobSpec>;
+    try {
+      spec = recipeJobSpec(recipe, {
         datasetId: stamp.dataset_id,
         tag: stamp.version,
         input: stamp.input,
-        image: { ref: image.ref, digest: image.digest },
+        image: candidate,
         zarrSource,
-        storeSizes,
+        memoryMb: job.memory_mb,
         env,
-      }),
-    };
-  } catch {
-    return { kind: "mismatch" };
+      });
+    } catch {
+      continue;
+    }
+    const text = JSON.stringify(spec);
+    if ((await sha256Hex(new TextEncoder().encode(text))) === job.spec_digest) {
+      return { kind: "spec", text };
+    }
   }
+  return { kind: "mismatch" };
 }
 
 /** What a replay came to: the records are written, the rebuilt specification is not the recorded one, or nothing could be decided. */
@@ -1181,11 +1234,9 @@ type ReplayOutcome = "written" | "mismatch" | "unreachable";
 
 /** Rebuild a waiting job's specification from its stamp, and finish its records if it is the one recorded. */
 async function replayRecords(env: Bindings, job: ComputeJobRow): Promise<ReplayOutcome> {
-  const built = await rebuiltSpec(env, job.id);
+  const built = await rebuiltSpec(env, job);
   if (built.kind !== "spec") return built.kind;
-  const text = JSON.stringify(built.spec);
-  if ((await sha256Hex(new TextEncoder().encode(text))) !== job.spec_digest) return "mismatch";
-  return (await writeRecords(env, job, text, false)) ? "written" : "unreachable";
+  return (await writeRecords(env, job, built.text, false)) ? "written" : "unreachable";
 }
 
 /** `work`, or `"timeout"` once `ms` have passed (the work is not cancelled: its answer is ignored). */
@@ -1317,6 +1368,7 @@ export async function sweepRunnerLeases(
           if (outcome === "written") {
             r.replayed++;
           } else if (outcome === "mismatch" && stale.get(job.id) === true) {
+            // An unverifiable Zarr tree yields "unreachable", so even a stale replay keeps its dispatched stamp.
             const plan = await endRunnerJob(env, job, { kind: "records_unavailable" });
             if (plan !== null) {
               r.records_lost++;

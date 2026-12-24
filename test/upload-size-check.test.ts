@@ -82,9 +82,12 @@ function apiAnswer(req: RecordedRequest): Response {
       },
     });
   }
-  if (req.method === "POST" && rest === "/upload-credentials") {
-    // A backend that cannot issue credentials: the push falls back to the environment's.
-    if (NO_UPLOAD_CREDENTIALS.has(id)) return Response.json({ error: "down" }, { status: 500 });
+  const kind = req.method === "POST" ? /^\/(upload|download)-credentials$/.exec(rest)?.[1] : null;
+  if (kind) {
+    // A backend that cannot issue upload credentials: the push falls back to the environment's, once
+    // the download credentials' answer has named the place.
+    if (kind === "upload" && NO_UPLOAD_CREDENTIALS.has(id))
+      return Response.json({ error: "down" }, { status: 500 });
     return Response.json({
       credentials: {
         access_key_id: DUMMY_AWS.AWS_ACCESS_KEY_ID,
@@ -93,6 +96,9 @@ function apiAnswer(req: RecordedRequest): Response {
         expiration: new Date(Date.now() + 2 * 3600_000).toISOString(),
       },
       s3: { bucket: BUCKET, region: REGION, prefix: `${id}/objects` },
+      ...(kind === "download" ? { storage_location: "public" } : {}),
+      // Said only to a caller that asks whether it may upload, as the backend does.
+      ...(kind === "download" && req.body?.for_upload === true ? { accepts_uploads: true } : {}),
     });
   }
   return Response.json({ error: "not stood in" }, { status: 404 });
@@ -1399,12 +1405,11 @@ describe(`nemar dataset push checks sizes before it pushes git, on git-annex ${V
 
     const r = await nemar(dir, ["dataset", "push"]);
     expect(r.code, r.log).toBe(1);
-    expect(r.log).toMatch(/could not verify/i);
     expect(r.log).toContain(
       `nothing shows that the listing of s3://${BUCKET}/${id}/objects/ is of the place nemar-s3 stores to: this clone's git-annex branch records nemar-s3 (`,
     );
     expect(r.log).toContain(`bucket is ${OTHER_BUCKET}, expected ${BUCKET}`);
-    expect(r.log).toContain("nothing was listed, recorded or withdrawn");
+    expect(r.log).toContain("this run sent nothing and changed nothing in the location log");
     expect(await recordedAtRemote(dir)).toBe("");
     await expectNothingWritten(dir, bare, id, before);
     expect(r.log).toContain("Nothing was pushed to GitHub");

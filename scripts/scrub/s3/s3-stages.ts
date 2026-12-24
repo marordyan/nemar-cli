@@ -48,6 +48,15 @@ import {
   proveFifPatch,
 } from "../../../shared/scrub/fif-patch";
 import {
+  archivesPrefix,
+  objectsPrefix,
+  promotionRoots,
+  publicStorageRoot,
+  versionKey,
+  versionPrefix,
+  zarrPrefix,
+} from "../../../shared/storage-location";
+import {
   ANNEX_KEY,
   ANNEX_UUID_OBJECT,
   type AssembledFile,
@@ -115,6 +124,7 @@ import {
   failureWord,
   formatWordCounts,
   getRetention,
+  hasAnyVersion,
   hasCurrentKey,
   headObject,
   isoSeconds,
@@ -338,7 +348,7 @@ const FULL_LIST_FILE = /^v\d+\.\d+\.\d+-files\.json\.gz$/;
 
 /** Tags with a `<id>/version/<tag>.json` manifest. */
 async function discoverTags(ctx: S3Ctx, dataset: string): Promise<string[]> {
-  const prefix = `${dataset}/version/`;
+  const prefix = versionPrefix(publicStorageRoot(dataset));
   const keys = await listCurrentKeys(ctx, prefix);
   const tags: string[] = [];
   for (const k of keys) {
@@ -360,7 +370,7 @@ async function discoverTags(ctx: S3Ctx, dataset: string): Promise<string[]> {
  * `<id>/version/` prune removes like any other.
  */
 function currentFullLists(dataset: string, entries: PrefixEntry[]): VersionRef[] {
-  const prefix = `${dataset}/version/`;
+  const prefix = versionPrefix(publicStorageRoot(dataset));
   return entries
     .filter(
       (e) =>
@@ -462,7 +472,7 @@ export interface ObjectsListing {
  * entry is a delete marker still holds its bytes in a noncurrent version, locked.
  */
 export function classifyObjects(dataset: string, entries: PrefixEntry[]): ObjectsListing {
-  const prefix = `${dataset}/objects/`;
+  const prefix = objectsPrefix(publicStorageRoot(dataset));
   const recordings = new Set<string>();
   const badKeys = new Set<string>();
   const raw = new Map<string, RawCopy>();
@@ -503,7 +513,10 @@ export function classifyObjects(dataset: string, entries: PrefixEntry[]): Object
 
 /** One listing of `<id>/objects/`, classified. */
 async function listObjects(ctx: S3Ctx, dataset: string): Promise<ObjectsListing> {
-  return classifyObjects(dataset, await listPrefixVersions(ctx, `${dataset}/objects/`));
+  return classifyObjects(
+    dataset,
+    await listPrefixVersions(ctx, objectsPrefix(publicStorageRoot(dataset))),
+  );
 }
 
 /** The raw counts a plan line and the totals carry. */
@@ -725,6 +738,13 @@ export async function planStage(o: PlanOptions): Promise<number> {
   }
 
   return withCtx(o, o.bucket, async (ctx) => {
+    // Every stage works under the public root, and so does `hash_stage.py`, which reads what this
+    // plan names. A dataset with anything under `prepublish/` (not published, being promoted, or
+    // promoted with its staged copy still kept) would be scrubbed in one place and not the other.
+    // A delete marker hides a staged object and keeps its bytes, so versions are listed.
+    if (await hasAnyVersion(ctx, promotionRoots(o.dataset).source)) {
+      throw new StageError("staged-copy-exists", EXIT.refused);
+    }
     const tags = o.tags ?? (await discoverTags(ctx, o.dataset));
     if (tags.length === 0) throw new StageError("no-manifests", EXIT.unreadable);
 
@@ -735,7 +755,7 @@ export async function planStage(o: PlanOptions): Promise<number> {
     for (const tag of tags) {
       let bytes: Uint8Array;
       try {
-        bytes = await readWhole(ctx, `${o.dataset}/version/${tag}.json`);
+        bytes = await readWhole(ctx, versionKey(publicStorageRoot(o.dataset), `${tag}.json`));
       } catch (err) {
         if (err instanceof AwsCliError && err.code === "not-found") {
           throw new StageError("manifest-missing", EXIT.unreadable);
@@ -1479,7 +1499,7 @@ const PRUNE_DIRS = ["version", "archives", "zarr"] as const;
 
 /** A prune prefix is exactly `<dataset>/version/`, `<dataset>/archives/` or `<dataset>/zarr/`. */
 export function checkPrunePrefix(dataset: string, prefix: string): void {
-  if (!PRUNE_DIRS.some((d) => prefix === `${dataset}/${d}/`)) {
+  if (!PRUNE_DIRS.some((d) => prefix === `${publicStorageRoot(dataset)}${d}/`)) {
     throw new StageError("bad-prune-prefix", EXIT.refused);
   }
 }
@@ -1694,7 +1714,7 @@ async function checkManifests(
   for (const tag of tags) {
     let bytes: Uint8Array;
     try {
-      bytes = await readWhole(ctx, `${dataset}/version/${tag}.json`);
+      bytes = await readWhole(ctx, versionKey(publicStorageRoot(dataset), `${tag}.json`));
     } catch {
       refusals.add("manifest-unreadable", tag);
       continue;
@@ -2042,7 +2062,7 @@ const HISTORY_DIRS = ["archives", "version", "zarr"] as const;
 async function historyRemaining(ctx: S3Ctx, dataset: string): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (const d of HISTORY_DIRS) {
-    const entries = await listPrefixVersions(ctx, `${dataset}/${d}/`);
+    const entries = await listPrefixVersions(ctx, `${publicStorageRoot(dataset)}${d}/`);
     out[d] = (d === "archives" ? entries : historyOf(entries)).length;
   }
   return out;
@@ -2119,14 +2139,14 @@ export async function deleteOldStage(o: DeleteOptions): Promise<number> {
     checkUnplannedRecordings(objects, known, plannedRaw, refusals);
     // An archive holds the original recordings, so ANY version or marker of one, current or not,
     // is a copy the delete would leave behind.
-    const archives = await listPrefixVersions(ctx, `${dataset}/archives/`);
+    const archives = await listPrefixVersions(ctx, archivesPrefix(publicStorageRoot(dataset)));
     if (archives.length > 0) {
       refusals.add(
         "archives-not-dropped",
         `versions and markers=${archives.length} under archives/`,
       );
     }
-    if (await hasCurrentKey(ctx, `${dataset}/zarr/`)) {
+    if (await hasCurrentKey(ctx, zarrPrefix(publicStorageRoot(dataset)))) {
       await checkZarrProof(o.dir, dataset, planBytes, true, refusals);
     }
     // A raw recording goes because an annex key holds its bytes: each key it matched that this run
@@ -2202,7 +2222,7 @@ export async function deleteOldStage(o: DeleteOptions): Promise<number> {
     const unpruned: Record<string, number> = {};
     let fullLists: VersionRef[] = [];
     for (const d of ["version", "zarr"] as const) {
-      const prefix = `${dataset}/${d}/`;
+      const prefix = `${publicStorageRoot(dataset)}${d}/`;
       const listedHere = await listPrefixVersions(ctx, prefix);
       if (d === "version") fullLists = currentFullLists(dataset, listedHere);
       const history = historyOf(listedHere);
@@ -2294,7 +2314,7 @@ export async function deleteOldStage(o: DeleteOptions): Promise<number> {
     // A marker is never locked, so no bypass is asked for.
     if (raw.markers.length > 0) {
       const stillVersioned = new Set(
-        (await listPrefixVersions(ctx, `${dataset}/objects/`))
+        (await listPrefixVersions(ctx, objectsPrefix(publicStorageRoot(dataset))))
           .filter((e) => e.kind === "version")
           .map((e) => e.key),
       );

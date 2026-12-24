@@ -517,15 +517,13 @@ describe("INSERT_DATASET_VERSION_SQL", () => {
   });
 
   test("the callback answers 500 and leaves the job dispatched when the row is refused", async () => {
-    // Make the insert's CHECK refuse every row, as an inconsistent pair would.
-    db.exec("DROP TABLE dataset_versions");
-    db.exec(
-      `CREATE TABLE dataset_versions (
-         id INTEGER PRIMARY KEY AUTOINCREMENT, dataset_id TEXT NOT NULL, version TEXT NOT NULL,
-         doi TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'ezid',
-         source_version TEXT, source_version_basis TEXT CHECK (source_version_basis = 'never'),
-         UNIQUE (dataset_id, version))`,
-    );
+    // Make SQLite refuse the version insert, as it would for an inconsistent pair.
+    db.exec(`
+      CREATE TEMP TRIGGER refuse_version_insert BEFORE INSERT ON dataset_versions
+      BEGIN
+        SELECT RAISE(ABORT, 'version insert refused');
+      END;
+    `);
     standin.describe("on000052", "1.0.0", {
       SourceDatasets: [{ DOI: "10.18112/openneuro.ds000052.v1.0.0" }],
     });

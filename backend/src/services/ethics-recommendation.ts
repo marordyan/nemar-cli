@@ -131,7 +131,6 @@ export async function recommendEthicsAtApproval(
     await sendEthicsRecommendationEmail(
       args.owner.email,
       args.datasetId,
-      env.RESEND_API_KEY ?? "",
       fromEmail,
       replyTo,
       isDev,

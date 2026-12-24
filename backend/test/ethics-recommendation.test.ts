@@ -6,8 +6,7 @@
  * the approval's `notify_user` step mails the owner the recommendation and opens one issue,
  * "Complete the ethics statement", on the dataset's repository. Once per dataset: a second approval
  * sends nothing. Real engine only: bun:sqlite behind the realD1 shim, the real auth middleware, the
- * real mail builders behind the real delivery fence with Resend moved to a local server
- * (helpers/resend.ts), and GitHub as a `Bun.serve()` stand-in that records each issue it is asked
+ * real mail builders behind the real delivery fence with the recording EMAIL binding, and GitHub as a `Bun.serve()` stand-in that records each issue it is asked
  * to open. Nothing leaves the machine.
  */
 
@@ -32,6 +31,7 @@ import {
 } from "../src/services/ethics-recommendation";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { SCREENED_HEAD, mainRefAnswer } from "./helpers/identifier-screen";
 import {
@@ -41,7 +41,6 @@ import {
   seedScreenedRequest,
   textOf,
 } from "./helpers/publication-review";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "ethics-rec-admin-key-0123456789abcdef0123456789abcdef";
 const DATASET = "nm000493";
@@ -133,7 +132,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     GITHUB_ADMIN_PAT: "ghp_ethics_recommendation_test",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     PUBLICATION_REVIEW_ENABLED: "1",
     ...over,
@@ -232,7 +231,7 @@ const told = () =>
 describe("at approval, an incomplete ethics statement is recommended, once per dataset", () => {
   test("the review passes, the owner is mailed, and one issue is opened on the repository", async () => {
     const requestId = seedReviewed([ETHICS]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await approve();
       expect(res.status).toBe(200);
       const toOwner = sendsTo(calls, OWNER_EMAIL);
@@ -265,7 +264,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
 
   test("a second approval of the dataset mails nothing and opens no second issue", async () => {
     const requestId = seedReviewed([ETHICS]);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await approve()).status).toBe(200);
     });
     const args = {
@@ -276,7 +275,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
       owner: { email: OWNER_EMAIL },
       approverId: adminId,
     };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // Twice, and twice at once: the claim is one row.
       const outcomes = await Promise.all([
         recommendEthicsAtApproval(env(), args),
@@ -292,7 +291,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
     const requestId = seedReviewed([]);
     // The model's fail with no finding is filled as "other": the review fails, so this request
     // goes through the direct call rather than the gated route.
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcome = await recommendEthicsAtApproval(env(), {
         requestId,
         datasetId: DATASET,
@@ -333,17 +332,17 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
       owner: { email: OWNER_EMAIL },
       approverId: adminId,
     };
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         const outcome = await recommendEthicsAtApproval(env(), args);
         expect(outcome).toEqual({ kind: "sent", mail: "failed", issueUrl: null });
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(told()).toBeNull();
     // The next approval tries again, and this time both go out.
     issueStatus = 201;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcome = await recommendEthicsAtApproval(env(), args);
       expect(outcome).toMatchObject({ kind: "sent", mail: "sent" });
       expect(sendsTo(calls, OWNER_EMAIL)).toHaveLength(1);
@@ -353,7 +352,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
 
   test("the dev fence holds the mail back; the issue still records the recommendation", async () => {
     const requestId = seedReviewed([ETHICS]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcome = await recommendEthicsAtApproval(env({ ENVIRONMENT: "dev" }), {
         requestId,
         datasetId: DATASET,
@@ -381,7 +380,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
       )
       .get(DATASET);
     if (!owner) throw new Error("no owner");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcome = await recommendEthicsAtApproval(env(), argsOf(requestId));
       expect(outcome).toMatchObject({ kind: "sent", mail: "sent" });
       const mail = sendsTo(calls, OWNER_EMAIL);
@@ -401,7 +400,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
 
   test("two claims at once send one mail and open one issue", async () => {
     const requestId = seedReviewed([ETHICS]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcomes = await Promise.all([
         recommendEthicsAtApproval(env(), argsOf(requestId)),
         recommendEthicsAtApproval(env(), argsOf(requestId)),
@@ -427,7 +426,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
        VALUES (?, ?, datetime('now', ?))`,
       [DATASET, requestId, `-${ETHICS_CLAIM_STALE_MINUTES + 1} minutes`],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const outcome = await recommendEthicsAtApproval(env(), argsOf(requestId));
       expect(outcome).toEqual({
         kind: "sent",
@@ -448,7 +447,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
       DATASET,
       requestId,
     ]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await recommendEthicsAtApproval(env(), argsOf(requestId))).toEqual({
         kind: "already",
       });
@@ -459,7 +458,7 @@ describe("at approval, an incomplete ethics statement is recommended, once per d
 
   test("deleting the dataset removes its recommendation, and no other dataset's", async () => {
     const requestId = seedReviewed([ETHICS]);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await recommendEthicsAtApproval(env(), argsOf(requestId));
     });
     db.run("INSERT INTO ethics_recommendations (dataset_id, request_id) VALUES ('nm000494', 1)");

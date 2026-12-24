@@ -14,7 +14,7 @@
  * already had (a missing user, a missing dataset) are kept.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend and the old Worker's boundary, no live network.
+ * against it, stand-ins only at GitHub and the EMAIL binding and the old Worker's boundary, no live network.
  */
 
 import { afterAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";

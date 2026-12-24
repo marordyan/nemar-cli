@@ -18,12 +18,22 @@
  * reason. The test that timed out still fails; only the tests after it are spared. Nothing is skipped
  * or retried, and no test body runs twice.
  *
+ * The line also says when the probe failed (wall-clock, to line it up with the other file a
+ * `--parallel` run prints beside it) and how the instance's workerd ended: its PID and exit code or
+ * signal, or "still alive", when the probe failed and workerd had not (#2332). Measured with bun 1.4.3
+ * and 1.4.5: after bun's dangling-process kill at a timeout in the same file, workerd has been seen
+ * exiting with code 0 (a test timing out with nothing in flight) and by SIGKILL (this file's timeout
+ * scenarios, locally and in CI); that kill reaches only the children of the worker whose test timed
+ * out, never a workerd of the file beside it. An exit status does not name its sender.
+ *
  * Anything a file captured from the old instance (a bucket, a D1 binding) is dead after a replacement:
  * read it from `current` in the test or in a `beforeEach` registered after this helper's.
  */
 
 import { afterAll, beforeAll, beforeEach } from "bun:test";
-import { relative } from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
+import childProcess, { type ChildProcess } from "node:child_process";
+import { basename, relative } from "node:path";
 import type { Miniflare } from "miniflare";
 
 /**
@@ -55,11 +65,19 @@ export const MINIFLARE_DISPOSE_BUDGET_MS = 5_000;
 export const MINIFLARE_HOOK_MARGIN_MS = 1_000;
 
 /**
- * The budget of a `beforeEach` that may replace an instance: the timed portions of the probe,
- * disposal and start, plus the hook margin. The synchronous read can block the hook timer.
+ * How long a failed probe waits for workerd's exit event before the line says "still alive": a socket
+ * can reset before Bun delivers that event, and the keeper's own disposal must not be mistaken for it.
+ */
+export const MINIFLARE_EXIT_SAMPLE_MS = 250;
+
+/**
+ * The budget of a `beforeEach` that may replace an instance: the timed portions of the probe, the
+ * exit sample, disposal and start (17,250 ms at worst), plus the hook margin, 18,250 ms in all.
+ * The synchronous read can block the hook timer.
  */
 export const MINIFLARE_RECOVERY_BUDGET_MS =
   MINIFLARE_PROBE_BUDGET_MS +
+  MINIFLARE_EXIT_SAMPLE_MS +
   MINIFLARE_DISPOSE_BUDGET_MS +
   MINIFLARE_START_BUDGET_MS +
   MINIFLARE_HOOK_MARGIN_MS;
@@ -114,6 +132,110 @@ function fileName(spec: { file?: string }): string {
   return relative(process.cwd(), spec.file ?? Bun.main) || (spec.file ?? Bun.main);
 }
 
+interface WorkerdRun {
+  pid: number;
+  exited?: Promise<void>;
+  exit?: { code: number | null; signal: NodeJS.Signals | null; at: string };
+}
+
+interface RunningInstance<S> {
+  instance: S;
+  workerd?: WorkerdRun;
+}
+
+const startingWorkerd = new AsyncLocalStorage<{ workerd?: WorkerdRun }>();
+let startsInFlight = 0;
+let restoreSpawn: (() => void) | undefined;
+
+/** Miniflare stores its ChildProcess in a private field. Observe the real spawn without changing
+ * its command, arguments, or process group. Async context keeps concurrent and nested starts
+ * (including the D1 template's own keeper) from claiming each other's children. */
+async function startObserved<S extends MiniflareInstance>(
+  spec: MiniflareSpec<S>,
+): Promise<RunningInstance<S>> {
+  if (startsInFlight++ === 0) {
+    const original = childProcess.spawn;
+    restoreSpawn = () => {
+      childProcess.spawn = original;
+    };
+    childProcess.spawn = ((...args: unknown[]) => {
+      const child: ChildProcess = Reflect.apply(original, childProcess, args);
+      const start = startingWorkerd.getStore();
+      const [command, argv] = args;
+      if (
+        start &&
+        child.pid !== undefined &&
+        typeof command === "string" &&
+        (basename(command) === "workerd" || command === process.env.MINIFLARE_WORKERD_PATH) &&
+        Array.isArray(argv) &&
+        argv[0] === "serve" &&
+        argv.includes("--control-fd=3")
+      ) {
+        const workerd: WorkerdRun = { pid: child.pid };
+        start.workerd = workerd;
+        workerd.exited = new Promise((resolve) => {
+          child.once("exit", (code, signal) => {
+            workerd.exit = { code, signal, at: new Date().toISOString() };
+            resolve();
+          });
+        });
+      }
+      return child;
+    }) as typeof original;
+  }
+  try {
+    const start: { workerd?: WorkerdRun } = {};
+    const instance = await startingWorkerd.run(start, () => spec.start());
+    return { instance, workerd: start.workerd ?? findWorkerdChild() };
+  } finally {
+    if (--startsInFlight === 0) {
+      restoreSpawn?.();
+      restoreSpawn = undefined;
+    }
+  }
+}
+
+/** If the process handle is unavailable, report a PID only when there is one candidate. */
+function findWorkerdChild(): WorkerdRun | undefined {
+  const ps = Bun.spawnSync(["ps", "-ax", "-o", "pid=,ppid=,comm="]);
+  const children = ps.stdout
+    .toString()
+    .split("\n")
+    .flatMap((line) => {
+      const match = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+      if (match && Number(match[2]) === process.pid && basename(match[3]) === "workerd") {
+        return [{ pid: Number(match[1]) }];
+      }
+      return [];
+    });
+  return children.length === 1 ? children[0] : undefined;
+}
+
+async function workerdStatus(workerd: WorkerdRun | undefined): Promise<string> {
+  if (!workerd) return "workerd PID and exit status unavailable";
+  // A socket can reset before Bun delivers its child's exit event. Sample that event before
+  // disposal so the keeper's own SIGKILL cannot be mistaken for the cause of the failed probe.
+  if (workerd.exited && !workerd.exit) {
+    await within(workerd.exited, MINIFLARE_EXIT_SAMPLE_MS, "workerd exit").catch(() => {});
+  }
+  const name = `workerd PID ${workerd.pid}`;
+  const exit = workerd.exit;
+  if (exit) {
+    const status = exit.signal
+      ? `signal ${exit.signal} (sender unknown)`
+      : `exit code ${exit.code}`;
+    return `${name} exited at ${exit.at} with ${status}`;
+  }
+  try {
+    process.kill(workerd.pid, 0);
+    return `${name} still alive`;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH"
+      ? `${name} gone, exit status unavailable`
+      : `${name} liveness and exit status unavailable`;
+  }
+}
+
 /** `work`, or a rejection once `ms` have passed; a late rejection of `work` is swallowed. */
 async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -157,13 +279,15 @@ async function probeFailure<S extends MiniflareInstance>(
  * Start an instance within the start budget. A start that answers after the budget is disposed when it
  * does, so a late workerd is not left running beside the next attempt.
  */
-async function startWithin<S extends MiniflareInstance>(spec: MiniflareSpec<S>): Promise<S> {
-  const started = spec.start();
+async function startWithin<S extends MiniflareInstance>(
+  spec: MiniflareSpec<S>,
+): Promise<RunningInstance<S>> {
+  const started = startObserved(spec);
   try {
     return await within(started, MINIFLARE_START_BUDGET_MS, "starting Miniflare and its setup");
   } catch (err) {
     started.then(
-      (late) => late.mf.dispose().catch(() => {}),
+      (late) => late.instance.mf.dispose().catch(() => {}),
       () => {},
     );
     throw err;
@@ -184,7 +308,7 @@ async function disposeWithin(mf: Miniflare, file: string): Promise<void> {
  * `reset`) calls; it returns true when it replaced the instance.
  */
 export class MiniflareKeeper<S extends MiniflareInstance> {
-  #current: S | undefined;
+  #running: RunningInstance<S> | undefined;
   readonly #spec: MiniflareSpec<S>;
 
   private constructor(spec: MiniflareSpec<S>) {
@@ -199,14 +323,18 @@ export class MiniflareKeeper<S extends MiniflareInstance> {
     spec: MiniflareSpec<S>,
   ): Promise<MiniflareKeeper<S>> {
     const keeper = new MiniflareKeeper(spec);
-    keeper.#current = await spec.start();
+    keeper.#running = await startObserved(spec);
     return keeper;
   }
 
   /** The live instance; after a replacement, the new one. */
   get current(): S {
-    if (!this.#current) throw new Error("the Miniflare instance was disposed");
-    return this.#current;
+    if (!this.#running) throw new Error("the Miniflare instance was disposed");
+    return this.#running.instance;
+  }
+
+  get workerdPid(): number | undefined {
+    return this.#running?.workerd?.pid;
   }
 
   /**
@@ -215,25 +343,27 @@ export class MiniflareKeeper<S extends MiniflareInstance> {
    * can block the hook beyond that budget.
    */
   async ensureAlive(): Promise<boolean> {
-    const dead = this.#current;
+    const dead = this.#running;
     const reason = dead
-      ? await probeFailure(this.#spec, dead)
+      ? await probeFailure(this.#spec, dead.instance)
       : "there was none: the last start failed";
     if (reason === null) return false;
     const file = fileName(this.#spec);
+    const detectedAt = new Date().toISOString();
+    const status = await workerdStatus(dead?.workerd);
     console.warn(
-      `[miniflare-lifecycle] ${file}: the Miniflare instance did not answer its probe (${reason}); it was replaced and its setup ran again`,
+      `[miniflare-lifecycle] ${file}: ${detectedAt} the Miniflare instance did not answer its probe (${reason}); ${status}; replacing the instance and rerunning setup`,
     );
-    this.#current = undefined;
-    if (dead) await disposeWithin(dead.mf, file);
-    this.#current = await startWithin(this.#spec);
+    this.#running = undefined;
+    if (dead) await disposeWithin(dead.instance.mf, file);
+    this.#running = await startWithin(this.#spec);
     return true;
   }
 
   async dispose(): Promise<void> {
-    const instance = this.#current;
-    this.#current = undefined;
-    if (instance) await disposeWithin(instance.mf, fileName(this.#spec));
+    const running = this.#running;
+    this.#running = undefined;
+    if (running) await disposeWithin(running.instance.mf, fileName(this.#spec));
   }
 }
 

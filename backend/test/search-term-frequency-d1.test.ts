@@ -14,7 +14,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { MAX_QUERY_TERMS, termFrequencies } from "../src/services/search-query";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
 
 // zorbal is in three public datasets, quillon in two, tavrix in one, nupwick in none; notes is in
@@ -30,7 +30,6 @@ const ROWS = [
 
 async function seededD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   for (const r of ROWS) {
     await d1
       .prepare(

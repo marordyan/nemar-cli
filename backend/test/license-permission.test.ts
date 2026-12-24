@@ -6,7 +6,7 @@
  *
  * What is real: the routes behind their real token and key checks, the derivation the approval
  * gate also reads, the ticket visibility predicate (ADR 0112), the audit row, and the notice mail
- * behind the real delivery fence (Resend is moved to a local server by `helpers/resend.ts`, so "no
+ * behind the real delivery fence (the EMAIL binding records each send, so "no
  * mail" is read off what a real send would have posted). GitHub is the harness's stand-in.
  *
  * CI TIER: unit-pure. Hermetic: an in-process Worker over a local database and local stand-ins.
@@ -25,6 +25,7 @@ import {
   publicationReviewEmailSection,
   readReviewContext,
 } from "../src/services/publication-review-view";
+import { type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { miniflareD1ForFile } from "./helpers/miniflare-d1";
 import {
   SCREENED_HEAD,
@@ -36,29 +37,28 @@ import {
   textOf,
 } from "./helpers/publication-review";
 import { PROD_DATASET, createHarness, hookedD1 } from "./helpers/publication-review-harness";
-import { type CapturedEmail, asSend, withFakeResend } from "./helpers/resend";
 
 const h = createHarness();
 
 /**
- * Every send of this file goes to a local Resend, the publication request mail the routes send to
+ * Every send in this file goes to the recording binding, the publication request mail the routes send to
  * the administrators beside what a test asserts included; a test that reads mail opens its own
- * `withFakeResend` inside this one, which takes its sends while it runs. Nothing leaves loopback:
- * without this, those administrator sends went to the real api.resend.com (#2724).
+ * `withMailCapture` inside this one, which takes its sends while it runs. Nothing leaves loopback:
+ * this ensures those administrator sends are captured too.
  */
-let releaseFileResend: () => void = () => {};
-let fileResend: Promise<void> = Promise.resolve();
+let releaseFileMailCapture: () => void = () => {};
+let fileMailCapture: Promise<void> = Promise.resolve();
 beforeAll(() => {
-  fileResend = withFakeResend(
+  fileMailCapture = withMailCapture(
     () =>
       new Promise<void>((resolve) => {
-        releaseFileResend = resolve;
+        releaseFileMailCapture = resolve;
       }),
   );
 });
 afterAll(async () => {
-  releaseFileResend();
-  await fileResend;
+  releaseFileMailCapture();
+  await fileMailCapture;
 });
 
 const ADMIN_KEY = "licperm-admin-key-0123456789abcdef0123";
@@ -271,11 +271,8 @@ function reasonCodes(d: Record<string, unknown>): string[] {
   return (d.reasons as { code: string }[]).map((r) => r.code);
 }
 
-function noticesTo(calls: CapturedEmail[]) {
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((m) => m.subject === NOTICE_SUBJECT);
+function noticesTo(calls: SentMail[]) {
+  return calls.filter((m) => m.subject === NOTICE_SUBJECT);
 }
 
 function permissions(): Record<string, unknown>[] {
@@ -333,7 +330,7 @@ describe("the inputs route stores the review's basis", () => {
 describe("the depositor's notice", () => {
   test("a lineage that needs action closes the request as license_evidence_needed and mails the message once", async () => {
     await accounts();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, reviewId } = await reviewed(basisOf([SOURCE]));
       const message = `The license of the upstream data (${SOURCE}, cc-by-nc-nd 4.0) does not permit this copy under cc-by. Please send evidence from the original authors that they accept this copy being published under cc-by, for example an email from them, to support@nemar.org, quoting ${PROD_DATASET}. ${REQUEST_AGAIN}`;
       // Closed, as NEMAR's service account, with its own word: not an automatic denial.
@@ -360,12 +357,12 @@ describe("the depositor's notice", () => {
 
       const mails = noticesTo(calls);
       expect(mails).toHaveLength(1);
-      expect(mails[0]?.to).toEqual([DEPOSITOR_EMAIL]);
+      expect(mails[0]?.to).toBe(DEPOSITOR_EMAIL);
       const text = textOf(mails[0]?.html ?? "");
       expect(text).toContain(message);
       expect(text).toContain("This is not a denial, and it is not counted as one.");
       // Production replies go to support, where they become the ticket the evidence is recorded on.
-      expect((mails[0] as unknown as { reply_to?: string }).reply_to).toEqual("support@nemar.org");
+      expect(mails[0].replyTo).toEqual("support@nemar.org");
       expect(
         h.db.query("SELECT * FROM license_permission_notices WHERE request_id = ?").get(requestId),
       ).toMatchObject({ outcome: "needs_permission", review_id: reviewId, mail_state: "sent" });
@@ -401,10 +398,10 @@ describe("the depositor's notice", () => {
     const confirming = () =>
       h.reviews().filter((r) => r.confirm_of !== null && r.confirm_of !== undefined);
     // Control: the same failed review with no lineage to act on starts its confirming run.
-    const control = await withFakeResend(() => reviewed(null, null, { fail: true }));
+    const control = await withMailCapture(() => reviewed(null, null, { fail: true }));
     expect(confirming()).toHaveLength(1);
     close(control.requestId);
-    const { requestId, reviewId } = await withFakeResend(() =>
+    const { requestId, reviewId } = await withMailCapture(() =>
       reviewed(basisOf([SOURCE]), "needs_permission", { fail: true }),
     );
     expect(h.requestRow(requestId)).toMatchObject({
@@ -417,7 +414,7 @@ describe("the depositor's notice", () => {
 
   test("only the lineage the Worker served decides: a report's lineage alone closes nothing", async () => {
     await accounts();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The report (the model's) says needs_permission; the Worker stored no basis.
       const { requestId } = await reviewed(null, "needs_permission");
       expect(h.requestRow(requestId)).toMatchObject({ status: "requested", closed_outcome: null });
@@ -433,7 +430,7 @@ describe("the depositor's notice", () => {
       200,
     );
     close(first.requestId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const later = await reviewed(basisOf([SOURCE]));
       expect(h.requestRow(later.requestId)).toMatchObject({
         status: "requested",
@@ -445,7 +442,7 @@ describe("the depositor's notice", () => {
 
   test("a closed request is shown closed, and is restored like a denial", async () => {
     await accounts();
-    const { requestId } = await withFakeResend(() => reviewed(basisOf([SOURCE])));
+    const { requestId } = await withMailCapture(() => reviewed(basisOf([SOURCE])));
     // `show`'s read finds it; the approval's read (no `closed`) does not.
     const plainRead = await h.app.request(
       `/admin/publish/${PROD_DATASET}/review`,
@@ -493,7 +490,7 @@ describe("the depositor's notice", () => {
   test("the dev Worker fences the notice: nothing reaches the provider, and the notice says fenced", async () => {
     await accounts();
     h.envOverrides = { ...h.envOverrides, ENVIRONMENT: "development", DEV_EMAIL_ALLOWLIST: "" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId } = await reviewed(basisOf([SOURCE]));
       expect(noticesTo(calls)).toHaveLength(0);
       expect(h.requestRow(requestId).closed_outcome).toBe("license_evidence_needed");
@@ -507,7 +504,7 @@ describe("the depositor's notice", () => {
 
   test("a compatible lineage, and no lineage at all, send no notice", async () => {
     await accounts();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const a = await reviewed(null, "compatible_attribution");
       close(a.requestId);
       await reviewed(null, null);
@@ -520,7 +517,7 @@ describe("the depositor's notice", () => {
 
   test("an unresolved lineage mails nobody: NEMAR could not read a registry, and administrators still see it", async () => {
     await accounts();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const logged: string[] = [];
       const log = console.log;
       console.log = (...args: unknown[]) => {
@@ -552,7 +549,7 @@ describe("the depositor's notice", () => {
 
   test("an unresolved review claims no notice, so a later needs_permission on the request mails once", async () => {
     await accounts();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, reviewId } = await reviewed(basisOf([SOURCE], "unresolved"));
       expect(noticesTo(calls)).toHaveLength(0);
       expect(
@@ -593,7 +590,7 @@ describe("the depositor's notice", () => {
   test("a publication named as the source gets its own message, naming the declared license", async () => {
     await accounts();
     const article = "10.1371/journal.pone.0211710";
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await reviewed({
         outcome: "source_is_publication",
         target_license: "cc-by",
@@ -619,7 +616,7 @@ describe("the depositor's notice", () => {
 
   test("the depositor's status prints the same message", async () => {
     await accounts();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await reviewed(basisOf([SOURCE], "redistribution_prohibited"));
     });
     const s = await status();
@@ -640,10 +637,10 @@ describe("with the owner's switch off: the notice exactly as before 2026-11-28",
   test("the request stays open and the requester is mailed the old notice once per request and outcome", async () => {
     await accounts();
     off();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, reviewId } = await reviewed(basisOf([SOURCE]));
       expect(h.requestRow(requestId)).toMatchObject({ status: "requested", closed_outcome: null });
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+      const sends = calls;
       const old = sends.filter((m) => m.subject === OLD_SUBJECT);
       expect(old).toHaveLength(1);
       expect(sends.filter((m) => m.subject === NOTICE_SUBJECT)).toHaveLength(0);
@@ -671,12 +668,7 @@ describe("with the owner's switch off: the notice exactly as before 2026-11-28",
         report: reportBody("needs_permission"),
       });
       expect(res.status).toBe(200);
-      expect(
-        calls
-          .filter((c) => c.path === "/emails")
-          .map(asSend)
-          .filter((m) => m.subject === OLD_SUBJECT),
-      ).toHaveLength(1);
+      expect(calls.filter((m) => m.subject === OLD_SUBJECT)).toHaveLength(1);
       expect(h.requestRow(requestId).status).toBe("requested");
     });
     // The depositor's status prints the old sentences too (of the newest review, which was served
@@ -793,7 +785,7 @@ describe("recording a permission", () => {
         },
       }),
     };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const [a, b] = await Promise.all([
         record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }),
         record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }),
@@ -803,11 +795,11 @@ describe("recording a permission", () => {
       expect([a.body.code, b.body.code]).toContain("already_covered");
       expect(permissions()).toHaveLength(1);
       expect(audits()).toHaveLength(1);
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+      const sends = calls;
       expect(
         sends.filter((m) => m.subject === `License evidence recorded: ${PROD_DATASET}`),
       ).toHaveLength(1);
-      expect(sends.filter((m) => m.to.includes("licpermadmin@example.org"))).toHaveLength(1);
+      expect(sends.filter((m) => m.to === "licpermadmin@example.org")).toHaveLength(1);
     });
   });
 
@@ -827,17 +819,17 @@ describe("recording a permission", () => {
   test("nothing to clear, no stored basis, or the dataset's own files unreadable: refused", async () => {
     await accounts();
     const ticketId = ticket("amber-falcon-river");
-    const a = await withFakeResend(() => reviewed(null, "compatible"));
+    const a = await withMailCapture(() => reviewed(null, "compatible"));
     expect((await record({ ticket_id: ticketId, evidence: EVIDENCE })).body.code).toBe(
       "no_lineage_reason",
     );
     close(a.requestId);
-    const b = await withFakeResend(() => reviewed(null, "needs_permission"));
+    const b = await withMailCapture(() => reviewed(null, "needs_permission"));
     expect((await record({ ticket_id: ticketId, evidence: EVIDENCE })).body.code).toBe(
       "basis_unrecorded",
     );
     close(b.requestId);
-    await withFakeResend(() =>
+    await withMailCapture(() =>
       reviewed({
         outcome: "unresolved",
         target_license: null,
@@ -884,7 +876,7 @@ describe("what a permission clears", () => {
     // A later request of the dataset with the same basis is covered by the same permission, and
     // its depositor is not asked again.
     close(first.requestId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await reviewed(basisOf([SOURCE]));
       expect(noticesTo(calls)).toHaveLength(0);
     });
@@ -946,16 +938,16 @@ describe("what a permission clears", () => {
     await accounts();
     const ticketId = ticket("amber-falcon-river");
     reviewedOpen(basisOf([SOURCE]));
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true });
       expect(res.status).toBe(200);
       expect(res.body.mail).toEqual({ administrators: "sent", depositor: "sent" });
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
-      const ready = sends.filter((m) => m.to.includes("licpermadmin@example.org"));
+      const sends = calls;
+      const ready = sends.filter((m) => m.to === "licpermadmin@example.org");
       expect(ready).toHaveLength(1);
       expect(textOf(ready[0]?.html ?? "")).toContain(READY_TO_APPROVE_HEADLINE);
       const told = sends.filter((m) => m.subject === `License evidence recorded: ${PROD_DATASET}`);
-      expect(told.map((m) => m.to)).toEqual([[DEPOSITOR_EMAIL]]);
+      expect(told.map((m) => m.to)).toEqual([DEPOSITOR_EMAIL]);
       expect(textOf(told[0]?.html ?? "")).toContain(
         `Your evidence for ${PROD_DATASET} was recorded by an administrator; the review continues.`,
       );
@@ -967,12 +959,12 @@ describe("what a permission clears", () => {
     await accounts();
     const ticketId = ticket("amber-falcon-river");
     reviewedOpen(basisOf([SOURCE]), "needs_permission", { fail: true });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true });
       expect(res.body.mail).toEqual({ administrators: "not_ready", depositor: "sent" });
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
-      expect(sends.filter((m) => m.to.includes("licpermadmin@example.org"))).toHaveLength(0);
-      expect(sends.filter((m) => m.to.includes(DEPOSITOR_EMAIL))).toHaveLength(1);
+      const sends = calls;
+      expect(sends.filter((m) => m.to === "licpermadmin@example.org")).toHaveLength(0);
+      expect(sends.filter((m) => m.to === DEPOSITOR_EMAIL)).toHaveLength(1);
     });
   });
 
@@ -981,11 +973,11 @@ describe("what a permission clears", () => {
     const ticketId = ticket("amber-falcon-river");
     h.envOverrides = { ...h.envOverrides, ENVIRONMENT: "development", DEV_EMAIL_ALLOWLIST: "" };
     reviewedOpen(basisOf([SOURCE]));
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true });
       expect(res.status).toBe(200);
       expect(res.body.mail).toEqual({ administrators: "undelivered", depositor: "fenced" });
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(0);
+      expect(calls).toHaveLength(0);
     });
   });
 
@@ -1004,14 +996,14 @@ describe("what a permission clears", () => {
         },
       }),
     });
-    const mail = await withFakeResend(() => afterPermissionRecorded(env, requestId));
+    const mail = await withMailCapture(() => afterPermissionRecorded(env, requestId));
     expect(mail).toEqual({ administrators: "review_unreadable", depositor: "sent" });
   });
 
   test("a depositor with no address to mail is no_recipient, and the notice records it", async () => {
     await accounts();
     h.db.run("UPDATE users SET deleted_at = datetime('now') WHERE id = ?", [depositorId]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId } = await reviewed(basisOf([SOURCE]));
       expect(noticesTo(calls)).toHaveLength(0);
       expect(

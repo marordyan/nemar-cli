@@ -24,13 +24,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { parse } from "yaml";
 import { hashApiKey } from "../backend/src/services/token";
 import type { Bindings } from "../backend/src/types/bindings";
 import { freshDb, realD1 } from "../backend/test/helpers/d1";
 import { makeRepullFullApp } from "../backend/test/helpers/repull-full-app";
+import type { ScrubUncheckedRecording } from "../shared/import-scrub-unchecked";
 import { sourceSnapshotOf } from "../shared/source-snapshot";
 import { pushToGitHub } from "../src/lib/git-annex/clone-push";
+import { configureS3Remote, uuidsNamedInRemoteLog } from "../src/lib/git-annex/s3-remote";
 import { getAnnexWhereisAll } from "../src/lib/git-annex/transfer";
 import {
   cloneOpenNeuroAtTag,
@@ -38,6 +41,7 @@ import {
   shouldRecordSourceEntry,
   sourceDatasetEntry,
 } from "../src/lib/import-openneuro";
+import { keySetDigest } from "../src/lib/key-set-digest";
 import { makeScratch, run } from "./helpers/annex-repo";
 import { useTestGitIdentity } from "./helpers/git-identity";
 import { type GitHubStandin, WORKER_TOKEN, startGitHubStandin } from "./helpers/github-standin";
@@ -403,6 +407,54 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
     return { root, bare };
   }
 
+  test("prepare adopts the bucket's orphaned marker and pushes its uuid to origin", async () => {
+    setReleased(false);
+    const { root, bare } = await worldWithS3Public();
+    const upstream = join(root, "openneuro", `${DS}.git`);
+    const motion = "sub-01/motion/sub-01_task-rest_motion.tsv";
+    mkdirSync(join(upstream, "sub-01/motion"), { recursive: true });
+    writeFileSync(join(upstream, motion), "x\ty\tz\n0\t0\t0\n");
+    await git(upstream, "add", motion);
+    await git(upstream, "commit", "-qm", "Include git-held motion data");
+    await git(upstream, "tag", "1.0.1");
+    expect(await git(bare, "for-each-ref")).toBe("");
+
+    const s3 = startS3Standin({ region: "us-east-2" });
+    try {
+      const earlier = join(root, "earlier-attempt");
+      mkdirSync(earlier);
+      await git(earlier, "init", "-q", "-b", "main");
+      await git(earlier, "annex", "init", "-q");
+      await git(earlier, "config", "annex.security.allowed-ip-addresses", "127.0.0.1");
+      const configured = await configureS3Remote(
+        earlier,
+        {
+          name: "nemar-s3",
+          bucket: "nemar",
+          prefix: `${NEMAR_ID}/objects`,
+          region: "us-east-2",
+          testEndpoint: s3.url,
+        },
+        { accessKeyId: "TESTONLYKEY0000000000", secretAccessKey: "dummySecretAccessKeyForPrepare" },
+      );
+      expect(configured.success, configured.error).toBe(true);
+      const uuid = await git(earlier, "config", "remote.nemar-s3.annex-uuid");
+      const marker = `${NEMAR_ID}/objects/annex-uuid`;
+      const versions = s3.versions("nemar", marker);
+      expect(versions).toHaveLength(1);
+      const result = await prepare(root, "1.0.1", { skipData: false, s3TestEndpoint: s3.url });
+      expect(result.code, result.log).toBe(0);
+      expect(result.out).toContain(
+        `Adopting the bucket's existing nemar-s3 uuid ${uuid}: an earlier attempt configured it and pushed nothing`,
+      );
+      const remoteLog = await git(bare, "show", "git-annex:remote.log");
+      expect(uuidsNamedInRemoteLog(remoteLog, "nemar-s3")).toEqual([uuid]);
+      expect(s3.versions("nemar", marker)).toEqual(versions);
+    } finally {
+      s3.stop();
+    }
+  }, 120_000);
+
   test("git-annex failure is private and the reporter posts the class alone", async () => {
     setReleased(false);
     const privatePath = "sub-private/meg/sub-private_task-rest_meg.fif";
@@ -539,6 +591,8 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
 
   test.each([
     { label: "public", local: false, response: "recorded", attempts: 1 },
+    { label: "a capped list", local: false, response: "recorded", attempts: 1 },
+    { label: "a small Git-held compressed FIF", local: false, response: "recorded", attempts: 1 },
     { label: "local", local: true, response: "recorded", attempts: 1 },
     { label: "HTTP 500", local: false, response: "error", attempts: 3 },
     {
@@ -550,19 +604,34 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
     { label: "missing token", local: false, response: "missing", attempts: 0 },
   ])(
     "Prepare's attestation and diagnostics with $label",
-    async ({ local, response, attempts }) => {
+    async ({ label, local, response, attempts }) => {
       setReleased(false);
       const { root, bare } = await worldWithS3Public();
       const upstream = join(root, "openneuro", `${DS}.git`);
       const s3 = startS3Standin({ region: "us-east-2" });
       const bytes = Buffer.alloc(4096);
-      const heldBytes = Buffer.from(bytes);
-      heldBytes[heldBytes.length - 1] = 1;
-      const heldKey = `SHA256E-s${heldBytes.length}--${createHash("sha256").update(heldBytes).digest("hex")}.fif`;
+      const heldFif = Buffer.from(bytes);
+      heldFif[heldFif.length - 1] = 1;
+      // The annex policy leaves a small .fif.gz in Git, but the scrub still reads it as a FIF.
+      const unkeyed = label === "a small Git-held compressed FIF";
+      const heldPath = unkeyed ? `${HELD_FIF}.gz` : HELD_FIF;
+      const heldBytes = unkeyed ? gzipSync(heldFif) : heldFif;
+      const heldKey = unkeyed
+        ? null
+        : `SHA256E-s${heldBytes.length}--${createHash("sha256").update(heldBytes).digest("hex")}.fif`;
+      // Aliases keep this fixture small while placing the second distinct key after the cap.
+      const copies =
+        label === "a capped list"
+          ? Array.from(
+              { length: 199 },
+              (_, i) => `sub-01/meg/sub-01_task-copy${String(i).padStart(3, "0")}_meg.fif`,
+            )
+          : [];
+      const annexPaths = [ANNEXED_FIF, ...copies];
       const upstreamFiles = Bun.serve({
         port: 0,
         fetch: (req) => {
-          if (new URL(req.url).pathname !== `/${ANNEXED_FIF}`)
+          if (!annexPaths.includes(new URL(req.url).pathname.slice(1)))
             return new Response(null, { status: 404 });
           return new Response(bytes, {
             status: 206,
@@ -575,10 +644,10 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
         await git(upstream, "mv", "README", "README-temp");
         await git(upstream, "mv", "README-temp", readme);
         mkdirSync(join(upstream, "sub-01/meg"), { recursive: true });
-        writeFileSync(join(upstream, HELD_FIF), heldBytes);
-        writeFileSync(join(upstream, ANNEXED_FIF), bytes);
-        await git(upstream, "-c", "annex.largefiles=nothing", "add", HELD_FIF);
-        await git(upstream, "annex", "add", ANNEXED_FIF);
+        writeFileSync(join(upstream, heldPath), heldBytes);
+        for (const path of annexPaths) writeFileSync(join(upstream, path), bytes);
+        await git(upstream, "-c", "annex.largefiles=nothing", "add", heldPath);
+        await git(upstream, "annex", "add", ...annexPaths);
         const key = await git(upstream, "annex", "lookupkey", ANNEXED_FIF);
         await git(
           upstream,
@@ -610,6 +679,13 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
         });
         expect(result.code, result.log).toBe(response === "recorded" ? 0 : 1);
         expect(posted).toHaveLength(attempts);
+        const total = annexPaths.length + 1;
+        const listed: ScrubUncheckedRecording[] = annexPaths.map((path) => ({
+          path,
+          key,
+          word: "fif-corrupt",
+        }));
+        if (copies.length === 0) listed.push({ path: heldPath, key: heldKey, word: "fif-corrupt" });
         for (const post of posted) {
           expect(post).toEqual({
             token: TEST_TOKEN,
@@ -620,37 +696,55 @@ describe("prepareImport's data path and OpenNeuro's s3-PUBLIC (#2675)", () => {
               source_id: DS,
               stage: "prepare",
               status: "preparing",
-              scrub_unchecked: [
-                { path: ANNEXED_FIF, key, word: "fif-corrupt" },
-                { path: HELD_FIF, key: heldKey, word: "fif-corrupt" },
-              ],
-              scrub_unchecked_total: 2,
+              scrub_unchecked: listed,
+              scrub_unchecked_total: total,
+              ...(heldKey === null
+                ? {}
+                : {
+                    scrub_unchecked_keys: 2,
+                    scrub_unchecked_digest: keySetDigest([key, heldKey]),
+                  }),
             },
           });
         }
-        expect(result.err).toContain("unannexed-data x1");
-        for (const privateValue of [ANNEXED_FIF, HELD_FIF, key, heldKey, rawError]) {
+        if (!unkeyed) expect(result.err).toContain("unannexed-data x1");
+        for (const privateValue of [
+          ...annexPaths,
+          heldPath,
+          key,
+          ...(heldKey ? [heldKey] : []),
+          rawError,
+        ]) {
           expect(result.out).not.toContain(privateValue);
           if (!local) expect(result.err).not.toContain(privateValue);
         }
         if (local) {
-          expect(result.err).toContain(`${HELD_FIF} (${bytes.length} bytes)`);
+          expect(result.err).toContain(`${heldPath} (${bytes.length} bytes)`);
           expect(result.err).toContain(`${ANNEXED_FIF}  ${key}  fif-corrupt`);
-          expect(result.err).toContain(`${HELD_FIF}  ${heldKey}  fif-corrupt`);
+          expect(result.err).toContain(`${heldPath}  ${heldKey}  fif-corrupt`);
         }
         if (response === "recorded") {
           expect(result.log).toContain(
-            `2 recording(s) were imported unchecked; administrators: nemar admin import status ${NEMAR_ID}`,
+            `${total} recording(s) were imported unchecked; administrators: nemar admin import status ${NEMAR_ID}`,
           );
           const publishedReadme = await git(bare, "show", "main:README.md");
           expect(publishedReadme).toStartWith("README at 1.0.0");
           expect(publishedReadme).toContain(
-            "2 FIF recordings are published as OpenNeuro holds them",
+            `${total} FIF recordings are published as OpenNeuro holds them`,
           );
-          expect(await git(bare, "show", `main:${HELD_FIF}`)).toContain(heldKey);
-          expect(s3.current("nemar", `${NEMAR_ID}/objects/${heldKey}`)?.data).toEqual(
-            new Uint8Array(heldBytes),
-          );
+          if (heldKey === null) {
+            expect(result.log).toContain(
+              "1 unchecked recording(s) have no annex key; the server will not acknowledge this mirror by itself.",
+            );
+            expect(await git(bare, "cat-file", "-s", `main:${heldPath}`)).toBe(
+              String(heldBytes.length),
+            );
+          } else {
+            expect(await git(bare, "show", `main:${heldPath}`)).toContain(heldKey);
+            expect(s3.current("nemar", `${NEMAR_ID}/objects/${heldKey}`)?.data).toEqual(
+              new Uint8Array(heldBytes),
+            );
+          }
         } else {
           expect(result.lastFailure).toContain("scrub-unrecorded");
           expect(existsSync(join(bare, "refs/heads/main"))).toBe(false);

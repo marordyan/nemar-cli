@@ -61,7 +61,7 @@ const server = Bun.serve({
           session_token: "standin-not-a-token",
           expiration: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
         },
-        s3: { bucket: "standin", region: "us-east-1", prefix: "standin" },
+        s3: { bucket: "standin", region: "us-east-1", prefix: `${DATASET_ID}/objects` },
       });
     }
     // A gateway's 502 is an HTML page, not the API's JSON error.

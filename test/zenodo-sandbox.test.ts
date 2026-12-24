@@ -14,10 +14,14 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { allowLiveHosts } from "./helpers/network-guard";
 import { TEST_CONFIG, sleep, testRequest } from "./setup";
 
 // Only run these tests when explicitly enabled AND API key is available
 const SHOULD_RUN = process.env.RUN_ZENODO_TESTS === "true" && !!process.env.ZENODO_SANDBOX_API_KEY;
+if (SHOULD_RUN) {
+  allowLiveHosts(["sandbox.zenodo.org"], "Create and inspect sandbox depositions and uploads.");
+}
 
 // We need a dataset to test with - use disposable test dataset
 const TEST_DATASET_ID = process.env.TEST_DATASET_ID || "nm099999";

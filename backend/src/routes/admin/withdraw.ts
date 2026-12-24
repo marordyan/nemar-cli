@@ -33,28 +33,30 @@
  * stays intact.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { zValidator } from "../../middleware/validator";
 import { deferFromContext } from "../../services/public-gate";
 import type { DatasetTransitionResult } from "../../services/withdraw";
 import { restoreDataset, withdrawDataset } from "../../services/withdraw";
 import type { AdminRouter } from "./shared";
 
 export function statusForVisibilityStage(
-  stage: "not_found" | "no_repo" | "invalid_repo" | "github" | "s3" | "db",
-): 404 | 400 | 500 {
+  stage: "not_found" | "no_repo" | "invalid_repo" | "not_promotable" | "github" | "s3" | "db",
+): 404 | 400 | 409 | 500 {
   switch (stage) {
     case "not_found":
       return 404;
     case "no_repo":
       return 400;
+    case "not_promotable":
+      return 409;
     default:
       return 500;
   }
 }
 
 /** Pick the response status for a withdraw/restore result. */
-function statusForResult(result: DatasetTransitionResult): 200 | 207 | 400 | 404 | 500 {
+function statusForResult(result: DatasetTransitionResult): 200 | 207 | 400 | 404 | 409 | 500 {
   if ("skipped" in result || result.dry_run) return 200;
   if (result.visibility.status === "failed") {
     return statusForVisibilityStage(result.visibility.stage);

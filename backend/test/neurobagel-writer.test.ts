@@ -1293,12 +1293,18 @@ describe("failures never replace a good artifact with a worse one", () => {
     seedSynthetic(h, "nm000674");
     // The manifest names participants.tsv, but the raw host cannot serve it.
     h.standin.remove("/nemarDatasets/nm000674/v1.0.0/participants.tsv");
-    console.error = () => {};
-    console.warn = () => {};
-    const bad = await run({ only: ["nm000674"] });
-    console.error = quiet.error;
-    console.warn = quiet.warn;
-    expect(bad.results[0]).toMatchObject({ outcome: "refused", code: "fetch_failed" });
+    const globals = globalThis as { NEMAR_GITHUB_API_URL?: string };
+    const saved = globals.NEMAR_GITHUB_API_URL;
+    globals.NEMAR_GITHUB_API_URL = h.standin.url;
+    try {
+      const bad = await run({ only: ["nm000674"] });
+      expect(bad.results[0]).toMatchObject({ outcome: "refused", code: "fetch_failed" });
+      expect(h.standin.log).toContainEqual(
+        expect.objectContaining({ method: "GET", path: expect.stringMatching(/\/git\/blobs\//) }),
+      );
+    } finally {
+      globals.NEMAR_GITHUB_API_URL = saved;
+    }
     expect(await storeKeys(h.bucket)).not.toContain("nm000674.jsonld");
   });
 

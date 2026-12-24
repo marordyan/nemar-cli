@@ -12,16 +12,18 @@
  * world sends them to the S3 stand-in at the fetch boundary. The API is on a loopback port named
  * in the child's environment. No mocks.
  *
- * The properties, each with a test that fails when its line is changed:
+ * Each property was mutated at the line that carries it and failed by a test below (audit of
+ * #2666). The lock claim covers staged objects, and the corrections claim covers a count mismatch.
  *  - resume waits for the tag, then for the version row, records the release with `lineage` for
  *    2.0.0 (the tagged tree is the synthesized one outside NEMAR's paths), re-arms the dataset's
- *    four sweep stamps, locks every object under the dataset's prefix, records the count, and
- *    completes;
+ *    four sweep stamps, locks the staged copy and upload objects, leaves earlier objects alone,
+ *    records the lock count, and completes;
  *  - a tag on another commit leaves the record `merged`, with why recorded;
  *  - a tagged tree that is not the synthesized one is released without lineage;
  *  - a lock that does not complete leaves the record `released` without its count, and the next
  *    run locks again and completes;
- *  - a record with corrections stays `released` (N.0.1 is not built).
+ *  - a record whose corrections count disagrees with its plan stays `released` with
+ *    `patch-plan-mismatch`; it opens no N.0.1 pull request.
  *
  * What only the canary and the first production release can check: that the dataset workflows tag
  * the squash merge of a re-pull as they tag other merges, that GitHub's tag read and comparison
@@ -41,6 +43,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
+import { join } from "node:path";
 import { which } from "bun";
 import { TAG_B, gitIn, writeAnnexBranchFile } from "./helpers/repull-fixture";
 import { type RepullWorld, type WorldPoint, startRepullWorld } from "./helpers/repull-pr-world";
@@ -325,6 +328,25 @@ describe.skipIf(!awsInstalled)("the release", () => {
     expect(JSON.parse(w.row().counts).locked).toBeGreaterThan(0);
     expect(w.row().last_error).toStartWith("[patch:patch-plan-mismatch]");
     expect(Object.values(w.gh.pulls).filter((p) => p.headRef === "release/v2.0.1")).toEqual([]);
+  });
+
+  test("a clean release completes without reading a patch plan", async () => {
+    await merged();
+    await tagged();
+
+    const run = await w.cli([
+      "repull",
+      "resume",
+      w.fx.datasetId,
+      "--wait-minutes",
+      "0",
+      "--yes",
+      "--plan",
+      join(w.configDir, "absent-patch-plan.json"),
+    ]);
+
+    expect(run.exitCode, run.all).toBe(0);
+    expect(w.row().status).toBe("complete");
   });
 
   test("a plan with no correction and no conflict opens no second pull request", async () => {

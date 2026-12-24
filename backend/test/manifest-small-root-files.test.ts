@@ -60,7 +60,13 @@ describe.skipIf(!ISOLATED)("generateManifest — small root file handling (issue
     const realGithub = await import("../src/services/github");
     mock.module("../src/services/github", () => ({
       ...realGithub,
-      getTreeAtRef: async () => fakeTree,
+      getTreeAtRef: async (repo: string, ref: string) => ({
+        status: "complete",
+        repo,
+        ref,
+        entries: fakeTree,
+        treeRequests: 1,
+      }),
       getBlobContent: async (_repo: string, sha: string) => fakeBlobs[sha] ?? "",
     }));
     ({ generateManifest } = await import("../src/services/manifest"));

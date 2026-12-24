@@ -40,6 +40,8 @@ export type CompareAnswer =
   | { status: string; behind_by: number; ahead_by?: number; files?: unknown; [k: string]: unknown }
   | { http: number };
 
+type IndexAnswer = string | { http: number } | (Record<string, unknown> & { stream?: string });
+
 export interface GithubCompareStandin {
   /** The GitHub API base (`NEMAR_GITHUB_API_URL`). */
   url: string;
@@ -83,10 +85,7 @@ export interface GithubCompareStandin {
     answer: { paths: string[]; truncated?: boolean } | { http: number } | { body: unknown },
   ): void;
   /** The index of a dataset: a document, or a status (404 when unset); a string is sent as it is. */
-  index(
-    id: string,
-    answer: Record<string, unknown> | string | { http: number } | { stream: string },
-  ): void;
+  index(id: string, answer: IndexAnswer): void;
   /** Answer the requests of `scope` (default: both services) only after `ms` (a stalled service). */
   stall(ms: number, scope?: "all" | "github" | "index"): void;
   /** Forget every answer and the log. */
@@ -109,10 +108,7 @@ export function startGithubCompareStandin(): GithubCompareStandin {
     string,
     { paths: string[]; truncated?: boolean } | { http: number } | { body: unknown }
   >();
-  const indexes = new Map<
-    string,
-    Record<string, unknown> | string | { http: number } | { stream: string }
-  >();
+  const indexes = new Map<string, IndexAnswer>();
   const log: StandinRequest[] = [];
   let stallMs = 0;
   let stallScope: "all" | "github" | "index" = "all";

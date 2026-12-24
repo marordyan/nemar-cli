@@ -12,7 +12,7 @@
  * applied, real Hono dispatch, real session issuance via issueSession(), real
  * HMAC code hashing via the production hashAuthCode, orcid-mock standing in
  * for ORCID's public record API (helpers/orcid-mock.ts), and a local Bun.serve
- * standing in for Resend (helpers/resend.ts): the two external boundaries.
+ * and a recording EMAIL binding: the two external boundaries.
  * No mocks.
  */
 
@@ -31,16 +31,16 @@ import {
 import { PENDING_COOKIE_NAME, signPending } from "../src/services/orcid-auth";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { useOrcidMock } from "./helpers/orcid-mock";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const ORIGIN = "https://nemar.org";
 const ENCRYPTION_KEY = "web-verify-test-encryption-key-0123456789";
 /** `@nemar.test` is the synthetic-target suffix the non-production fence
  *  admits (services/auth-code.ts), so codes for it are echoed rather than
  *  mailed — and the allow-list below lets the ADMIN notification through to
- *  the fake Resend so it can be counted. */
+ *  the recording binding so it can be counted. */
 const USER_EMAIL = "newweb@nemar.test";
 const ADMIN_EMAIL = "tieradmin@nemar.test";
 /** The address an /auth/email/change/* flow moves TO. Same synthetic suffix,
@@ -51,24 +51,24 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 
 /**
- * Every send of this file goes to a local Resend (helpers/resend.ts), the ones a test does not
- * assert on included; a test that reads mail opens its own `withFakeResend` inside this one, which
+ * Every send of this file goes to the recording EMAIL binding, the ones a test does not
+ * assert on included; a test that reads mail opens its own `withMailCapture` inside this one, which
  * takes its sends while it runs. Nothing leaves loopback: without this, those sends went to the
- * real api.resend.com (#2724).
+ * real mail provider (#2724).
  */
-let releaseFileResend: () => void = () => {};
-let fileResend: Promise<void> = Promise.resolve();
+let releaseFileMailCapture: () => void = () => {};
+let fileMailCapture: Promise<void> = Promise.resolve();
 beforeAll(() => {
-  fileResend = withFakeResend(
+  fileMailCapture = withMailCapture(
     () =>
       new Promise<void>((resolve) => {
-        releaseFileResend = resolve;
+        releaseFileMailCapture = resolve;
       }),
   );
 });
 afterAll(async () => {
-  releaseFileResend();
-  await fileResend;
+  releaseFileMailCapture();
+  await fileMailCapture;
 });
 /**
  * ORCID's PUBLIC API. finalize kicks off a best-effort name refresh AFTER the
@@ -96,7 +96,7 @@ function env(): Bindings {
     ENVIRONMENT: "test",
     ENCRYPTION_KEY,
     WEB_SESSION_COOKIE_DOMAIN: "",
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     // Admin notifications are production-only by default
     // (getAdminEmailsForCategory's fence in services/email.ts); this suite is
@@ -367,7 +367,7 @@ describe("POST /auth/email/verify", () => {
     const cookie = await sessionCookie(id);
     await plantCode(USER_EMAIL, id, "123456");
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await post("/auth/email/verify", cookie, { code: "123456" });
       expect(res.status).toBe(200);
       const body = await res.json();
@@ -400,10 +400,10 @@ describe("POST /auth/email/verify", () => {
     const cookie = await sessionCookie(id);
     await plantCode(USER_EMAIL, id, "123456");
 
-    // BOTH calls run behind the fake Resend: the first one legitimately
-    // notifies, and letting it reach the real api.resend.com from a test
+    // BOTH calls run behind the recording binding: the first one legitimately
+    // notifies, and missing it at the binding boundary
     // suite is not an option. The assertion is on the SECOND call's sends.
-    const [before, after] = await withFakeResend(async (calls) => {
+    const [before, after] = await withMailCapture(async (calls) => {
       await post("/auth/email/verify", cookie, { code: "123456" });
       const notifiedOnce = sendsTo(calls, ADMIN_EMAIL).length;
 
@@ -765,7 +765,7 @@ describe("an email change by a pending account (#1765)", () => {
     const cookie = await sessionCookie(id);
 
     // Each landed change tells the address it moved away from.
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const away = await changeEmail(cookie, NEW_EMAIL);
       expect(away.status).toBe(200);
       expect(emailOf(id)).toBe(NEW_EMAIL);
@@ -814,7 +814,7 @@ describe("an email change by a pending account (#1765)", () => {
     expect(oldCode).toMatch(/^\d{6}$/);
     const oldCodeId = codeRow(USER_EMAIL).id;
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await changeEmail(cookie, NEW_EMAIL)).status).toBe(200);
       // The old inbox is told its address was replaced.
       expect(sendsTo(calls, USER_EMAIL).length).toBe(1);
@@ -885,12 +885,12 @@ describe("an email change by a pending account (#1765)", () => {
       expect(oldCode).toMatch(/^\d{6}$/);
       const oldCodeId = codeRow(USER_EMAIL).id;
 
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         expect((await changeEmail(cookie, NEW_EMAIL)).status).toBe(200);
       });
       expect(emailOf(id)).toBe(NEW_EMAIL);
 
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const back = await post("/auth/email/change/verify", cookie, {
           email: USER_EMAIL,
           code: oldCode,
@@ -952,7 +952,7 @@ describe("an email change by a pending account (#1765)", () => {
       expect(userRow(id).status).toBe("verified");
       expect(verificationRoads(id)).toEqual(["verify_endpoint"]);
 
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         expect((await changeEmail(cookie, NEW_EMAIL)).status).toBe(200);
       });
       expect(emailOf(id)).toBe(NEW_EMAIL);
@@ -1041,7 +1041,7 @@ describe("POST /auth/code/verify (the sign-in road to verified)", () => {
     await plantCode(USER_EMAIL, null, "222222");
 
     let signIn!: Response;
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       signIn = await app.request(
         "/auth/code/verify",
         {
@@ -1117,7 +1117,7 @@ describe("POST /auth/code/verify (the sign-in road to verified)", () => {
     db.run("UPDATE users SET service_access = 1 WHERE id = ?", [id]);
     await plantCode(USER_EMAIL, null, "333333");
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(
         "/auth/code/verify",
         {

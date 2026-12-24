@@ -12,8 +12,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { nameClass as scriptNameClass } from "../scripts/dev/measure-queue-blockers";
+import { keySetDigestWeb } from "../shared/content-recovery-report";
 import type { FindingKind } from "../shared/identifier-scan";
-import { type ScreenReport, parseScreenReport } from "../shared/identifier-screen-report";
+import {
+  type DatasetRecord,
+  type ScreenReport,
+  parseScreenReport,
+} from "../shared/identifier-screen-report";
 import { EXCLUDED_NAME_CLASSES, excludedImageCount, nameClass } from "../shared/image-name-class";
 import type { LineageResult, LineageSource } from "../shared/license-lineage";
 import { ACKNOWLEDGMENT_MAX_LENGTH } from "../shared/publication-limits";
@@ -26,11 +31,14 @@ import {
   UPSTREAM_ACK_COPY,
   UPSTREAM_ACK_MESSAGES,
   ackOutcomeLine,
+  attestedKeySetOf,
   buildAckReason,
   exclusionsOf,
+  fifAttestationCovers,
   lineageEligibility,
   readD2Exclusions,
   reasonEligibility,
+  repullScreenAttested,
   screenEligibility,
   treeEligibility,
 } from "../shared/upstream-ack";
@@ -248,6 +256,243 @@ describe("screenEligibility", () => {
     expect(screenEligibility(facts({ exclusions: unmeasured }))).toEqual({
       eligible: false,
       reason: "not_measured",
+    });
+  });
+});
+
+describe("attested FIF reads", () => {
+  const digest = async () => keySetDigestWeb(["WORM--one.fif", "WORM--two.fif", "WORM--three.fif"]);
+  const fif = { files: 5, read: 2, partial: 3, failed: 0 };
+  const scanWith = (digest: string, reasons = ["person-field-unread"]) => ({
+    id: "on000901",
+    version: null,
+    scanned_at: "2026-12-14T12:00:00.000Z",
+    status: "unchecked" as const,
+    incomplete: true,
+    incomplete_reasons: reasons,
+    read_by_format: { fif },
+    fif_short_keys: { count: 3, digest, unkeyed: 0, entries: 3 },
+  });
+  const checked = (
+    scan: NonNullable<ScreenReport["scan"]>,
+    attestedFif?: ScreenFacts["attestedFif"],
+  ) =>
+    screenEligibility({
+      ...facts({
+        datasetId: scan.id,
+        exclusions: { measured: new Set([scan.id]), excluded: new Set() },
+      }),
+      screenState: scan.status,
+      report: { version: 2, scanner: "identifier-scan@abcdef1", head: HEAD, scan },
+      ...(attestedFif ? { attestedFif } : {}),
+    });
+
+  test("a re-pull's screen with attested FIF dates alone passes", async () => {
+    const d = await digest();
+    const scan = { ...scanWith(d), findings_by_kind: { "fif-meas-date": 1 }, bids_photo_files: 0 };
+    const report = parseScreenReport({
+      version: 2,
+      scanner: "identifier-scan@abcdef1",
+      head: HEAD,
+      scan,
+    });
+    expect(repullScreenAttested(report, { count: 3, digest: d })).toBe(true);
+  });
+
+  const repullRefusals: Array<
+    [string, (scan: ReturnType<typeof scanWith>) => Partial<DatasetRecord>]
+  > = [
+    ["time", () => ({ incomplete_reasons: ["person-field-unread", "time"] })],
+    ["review status", () => ({ status: "review" })],
+    ["unscreened format", () => ({ unscreened_formats: { ".set": 1 } })],
+    [
+      "different digest",
+      (s) => ({ fif_short_keys: { ...s.fif_short_keys, digest: "a".repeat(64) } }),
+    ],
+    // Vary just the unkeyed count here to isolate this guard from the key-entry equality check.
+    ["unkeyed entry", (s) => ({ fif_short_keys: { ...s.fif_short_keys, unkeyed: 1 } })],
+    [
+      "short EDF reader",
+      () => ({ read_by_format: { fif, edf: { files: 2, read: 1, partial: 1, failed: 0 } } }),
+    ],
+    ["failed side read", () => ({ side_reads_failed: 1 })],
+    ["missing companion", () => ({ companion_missing: 1 })],
+    ["flagged EDF/BDF", () => ({ edf_bdf_files_flagged: 1 })],
+    ["BIDS photograph", () => ({ bids_photo_files: 1 })],
+    ["unknown photograph count", () => ({ bids_photo_files: undefined })],
+    ["non-date finding", () => ({ findings_by_kind: { "fif-subject-id": 1 } })],
+  ];
+  test.each(repullRefusals)(
+    "a re-pull's attested FIF screen holds with %s",
+    async (_reason, change) => {
+      const d = await digest();
+      const base = scanWith(d);
+      const scan = { ...base, bids_photo_files: 0, ...change(base) };
+      const report: ScreenReport = {
+        version: 2,
+        scanner: "identifier-scan@abcdef1",
+        head: HEAD,
+        scan,
+      };
+      expect(repullScreenAttested(report, { count: 3, digest: d })).toBe(false);
+    },
+  );
+
+  test("a person field or corrupt read passes only with the attested FIF set", async () => {
+    const d = await digest();
+    for (const reason of ["person-field-unread", "corrupt"]) {
+      const scan = scanWith(d, [reason]);
+      expect(checked(scan, { count: 3, digest: d })).toEqual({
+        eligible: true,
+        credited: { kinds: [], reasons: [reason] },
+        fifUnchecked: 3,
+      });
+    }
+    expect(checked(scanWith(d, ["corrupt"]))).toEqual({
+      eligible: false,
+      reason: "screen_incomplete",
+    });
+    expect(
+      checked(scanWith(d, ["person-field-unread", "encrypted"]), { count: 3, digest: d }),
+    ).toEqual({
+      eligible: false,
+      reason: "screen_incomplete",
+    });
+  });
+
+  test.each([
+    "different keys",
+    "different count",
+    "unkeyed entry",
+    "missing key set",
+    "missing attestation",
+    "failed FIF",
+    "other reader short",
+    "wrong FIF partial count",
+  ])("keeps a person-field hold with %s", async (condition) => {
+    const d = await digest();
+    const scan: NonNullable<ScreenReport["scan"]> = scanWith(d);
+    let attested: ScreenFacts["attestedFif"] = { count: 3, digest: d };
+    switch (condition) {
+      case "different keys":
+        attested.digest = await keySetDigestWeb([
+          "WORM--four.fif",
+          "WORM--five.fif",
+          "WORM--six.fif",
+        ]);
+        break;
+      case "different count":
+        attested.count = 4;
+        break;
+      case "unkeyed entry":
+        scan.fif_short_keys = { count: 3, digest: d, unkeyed: 1, entries: 3 };
+        break;
+      case "missing key set":
+        delete scan.fif_short_keys;
+        break;
+      case "missing attestation":
+        attested = undefined;
+        break;
+      case "failed FIF":
+        scan.read_by_format = { fif: { ...fif, read: 1, failed: 1 } };
+        break;
+      case "other reader short":
+        scan.read_by_format = { fif, edf: { files: 2, read: 1, partial: 1, failed: 0 } };
+        break;
+      case "wrong FIF partial count":
+        scan.read_by_format = { fif: { ...fif, read: 3, partial: 2 } };
+        break;
+    }
+    expect(checked(scan, attested)).toEqual({ eligible: false, reason: "person_field_unread" });
+  });
+
+  test("the helper refuses repeated keys, unaccounted-for reads and a malformed set", async () => {
+    const d = await digest();
+    const scan = scanWith(d);
+    const attested = { count: 3, digest: d };
+    expect(fifAttestationCovers(scan, attested)).toBe(true);
+    expect(
+      fifAttestationCovers(
+        {
+          ...scan,
+          fif_short_keys: { ...scan.fif_short_keys, entries: 4 },
+        },
+        attested,
+      ),
+    ).toBe(false);
+    expect(
+      fifAttestationCovers(
+        {
+          ...scan,
+          read_by_format: { fif, edf: { files: 2, read: 1, partial: 0, failed: 0 } },
+        },
+        attested,
+      ),
+    ).toBe(false);
+    expect(
+      fifAttestationCovers(
+        {
+          ...scan,
+          fif_short_keys: { ...scan.fif_short_keys, digest: "bad" },
+        },
+        { ...attested, digest: "bad" },
+      ),
+    ).toBe(false);
+    const empty = await keySetDigestWeb([]);
+    expect(
+      fifAttestationCovers(
+        {
+          ...scan,
+          read_by_format: { fif: { files: 1, read: 1, partial: 0, failed: 0 } },
+          fif_short_keys: { count: 0, digest: empty, entries: 0, unkeyed: 0 },
+        },
+        { count: 0, digest: empty },
+      ),
+    ).toBe(false);
+  });
+
+  test("one count replaces both FIF partial-read reasons", async () => {
+    const d = await digest();
+    const scan = scanWith(d, ["corrupt", "person-field-unread"]);
+    const result = checked(scan, { count: 3, digest: d });
+    if (!result.eligible) throw new Error("expected an eligible screen");
+    const text = buildAckReason(
+      { version: 2, scanner: "identifier-scan@abcdef1", head: HEAD, scan },
+      source(),
+      0,
+      result.credited,
+      result.fifUnchecked,
+    );
+    expect(text.match(/unchecked FIF:3 \(attested keys\)/g)).toHaveLength(1);
+    expect(text).not.toContain("partial read:person-field-unread");
+    expect(text).not.toContain("partial read:corrupt");
+    expect(reasonEligibility(text).eligible).toBe(true);
+  });
+
+  test("the key-set reader refuses a whole legacy list with an unkeyed entry", async () => {
+    const keys = ["WORM--one.fif", "WORM--two.fif"] as const;
+    const list = (second: string | null) =>
+      JSON.stringify([
+        { path: "sub-01/meg/one.fif", key: keys[0], word: "fif-corrupt" },
+        { path: "sub-02/meg/two.fif", key: second, word: "fif-corrupt" },
+      ]);
+    const row = {
+      status: "complete",
+      scrub_unchecked_keys: null,
+      scrub_unchecked_digest: null,
+      scrub_unchecked: list(keys[1]),
+      scrub_unchecked_total: 2,
+    };
+    expect(await attestedKeySetOf(row)).toEqual({
+      kind: "set",
+      keySet: { count: 2, digest: await keySetDigestWeb(keys) },
+    });
+    expect(await attestedKeySetOf({ ...row, scrub_unchecked: list(null) })).toEqual({
+      kind: "none",
+    });
+    expect(await attestedKeySetOf({ ...row, scrub_unchecked_keys: 2 })).toEqual({
+      kind: "malformed",
+      why: "invalid key digest",
     });
   });
 });

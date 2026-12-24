@@ -92,7 +92,15 @@ def build_remote(
     _git(repo, "commit", "-q", "-m", "dataset")
     commit = _git(repo, "rev-parse", "HEAD").strip()
     (api / f"{dataset_id}.json").write_text(
-        json.dumps({"dataset": {"dataset_id": dataset_id, "latest_version": VERSION}})
+        json.dumps(
+            {
+                "dataset": {
+                    "dataset_id": dataset_id,
+                    "latest_version": VERSION,
+                    "visibility": "public",
+                }
+            }
+        )
     )
     return Remote(
         repo_url=f"file://{root / 'repos'}/{{id}}",

@@ -27,7 +27,7 @@
  * test, matching real production behavior for a dataset whose S3 lookup
  * transiently fails. The reindex builds its S3 options without the
  * `S3_ENDPOINT_URL` override, so the lookup's AWS origin is redirected to
- * the stand-in at the fetch boundary, as helpers/resend.ts moves Resend:
+ * the stand-in at the fetch boundary:
  * without it the lookup went to AWS (#2724).
  *
  * The seeded dataset has no `dataset_versions` row, so

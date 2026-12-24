@@ -3,11 +3,10 @@
  *
  * No mocks: the pure functions (modality filter, page parser, set-diff, status
  * bucketing) are tested directly, and the two dedup queries run against a real
- * bun:sqlite DB seeded with the actual `import_jobs` migration + a datasets
- * slice — same approach as archive-retry/catalog-fold tests.
+ * bun:sqlite database built from the migrations.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -189,29 +188,18 @@ describe("dedup queries (real bun:sqlite)", () => {
   let db: Database;
 
   beforeEach(() => {
-    db = new Database(":memory:");
-    // datasets slice the dedup query touches (incl. owner_user_id, used to
-    // exclude folded catalog shadow rows).
-    db.run(
-      "CREATE TABLE datasets (dataset_id TEXT PRIMARY KEY, source TEXT, source_id TEXT, owner_user_id INTEGER);",
-    );
-    // The ACTUAL import_jobs migration (0044).
-    const m0044 = readFileSync(
-      join(import.meta.dir, "..", "src/db/migrations/0044_import_jobs.sql"),
-      "utf8",
-    );
-    db.exec(m0044); // exec (not run): the migration is multi-statement
+    db = freshDb();
   });
 
   test("IMPORTED_SOURCE_IDS_QUERY returns only real managed openneuro source_ids (excludes catalog shadows)", () => {
     db.run(
-      `INSERT INTO datasets (dataset_id, source, source_id, owner_user_id) VALUES
-        ('on000132','openneuro','ds000132',15),  -- real managed import
-        ('on007964','openneuro','ds007964',15),  -- real managed import
-        ('ds000246','openneuro','ds000246',-1),  -- folded CATALOG SHADOW: must be excluded (#646)
-        ('ds001785','openneuro','ds001785',-1),  -- folded CATALOG SHADOW: must be excluded
-        ('nm000200','nemar.org',NULL,15),        -- not openneuro
-        ('on999','openneuro',NULL,15);           -- openneuro but no source_id`,
+      `INSERT INTO datasets (dataset_id, source, source_id, owner_user_id, name) VALUES
+        ('on000132','openneuro','ds000132',15, 'Dataset'),  -- real managed import
+        ('on007964','openneuro','ds007964',15, 'Dataset'),  -- real managed import
+        ('ds000246','openneuro','ds000246',-1, 'Dataset'),  -- folded CATALOG SHADOW: must be excluded (#646)
+        ('ds001785','openneuro','ds001785',-1, 'Dataset'),  -- folded CATALOG SHADOW: must be excluded
+        ('nm000200','nemar.org',NULL,15, 'Dataset'),        -- not openneuro
+        ('on999','openneuro',NULL,15, 'Dataset');           -- openneuro but no source_id`,
     );
     const ids = (db.query(IMPORTED_SOURCE_IDS_QUERY).all() as { source_id: string }[]).map(
       (r) => r.source_id,

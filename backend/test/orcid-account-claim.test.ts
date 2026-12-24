@@ -6,7 +6,7 @@
  * routes and finalize, through the real routes mounted on a Hono app, bun:sqlite behind `realD1`
  * with every migration, real HMAC hashing and pending-cookie signing, and orcid-mock standing in
  * for ORCID (the only external boundary, which issues a real authorization code for each sign-in).
- * The one production case reaches the mail provider through `withFakeResend`, which moves the
+ * The one production case reaches the mail provider through `withMailCapture`, which moves the
  * destination of the real send and nothing else. Every iD is minted by orcid-mock; every address is
  * synthetic (`@nemar.test`, or `example.org` where the case needs an address that is not).
  *
@@ -43,10 +43,10 @@ import { PENDING_COOKIE_NAME, signPending } from "../src/services/orcid-auth";
 import { hashApiKey } from "../src/services/token";
 import { hashCookieId } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { type BatchedStatement, freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { nextTestDatasetId } from "./helpers/fixture-ids";
 import { useOrcidMock } from "./helpers/orcid-mock";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const APP = "https://app.nemar.org";
 const ORIGIN = "https://app.nemar.org";
@@ -63,7 +63,7 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 let environment: string;
 /** Empty except in the production case: with no key, the revoke's own mail is a no-op. */
-let resendKey: string;
+let email: Bindings["EMAIL"];
 /** Runs, and is awaited, before each statement; a case sets it to land a change at one statement. */
 let hook: ((sql: string) => void | Promise<void>) | null;
 /** Runs before each batch. */
@@ -75,7 +75,7 @@ beforeEach(() => {
   app.route("/auth", authOrcidRoutes);
   app.route("/admin", adminRoutes);
   environment = "test";
-  resendKey = "";
+  email = undefined;
   hook = null;
   batchHook = null;
 });
@@ -95,7 +95,7 @@ function env(): Bindings {
     ORCID_PUB_API_BASE: orcid.url,
     APP_BASE_URL: APP,
     WEB_SESSION_COOKIE_DOMAIN: "",
-    RESEND_API_KEY: resendKey,
+    EMAIL: email,
     FROM_EMAIL: "NEMAR <noreply@nemar.test>",
     API_BASE_URL: "http://localhost:8787",
   } as unknown as Bindings;
@@ -1142,11 +1142,11 @@ describe("the per-account limits", () => {
 describe("a failed send", () => {
   test("leaves the code already sent working", async () => {
     environment = "production";
-    resendKey = "test-resend-key-not-real";
+    email = CAPTURE_EMAIL;
     const iD = await mintId();
     const id = seedAccount({ orcid: iD, email: "claim-failed-send-shape@example.org" });
     const cookie = pendingCookieOf(await signInWithOrcid(iD)) as string;
-    const first = await withFakeResend(async (calls) => {
+    const first = await withMailCapture(async (calls) => {
       expect((await claimRequest(cookie)).status).toBe(200);
       const html = sendsTo(calls, "claim-failed-send-shape@example.org")[0]?.html ?? "";
       return /(\d{6})/.exec(html.replace(/<[^>]*>/g, " "))?.[1] as string;
@@ -1156,7 +1156,7 @@ describe("a failed send", () => {
       "UPDATE account_claims SET created_at = datetime(created_at, '-2 minutes') WHERE user_id = ?",
       [id],
     );
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         const res = await claimRequest(cookie);
         expect(res.status).toBe(503);
@@ -1165,7 +1165,7 @@ describe("a failed send", () => {
           message: ACCOUNT_COPY["claim.contact_support"],
         });
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(claimsOf(id)).toBe(1);
     const done = await claimVerify(cookie, first);
@@ -1189,11 +1189,11 @@ describe("the mail fence", () => {
 
   test("in production the code is mailed to the address on record, never echoed, and redeems", async () => {
     environment = "production";
-    resendKey = "test-resend-key-not-real";
+    email = CAPTURE_EMAIL;
     const iD = await mintId();
     const id = seedAccount({ orcid: iD, email: "claim-production-shape@example.org" });
     const cookie = pendingCookieOf(await signInWithOrcid(iD)) as string;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await claimRequest(cookie);
       expect(res.status).toBe(200);
       const body = accountClaimRequestResponseSchema.parse(await res.json());

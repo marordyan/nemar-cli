@@ -464,7 +464,7 @@ describe("an account that ends mid-run ends its job", () => {
       "POST",
       "/revoke/e2e-person",
       undefined,
-      fx.env({ ENVIRONMENT: "test", RESEND_API_KEY: "", WEB_SESSION_COOKIE_DOMAIN: "" }),
+      fx.env({ ENVIRONMENT: "test", EMAIL: undefined, WEB_SESSION_COOKIE_DOMAIN: "" }),
     );
     expect(revoked.status).toBe(200);
 

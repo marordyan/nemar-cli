@@ -120,6 +120,7 @@ describe("the mcp fork's origin gate", () => {
           headers: {
             "Content-Type": "application/json",
             "Mcp-Method": "server/discover",
+            "MCP-Protocol-Version": MODERN_META["io.modelcontextprotocol/protocolVersion"],
             Origin: origin,
           },
           body: JSON.stringify({

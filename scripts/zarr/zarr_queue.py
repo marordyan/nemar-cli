@@ -179,9 +179,9 @@ def dataset_id_admitted(dataset_id: str, accept_exemplars: bool = False) -> bool
     reconcile alone was fixed.
     """
     return bool(
-        DATASET_ID_RE.match(dataset_id)
-        or (accept_exemplars and EXEMPLAR_ID_RE.match(dataset_id))
+        DATASET_ID_RE.match(dataset_id) or (accept_exemplars and EXEMPLAR_ID_RE.match(dataset_id))
     )
+
 
 # The generation of DISCOVERY/DISPATCH rules a `done` row was converted under.
 #
@@ -1889,8 +1889,7 @@ def sweep_dir_format_backfill(
         else:
             skipped.append((dataset_id, finding["queue_status"]))
             print(
-                f"  not requeued {dataset_id}: queue status is"
-                f" {finding['queue_status']}, not done"
+                f"  not requeued {dataset_id}: queue status is {finding['queue_status']}, not done"
             )
     affected = [f for f in findings if f["affected"]]
     # `not_probed` belongs in the summary line for the same reason `errors` does:

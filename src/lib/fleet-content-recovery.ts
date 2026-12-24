@@ -22,6 +22,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { isVersionTag } from "../../shared/contract/version.js";
+import { objectsPrefix, publicStorageRoot } from "../../shared/storage-location.js";
 import {
   COPY_OBJECT_LIMIT,
   type KeyRecoveryOutcome,
@@ -221,7 +222,7 @@ export async function destinationPrefix(
   for (const remote of parseRemoteLog(stdout).values()) {
     if (remote.name === remoteName && remote.fileprefix) return remote.fileprefix;
   }
-  return `${datasetId}/objects/`;
+  return objectsPrefix(publicStorageRoot(datasetId));
 }
 
 export type DatasetRecoveryAction =

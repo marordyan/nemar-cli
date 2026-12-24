@@ -22,7 +22,7 @@ type Row = Record<string, unknown>;
 let seq = 2000;
 const next = () => ++seq;
 
-const ENGINES = enginesForFile();
+const ENGINES = enginesForFile(205); // Last schema with the legacy quality table.
 
 function onEveryEngine(name: string, body: (e: Engine) => Promise<void>) {
   test(name, async () => {

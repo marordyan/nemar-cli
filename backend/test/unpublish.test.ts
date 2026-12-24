@@ -983,9 +983,12 @@ describe("the data plane's cached public answer is purged by the unpublish (ADR 
     const reStore = async () => {
       await cache.put(
         new Request(gateKey()),
-        new Response(JSON.stringify({ dataset_id: ID, visibility: "public" }), {
-          headers: { "Cache-Control": "public, max-age=604800" },
-        }),
+        new Response(
+          JSON.stringify({ dataset_id: ID, visibility: "public", storage_location: "public" }),
+          {
+            headers: { "Cache-Control": "public, max-age=604800" },
+          },
+        ),
       );
     };
     // The second purge waits for this promise, released only once the entry is back: the order is

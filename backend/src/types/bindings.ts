@@ -131,6 +131,8 @@ export interface Bindings {
   // use its access token. Needs COMPUTE_ENABLED too, is absent from wrangler-sccn.toml like the other
   // two, and is pinned by the same test.
   COMPUTE_RUNNERS_ENABLED?: string;
+  // The production runner-feed cron requires this switch and both runner compute switches.
+  COMPUTE_RUNNER_FEED_ENABLED?: string;
 
   // The Tapis tenant the compute gateway submits to (epic #2005 phase A4, services/tapis/config.ts).
   // Worker secrets or owner-set variables, NEVER in wrangler-sccn.toml: a tenant name is not public.
@@ -203,10 +205,8 @@ export interface Bindings {
   MAINTENANCE_MODE?: MaintenanceMode;
   /** Sender for outbound emails, e.g. "NEMAR Archive <noreply@nemar.org>".
    *  Falls back to DEFAULT_FROM_EMAIL in email.ts if unset/empty.
-   *  The domain must be verified with the provider the worker sends through
-   *  (the Resend account tied to RESEND_API_KEY, or the Cloudflare Email
-   *  Service for EMAIL_PROVIDER=cloudflare), otherwise the send is rejected
-   *  (caught and logged per-site). */
+   *  The address must be allowed by the EMAIL binding and its domain verified by the
+   *  Cloudflare Email Service, or the send is rejected (caught and logged per-site). */
   FROM_EMAIL?: string;
   /** Days a support ticket's raw record is kept before the retention purge (epic #1893 phase 6a,
    *  ADR 0112): 730 in production, 30 on staging. A whole number from 1 to 36500; unset, empty or
@@ -215,19 +215,7 @@ export interface Bindings {
   /** Inbound messages one sender address may send per hour before further ones are filed quietly
    *  as `rate_limited` (ADR 0113). A whole number from 1 to 100000; unset or invalid means 20. */
   MAIL_SENDER_HOURLY_CAP?: string;
-  /** Which provider sends mail (epic #1893, ADR 0110): "cloudflare"
-   *  (case-insensitive) sends through the EMAIL binding; unset, empty or
-   *  "resend" is Resend. Set only in [env.dev] while staging proves the move.
-   *  Any other value, and "cloudflare" with no EMAIL binding, is a
-   *  configuration error, never a silent fallback to Resend
-   *  (services/email.ts resolveEmailProvider). */
-  EMAIL_PROVIDER?: string;
-  /** "resend" lets a send that Cloudflare refused for a quota or account
-   *  reason (services/email.ts RESEND_FALLBACK_CODES) go out once through
-   *  Resend. Unset or anything else: no fallback. Never set in [env.dev], so
-   *  staging cannot reach Resend. Also needs a non-blank RESEND_API_KEY. */
-  EMAIL_FALLBACK?: string;
-  /** Cloudflare Email Service `send_email` binding. In [env.dev] it is
+  /** Outbound mail uses this Cloudflare Email Service `send_email` binding. In [env.dev] it is
    *  restricted to the staging sender addresses, so the dev worker cannot
    *  send as nemar.org. Optional: absent on every other worker. */
   EMAIL?: CloudflareSendEmail;
@@ -241,6 +229,10 @@ export interface Bindings {
    *  `nemar-email-outbox-dev` in [env.dev]. Optional: with no binding `nemar admin notify`
    *  sends inline as before. Consumed by `queue()` in index.ts. */
   EMAIL_OUTBOX?: Queue;
+  /** Turns of the lanes a publication's files are copied in (ADR 0195): `nemar-copy-lanes` in production,
+   *  `nemar-copy-lanes-dev` in [env.dev]. Optional: with no binding the approval copies them itself, one call
+   *  after the other. Consumed by `queue()` in index.ts. */
+  COPY_LANES?: Queue;
   /** Reply-To address (e.g. "info@nemar.org") when FROM is a no-reply mailbox.
    *  Omitted when unset/empty. */
   REPLY_TO?: string;
@@ -249,8 +241,8 @@ export interface Bindings {
    *  .example, .invalid or .localhost; a real-domain entry admits nothing
    *  (issue #1280). Dev D1 is not
    *  purged of the `users` table (roughly 609 real emails, see AGENTS.md)
-   *  and the dev worker holds a live RESEND_API_KEY, so every send in a
-   *  non-production ENVIRONMENT is refused unless the recipient matches an
+   *  and the dev worker holds a live EMAIL binding that restricts senders, not recipients.
+   *  A send in a non-production ENVIRONMENT is refused unless the recipient matches an
    *  entry here (services/email.ts's sendEmail / services/broadcast.ts's
    *  sendBroadcast). Unset means nothing is allow-listed -- every
    *  non-production send is refused, fail-closed. Ignored in production. */
@@ -308,7 +300,6 @@ export interface Bindings {
   GITHUB_ADMIN_PAT: string;
   AWS_ACCESS_KEY_ID: string;
   AWS_SECRET_ACCESS_KEY: string;
-  RESEND_API_KEY: string;
   ZENODO_API_KEY: string;
   ZENODO_SANDBOX_API_KEY?: string; // Optional - for sandbox testing
   EZID_USERNAME: string; // EZID DOI service credentials (production)
@@ -420,6 +411,20 @@ export interface Bindings {
   MANIFEST_VIA_CENTRAL_WORKFLOW?: string; // "true" enables central workflow path
   MANIFEST_CALLBACK_SECRET?: string; // Workers secret; HMAC key for callback token
 
+  // Owner switch (ADR 0194). Only "1" stores a new deposit under `prepublish/<id>/`; any other value,
+  // unset included, keeps it at `<id>/` with a bucket-policy entry of its own. It decides only where a
+  // dataset is CREATED: everything after reads the row's `storage_location`, so turning it off strands
+  // nothing. In no table of wrangler-sccn.toml (backend/test/prepublish-switch-flag.test.ts).
+  PREPUBLISH_DEPOSITS_ENABLED?: string;
+  // Owner switch (ADR 0194). Only "1" lets the daily job delete the staged copy of a dataset that was
+  // promoted 14 days ago (services/staged-cleanup.ts); with any other value, unset included, it counts what
+  // it would delete. In no table of wrangler-sccn.toml (backend/test/prepublish-switch-flag.test.ts).
+  PREPUBLISH_CLEANUP_ENABLED?: string;
+  // TEST-ONLY: smaller limits for a promotion's copies, as JSON (`CopyLimits`, and `LaneLimits` as its
+  // `lanes`). Read only beside a test's own S3_ENDPOINT_URL, so no deployment has a use for it
+  // (services/promotion.ts, services/copy-lanes.ts).
+  PROMOTION_TEST_LIMITS?: string;
+
   // Automatic OpenNeuro import (#775). When "true" the cron tick discovers new
   // OpenNeuro datasets and imports+publishes every eligible one, backing off only on
   // rate signals (ADR 0158); OFF/unset = the tick no-ops. Prod-only (dev has no
@@ -485,6 +490,8 @@ export interface Bindings {
   // reads as `auto_require`.
   PR_REVIEW_AUTO_REQUIRE?: string; // "1" lets the automatic paths put the review ruleset on
   CENTRAL_CHECK_DISPATCH?: string;
+  // Owner switch. Only "1" allows the production sweep to redispatch a merge.
+  PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED?: string;
 
   // Publication review (ADR 0102). When PUBLICATION_REVIEW_ENABLED is exactly "1", a stored
   // identifier-screen result whose gate is clear or acknowledge starts a model review of the

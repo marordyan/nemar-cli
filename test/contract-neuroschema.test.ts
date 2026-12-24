@@ -17,7 +17,6 @@ import {
 } from "../backend/src/services/data-papers";
 import { digestManifest } from "../backend/src/services/data-router";
 import type { VersionManifest } from "../backend/src/services/manifest";
-import { COMPUTE_RECIPES } from "../shared/compute-recipes";
 import { NEUROSCHEMA_VERSION, bidsIndexSchema } from "../shared/contract/index.js";
 import {
   NEUROSCHEMA_LINE_RE,
@@ -27,6 +26,7 @@ import {
   compileNeuroschemaValidator,
   formatAjvErrors,
 } from "./contract/neuroschema-validator.js";
+import { frozenRecipes } from "./helpers/frozen-recipes";
 
 const validate = compileNeuroschemaDatasetValidator();
 
@@ -582,7 +582,7 @@ describe("neuroschema 0.6.0: views and the vendored view files", () => {
     };
     const vectors = sums.files.filter((f) => f.path.startsWith("vectors/"));
     for (const f of vectors) visit(JSON.parse(readFileSync(join(VIEWS_DIR, f.path), "utf8")));
-    const engines = new Set(COMPUTE_RECIPES.map((r) => r.engine.split("+")[1]));
+    const engines = new Set(frozenRecipes.map((r) => r.engine.split("+")[1]));
     expect(engines.size).toBe(1);
     expect([...commits]).toEqual([VECTORS_COMMIT]);
     expect(ENGINES_WITH_THE_VECTORS_REFERENCE).toContain([...engines][0]);

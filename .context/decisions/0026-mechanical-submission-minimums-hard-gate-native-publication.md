@@ -70,3 +70,12 @@ adds certainty for depositors, it does not replace the human gate.
 - `backend/src/services/submission-minimums.ts`;
   `backend/src/routes/datasets/publication.ts`
 - docs.nemar.org/policies/submission-standards/ (the policy this enforces)
+
+## Amendment 2026-12-14 (#1656, contributor PR #3090): a minimums verdict belongs to the commit it read
+
+A `min_requirements_failed` block now records the commit of `main` whose files it read (`publication_requests.min_requirements_head`), and the gate reads `dataset_description.json` and the README candidates at that commit, not at whatever `main` is during each read.
+The blocked-request sweep checks such a request again only when `main` has moved past the recorded commit.
+While it has not, the sweep spends one ref read on the row, charged to its GitHub read budget, and reads nothing else.
+When it has, the sweep runs the gate at the new commit: a failure blocks the request again with the new reasons and the new commit; a pass releases it through the same capped screen-and-notify path as a BIDS-validation release.
+A block that recorded no commit (one made before this amendment, or an anonymous request whose files could not be read) is never selected by the sweep; requesting publication again records one, as before.
+This supersedes the consequence above that the sweep does not clear these blocks and only a re-request does.

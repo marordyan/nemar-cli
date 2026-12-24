@@ -23,6 +23,7 @@ import {
 import { join } from "node:path";
 import { saveDataset } from "../src/lib/git-annex/clone-push";
 import { gitAnnexAdd, unstageTrackedPaths } from "../src/lib/git-annex/init";
+import { listAnnexedKeys } from "../src/lib/git-annex/transfer";
 import {
   type UploadProgress,
   initUploadProgress,
@@ -42,7 +43,6 @@ import {
   describeRecordedCoverage,
   dropSizeCheckStamp,
   formatUploadSummary,
-  listAnnexedPathKeys,
   listAnnexedPaths,
   listAnnexedPathsNotAt,
   listPendingAtRemote,
@@ -425,7 +425,7 @@ describe("the size check reads a key for every annexed file, or checks nothing",
         )
       ).success,
     ).toBe(true);
-    const keys = await listAnnexedPathKeys(dir);
+    const keys = await listAnnexedKeys(dir);
     expect([...keys.keys()].sort()).toEqual(["a.edf", odd].sort());
     const looked = await run(["git", "annex", "lookupkey", "a.edf"], dir);
     expect(keys.get("a.edf")).toBe(looked.stdout.trim());

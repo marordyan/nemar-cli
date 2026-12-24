@@ -100,7 +100,8 @@
  *                      an unreadable row, an unavailable check, a failed outcome or give-up record, a
  *                      failed event store; on the last allowed attempt this dead-letters the message
  *   queue-give-up      a queue message was given up on and recorded `failed` (the outbox's final attempt,
- *                      a limit refusal on the final attempt, or a categorized message without an account)
+ *                      a limit refusal on the final attempt, or a categorized message without an account),
+ *                      or a copy lane's message goes to the dead-letter queue (ADR 0195)
  *   queue-acked-after-error  a queue message was acknowledged after an error that is not a give-up: a
  *                      send that threw and was recorded `failed` or `unknown`, a missing broadcast row,
  *                      an outcome record that could not be written

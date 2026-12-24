@@ -1,6 +1,6 @@
 /**
- * The compute gateway's three dark switches (epic #2005 phase A4, #2009; ADR 0118 decision 8; the third is
- * portable compute's, card DM-05).
+ * The compute gateway's switches. See “The compute gateway records every tenant job and keeps the
+ * ledger in Expanse service units”.
  *
  * Nothing here acts. These readers say whether a Worker job may act, and each job that reads them
  * reads at CALL time (a binding changed in a test changes the answer; nothing is cached at module
@@ -18,8 +18,9 @@
  *  - The runners switch (portable compute, D7) is the third, and acts the same way: a registered runner
  *    can exchange its secret and use its access token only while compute is on AND this is exactly `"1"`.
  *
- * All three names are absent from every table of `backend/wrangler-sccn.toml`; the owner adds them in a
- * reviewed change (`compute-switches-flag.test.ts` pins that).
+ *  - The runner feed also requires both compute and runners to be on.
+ *
+ * The owner sets the switches in reviewed changes. `compute-switches-flag.test.ts` pins their placement.
  */
 
 import type { Bindings } from "../types/bindings";
@@ -60,4 +61,14 @@ export function computeRunnersEnabled(
   env: Pick<Bindings, "ENVIRONMENT" | "COMPUTE_ENABLED" | "COMPUTE_RUNNERS_ENABLED">,
 ): boolean {
   return computeEnabled(env) && isOne(env.COMPUTE_RUNNERS_ENABLED);
+}
+
+/** Runner feeding requires compute, registered runners and the owner's feed switch. */
+export function computeRunnerFeedEnabled(
+  env: Pick<
+    Bindings,
+    "ENVIRONMENT" | "COMPUTE_ENABLED" | "COMPUTE_RUNNERS_ENABLED" | "COMPUTE_RUNNER_FEED_ENABLED"
+  >,
+): boolean {
+  return computeRunnersEnabled(env) && isOne(env.COMPUTE_RUNNER_FEED_ENABLED);
 }

@@ -15,6 +15,7 @@
  * `from-tag-malformed`; `v1.0.0` names the same snapshot as `1.0.0` (`sameUpstreamTag`).
  */
 
+import { type BareVersion, toBareVersion } from "../../../shared/contract/version.js";
 import {
   isOpenNeuroTag,
   normalizeUpstreamTag,
@@ -37,8 +38,8 @@ export interface FromTagResolution {
 }
 
 /** A version as the API spells it (`v1.0.0`) or as the column stores it (`1.0.0`), bare. */
-export function bareVersion(v: string): string {
-  return v.replace(/^v/, "");
+export function bareVersion(v: string): BareVersion {
+  return toBareVersion(v);
 }
 
 /**

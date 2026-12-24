@@ -29,6 +29,7 @@ import {
   readLocationLogsAt,
 } from "../../../../scripts/scrub/git/git-lib.js";
 import { REPULL_LEDGER_ACTOR } from "../../../../shared/repull-merge-acceptance.js";
+import { objectKey, publicStorageRoot } from "../../../../shared/storage-location.js";
 import { runCommand } from "../../git-annex/run-command.js";
 import { listAnnexedKeys } from "../../git-annex/transfer.js";
 import { type UploadStrategy, normalizeUnannexedData } from "../../import-normalize.js";
@@ -121,7 +122,7 @@ export function copyManifestItems(
       key: i.key,
       sourceUrl: null,
       source: null,
-      destUri: `s3://${bucket}/${datasetId}/objects/${i.key}`,
+      destUri: `s3://${bucket}/${objectKey(publicStorageRoot(datasetId), i.key)}`,
     }));
 }
 

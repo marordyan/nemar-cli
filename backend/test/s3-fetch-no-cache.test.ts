@@ -41,6 +41,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { AwsClient } from "aws4fetch";
+import { publicStorageRoot } from "../../shared/storage-location";
 import { withWorkerdMd5 } from "../../test/helpers/workerd-md5";
 import {
   type PresignedUrlOptions,
@@ -78,7 +79,7 @@ const ZIP_BODY = new TextEncoder().encode("PK archive bytes stand here\n");
 const GZ_ANNEX_KEY = annexKey(GZ_BODY, ".tsv.gz");
 const GZ_KEY = `nm000254/objects/${GZ_ANNEX_KEY}`;
 const JPG_KEY = `on003825/objects/${annexKey(JPG_BODY, ".jpg")}`;
-const ZIP_KEY = archiveKey("nm000132", "1.1.1");
+const ZIP_KEY = archiveKey(publicStorageRoot("nm000132"), "1.1.1");
 
 beforeAll(() => {
   s3 = startS3ManifestStandin();
@@ -231,7 +232,9 @@ describe("fetchSignedNoStore sends only GET and HEAD", () => {
 describe("the other signed HEADs on default-cached extensions send no-store too", () => {
   test("lockObjectKeys: the HEAD it reads the version id from is no-store, same signature", async () => {
     recordSent();
-    await withWorkerdMd5(() => lockObjectKeys(options(), "nm000254", [GZ_ANNEX_KEY]));
+    await withWorkerdMd5(() =>
+      lockObjectKeys(options(), publicStorageRoot("nm000254"), [GZ_ANNEX_KEY]),
+    );
 
     // Only the HEAD is asserted: the stand-in does not implement object retention, so what
     // it answers the retention PUT that follows says nothing about S3.
@@ -255,7 +258,9 @@ describe("the other signed HEADs on default-cached extensions send no-store too"
 
   test("resolveArchiveKey: the .zip HEAD (headArchiveKey) is no-store, same signature", async () => {
     recordSent();
-    expect(await resolveArchiveKey(options(), "nm000132", "1.1.1")).toBe(ZIP_KEY);
+    expect(await resolveArchiveKey(options(), publicStorageRoot("nm000132"), "1.1.1")).toBe(
+      ZIP_KEY,
+    );
 
     expect(sent).toHaveLength(1);
     const head = sent[0] as Request;

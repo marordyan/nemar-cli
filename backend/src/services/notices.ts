@@ -171,8 +171,8 @@ export async function createNotice(
   // error anywhere. Nothing throws; the write simply succeeds into the
   // wrong state.
   //
-  // Reachable because the two validators disagree: zod's
-  // `.datetime({ offset: true })` checks the offset's digit COUNT, not its
+  // Reachable because the two validators disagree: the route's
+  // `isoDateTime({ offset: true })` checks the offset's SHAPE, not its
   // range, so `+15:00` (no such UTC offset) passes zod and yields NULL from
   // datetime(). Checking the round-trip rather than the offset specifically
   // is deliberate — it also covers any future divergence between what zod

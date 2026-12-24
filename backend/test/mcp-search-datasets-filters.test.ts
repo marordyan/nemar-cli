@@ -86,6 +86,7 @@ async function search(app: App, db: Database, args: Record<string, unknown>): Pr
         "Content-Type": "application/json",
         "Mcp-Method": "tools/call",
         "Mcp-Name": "search_datasets",
+        "MCP-Protocol-Version": "2026-07-28",
       },
       body: JSON.stringify({
         jsonrpc: "2.0",

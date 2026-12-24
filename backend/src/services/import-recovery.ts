@@ -21,6 +21,7 @@ import type { Bindings } from "../types/bindings.js";
 import { deleteDatasetCascade } from "./deletion.js";
 import {
   getAdminEmailsForCategory,
+  isMailConfigured,
   resolveEmailConfig,
   sendImportQuarantineEmail,
 } from "./email.js";
@@ -163,7 +164,7 @@ export const FINALIZE_NO_FAILURE_LINE = "finalize failed with no CLI failure lin
  * to the jobs that carry it. No trailing comma; a module constant, never input.
  */
 export const ATTEMPT_START_SET_SQL =
-  "attempt_started_at = datetime('now'), data_verified_at = NULL, data_verified_commit = NULL, data_verified_keys = NULL, data_keys_missing = NULL, data_missing_digest = NULL, data_tree_digest = NULL, scrub_unchecked = NULL, scrub_unchecked_total = NULL";
+  "attempt_started_at = datetime('now'), data_verified_at = NULL, data_verified_commit = NULL, data_verified_keys = NULL, data_keys_missing = NULL, data_missing_digest = NULL, data_tree_digest = NULL, scrub_unchecked = NULL, scrub_unchecked_total = NULL, scrub_unchecked_keys = NULL, scrub_unchecked_digest = NULL";
 
 /**
  * SQL boolean: the job's attempt started after its recorded failure, so what the row holds
@@ -401,7 +402,7 @@ async function alertAdmins(
   reason: string,
   job: { source_id: string | null; stage: string | null; workflow_run_url: string | null } | null,
 ): Promise<void> {
-  if (!env.RESEND_API_KEY) return; // best-effort; audit_log is the durable record
+  if (!isMailConfigured(env)) return; // best-effort; audit_log is the durable record
   try {
     const adminEmails = await getAdminEmailsForCategory(db, "publication_request", env);
     if (adminEmails.length === 0) return;
@@ -415,7 +416,6 @@ async function alertAdmins(
         reason,
         workflowRunUrl: job?.workflow_run_url ?? null,
       },
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,
@@ -499,12 +499,13 @@ export async function runImportRecovery(
       open_request_at: string | null;
     }>();
 
+  // `+pr.status` keeps SQLite on the dataset's index: by status it reads every published request.
   const row = await db
     .prepare(
       `SELECT d.visibility, d.concept_doi, d.latest_version_doi, d.owner_user_id,
               (SELECT COUNT(*) FROM dataset_versions v WHERE v.dataset_id = d.dataset_id) AS version_count,
               EXISTS(SELECT 1 FROM publication_requests pr
-                     WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published') AS published
+                     WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published') AS published
          FROM datasets d WHERE d.dataset_id = ?`,
     )
     .bind(datasetId)

@@ -43,6 +43,7 @@ import {
   type CanonicalJsonValue,
   canonicalJson,
 } from "../../../../shared/neurobagel/canonical-json.js";
+import { publicStorageRoot } from "../../../../shared/storage-location.js";
 import { annexKeyDeclaredSize } from "../../s3-server-copy.js";
 import { RepullWriteRefused } from "../write-guard.js";
 import type { CopyManifest } from "./synthesize.js";
@@ -59,7 +60,7 @@ export const COPY_CONCURRENCY = 8;
 
 /** The staging manifest's key (ADR 0111, decision 8). */
 export function stagingManifestKey(datasetId: string, toTag: string): string {
-  return `${datasetId}/staging/repull-${toTag}.json`;
+  return `${publicStorageRoot(datasetId)}staging/repull-${toTag}.json`;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);

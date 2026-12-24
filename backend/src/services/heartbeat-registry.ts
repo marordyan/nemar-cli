@@ -30,7 +30,13 @@
  */
 
 export type HeartbeatSource = "worker" | "github" | "host";
-export type WorkerTick = "30m" | "daily" | "mesh" | "import-release";
+export type WorkerTick =
+  | "30m"
+  | "daily"
+  | "mesh"
+  | "import-release"
+  | "runner-feed"
+  | "availability-report";
 
 /** What every entry carries. */
 interface EntryBase {
@@ -216,11 +222,36 @@ const ENTRIES: HeartbeatEntry[] = [
     wired: true,
   },
 
+  {
+    id: "tick-runner-feed",
+    source: "worker",
+    crons: ["10,40 * * * *"],
+    everyMinutes: HALF_HOUR,
+    graceMinutes: workerGrace(HALF_HOUR),
+    environments: "production",
+    wired: true,
+  },
+
+  {
+    id: "tick-availability-report",
+    source: "worker",
+    // The availability report sweep's own trigger (#3300), production's only.
+    crons: ["50 3 * * *"],
+    everyMinutes: DAY,
+    graceMinutes: workerGrace(DAY),
+    environments: "production",
+    wired: true,
+  },
+
   // `scheduled()`, the MeSH mirror's trigger.
   worker("mesh-sync", "mesh"),
 
-  // `scheduled()`, the held-import release trigger.
+  // `scheduled()`, the availability report sweep's trigger.
+  worker("availability-report-sweep", "availability-report"),
+
+  // `scheduled()`, the held-import release trigger, in call order.
   worker("import-release-sweep", "import-release", "production", HALF_HOUR),
+  worker("publication-pending-sweep", "import-release", "production", HALF_HOUR),
 
   // `scheduled()`, the 30-minute trigger, in call order.
   worker("auto-import", "30m"),
@@ -236,6 +267,7 @@ const ENTRIES: HeartbeatEntry[] = [
   worker("compute-cancel", "30m"),
   worker("compute-uploads", "30m"),
   worker("compute-runner-queue", "30m"),
+  worker("compute-runner-feed", "runner-feed", "production", HALF_HOUR),
   // `[compute-derivatives]` tags the tick here and the daily sweep below.
   worker("compute-derivatives-tick", "30m"),
   worker("access-report", "30m"),
@@ -243,6 +275,7 @@ const ENTRIES: HeartbeatEntry[] = [
   // `[compute-tenant]` tags the live sweep here and the week sweep below.
   worker("compute-tenant-live", "30m"),
   worker("oidc-logout", "30m"),
+  worker("zarr-stale-conversion-sweep", "30m"),
   worker("heartbeat-check", "30m", "production", DAY),
 
   // `scheduled()`, the daily trigger, in call order.
@@ -254,6 +287,8 @@ const ENTRIES: HeartbeatEntry[] = [
   worker("auto-deny-digest", "daily"),
   worker("repull-dispatch", "daily"),
   worker("repull-scheduler", "daily"),
+  worker("pr-check-sweep", "daily"),
+  worker("pr-merge-tag-sweep", "daily"),
   worker("compute-pipeline-dispatch", "daily"),
   worker("compute-tenant-week", "daily"),
   worker("compute-retention", "daily"),
@@ -263,7 +298,6 @@ const ENTRIES: HeartbeatEntry[] = [
   worker("import-coverage", "daily"),
   // Called on Mondays only (`shouldRunWeeklySummary`).
   worker("import-weekly", "daily", "production", WEEK),
-  worker("availability-report-sweep", "daily"),
   worker("recording-stats-sweep", "daily"),
   worker("signal-defaults-sweep", "daily"),
   worker("anonymity-sweep", "daily"),
@@ -273,6 +307,12 @@ const ENTRIES: HeartbeatEntry[] = [
   worker("collaborator-reconcile", "daily"),
   // `[github-removals-owed]`: the GitHub removals still owed after a grant ended (#2196).
   worker("github-removals-owed", "daily"),
+  // `[promotion]`: the look for a file that arrived after its dataset's promotion had listed it (#3322).
+  worker("promotion-late-check", "daily"),
+  // `[staged-cleanup]`: the delete of staged copies 14 days after their promotion (#3323).
+  worker("staged-copy-cleanup", "daily"),
+  // `[storage-migration]`: the look at what datasets left at their public root when they moved (#3323).
+  worker("moved-datasets-look", "daily"),
   worker("citation-sync", "daily", "all"),
   worker("data-papers-sync", "daily", "all"),
   worker("ticket-retention", "daily", "all"),
@@ -283,6 +323,13 @@ const ENTRIES: HeartbeatEntry[] = [
   github("nightly-tests", "nemarOrg/nemar-cli", "nightly-tests.yml", "0 10 * * *", DAY),
   github("credential-probe", "nemarOrg/nemar-cli", "credential-probe.yml", "0 13 * * *", DAY),
   github("scheduled-watch", "nemarOrg/nemar-cli", "scheduled-watch.yml", "0 15 * * *", DAY),
+  github(
+    "admit-pipeline-release",
+    "nemarOrg/nemar-cli",
+    "admit-pipeline-release.yml",
+    "17 6 * * *",
+    DAY,
+  ),
   github("check-summary-drift", "nemarOrg/nemar-cli", "check-summary-drift.yml", "0 9 * * 1", WEEK),
   github("bump-validator", "nemarOrg/nemar-cli", "bump-validator.yml", "0 6 1 * *", MONTH),
 

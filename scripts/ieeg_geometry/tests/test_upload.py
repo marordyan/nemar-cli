@@ -71,8 +71,19 @@ def _writes(calls: list[dict]) -> list[tuple[str, str]]:
     return out
 
 
-def _upload(surfaces, *extra):
-    return main(["upload-surfaces", DATASET_ID, "--surfaces", str(surfaces), *extra])
+def _upload(surfaces, *extra, row=None):
+    """The command against a catalog answering `row` (a public dataset unless given); an empty
+    string is a catalog with no such dataset."""
+    api = Path(surfaces) / "api"
+    api.mkdir(exist_ok=True)
+    if row is None:
+        row = {"dataset": {"dataset_id": DATASET_ID, "visibility": "public"}}
+    if row != "":
+        (api / f"{DATASET_ID}.json").write_text(json.dumps(row))
+    return main(
+        ["upload-surfaces", DATASET_ID, "--surfaces", str(surfaces), *extra],
+        urls={"api_url": f"file://{api}/{{id}}.json"},
+    )
 
 
 def test_the_fixture_surfaces_reference_meshes(surfaces):
@@ -168,6 +179,26 @@ def test_protected_and_malformed_ids_are_refused_without_any_aws_call(
 ):
     log, bucket = s3
     assert main(["upload-surfaces", dataset_id, "--surfaces", str(surfaces)]) == 1
+    assert "refused" in capsys.readouterr().err
+    assert not _calls(log) and _keys(bucket) == []
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"dataset": {"dataset_id": DATASET_ID, "visibility": "private"}},
+        {"dataset": {"dataset_id": DATASET_ID}},
+        {"dataset": {"dataset_id": "on000002", "visibility": "public"}},
+        {"error": "Dataset not found"},
+        [],
+        "",
+    ],
+)
+def test_a_dataset_that_is_not_known_to_be_public_is_refused_without_any_aws_call(
+    row, surfaces, s3, capsys
+):
+    log, bucket = s3
+    assert _upload(surfaces, row=row) == 1
     assert "refused" in capsys.readouterr().err
     assert not _calls(log) and _keys(bucket) == []
 

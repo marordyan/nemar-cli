@@ -5,8 +5,9 @@
  * The two repos share no package, so the website's `src/lib/account-copy.ts` is
  * a copy of this contract rather than an import of it. A copy with nothing
  * watching it is a fork with a delay, which is what this test exists to
- * prevent: every key that is NOT `cli.`-prefixed must exist there, carrying the
- * same string.
+ * prevent. Shared keys must carry the same string on both sides. See the ADR
+ * "Cross-repo parity compares pre-release branches, never `main`" for when
+ * a shared key can be reported as pending and when a release requires it.
  *
  * **It reads the website file as TEXT, and does not import it.** A dynamic
  * import would drag that repo's module graph (astro, vite-resolved specifiers)
@@ -27,7 +28,7 @@
  * out `nemarOrg/website`'s `src/lib/account-copy.ts` (public, no token) and
  * names it in `NEMAR_WEBSITE_ACCOUNT_COPY`.
  *
- * So there are two modes, and the difference between them is deliberate:
+ * The website path is resolved in two ways:
  *
  *   `NEMAR_WEBSITE_ACCOUNT_COPY` set   that path IS the contract. A file that
  *                                      is not there FAILS, naming the path and
@@ -36,20 +37,20 @@
  *                                      and a silent skip would hand the check
  *                                      straight back to nobody.
  *   unset                              search the sibling checkouts a developer
- *                                      is likely to have. Absent is a VISIBLE
- *                                      skip (bun's `describe.skipIf`), not a
- *                                      pass: a skipped test is reported as
- *                                      skipped, and an early `return` is
- *                                      reported as success.
+ *                                      is likely to have. Without a checkout,
+ *                                      ordinary local runs report a skip and
+ *                                      strict runs fail.
  *
  * The website's own `test/account-copy-drift.test.ts` is the mirror image of
  * this file, and is getting the same treatment via `NEMAR_CLI_ACCOUNT_COPY`.
  */
 
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { ACCOUNT_COPY } from "../shared/contract/account-copy.js";
+import { COLLABORATOR_ATTESTATION_VERSION } from "../shared/contract/collaborators.js";
 import {
   COMPUTE_PURPOSE_MAX_CHARS,
   COMPUTE_PURPOSE_MIN_CHARS,
@@ -61,7 +62,14 @@ import {
 } from "../shared/contract/user.js";
 
 const REPO_ROOT = join(import.meta.dir, "..");
-const CONTRACT_FILE = join(REPO_ROOT, "shared", "contract", "account-copy.ts");
+const CONTRACT_PATH = "shared/contract/account-copy.ts";
+const CONTRACT_FILE = join(REPO_ROOT, CONTRACT_PATH);
+const DEV_COPY = `origin/dev:${CONTRACT_PATH}`;
+function isStrict(env: Readonly<Record<string, string | undefined>>): boolean {
+  return env.GITHUB_BASE_REF === "main" || env.NEMAR_ACCOUNT_COPY_STRICT === "1";
+}
+
+const STRICT = isStrict(process.env);
 
 /**
  * Where a website checkout is expected to sit relative to this one.
@@ -111,10 +119,142 @@ function extractCopy(source: string): Map<string, string> {
   return entries;
 }
 
-/** Keys the website is expected to mirror: everything without the CLI prefix. */
-const SHARED_KEYS = Object.keys(ACCOUNT_COPY).filter((key) => !key.startsWith("cli."));
+function readDevCopy(directory: string): { revision: string; copy: Map<string, string> } {
+  function git(...args: string[]): string {
+    const result = spawnSync("git", ["-C", directory, ...args], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, LC_ALL: "C", GIT_NO_LAZY_FETCH: "1" },
+    });
+    if (result.status !== 0) {
+      throw new Error(
+        `Could not read ${DEV_COPY}. Fetch origin/dev before running parity. Git: ${result.error?.message ?? result.stderr.trim()}`,
+      );
+    }
+    return result.stdout;
+  }
+
+  const revision = git("rev-parse", "--short", "origin/dev").trim();
+  const copy = extractCopy(git("show", `${revision}:${CONTRACT_PATH}`));
+  if (copy.size === 0)
+    throw new Error(`No account copy entries found in ${DEV_COPY} at ${revision}.`);
+  return { revision, copy };
+}
+
+function compareSharedCopy(
+  current: Readonly<Record<string, string>>,
+  website: ReadonlyMap<string, string>,
+  dev: ReadonlyMap<string, string>,
+): { drifted: string[]; missing: string[]; pending: string[] } {
+  const drifted: string[] = [];
+  const missing: string[] = [];
+  const pending: string[] = [];
+  for (const [key, mine] of Object.entries(current)) {
+    if (key.startsWith("cli.")) continue;
+    const yours = website.get(key);
+    if (yours === undefined) {
+      const absent = dev.has(key) ? missing : pending;
+      absent.push(key);
+    } else if (yours !== mine) {
+      drifted.push(`${key}\n    nemar-cli: ${mine}\n    website:   ${yours}`);
+    }
+  }
+  return { drifted, missing, pending };
+}
+
+function parityFailures(
+  { drifted, missing, pending }: ReturnType<typeof compareSharedCopy>,
+  strict: boolean,
+): string[] {
+  const failures: string[] = [];
+  if (drifted.length > 0) {
+    failures.push(
+      `Account copy differs from the website. Update the website:\n${drifted.join("\n")}`,
+    );
+  }
+  if (missing.length > 0) {
+    failures.push(`Shared keys on origin/dev are missing from the website: ${missing.join(", ")}`);
+  }
+  if (strict && pending.length > 0) {
+    failures.push(
+      `Strict account-copy parity requires these keys on the website: ${pending.join(", ")}`,
+    );
+  }
+  return failures;
+}
+
+describe("pending account-copy mirrors", () => {
+  const key = "tier.base.label";
+  const current = { [key]: "Base access" };
+
+  test("a key absent from the website and dev is pending", () => {
+    expect(compareSharedCopy(current, new Map(), new Map())).toEqual({
+      drifted: [],
+      missing: [],
+      pending: [key],
+    });
+  });
+
+  test.each([
+    ["main base", { GITHUB_BASE_REF: "main" }, true],
+    ["explicit flag", { NEMAR_ACCOUNT_COPY_STRICT: "1" }, true],
+    ["dev base", { GITHUB_BASE_REF: "dev" }, false],
+    ["flag set to true", { NEMAR_ACCOUNT_COPY_STRICT: "true" }, false],
+  ] as const)("strict mode for %s", (_name, env, strict) => {
+    expect(isStrict(env)).toBe(strict);
+  });
+
+  test("strict mode fails on a pending mirror", () => {
+    const comparison = compareSharedCopy(current, new Map(), new Map());
+    expect(parityFailures(comparison, true)).toEqual([
+      `Strict account-copy parity requires these keys on the website: ${key}`,
+    ]);
+    expect(parityFailures(comparison, false)).toEqual([]);
+  });
+
+  test("a new key with different website text is drift", () => {
+    const website = new Map([[key, "Basic access"]]);
+    const comparison = compareSharedCopy(current, website, new Map());
+    expect(comparison).toEqual({
+      drifted: [`${key}\n    nemar-cli: Base access\n    website:   Basic access`],
+      missing: [],
+      pending: [],
+    });
+    expect(parityFailures(comparison, false)).toEqual([
+      `Account copy differs from the website. Update the website:\n${comparison.drifted[0]}`,
+    ]);
+  });
+
+  test("a key already on dev is required on the website", () => {
+    const dev = new Map([[key, "Base access"]]);
+    const comparison = compareSharedCopy(current, new Map(), dev);
+    expect(comparison).toEqual({
+      drifted: [],
+      missing: [key],
+      pending: [],
+    });
+    expect(parityFailures(comparison, false)).toEqual([
+      `Shared keys on origin/dev are missing from the website: ${key}`,
+    ]);
+  });
+
+  test("an unreadable dev copy fails with the Git reason", () => {
+    expect(() => readDevCopy(CONTRACT_FILE)).toThrow(
+      /Could not read origin\/dev:shared\/contract\/account-copy\.ts\..*Git: fatal: cannot change to .*Not a directory/,
+    );
+  });
+});
 
 describe("the copy table's own rules", () => {
+  test("the collaborator attestation version identifies verbatim text", () => {
+    const versions: Record<string, string> = {
+      "2026-12-1": "e01f3dc50ee94e529aa4f0555c3dfe80dda3615c000573991672fd9c8eadc187",
+    };
+    const hash = new Bun.CryptoHasher("sha256")
+      .update(ACCOUNT_COPY["collaborator.attestation.text"])
+      .digest("hex");
+    expect(hash).toBe(versions[COLLABORATOR_ATTESTATION_VERSION]);
+  });
+
   test("every value is a plain string literal, so the drift check can see it", () => {
     // The failure this prevents: a template literal or a concatenation is
     // extracted as NOTHING, so a silently unread key becomes a silently
@@ -157,6 +297,7 @@ describe("the copy table's own rules", () => {
   test("every placeholder comes from the declared vocabulary", () => {
     const allowed = new Set([
       "label",
+      "name",
       "blocks",
       "web",
       "cli",
@@ -206,6 +347,8 @@ describe("the copy table's own rules", () => {
       "collaborator.github.unchecked": [],
       "collaborator.github.no_handle": [],
       "collaborator.github.stale_note": [],
+      "collaborator.attestation.text": [],
+      "collaborator.attestation.required": [],
       "collaborator.invite.sent": [],
       "collaborator.invite.resent": [],
       "collaborator.invite.still_pending": ["date"],
@@ -273,9 +416,9 @@ describe("the copy table's own rules", () => {
  *  whether or not it exists — the existence check is a failing assertion, not a
  *  reason to skip. */
 const FOUND = DECLARED_PATH ?? WEBSITE_CANDIDATES.find((path) => existsSync(path)) ?? null;
-const NO_CHECKOUT = FOUND === null;
+const SKIP_PARITY = FOUND === null && !STRICT;
 
-if (NO_CHECKOUT) {
+if (SKIP_PARITY) {
   console.info(
     `[account-copy parity] skipping: no website checkout at ${WEBSITE_CANDIDATES.join(" or ")}, ` +
       `and ${WEBSITE_ENV_VAR} is unset. CI sets it; this is the developer-machine path.`,
@@ -291,7 +434,10 @@ if (NO_CHECKOUT) {
  * disable the check it exists to run.
  */
 function websiteCopy(): Map<string, string> {
-  if (FOUND === null) throw new Error("unreachable: the parity block is skipped without a file");
+  if (FOUND === null)
+    throw new Error(
+      `Strict account-copy parity requires ${WEBSITE_ENV_VAR} or a website checkout.`,
+    );
   if (!existsSync(FOUND)) {
     throw new Error(
       `${WEBSITE_ENV_VAR}=${declaredRaw} resolves to ${FOUND}, which does not exist. That variable is the contract: CI points it at the sparse checkout of nemarOrg/website made by the unit-pure job. If that step changed or was removed, fix the workflow -- do not unset the variable to make this pass.`,
@@ -300,29 +446,19 @@ function websiteCopy(): Map<string, string> {
   return extractCopy(readFileSync(FOUND, "utf8"));
 }
 
-describe.skipIf(NO_CHECKOUT)("website parity", () => {
-  const found = FOUND as string;
-
-  test("every shared key matches the website string for string", () => {
-    const theirs = websiteCopy();
-    const drifted: string[] = [];
-    const absent: string[] = [];
-    for (const key of SHARED_KEYS) {
-      const mine = ACCOUNT_COPY[key as keyof typeof ACCOUNT_COPY];
-      const yours = theirs.get(key);
-      if (yours === undefined) absent.push(key);
-      else if (yours !== mine) {
-        drifted.push(`${key}\n    nemar-cli: ${mine}\n    website:   ${yours}`);
-      }
+describe.skipIf(SKIP_PARITY)("website parity", () => {
+  test("every shared key matches the website or is pending", () => {
+    const website = websiteCopy();
+    const { revision, copy } = readDevCopy(REPO_ROOT);
+    const comparison = compareSharedCopy(ACCOUNT_COPY, website, copy);
+    if (comparison.pending.length > 0) {
+      console.info(
+        `[account-copy parity] pending website mirrors against origin/dev (${revision}): ${comparison.pending.join(", ")}`,
+      );
     }
-    expect(
-      drifted,
-      `Copy drifted from ${found}. This contract is the source of truth; update the website.`,
-    ).toEqual([]);
-    expect(
-      absent,
-      `Keys absent from ${found}. Every non-cli key here is meant to be mirrored there.`,
-    ).toEqual([]);
+    const failures = parityFailures(comparison, STRICT);
+    if (failures.length > 0)
+      throw new Error(`Account-copy parity with ${FOUND}:\n${failures.join("\n")}`);
   });
 
   test("nothing the website carries is missing here", () => {
@@ -334,14 +470,10 @@ describe.skipIf(NO_CHECKOUT)("website parity", () => {
     expect(unmirrored, "Add these to shared/contract/account-copy.ts.").toEqual([]);
   });
 
-  test("CLI-only keys are prefixed, and are the only ones the website may lack", () => {
-    // Rule 4. Enforced here rather than trusted: an unprefixed key the website
-    // has no surface for would fail its drift test in the other repo, where
-    // whoever added it is not looking.
+  test("the website does not carry CLI-only keys", () => {
     const cliOnly = Object.keys(ACCOUNT_COPY).filter((key) => key.startsWith("cli."));
     expect(cliOnly.length).toBeGreaterThan(0);
     const theirs = websiteCopy();
     for (const key of cliOnly) expect(theirs.has(key)).toBe(false);
-    for (const key of SHARED_KEYS) expect(theirs.has(key)).toBe(true);
   });
 });

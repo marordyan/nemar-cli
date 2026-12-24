@@ -11,17 +11,17 @@
  * but its owner can read) and nothing needs the dev database seeded just so.
  *
  * Real engine: bun:sqlite behind realD1 with every migration applied, real Hono
- * dispatch through authMiddleware, real hashed tokens. No AWS credentials are in
- * the bindings, so a request that PASSES authorization fails at the next step
- * with the route's own 502; that specific outcome is what "let through" means
- * below (aws4fetch refuses to build a client without a key, so no network call
- * is made). A bare `not 403` would be satisfied by a 401 or a 400, so it is not
- * used.
+ * dispatch through authMiddleware, real hashed tokens. A canned answer refuses
+ * the one request to AWS STS, which has no endpoint override, so a request that
+ * PASSES authorization fails at that step with the route's own 502; that specific
+ * outcome is what "let through" means below. A bare `not 403` would be satisfied
+ * by a 401 or a 400, so it is not used. Upload access to a private dataset also
+ * needs its entry in the bucket policy, which the local S3 stand-in holds.
  *
  * Also pinned: the shape of the two inline STS policies (services/sts.ts), which
  * is what the credentials can actually do once issued. NOTE for #308's
  * "upload credentials cannot read" item: that is not today's contract. The
- * upload policy deliberately grants GetObject and HeadObject too, because
+ * upload policy deliberately grants GetObject too, because
  * git-annex checks for existing content before it pushes (see the docblock on
  * generateUploadPolicy). What is pinned is the real boundary: the exact
  * action set on each resource of each policy, so one dataset's `objects/`
@@ -36,11 +36,15 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { publicStorageRoot, storageRoot } from "../../shared/storage-location";
 import { datasetRoutes } from "../src/routes/datasets";
+import { buildPublicAccessPolicy } from "../src/services/bucket-policy";
 import { generateDownloadPolicy, generateUploadPolicy } from "../src/services/sts";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
+import { type S3ManifestStandin, startS3ManifestStandin } from "./helpers/s3-manifest-standin";
+import { withStsRefusal } from "./helpers/sts-refusal";
 
 const CLI_VERSION = "0.9.16";
 const DATASET = "nm000281";
@@ -58,10 +62,15 @@ type Who = keyof typeof KEYS;
 
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
+let s3: S3ManifestStandin;
+let stsRequests: URL[];
 let originalError: typeof console.error;
 
 beforeEach(() => {
   db = freshDb();
+  s3 = startS3ManifestStandin();
+  s3.setBucketPolicy(buildPublicAccessPolicy("nemar", [DATASET, OTHER_DATASET]));
+  stsRequests = [];
   app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
   app.route("/datasets", datasetRoutes);
   // The "let through" outcomes log the expected STS failure; silence only that.
@@ -70,6 +79,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  s3.stop();
   console.error = originalError;
 });
 
@@ -126,11 +136,22 @@ function call(kind: "upload" | "download", datasetId: string, who: Who | null): 
     "X-CLI-Version": CLI_VERSION,
   };
   if (who) headers.Authorization = `Bearer ${KEYS[who]}`;
-  return app.request(
-    `/datasets/${datasetId}/${kind}-credentials`,
-    { method: "POST", headers, body: "{}" },
-    { DB: realD1(db), ENVIRONMENT: "test" } as Bindings,
-  );
+  return withStsRefusal(async (asked) => {
+    stsRequests = asked;
+    return app.request(
+      `/datasets/${datasetId}/${kind}-credentials`,
+      { method: "POST", headers, body: "{}" },
+      {
+        DB: realD1(db),
+        ENVIRONMENT: "test",
+        S3_BUCKET: "nemar",
+        AWS_REGION: "us-east-2",
+        AWS_ACCESS_KEY_ID: "AKIATEST",
+        AWS_SECRET_ACCESS_KEY: "secret",
+        S3_ENDPOINT_URL: s3.url,
+      } as Bindings,
+    );
+  });
 }
 
 const KINDS = ["upload", "download"] as const;
@@ -142,6 +163,7 @@ const PAST_AUTH: Record<(typeof KINDS)[number], string> = {
 async function expectLetThrough(kind: (typeof KINDS)[number], res: Response): Promise<void> {
   expect(res.status).toBe(502);
   expect((await res.json()).error).toBe(PAST_AUTH[kind]);
+  expect(stsRequests).toHaveLength(1);
 }
 
 describe.each(KINDS)("POST /:id/%s-credentials, who is refused", (kind) => {
@@ -276,30 +298,57 @@ describe("the inline STS policies bound what an issued credential can do", () =>
     statements(policy).map((s) => [s.Resource, actions(s)]);
 
   test("the upload policy grants exactly these actions on exactly these resources", () => {
-    const policy = generateUploadPolicy(BUCKET, DATASET);
+    const policy = generateUploadPolicy(BUCKET, publicStorageRoot(DATASET));
     for (const s of statements(policy)) expect(s.Effect).toBe("Allow");
-    // GetObject and HeadObject are deliberate (git-annex checks for content
-    // before it pushes); an added action, such as DeleteObject on either
-    // statement, is a wider credential and has to change this line.
+    // GetObject is deliberate (it also authorizes the HEAD git-annex checks for
+    // content with); an added action, such as DeleteObject on either statement,
+    // is a wider credential and has to change this line.
     expect(grants(policy)).toEqual([
-      [OBJECTS_ARN, ["s3:GetObject", "s3:HeadObject", "s3:PutObject"]],
+      [OBJECTS_ARN, ["s3:GetObject", "s3:PutObject"]],
       [BUCKET_ARN, ["s3:CreateBucket", "s3:GetBucketLocation", "s3:ListBucket"]],
     ]);
   });
 
   test("the download policy grants exactly these actions on exactly these resources", () => {
-    const policy = generateDownloadPolicy(BUCKET, DATASET);
+    const policy = generateDownloadPolicy(BUCKET, publicStorageRoot(DATASET));
     for (const s of statements(policy)) expect(s.Effect).toBe("Allow");
     expect(grants(policy)).toEqual([
-      [OBJECTS_ARN, ["s3:GetObject", "s3:HeadObject"]],
+      [OBJECTS_ARN, ["s3:GetObject"]],
       [BUCKET_ARN, ["s3:ListBucket"]],
     ]);
   });
 
+  test.each([
+    ["upload", generateUploadPolicy, ["s3:PutObject", "s3:GetObject"]],
+    ["download", generateDownloadPolicy, ["s3:GetObject"]],
+  ] as const)(
+    "the %s policy of a staged dataset lists its own objects and nothing else",
+    (_kind, generate, objectActions) => {
+      expect(JSON.parse(generate(BUCKET, storageRoot(DATASET, "prepublish")))).toEqual({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Sid: expect.any(String),
+            Effect: "Allow",
+            Action: objectActions,
+            Resource: `${BUCKET_ARN}/prepublish/${DATASET}/objects/*`,
+          },
+          {
+            Sid: expect.any(String),
+            Effect: "Allow",
+            Action: "s3:ListBucket",
+            Resource: BUCKET_ARN,
+            Condition: { StringLike: { "s3:prefix": `prepublish/${DATASET}/objects/*` } },
+          },
+        ],
+      });
+    },
+  );
+
   test("no resource in either policy has a wildcard ahead of the dataset prefix", () => {
     for (const policy of [
-      generateUploadPolicy(BUCKET, DATASET),
-      generateDownloadPolicy(BUCKET, DATASET),
+      generateUploadPolicy(BUCKET, publicStorageRoot(DATASET)),
+      generateDownloadPolicy(BUCKET, publicStorageRoot(DATASET)),
     ]) {
       for (const s of statements(policy)) {
         // Everything ahead of "/objects/" (or the whole ARN, for the bucket

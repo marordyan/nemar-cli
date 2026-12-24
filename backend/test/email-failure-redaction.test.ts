@@ -3,8 +3,7 @@
  *
  * `sendEmail`'s error text carries the recipient ("Failed to send email from F to R: ..."), so a
  * catch that redacts the address it prints beside the text and then prints the text has logged the
- * address once anyway. Driven through the real senders, with Resend answering 500 from a local
- * server (`withFakeResend`), so the message is the one `sendEmail` really builds.
+ * address once anyway. Driven through the real senders, with the binding raising an internal error (`withMailCapture`), so the message is the one `sendEmail` really builds.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -18,11 +17,11 @@ import {
   sendStalenessAdminReviewEmail,
   sendUploadAccessRequestEmail,
 } from "../src/services/email";
-import { withFakeResend } from "./helpers/resend";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 
 const ADMIN = "Grace.Hopper@example.org";
-const PRODUCTION: EmailDeliveryEnv = { ENVIRONMENT: "production" };
-const SEND = ["re_test", "NEMAR <noreply@nemar.test>", undefined, false, PRODUCTION] as const;
+const PRODUCTION: EmailDeliveryEnv = { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL };
+const SEND = ["NEMAR <noreply@nemar.test>", undefined, false, PRODUCTION] as const;
 
 /** Run `fn` with console.error captured; the lines it printed, each argument as text. */
 async function logged(fn: () => Promise<unknown>): Promise<string> {
@@ -34,11 +33,11 @@ async function logged(fn: () => Promise<unknown>): Promise<string> {
     );
   };
   try {
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         await fn();
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
   } finally {
     console.error = real;
@@ -76,7 +75,7 @@ describe("a failed admin send logs and stores no address in full", () => {
       ),
     );
     expect(text).toContain("Failed to send admin notification to G***@example.org");
-    expect(text).toContain("simulated Resend failure");
+    expect(text).toContain("refused");
     expect(text.toLowerCase()).not.toContain(ADMIN.toLowerCase());
   });
 
@@ -106,7 +105,7 @@ describe("a failed admin send logs and stores no address in full", () => {
     // The documented contract of the shape: a failure is safe to log as it stands.
     expect(failures[0]?.recipient).toBe("G***@example.org");
     expect(failures[0]?.error.toLowerCase()).not.toContain(ADMIN.toLowerCase());
-    expect(failures[0]?.error).toContain("simulated Resend failure");
+    expect(failures[0]?.error).toContain("refused");
     expect(text.toLowerCase()).not.toContain(ADMIN.toLowerCase());
   });
 

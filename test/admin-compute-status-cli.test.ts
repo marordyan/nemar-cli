@@ -79,6 +79,7 @@ const server = Bun.serve({
       body.reconciliation = undefined;
       body.attention = undefined;
       body.tenant = undefined;
+      body.storage.results_stored = undefined;
       return Response.json(body, { status: res.status });
     }
     return res;
@@ -150,21 +151,14 @@ async function runCli(who: ComputeWho | null, args: string[]): Promise<Ran> {
       }),
     );
   }
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries({
-    ...process.env,
+  const env = {
     NEMAR_CONFIG_DIR: configDir,
     TEST_API_URL: API,
     NEMAR_NO_UPDATE_CHECK: "1",
     NO_COLOR: "1",
-    // Set by the harness that runs this suite, and a warning on standard error when NO_COLOR is also set.
-    FORCE_COLOR: undefined,
-    CLICOLOR_FORCE: undefined,
-  })) {
-    if (v !== undefined) env[k] = v;
-  }
+  };
   const proc = spawn({
-    cmd: ["bun", "run", CLI_ENTRY, "admin", "compute", ...args],
+    cmd: [process.execPath, "--no-env-file", "run", CLI_ENTRY, "admin", "compute", ...args],
     cwd: REPO_ROOT,
     env,
     stdin: "ignore",
@@ -255,6 +249,7 @@ describe("status", () => {
       "Attention: policy_unreadable 1 (the stored owner policy cannot be read",
     );
     expect(r.stdout).not.toContain("Tenant:");
+    expect(r.stdout).not.toContain("results stored:");
   });
 
   test("a Worker from before the tenant block prints no Tenant line", async () => {
@@ -262,6 +257,26 @@ describe("status", () => {
     const r = await runCli("admin", ["status"]);
     expect(r.exitCode).toBe(0);
     expect(r.stdout).not.toContain("Tenant:");
+    expect(r.stdout).not.toContain("results stored:");
+  });
+
+  test("prints one results stored line for first-party bytes and everyone else's quota", async () => {
+    liveJob(1, "pipeline");
+    liveJob(2, "cli");
+    const gibibyte = 1024 ** 3;
+    const setBytes = db.query("UPDATE compute_jobs SET results_bytes = ? WHERE source = ?");
+    setBytes.run(Math.round(49.9 * gibibyte), "pipeline");
+    setBytes.run(Math.round(1.2 * gibibyte), "cli");
+
+    const r = await runCli("admin", ["status"]);
+    expect(r.exitCode).toBe(0);
+    const lines = r.stdout.split("\n");
+    const stored = lines.filter((line) => line.startsWith("  results stored:"));
+    expect(stored).toEqual([
+      "  results stored: first-party 49.9 GB (accounted, not capped); others 1.2 GB of 1.0 TB",
+    ]);
+    expect(lines[lines.indexOf(stored[0] as string) - 1]).toMatch(/^ {2}signing secrets:/);
+    console.log(stored[0]);
   });
 
   test("an unconfigured Worker prints `unconfigured` and exits 0", async () => {

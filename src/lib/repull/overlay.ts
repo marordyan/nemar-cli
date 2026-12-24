@@ -28,6 +28,11 @@
  */
 
 import {
+  PROVENANCE_PATH,
+  appendUncheckedFifNote,
+  splitUncheckedFifNote,
+} from "../../../shared/privacy-correction-text.js";
+import {
   README_FILENAME,
   buildDoiBadge,
   decideReadme,
@@ -57,6 +62,7 @@ import {
   isRootPath,
   keyDigest,
   keyMatchesBytes,
+  provenanceUncheckedNote,
   splitChangesSentences,
   stripBom,
   targetEqualsOurs,
@@ -138,6 +144,7 @@ export interface OverlayResult {
   fetchRefused: number;
   /** ADR 0085 sentences NEMAR's `CHANGES` carries on top of upstream's. */
   changesSentences: string[];
+  fifAttestationCarried: boolean;
 }
 
 const REGULAR = new Set(["100644", "100755"]);
@@ -262,6 +269,32 @@ function explainFamily(
   ours: Map<string, Side>,
   stub: string,
   conceptDoi: string | null,
+  attestation: ReturnType<typeof splitUncheckedFifNote>,
+): string | null {
+  if (attestation) {
+    const readme = ours.get("README.md");
+    if (readme?.kind === "git") {
+      // The append may have supplied the source's final newline. Remove only that one,
+      // and only when the candidate would have caused the append to supply it.
+      const withoutFinalLf = attestation.rest.slice(0, -1);
+      const candidates = [attestation.rest];
+      if (!withoutFinalLf.endsWith("\n")) candidates.push(withoutFinalLf);
+      for (const content of candidates) {
+        const bytes = Buffer.from(content);
+        const stripped = new Map(ours);
+        stripped.set("README.md", { ...readme, oid: gitBlobOid(bytes), bytes });
+        if (explainPlainFamily(x, stripped, stub, conceptDoi)) return "readme-attestation-note";
+      }
+    }
+  }
+  return explainPlainFamily(x, ours, stub, conceptDoi);
+}
+
+function explainPlainFamily(
+  x: Map<string, Side>,
+  ours: Map<string, Side>,
+  stub: string,
+  conceptDoi: string | null,
 ): string | null {
   const plain: Family = new Map([...x].map(([p, side]) => [p, { side }]));
   if (sameFamily(plain, ours)) return "identical";
@@ -304,6 +337,7 @@ function targetFamily(
   theirs: Map<string, Side>,
   stub: string,
   conceptDoi: string | null,
+  attestationNote: string | null,
   collect?: ComputedBytes,
 ): Map<string, Target> {
   const imported = importFamily(theirs, stub);
@@ -335,7 +369,11 @@ function targetFamily(
     return out;
   }
   const source = sel.contentSource ? imported.get(sel.contentSource.path) : undefined;
-  const content = source ? contentBytes(source) : Buffer.alloc(0);
+  const original = source ? contentBytes(source) : Buffer.from(attestationNote ? stub : "");
+  const content =
+    original && attestationNote
+      ? Buffer.from(appendUncheckedFifNote(original, attestationNote))
+      : original;
   if (content === null) {
     out.set("README.md", { kind: "unknown", reason: "readme-unread" });
     return out;
@@ -347,7 +385,19 @@ function targetFamily(
     contentSourcePath: sel.contentSource?.path,
   });
   const bytes = plan.commit ? Buffer.from(plan.content) : content;
-  out.set("README.md", computedTarget("100644", bytes, "readme-badge", collect));
+  if (attestationNote && splitUncheckedFifNote(bytes.toString("utf8"))?.note !== attestationNote) {
+    out.set("README.md", { kind: "unknown", reason: "readme-attestation-unverified" });
+    return out;
+  }
+  out.set(
+    "README.md",
+    computedTarget(
+      "100644",
+      bytes,
+      attestationNote ? "readme-attestation-note" : "readme-badge",
+      collect,
+    ),
+  );
   return out;
 }
 
@@ -564,6 +614,29 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
   const bidsignoreOurs = ours.get(".bidsignore");
   const oursHasBidsignore = !!bidsignoreOurs;
 
+  const readmeEntry = ours.get("README.md");
+  if (readmeEntry && !sides.has("README.md")) await nemar.load([readmeEntry.oid]);
+  const readme = sides.get("README.md")?.ours ?? sideOf(readmeEntry, nemar);
+  const attestation =
+    readme.kind === "git" && REGULAR.has(readme.mode) && readme.bytes
+      ? splitUncheckedFifNote(readme.bytes.toString("utf8"))
+      : null;
+  const note = attestation?.note ?? null;
+  let readmeCarriesNote = note !== null && !gitlinks.includes("README.md");
+  let provenanceCarriesNote = note !== null;
+  const provenance = ours.get(PROVENANCE_PATH);
+  if (note && gitlinks.includes(PROVENANCE_PATH)) {
+    provenanceCarriesNote = false;
+  } else if (note && provenance && !sides.has(PROVENANCE_PATH)) {
+    await nemar.load([provenance.oid]);
+    const side = sideOf(provenance, nemar);
+    if (provenanceUncheckedNote(side) !== note) {
+      // A present, unchanged provenance file still has to carry the same note.
+      sides.set(PROVENANCE_PATH, { base: side, theirs: side, ours: side });
+      examined.push(PROVENANCE_PATH);
+    }
+  }
+
   // The README family, as a unit.
   if (familyExamined) {
     const fam = (pick: "base" | "theirs" | "ours") =>
@@ -583,8 +656,8 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
       input.ds,
       openNeuroDoiOf(descBytes(descSides.theirs).bytes),
     );
-    const eBase = explainFamily(fb, fo, stubBase, input.conceptDoi);
-    const eTheirs = explainFamily(ft, fo, stubTheirs, input.conceptDoi);
+    const eBase = explainFamily(fb, fo, stubBase, input.conceptDoi, attestation);
+    const eTheirs = explainFamily(ft, fo, stubTheirs, input.conceptDoi, attestation);
     const famId = (m: Map<string, Side>) =>
       [...m]
         .map(([p, s]) => `${p}=${identity(s)}`)
@@ -592,10 +665,17 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
         .join("\n");
     const changed = famId(fb) !== famId(ft);
     const explained = eBase !== null || eTheirs !== null;
-    const cls = classify(changed, explained);
-    const keep = cls === "keep-ours" || (cls === "take-theirs" && eTheirs !== null);
-    const targets = keep ? null : targetFamily(ft, stubTheirs, input.conceptDoi, input.collect);
+    const keep = explained && (!changed || eTheirs !== null);
+    const targets = keep
+      ? null
+      : targetFamily(ft, stubTheirs, input.conceptDoi, note, input.collect);
     const keepOurs = keep || (targets !== null && familyEquals(targets, fo));
+    const readmeTarget = targets?.get("README.md");
+    readmeCarriesNote =
+      note !== null &&
+      (keepOurs ||
+        (readmeTarget?.kind === "git" && readmeTarget.computed === "readme-attestation-note"));
+    const cls = classify(changed, explained && (note === null || readmeCarriesNote));
     const first = (m: Map<string, Side>): Side =>
       m.size > 0 ? ([...m.values()][0] as Side) : ABSENT;
     const subtype =
@@ -628,7 +708,10 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
         theirs: identity(s.theirs),
         ours: identity(s.ours),
         upstreamChanged: changed,
-        explainedBy: { base: eBase, theirs: eTheirs },
+        explainedBy:
+          note && !readmeCarriesNote
+            ? { base: null, theirs: null }
+            : { base: eBase, theirs: eTheirs },
         class: cls,
         subtype,
         decision: keepOurs ? "ours" : "theirs",
@@ -662,12 +745,10 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
       (x) => x.kind === "git" && refusedOids.has(x.oid),
     );
     const owned = input.pipelineOwned?.has(p) ?? false;
-    const cls: PathClass = owned
-      ? "pipeline-owned"
-      : !explained && unread
-        ? "unchecked"
-        : classify(changed, explained);
-    const keep = !owned && (cls === "keep-ours" || (cls === "take-theirs" && eTheirs !== null));
+    const keep = !owned && explained && (!changed || eTheirs !== null);
+    const checksAttestation = note !== null && p === PROVENANCE_PATH;
+    const uncheckedNote =
+      checksAttestation && provenanceUncheckedNote(s.ours) === note ? note : undefined;
     const target: Target | { kind: "ours" } = keep
       ? { kind: "ours" }
       : targetOf(p, s.theirs, {
@@ -675,8 +756,22 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
           oursHasBidsignore,
           generatedParticipants: generated ? participants.theirs : null,
           generatedLicense: licensed ? licenses.theirs : null,
+          uncheckedNote,
           collect: input.collect,
         });
+    if (checksAttestation) {
+      provenanceCarriesNote =
+        target.kind === "absent" ||
+        (target.kind === "ours" && (s.ours.kind === "absent" || uncheckedNote !== undefined)) ||
+        (target.kind === "git" && target.computed === "provenance-unchecked-note");
+    }
+    const carriesNote = !checksAttestation || provenanceCarriesNote;
+    const cls: PathClass =
+      owned && carriesNote
+        ? "pipeline-owned"
+        : !explained && unread
+          ? "unchecked"
+          : classify(changed, explained && carriesNote);
     const sameAsOurs = target.kind !== "ours" && targetEqualsOurs(target, s.ours);
     const delta = target.kind !== "ours" && target.kind !== "absent" && !sameAsOurs;
     const deleted = target.kind === "absent" && s.ours.kind !== "absent";
@@ -687,9 +782,11 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
       theirs: identity(s.theirs),
       ours: identity(s.ours),
       upstreamChanged: changed,
-      explainedBy: owned
-        ? { base: "pipeline-owned", theirs: "pipeline-owned" }
-        : { base: eBase, theirs: eTheirs },
+      explainedBy: !carriesNote
+        ? { base: null, theirs: null }
+        : owned
+          ? { base: "pipeline-owned", theirs: "pipeline-owned" }
+          : { base: eBase, theirs: eTheirs },
       class: cls,
       subtype:
         cls === "pipeline-owned"
@@ -719,6 +816,7 @@ export async function overlay(input: OverlayInput): Promise<OverlayResult> {
     sides,
     fetchRefused: refusedOids.size,
     changesSentences,
+    fifAttestationCarried: readmeCarriesNote && provenanceCarriesNote,
   };
 }
 

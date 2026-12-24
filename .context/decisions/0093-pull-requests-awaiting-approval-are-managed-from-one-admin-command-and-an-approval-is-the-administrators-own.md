@@ -4,6 +4,7 @@
 **Date:** 2026-10-08
 **Accepted:** 2026-10-12
 **Owner:** Seyed Yahya Shirazi
+**Amended by:** ADR 0182 (amendment #3105: the four early repositories are held to the App-pinned `Run BIDS Validation`)
 
 Partially superseded by [ADR 0107](0107-dataset-pull-requests-are-screened-on-content-owners-and-administrators-are-exempt-and-the-review-check-is-required.md) (proposed with epic #1813; phases P1 to P6 are built on `dev`, so the `exempt` verdict, the changes to `allow`, `start --all` and the list's volume line, and the review ruleset exist, and the required check is not switched on):
 `allow` only clears an administrator's block, `start --all` no longer stops on a daily pool, the queue gains the verdict `exempt` and a volume line, and the review will join the required checks where its ruleset exists.

@@ -66,6 +66,7 @@ import {
   releaseComputeHold,
   requeueComputeAccessReport,
 } from "../lib/api/compute.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 const say = (line: string): void => console.log(line);
@@ -211,7 +212,7 @@ jobsCommand
     if (jobId === null) return;
     try {
       const res = await cancelComputeJobAsAdmin(jobId);
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else printJob(res);
     } catch (err) {
       failWith(err, null, "Could not cancel the job.", undefined, { json });
@@ -230,7 +231,7 @@ jobsCommand
     if (jobId === null) return;
     try {
       const res = await advanceComputeJobAsAdmin(jobId);
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else printJob(res);
     } catch (err) {
       failWith(err, null, "Could not advance the job.", undefined, { json });
@@ -366,7 +367,7 @@ jobsCommand
         if (o.unmatched === true) {
           const res = await listUnmatchedComputeRows(limit);
           if (json) {
-            console.log(JSON.stringify(res, null, 2));
+            await writeJson(res, 2);
             return;
           }
           say(`${res.total} row(s) of Expanse's accounting match no job`);
@@ -390,7 +391,7 @@ jobsCommand
           after,
         });
         if (json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         if (res.jobs.length === 0) say("No jobs.");
@@ -477,13 +478,13 @@ jobsCommand
             o.identity === true ? "identity.json" : "spec.json",
             reason,
           );
-          if (json) console.log(JSON.stringify(res, null, 2));
+          if (json) await writeJson(res, 2);
           else say(JSON.stringify(res.content ?? res.url ?? null, null, 2));
           return;
         }
         const res = await getComputeRecord(ref);
         if (json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         printJob({ ok: true, outcome: "record", job: res.job as ComputeJobView });
@@ -591,7 +592,7 @@ jobsCommand
           to: o.to,
         });
         if (json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         const jobs = res.jobs as Array<Record<string, unknown>>;
@@ -741,7 +742,7 @@ jobsCommand
     try {
       const res = await getComputeAccessReport(o.quarter);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (o.csv === true) {
@@ -812,7 +813,7 @@ jobsCommand
     }
     try {
       const res = await placeComputeHold({ ...t, reason: o.reason });
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else say(`Hold ${res.hold.id} placed on ${plain(target)} (${plain(res.hold.reason)}).`);
     } catch (err) {
       failWith(err, null, "Could not place the hold.", undefined, { json });
@@ -847,7 +848,7 @@ jobsCommand
         return;
       }
       const res = await releaseComputeHold(hold.id);
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else say(`Hold ${res.hold.id} on ${plain(target)} released.`);
     } catch (err) {
       failWith(err, null, "Could not release the hold.", undefined, { json });
@@ -864,7 +865,7 @@ jobsCommand
     try {
       const res = await listComputeHolds();
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (res.holds.length === 0) say("No active holds.");
@@ -925,7 +926,7 @@ jobsCommand
     try {
       const res = await listComputeAccessReports({ state: o.state, limit, after: o.after });
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       const words = Object.entries(res.failed_by_word);
@@ -975,7 +976,7 @@ jobsCommand
     }
     try {
       const res = await requeueComputeAccessReport(jobId);
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else
         say(
           `The report for ${plain(jobId)} is pending again (it had failed: ${plain(res.previous ?? "-")}).`,
@@ -1012,7 +1013,7 @@ observerCommand
     try {
       const res = await mintComputeObserverRun();
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(`run ${plain(res.run_id)} (valid ${res.expires_in_minutes} minutes, one post)`);
@@ -1066,7 +1067,7 @@ const moveChargeCommand = new Command("move-charge")
     try {
       const res = await moveComputeCharge(jobId, account, o.confirmUnprovenOwner === true);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(

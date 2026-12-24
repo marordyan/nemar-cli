@@ -59,4 +59,5 @@ Raising the `compute_jobs` pin is a reviewed act: the change edits the budget te
 
 - nemar-cli #3038 (the schema review's findings and Part 1).
 - Migration `backend/src/db/migrations/0197_compute_pipeline_stamps_merge.sql` and `backend/test/compute-stamp-merge-migration.test.ts` (the backfill, the CHECKs and the deploy window on bun:sqlite and Miniflare's D1).
+- Migration `backend/src/db/migrations/0206_compute_stamp_merge_drop.sql` (the drop of decision 3 in 0.10.77, to follow the owner's production row-parity read).
 - `backend/test/datasets-column-budget.test.ts` (ADR 0034), the pattern of the budget test.

@@ -19,7 +19,7 @@ import {
   productPath,
   productStem,
 } from "../shared/compute-naming";
-import { COMPUTE_RECIPES, recipeLabel, recipeRequiredOutputs } from "../shared/compute-recipes";
+import { RECIPE_TRAITS, recipeLabel, recipeRequiredOutputs } from "../shared/compute-recipes";
 
 const RECORDING = "sub-CUCOV076/eeg/sub-CUCOV076_task-COVID_eeg.edf";
 
@@ -104,7 +104,7 @@ describe("the cases the live views need", () => {
   });
 
   test("the label and the dataset record agree with the recipe registry", () => {
-    for (const recipe of COMPUTE_RECIPES) {
+    for (const recipe of RECIPE_TRAITS) {
       expect(label(recipe.name)).toBe(recipeLabel(recipe));
       expect(`product/${datasetPath(label(recipe.name), "signalJourney", "json")}`).toBe(
         recipeRequiredOutputs(recipe).record,

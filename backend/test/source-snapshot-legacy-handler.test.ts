@@ -55,10 +55,13 @@ describe.skipIf(!ISOLATED)("the legacy version-DOI handler records the snapshot 
     __resetRateLimitStateForTests();
     __resetInstallationTokenCacheForTests();
     console.error = () => {};
-    // S3 lives on an amazonaws.com host the code builds itself; send it to the stand-in.
+    // The legacy manifest path builds its own S3 and raw GitHub URLs.
     globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      if (url.hostname.endsWith(".amazonaws.com")) {
+      if (
+        url.hostname === "nemar.s3.us-east-2.amazonaws.com" ||
+        url.hostname === "raw.githubusercontent.com"
+      ) {
         return realFetch(`${standin.base}${url.pathname}`, {
           method: input instanceof Request ? input.method : (init?.method ?? "GET"),
           headers: input instanceof Request ? input.headers : new Headers(init?.headers),
@@ -125,8 +128,13 @@ describe.skipIf(!ISOLATED)("the legacy version-DOI handler records the snapshot 
     return { res, snapshot };
   }
 
+  function serveDescription(id: string, body: unknown) {
+    standin.gitDescribe(id, "v1.0.0", body);
+    standin.describe(id, "1.0.0", body);
+  }
+
   test("a description with a DOI gives its tag", async () => {
-    standin.gitDescribe("on000090", "v1.0.0", {
+    serveDescription("on000090", {
       Name: "x",
       BIDSVersion: "1.9.0",
       SourceDatasets: [{ DOI: "10.18112/openneuro.ds000090.v5.0.1" }],
@@ -141,7 +149,7 @@ describe.skipIf(!ISOLATED)("the legacy version-DOI handler records the snapshot 
   });
 
   test("a description that names no upstream is unknown", async () => {
-    standin.gitDescribe("on000091", "v1.0.0", { Name: "x", BIDSVersion: "1.9.0" });
+    serveDescription("on000091", { Name: "x", BIDSVersion: "1.9.0" });
     const { res, snapshot } = await publishVersionDoi("on000091");
     expect(res.status).toBe(200);
     expect(snapshot).toEqual({ source_version: null, source_version_basis: "unknown" });
@@ -154,7 +162,7 @@ describe.skipIf(!ISOLATED)("the legacy version-DOI handler records the snapshot 
   });
 
   test("a description that is not JSON leaves NULL/NULL here: only the raw-reading sites call it unknown", async () => {
-    standin.gitDescribe("on000093", "v1.0.0", "<<not json>>");
+    serveDescription("on000093", "<<not json>>");
     const { res, snapshot } = await publishVersionDoi("on000093");
     expect(res.status).toBe(200);
     expect(snapshot).toEqual(NOT_EXAMINED);
@@ -170,7 +178,13 @@ describe.skipIf(ISOLATED)("the legacy version-DOI handler tests, in a process of
         `./${import.meta.path.slice(import.meta.path.indexOf("backend/test/"))}`,
       ],
       cwd: `${import.meta.dir}/../..`,
-      env: { ...process.env, SOURCE_SNAPSHOT_ISOLATED: "1", NO_COLOR: "1", FORCE_COLOR: "0" },
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        TMPDIR: process.env.TMPDIR ?? "",
+        SOURCE_SNAPSHOT_ISOLATED: "1",
+        NO_COLOR: "1",
+      },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

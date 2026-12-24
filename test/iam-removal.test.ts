@@ -12,13 +12,20 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { AwsClient } from "aws4fetch";
 import { version as cliVersion } from "../package.json";
+import { allowLiveHosts } from "./helpers/network-guard";
 import {
   EXPECTED_S3_BUCKET,
   LIVE_TARGET_BLOCKED,
   TEST_CONFIG,
   testRequest as baseTestRequest,
 } from "./setup";
+
+allowLiveHosts(
+  ["nemar-dev.s3.us-east-2.amazonaws.com"],
+  "Presigned uploads and signed download-credential checks in the staging bucket.",
+);
 
 const adminKey = TEST_CONFIG.adminApiKey;
 const userKey = TEST_CONFIG.userApiKey;
@@ -291,6 +298,59 @@ describeLive("IAM Removal: Download credentials", () => {
 
     expect(status).toBe(200);
     expect(data.credentials.session_token).toBeDefined();
+  });
+
+  test("download credentials GET the bytes just uploaded under nm099999/objects/, and nothing else", async () => {
+    const filename = "iam-download-get-validation.txt";
+    const body = `iam download GET check ${crypto.randomUUID()}`;
+    const upload = await testRequest<UploadUrlsResponse>(
+      "/datasets/nm099999/upload-urls",
+      postJson({ files: [filename] }),
+      adminKey,
+    );
+    expect(upload.status).toBe(200);
+    const putResponse = await fetch(upload.data.upload_urls[filename], {
+      method: "PUT",
+      body,
+      headers: { "Content-Type": "text/plain" },
+    });
+    expect(putResponse.status).toBe(200);
+
+    const { status, data } = await testRequest<{
+      credentials: StsCredentials;
+      s3: { bucket: string; region: string; prefix: string };
+    }>("/datasets/nm099999/download-credentials", postJson(), adminKey);
+    expect(status).toBe(200);
+    const { bucket, region, prefix } = data.s3;
+    expect(bucket).toBe(EXPECTED_S3_BUCKET);
+    expect(region).toBe("us-east-2");
+    expect(prefix).toBe("nm099999/objects");
+
+    const signer = new AwsClient({
+      accessKeyId: data.credentials.access_key_id,
+      secretAccessKey: data.credentials.secret_access_key,
+      sessionToken: data.credentials.session_token,
+      region,
+      service: "s3",
+    });
+    const bucketUrl = `https://${bucket}.s3.${region}.amazonaws.com`;
+    const getResponse = await signer.fetch(`${bucketUrl}/${prefix}/${filename}`);
+    expect(getResponse.status).toBe(200);
+    expect(await getResponse.text()).toBe(body);
+
+    const outsideResponse = await signer.fetch(`${bucketUrl}/nm099999/${filename}`);
+    // 403 once the download policy stops listing the whole bucket (#941); today S3
+    // answers an absent key with 404 because the credential may list.
+    expect([403, 404]).toContain(outsideResponse.status);
+    expect(await outsideResponse.text()).not.toContain(body);
+    const writeResponse = await signer.fetch(
+      `${bucketUrl}/${prefix}/iam-download-get-put-probe.txt`,
+      {
+        method: "PUT",
+        body,
+      },
+    );
+    expect(writeResponse.status).toBe(403);
   });
 });
 

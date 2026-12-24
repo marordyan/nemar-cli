@@ -1,6 +1,6 @@
 /**
  * Migration 0160_compute_pipeline_promoted_run.sql (ADR 0134 decision 9 as amended 2026-11-26, epic #2324
- * phase B4), on two engines: bun:sqlite and Miniflare's D1, each carrying every migration; and its
+ * phase B4), on two engines: bun:sqlite and Miniflare's D1, each migrated through 0205; and its
  * backfill on a bun:sqlite database migrated to 0159 and holding the rows 0156 kept.
  *
  * What is pinned: a run row's `link` is a JSON object of a bounded length or nothing, and a derivative's
@@ -26,7 +26,7 @@ let seq = 5000;
 const next = () => ++seq;
 const jobId = () => `job_${next().toString(16).padStart(24, "0")}`;
 
-const ENGINES = enginesForFile();
+const ENGINES = enginesForFile(205); // Last schema with the legacy run table.
 
 function onEveryEngine(name: string, body: (e: Engine) => Promise<void>) {
   test(name, async () => {

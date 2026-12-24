@@ -72,14 +72,17 @@ import {
   type DerivativeHostFile,
   type DerivativeHostFolder,
   type DerivativeHostFolderAnswer,
+  type DerivativeHostProvenance,
   type DerivativeHostWord,
   UNREVIEWED_CANARY_LABEL,
   derivativeContentType,
   derivativeHostDatasetPath,
   derivativeHostFilePath,
   derivativeHostFolderPath,
+  derivativeMadeBy,
   isReviewedRetention,
   isSignalPath,
+  readDerivativeHostProvenance,
 } from "../../../shared/contract/derivative-host.js";
 import { isPrivate } from "../../../shared/contract/derivative-public-view.js";
 import {
@@ -89,6 +92,7 @@ import {
   derivativeFolder,
 } from "../../../shared/contract/derivatives.js";
 import { qualityCacheTag } from "../../../shared/contract/quality-route.js";
+import { derivativesPrefix, publicStorageRoot } from "../../../shared/storage-location.js";
 import { rateLimiter } from "../middleware/rateLimit.js";
 import { exceptionReason, withErrorReason } from "../middleware/server-errors.js";
 import { DERIVATIVE_DESCRIPTION_FILE } from "../services/compute-derivatives.js";
@@ -210,7 +214,7 @@ export function isDerivativeRedirect(
 
 /** The public bucket's key of a file, by the store's grammar (ADR 0175 decision 2), for the redirect only. */
 function publicKeyOf(dataset: string, folder: string, path: string): string {
-  return `${dataset}/${DERIVATIVE_PUBLIC_PREFIX}/${folder}/${path}`;
+  return `${derivativesPrefix(publicStorageRoot(dataset))}${folder}/${path}`;
 }
 
 // --- The answers ------------------------------------------------------------------------------------------
@@ -369,6 +373,9 @@ function folderHtml(answer: DerivativeHostFolderAnswer): string {
     `<dt>Retention</dt><dd>${escapeHtml(f.retention)}</dd>`,
     `<dt>License</dt><dd>${escapeHtml(f.license ?? "not stated")}</dd>`,
     `<dt>Attribution</dt><dd>${escapeHtml(f.attribution ?? "not stated")}</dd>`,
+    f.generated_by
+      ? `<dt>Made by</dt><dd>${derivativeMadeBy(f.generated_by, escapeHtml)}</dd>`
+      : null,
     `<dt>Description</dt><dd>${link(answer.description, DERIVATIVE_DESCRIPTION_FILE)}</dd>`,
     "</dl>",
   ]
@@ -499,18 +506,17 @@ interface ListedRow {
 }
 
 /** The public description's facts this host serves. */
-interface DescriptionFacts {
-  license: string | null;
-  attribution: string | null;
+interface DescriptionFacts extends Pick<FolderSummary, "license" | "attribution" | "generated_by"> {
   files: { path: string; size: number; sha256: string }[];
   /** The description's own size, for a read of `derivative.json` itself. */
   size: number;
 }
 
-/** A listed folder's license and attribution, and whether its description could be read. */
+/** Facts from a listed folder's description, and whether it could be read. */
 interface FolderSummary {
   license: string | null;
   attribution: string | null;
+  generated_by: DerivativeHostProvenance | null;
   readable: boolean;
 }
 
@@ -583,9 +589,14 @@ function descriptionFacts(bytes: Uint8Array): DescriptionFacts | null {
   const source = Array.isArray(d.SourceDatasets)
     ? (d.SourceDatasets[0] as Record<string, unknown> | undefined)
     : undefined;
+  const generated = d.GeneratedBy as Record<string, unknown> | null;
   return {
     license: typeof source?.license === "string" ? source.license : null,
     attribution: typeof d.Attribution === "string" ? d.Attribution : null,
+    generated_by:
+      typeof generated?.job_id === "string" && generated.release !== null
+        ? readDerivativeHostProvenance({ release: null, ...generated })
+        : null,
     files,
     size: bytes.byteLength,
   };
@@ -715,6 +726,7 @@ class Reader {
         return {
           license: facts?.license ?? null,
           attribution: facts?.attribution ?? null,
+          generated_by: facts?.generated_by ?? null,
           readable: facts !== null,
         };
       },
@@ -767,7 +779,7 @@ function linkBase(c: HostContext): string {
 function folderOf(
   base: string,
   listed: ListedRow,
-  facts: { license: string | null; attribution: string | null } | null,
+  facts: Pick<FolderSummary, "license" | "attribution" | "generated_by"> | null,
 ): DerivativeHostFolder {
   const { row, folder } = listed;
   return {
@@ -787,6 +799,7 @@ function folderOf(
     bytes: row.bytes,
     license: facts?.license ?? null,
     attribution: facts?.attribution ?? null,
+    generated_by: facts?.generated_by ?? null,
     href: `${base}${derivativeHostFolderPath(row.dataset_id, folder)}`,
   };
 }

@@ -181,7 +181,7 @@ describe("runRecordingStatsSweep: entry-point invariants (C2)", () => {
     // Seed a few more candidates than the cap so a violated clamp is
     // observable in `processed` without needing hundreds of rows.
     const seeded = RECORDING_STATS_SWEEP_MAX + 5;
-    for (let i = 0; i < seeded; i++) seedDataset(`on0079${String(i).padStart(3, "0")}`);
+    for (let i = 0; i < seeded; i++) seedDataset(`on0${String(20_000 + i)}`);
     let callCount = 0;
     const countingFetch: typeof getZarrIndex = async () => {
       callCount++;

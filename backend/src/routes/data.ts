@@ -18,6 +18,7 @@ import {
   PUBLISHED_FILE_MISSING_ERROR,
   fullManifestPath,
 } from "../../../shared/contract/data-plane";
+import { type StorageRoot, storageRootDatasetId } from "../../../shared/storage-location";
 import { checkDataMissBudget } from "../middleware/rateLimit";
 import { withErrorReason } from "../middleware/server-errors";
 import { recordAccess } from "../services/access-metrics";
@@ -109,9 +110,10 @@ import { DatasetNotPublicError, buildPageBundle } from "../services/page-bundle"
 import { loadPublicGate, resolveVersionCached } from "../services/public-gate";
 import {
   type ManifestUnavailable,
+  S3ReadError,
   generatePresignedGetUrl,
   isS3ReadRefusal,
-  loadRecords,
+  loadRecordsWithEtag,
   loadSummary,
   resolveArchiveKey,
   s3OptionsFromEnv,
@@ -269,13 +271,14 @@ function applyServerTiming(headers: Headers, t: FileTiming): void {
 async function queryManifest<T>(
   env: Bindings,
   request: Request,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   makeQuery: () => ManifestQuery<T>,
   queryDescriptor: string,
   defer: Defer | undefined,
   lookup?: PathAnswerLookup<T>,
 ): Promise<ManifestQueryResult<T>> {
+  const datasetId = storageRootDatasetId(root);
   const source: ManifestSource = {
     s3: s3OptionsFromEnv(env),
     cache: edgeCache(),
@@ -284,7 +287,7 @@ async function queryManifest<T>(
   };
   let read: ManifestRead<T>;
   try {
-    read = await readManifest(source, datasetId, version, makeQuery, queryDescriptor, lookup);
+    read = await readManifest(source, root, version, makeQuery, queryDescriptor, lookup);
   } catch (err) {
     // A 5xx or a network error: S3 could not say, which is not absence.
     console.error(
@@ -416,16 +419,17 @@ export function manifestUnavailable(): Response {
 async function loadManifestDigest(
   env: Bindings,
   request: Request,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   defer: Defer | undefined,
 ): Promise<
   Exclude<ManifestQueryResult<unknown>, { kind: "ok" }> | { kind: "ok"; digest: ManifestDigest }
 > {
+  const datasetId = storageRootDatasetId(root);
   const read = await queryManifest(
     env,
     request,
-    datasetId,
+    root,
     version,
     () => new DigestQuery(),
     "digest",
@@ -741,7 +745,7 @@ async function manifestJsonHandler(
   const counted = await queryManifest(
     env,
     request,
-    datasetId,
+    dataset.root,
     resolved.version,
     () => new EntryCountQuery(),
     "count",
@@ -765,7 +769,7 @@ async function manifestJsonHandler(
   const read = await queryManifest(
     env,
     request,
-    datasetId,
+    dataset.root,
     resolved.version,
     () => new EntriesQuery(bound),
     `entries:${bound}`,
@@ -1447,7 +1451,7 @@ function fileResponseHeaders(
   file: ManifestFile,
   createdIso: string,
   withContentLength: boolean,
-): HeadersInit {
+): Record<string, string> {
   const base: Record<string, string> = {
     "Last-Modified": toHttpDate(createdIso),
     ETag: `"${file.checksum}"`,
@@ -1501,7 +1505,7 @@ async function fileOrIndexHandler(
   const read = await queryManifest(
     env,
     request,
-    datasetId,
+    dataset.root,
     resolved.version,
     resolveRead.makeQuery,
     `resolve:${rawPath}`,
@@ -1567,7 +1571,9 @@ async function fileOrIndexHandler(
     // first one that contained this exact path. Cheap when the path
     // never existed (caps out at TOMBSTONE_LOOKBACK fetches) and useful
     // when the path was removed in a recent version.
-    const versionTags = (await loadVersionRows(env, datasetId)).map((r) => toVersionTag(r.version));
+    const versionTags: string[] = (await loadVersionRows(env, datasetId)).map((r) =>
+      toVersionTag(r.version),
+    );
     const currentIdx = versionTags.indexOf(resolved.version);
     const olderVersions =
       currentIdx === -1 ? versionTags.slice(1) : versionTags.slice(currentIdx + 1);
@@ -1578,7 +1584,7 @@ async function fileOrIndexHandler(
         const found = await queryManifest(
           env,
           request,
-          datasetId,
+          dataset.root,
           v,
           () => new ContainsPathQuery(tombstonePath),
           `contains:${tombstonePath}`,
@@ -1623,7 +1629,7 @@ async function fileOrIndexHandler(
     const lastModified = toHttpDate(createdIso);
     const delivery = await resolveAnnexDelivery({
       options: s3OptionsFromEnv(env),
-      datasetId: dataset.dataset_id,
+      root: dataset.root,
       file: result.file,
       rangeHeader: request.headers.get("range"),
       ifRange: request.headers.get("if-range"),
@@ -1660,7 +1666,7 @@ async function fileOrIndexHandler(
 
     if (delivery.kind === "plain") {
       const url = await buildRedirectUrl({
-        datasetId: dataset.dataset_id,
+        root: dataset.root,
         version: resolved.version,
         bidsPath: result.path,
         file: result.file,
@@ -1741,7 +1747,9 @@ async function fileOrIndexHandler(
       });
     }
 
-    const versionTags = (await loadVersionRows(env, datasetId)).map((r) => toVersionTag(r.version));
+    const versionTags: string[] = (await loadVersionRows(env, datasetId)).map((r) =>
+      toVersionTag(r.version),
+    );
     const availableVersions: VersionPickerEntry[] = versionTags.map((tag) => ({
       version: tag,
       isCurrent: tag === resolved.version,
@@ -1763,7 +1771,7 @@ async function fileOrIndexHandler(
       const prior = await queryManifest(
         env,
         request,
-        datasetId,
+        dataset.root,
         priorVersion,
         priorRead.makeQuery,
         `resolve:${result.path}`,
@@ -1878,7 +1886,7 @@ async function fullManifestHandler(
   const tally: ChecksumTally = { repaired: 0, malformed: 0, firstMalformed: null };
   const outcome = await ensureFullList({
     s3,
-    datasetId,
+    root: dataset.root,
     version: resolved.version,
     dataOrigin: resolveDataBaseOrigin(env),
     entryOf: publicManifestEntryBuilder(env, datasetId, resolved.version, tally),
@@ -1961,7 +1969,7 @@ async function summaryJsonHandler(
 
   let raw: string | null;
   try {
-    raw = await loadSummary(s3OptionsFromEnv(env), datasetId, resolved.version);
+    raw = await loadSummary(s3OptionsFromEnv(env), dataset.root, resolved.version);
   } catch (err) {
     console.error(
       `[data] summary fetch failed dataset=${datasetId} version=${resolved.version}:`,
@@ -2006,72 +2014,108 @@ dataRoutes.get("/:datasetId/:version/summary.json", (c) => {
   return summaryJsonHandler(c.env, datasetId, version);
 });
 
+export const RECORDS_CACHE_PREFIX = "/__nemar-internal/records/v1/";
+
+/** Build the configured-host cache key for one resolved records artifact. */
+export function recordsCacheKey(host: string, datasetId: string, version: string): string {
+  return `https://${host}${RECORDS_CACHE_PREFIX}${encodeURIComponent(datasetId)}/${encodeURIComponent(version)}`;
+}
+
 /**
- * GET /<id>/<version>/records.json -> static-passthrough records artifact (#615).
- *
- * Sibling to summary.json. Emitted by the central generate-records workflow
- * on `nemarDatasets/.github` at S3 key `<id>/version/v<X.Y.Z>-records.json`
- * (an array of neuroschema `record` docs, one per primary signal
- * file). The emitter owns the shape contract; this handler serves the bytes
- * verbatim. Same cache policy as summary.json: immutable per (id, version),
- * so a long s-maxage; a missing artifact is `no-store` 404 (no negative
- * caching) so a freshly-published records.json appears on the next request.
+ * GET /<id>/<version>/records.json serves <id>/version/v<version>-records.json from S3.
+ * The emitter owns the neuroschema record array shape and can regenerate it in place.
+ * The versioned edge copy stores a strong ETag ("sha256:<hex>" of the served bytes,
+ * computed on the S3 read) and expires after max-age=3600. Clients receive
+ * max-age=300, s-maxage=3600, stale-while-revalidate=86400 and X-Nemar-Cache: hit|miss.
+ * If-None-Match uses weak comparison and accepts lists or *. A 304 keeps the ETag
+ * and Cache-Control. Cloudflare edge compression may deliver W/"sha256:...".
+ * Clients comparing hashes strip W/ first. A 404 or error is no-store and never
+ * cached. Oversized bodies stream without an ETag or edge caching.
  */
 async function recordsJsonHandler(
   env: Bindings,
+  request: Request,
   datasetId: string,
   versionParam: string,
+  defer: Defer | undefined,
 ): Promise<Response> {
-  const dataset = await loadPublicGate(env, datasetId);
-  if (!dataset) return notFound("Dataset not found", undefined, true);
+  // "The data plane's public gate answer is cached, and purged when a dataset stops being public"
+  // requires the public gate before any response cache lookup.
+  const gate = await loadPublicGate(env, datasetId);
+  if (!gate) return notFound("Dataset not found", undefined, true);
 
   const resolved = await resolveVersion(env.DB, datasetId, versionParam);
   if (!resolved.ok) return notFound("Version not found", undefined, true);
 
-  let raw: string | null;
-  try {
-    raw = await loadRecords(s3OptionsFromEnv(env), datasetId, resolved.version);
-  } catch (err) {
-    console.error(
-      `[data] records fetch failed dataset=${datasetId} version=${resolved.version}:`,
-      err instanceof Error ? err.message : String(err),
-    );
-    if (isS3ReadRefusal(err))
+  const host = env.DATA_HOSTNAME?.trim().toLowerCase();
+  const cache = host ? edgeCache() : null;
+  // This internal path fails the dataset-id check. The configured host isolates environments
+  // sharing a cache zone and unifies the data host and the API mount within each environment.
+  const key =
+    cache && host ? new Request(recordsCacheKey(host, datasetId, resolved.version)) : null;
+  let response = key ? await cache?.match(key).catch(() => undefined) : undefined;
+  const cacheStatus = response ? "hit" : "miss";
+  if (!response) {
+    let records: Awaited<ReturnType<typeof loadRecordsWithEtag>>;
+    try {
+      records = await loadRecordsWithEtag(s3OptionsFromEnv(env), gate.root, resolved.version);
+    } catch (err) {
+      console.error(
+        `[data] records fetch failed dataset=${datasetId} version=${resolved.version}:`,
+        err instanceof Error ? err.message : String(err),
+      );
+      // Bad S3 requests are non-transient; do not tell clients to retry them.
+      if (err instanceof S3ReadError && err.status !== 400 && err.status !== 405)
+        return Response.json(
+          { error: "Failed to retrieve records" },
+          { status: 503, headers: S3_UNAVAILABLE_HEADERS },
+        );
       return Response.json(
         { error: "Failed to retrieve records" },
-        { status: 503, headers: S3_UNAVAILABLE_HEADERS },
+        { status: 500, headers: { "Cache-Control": "no-store" } },
       );
-    return new Response(JSON.stringify({ error: "Failed to retrieve records" }), {
-      status: 500,
-      headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
-    });
-  }
+    }
 
-  if (raw === null) {
-    // No negative caching: records.json is generated asynchronously after
-    // the version tag (it can lag the publish, esp. before the records
-    // workflow runs). `no-store` ensures a freshly-published records.json
-    // becomes visible on the next request rather than serving a pinned 404.
-    return new Response(JSON.stringify({ error: "Records not found for this version" }), {
-      status: 404,
+    if (!records) {
+      // The artifact can arrive after publication. Let the next request retry S3.
+      return notFound("Records not found for this version", undefined, true);
+    }
+
+    response = new Response(records.body, {
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "no-store",
+        ...(records.etag
+          ? { "Cache-Control": "public, max-age=3600", ETag: records.etag }
+          : { "Cloudflare-CDN-Cache-Control": "no-store" }),
       },
     });
+    if (cache && key && records.etag) {
+      const put = cache.put(key, response.clone()).catch(() => {});
+      defer?.(put);
+    }
   }
 
-  return new Response(raw, {
-    headers: {
-      "Content-Type": "application/json",
-      "Cache-Control": "public, max-age=300, s-maxage=86400, stale-while-revalidate=86400",
-    },
-  });
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400");
+  headers.set("X-Nemar-Cache", cacheStatus);
+  const condition = request.headers.get("If-None-Match") ?? "";
+  const etag = headers.get("ETag");
+  // Compare weakly for GET. Match complete quoted tags since an opaque tag can contain a comma.
+  const matches =
+    condition.trim() === "*" ||
+    Array.from(condition.matchAll(/(?:^|,)\s*(?:W\/)?"([^"]*)"\s*(?=,|$)/g)).some(
+      ([, opaque]) => `"${opaque}"` === etag,
+    );
+  if (matches) {
+    void response.body?.cancel().catch(() => {});
+    return new Response(null, { status: 304, headers });
+  }
+  return new Response(response.body, { headers });
 }
 
 dataRoutes.get("/:datasetId/:version/records.json", (c) => {
   const { datasetId, version } = c.req.param();
-  return recordsJsonHandler(c.env, datasetId, version);
+  return recordsJsonHandler(c.env, c.req.raw, datasetId, version, deferOf(c));
 });
 
 /**
@@ -2159,7 +2203,7 @@ async function metadataJsonHandler(
   if (versions.length > 0) {
     const latest = versions[0];
     const versionTag = toVersionTag(latest.version);
-    const loaded = await loadManifestDigest(env, request, datasetId, versionTag, defer);
+    const loaded = await loadManifestDigest(env, request, gate.root, versionTag, defer);
     if (loaded.kind === "ok") manifestDigest = loaded.digest;
     else digestUnavailable = loaded.kind === "unavailable";
     if (!manifestDigest) {
@@ -2343,7 +2387,7 @@ async function qaHandler(
   const s3 = s3OptionsFromEnv(env);
   let resolved: Awaited<ReturnType<typeof resolveQaPath>>;
   try {
-    resolved = await resolveQaPath({ s3Options: s3, datasetId, rawPath });
+    resolved = await resolveQaPath({ s3Options: s3, root: dataset.root, rawPath });
   } catch (err) {
     console.error(
       `[data] QA resolve crashed dataset=${datasetId} path=${rawPath}:`,
@@ -2592,7 +2636,7 @@ dataRoutes.get("/:datasetId/:version", async (c) => {
       totalFiles: sizeRow?.total_files,
     });
     if (sizePolicy.skip) {
-      return notFound(sizePolicy.reason ?? "archive skipped (size policy)", {
+      return notFound(sizePolicy.reason, {
         version: resolved.version,
         path: `${resolved.version}.zip`,
         reason: "archive_skipped",
@@ -2642,7 +2686,7 @@ dataRoutes.get("/:datasetId/:version", async (c) => {
     // halves that to at most two.
     let archiveKeyResolved: string | null;
     try {
-      archiveKeyResolved = await resolveArchiveKey(s3, datasetId, resolved.version);
+      archiveKeyResolved = await resolveArchiveKey(s3, dataset.root, resolved.version);
     } catch (err) {
       console.error(`[data] archive HEAD failed for ${datasetId} ${resolved.version}:`, err);
       return c.json({ error: ARCHIVE_CHECK_FAILED_MESSAGE }, 503, S3_UNAVAILABLE_HEADERS);

@@ -8,6 +8,7 @@
  * intentional changes are import paths and the register-function wrapper.
  */
 
+import type { StorageRoot } from "../../../../shared/storage-location.js";
 import { refreshMetadataAfterVersionDoi } from "../../services/dataset-reindex.js";
 import { verifyManifestCallbackToken } from "../../services/github.js";
 import { scheduleNeurobagelSync } from "../../services/neurobagel-hooks.js";
@@ -17,6 +18,7 @@ import {
   INSERT_DATASET_VERSION_SQL,
   snapshotColumnsForInsert,
 } from "../../services/source-snapshot.js";
+import { loadStorageRoot } from "../../services/storage-root.js";
 import type { WebhookRouter } from "../webhooks/shared.js";
 
 /**
@@ -149,7 +151,7 @@ export function registerManifestCallbackRoutes(webhooks: WebhookRouter): void {
 
     // HEAD-check both S3 artifacts. The workflow tells us the URLs but we
     // verify by signed HEAD against our own bucket -- the contract is
-    // {datasetId}/version/v{X.Y.Z}.json and the sibling -summary.json
+    // {storage root}version/v{X.Y.Z}.json and the sibling -summary.json
     // key, so we don't need to trust the caller's manifest_url/summary_url
     // for the HEAD. (We still record what the caller sent for audit.)
     const s3Opts = {
@@ -168,14 +170,21 @@ export function registerManifestCallbackRoutes(webhooks: WebhookRouter): void {
     // credential drift, which sends them on the wrong diagnostic trail.
     let manifestHeadError: string | undefined;
     let summaryHeadError: string | undefined;
+    let root: StorageRoot;
     try {
-      manifestPresent = await headVersionArtifact(s3Opts, body.dataset_id, body.version, "");
+      root = await loadStorageRoot(c.env.DB, body.dataset_id);
+    } catch (err) {
+      console.error("[manifest-ready] storage location unreadable:", err);
+      return c.json({ error: "Dataset storage location could not be read" }, 500);
+    }
+    try {
+      manifestPresent = await headVersionArtifact(s3Opts, root, body.version, "");
     } catch (err) {
       manifestHeadError = err instanceof Error ? err.message : String(err);
       console.error("[manifest-ready] manifest HEAD failed:", err);
     }
     try {
-      summaryPresent = await headVersionArtifact(s3Opts, body.dataset_id, body.version, "-summary");
+      summaryPresent = await headVersionArtifact(s3Opts, root, body.version, "-summary");
     } catch (err) {
       summaryHeadError = err instanceof Error ? err.message : String(err);
       console.error("[manifest-ready] summary HEAD failed:", err);

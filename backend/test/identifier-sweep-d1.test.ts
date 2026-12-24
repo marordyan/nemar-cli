@@ -9,7 +9,7 @@
  * its ordering, the claim, the in-flight count, the unreported pass, the
  * store and the failed-attempt compare-and-set, the rescreen request, the
  * weekly rows and due count, and the weekly report's atomic claim.
- * GitHub is a `Bun.serve()` stand-in; Resend is the shared capture.
+ * GitHub is a `Bun.serve()` stand-in; The EMAIL binding is the shared capture.
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
@@ -23,9 +23,9 @@ import {
   weeklyRecordState,
 } from "../src/services/identifier-sweep";
 import type { Bindings } from "../src/types/bindings";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
-import { asSend, withFakeResend } from "./helpers/resend";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 let server: Server;
@@ -54,7 +54,6 @@ function scanBody(id: string, status: string, incomplete = false) {
 
 async function seededD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   await d1
     .prepare(
       `INSERT INTO users (id, username, email, password_hash, status, role, email_verified)
@@ -93,7 +92,7 @@ function env(d1: D1Database): Bindings {
     GITHUB_ADMIN_PAT: "ghp_sweep_d1",
     PRESCREEN_CALLBACK_SECRET: "sweep-d1-secret",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -336,7 +335,7 @@ describe("the sweep's statements on D1", () => {
     async () => {
       const d1 = await seededD1();
       const when = new Date(Date.now() + 7 * 86_400_000);
-      await withFakeResend(
+      await withMailCapture(
         async () => {
           expect(await sendIdentifierSweepWeeklyReport(env(d1), when)).toMatchObject({
             claimed: true,
@@ -344,7 +343,7 @@ describe("the sweep's statements on D1", () => {
             ambiguous: 0,
           });
         },
-        { status: 401 },
+        { code: "E_SENDER_NOT_VERIFIED" },
       );
       const claim = await d1
         .prepare("SELECT details FROM audit_log WHERE action = 'identifier_sweep_report_claim'")
@@ -360,13 +359,13 @@ describe("the sweep's statements on D1", () => {
     "the weekly report's claim is atomic and once per week on D1",
     async () => {
       const d1 = await seededD1();
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const when = new Date(Date.now() + 7 * 86_400_000);
         const first = await sendIdentifierSweepWeeklyReport(env(d1), when);
         expect(first).toMatchObject({ claimed: true, delivered: 1 });
         const second = await sendIdentifierSweepWeeklyReport(env(d1), when);
         expect(second?.claimed).toBe(false);
-        const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+        const sends = calls;
         expect(sends).toHaveLength(1);
         expect(sends[0]?.subject).toContain("0 with identifiers, 3 unchecked");
       });

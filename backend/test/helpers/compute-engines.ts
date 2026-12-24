@@ -3,12 +3,12 @@
  * which every other suite uses, and Miniflare's D1, the implementation `wrangler --local` runs.
  * bun:sqlite is more permissive than the SQLite D1 ships (a GLOB that D1 calls too complex, a
  * construct it compiles differently), so a CHECK, a trigger or an index proven only on the first is
- * not proven. Both carry every real migration; nothing is stood in for.
+ * not proven. Both carry the same real migrations; by default they apply every file.
  */
 
 import { afterAll, beforeAll } from "bun:test";
-import { miniflareD1ForFile } from "./compute-ledger";
 import { freshDb, realD1 } from "./d1";
+import { migrationFiles, miniflareD1ForFile } from "./miniflare-d1";
 
 export interface Engine {
   name: string;
@@ -18,13 +18,17 @@ export interface Engine {
   all<T>(sql: string, ...binds: unknown[]): Promise<T[]>;
 }
 
-/** Register recovery in the calling suite and resolve D1 afresh for each operation. */
-export function enginesForFile(): Engine[] {
-  const ledger = miniflareD1ForFile();
+/** Register recovery in the calling suite. If given, `upTo` is the last migration number to apply. */
+export function enginesForFile(upTo?: number): Engine[] {
+  const files =
+    upTo === undefined
+      ? undefined
+      : migrationFiles().filter((file) => Number.parseInt(file, 10) <= upTo);
+  const ledger = miniflareD1ForFile({ files });
   let db: ReturnType<typeof freshDb>;
   let sqlite: D1Database;
   beforeAll(() => {
-    db = freshDb();
+    db = freshDb(files);
     sqlite = realD1(db);
   });
   afterAll(() => db?.close());

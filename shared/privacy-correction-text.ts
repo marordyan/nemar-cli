@@ -33,6 +33,39 @@ export function uncheckedFifNote(words: ReadonlyMap<string, number>): string {
   return `${total} FIF ${recordings} published as OpenNeuro holds ${pronoun}: NEMAR could not read ${pronoun} to check or scrub identifiers (${reasons}).`;
 }
 
+/** Append the first-import note with the importer's blank-line separator. */
+export function appendUncheckedFifNote(content: Uint8Array, note: string): Uint8Array {
+  const appendix = new TextEncoder().encode(`${content.at(-1) === 0x0a ? "" : "\n"}\n${note}\n`);
+  const bytes = new Uint8Array(content.length + appendix.length);
+  bytes.set(content);
+  bytes.set(appendix, content.length);
+  return bytes;
+}
+
+const FIF_REASON = "`(?:fif-corrupt|fif-person-field-unread)` x [1-9][0-9]*";
+const FIF_NOTE = new RegExp(
+  `^[1-9][0-9]* FIF (?:recording is|recordings are) published as OpenNeuro holds (it|them): NEMAR could not read \\1 to check or scrub identifiers \\(${FIF_REASON}(?:, ${FIF_REASON})*\\)\\.$`,
+  "gm",
+);
+
+/** Recognize one exact note at the end, keeping the newline the import ensured before its blank line. */
+export function splitUncheckedFifNote(text: string): { rest: string; note: string } | null {
+  const matches = text.matchAll(FIF_NOTE);
+  const match = matches.next().value;
+  if (!match || !matches.next().done) return null;
+  const { index } = match;
+  const note = match[0];
+  if (text.slice(index - 2, index) !== "\n\n" || text.slice(index + note.length) !== "\n") {
+    return null;
+  }
+  const words = new Map<string, number>();
+  for (const [, word, count] of note.matchAll(/`([a-z-]+)` x ([0-9]+)/g)) {
+    words.set(word as string, Number(count));
+  }
+  if (uncheckedFifNote(words) !== note) return null;
+  return { rest: text.slice(0, index - 1), note };
+}
+
 /**
  * What the scrub changed in the files a provenance file describes. There is no value for
  * "nothing", so no sentence can be built that claims a change nobody made. The two `dates`

@@ -11,11 +11,11 @@
  *
  * Real engine only: bun:sqlite behind realD1 with every migration applied, the real `/admin`
  * router behind its real auth middleware (hashed API keys, and a real web session for the cookie
- * path the website uses), review rows seeded through the production parser. Resend is the shared
+ * path the website uses), review rows seeded through the production parser. The EMAIL binding is the shared
  * real-boundary capture: `services/email.ts` runs unchanged, builds its real HTML and applies its
  * real fence, and only the destination of the `fetch` moves, so every mail is read off the wire
  * and no test can reach a real address. Every call of the route runs inside it, including the
- * ones that must send nothing: a call outside it would reach the real Resend host if the route
+ * ones that must send nothing: the capture would record an unexpected send if the route
  * were wrong.
  */
 
@@ -31,6 +31,12 @@ import {
 import { PUBLICATION_COMMENT_SENTENCES } from "../src/routes/admin/publish-comment";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings } from "../src/types/bindings";
+import {
+  CAPTURE_EMAIL,
+  type SentMail,
+  bindingError,
+  withMailCapture,
+} from "./helpers/cloudflare-email";
 import { realD1 } from "./helpers/d1";
 import {
   NOTE_SENTINEL,
@@ -43,7 +49,6 @@ import {
   textOf,
 } from "./helpers/publication-review";
 import { PROD_DATASET, createHarness, hookedD1 } from "./helpers/publication-review-harness";
-import { type CapturedEmail, asSend, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "comment-admin-key-0123456789abcdef0123456789abcdef";
 const MEMBER_KEY = "comment-member-key-0123456789abcdef0123456789abcd";
@@ -58,7 +63,7 @@ const REPLY_TO = "admin-inbox@example.org";
 // The oracle for the two failure sentences, kept as literals: the route's own constants are
 // compared with these in one test and used by the rest.
 const NOT_SENT_SENTENCE = "The message could not be mailed, so nothing was sent to the depositor.";
-// Deliberately not "nothing was sent": a Resend 5xx or a lost answer can leave the mail accepted,
+// Deliberately not "nothing was sent": an internal binding error or a lost answer can leave the mail accepted,
 // and an administrator who read "nothing was sent" might send it again.
 const NOT_CONFIRMED_SENTENCE =
   "The mail may not have been sent, and it may also have arrived. Check with the depositor before sending it again.";
@@ -86,8 +91,8 @@ function request(datasetId = PROD_DATASET, over: Omit<SeedScreenedRequest, "data
 
 interface Sent {
   res: Response;
-  /** Every request that reached the Resend stand-in. */
-  calls: CapturedEmail[];
+  /** Every message that reached the recording EMAIL binding. */
+  calls: SentMail[];
   /** The answer's body as sent. */
   text: string;
   /** The JSON of the answer, or null when it was not JSON. */
@@ -102,39 +107,30 @@ interface SendOptions {
   env?: Partial<Bindings>;
   /** The body as bytes, for the cases that are not JSON of the shape under test. */
   raw?: string;
-  /** What the Resend stand-in answers with. Default 200. */
-  resendStatus?: number;
-  /** The Resend host cannot be reached at all: the send's `fetch` rejects, as in a network fault. */
-  resendUnreachable?: boolean;
+  /** The Cloudflare error code to raise after recording the send. */
+  mailCode?: string;
+  /** The binding throws without recording the message or returning an error code. */
+  bindingUnavailable?: boolean;
 }
 
-/** POST the comment route as the Worker would answer it, inside the Resend stand-in. */
+const unavailableBinding = {
+  async send(): Promise<never> {
+    throw bindingError(undefined, "binding unavailable");
+  },
+};
+
+/** POST the comment route as the Worker would answer it, with the recording EMAIL binding. */
 function send(datasetId: string, body: unknown, o: SendOptions = {}): Promise<Sent> {
   const headers: Record<string, string> = { "Content-Type": "application/json", ...o.headers };
   if (o.cookie) headers.Cookie = o.cookie;
   else headers.Authorization = `Bearer ${o.key ?? ADMIN_KEY}`;
-  return withFakeResend(
+  return withMailCapture(
     async (calls) => {
-      // The network fault is the Resend boundary's too: only the destination host is cut off.
-      const reachable = globalThis.fetch;
-      if (o.resendUnreachable) {
-        globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-          const url = new URL(input instanceof Request ? input.url : String(input));
-          if (url.hostname === "api.resend.com")
-            return Promise.reject(new TypeError("fetch failed"));
-          return reachable(input as RequestInfo, init);
-        }) as typeof fetch;
-      }
-      let res: Response;
-      try {
-        res = await h.app.request(
-          `/admin/publish/${datasetId}/comment`,
-          { method: "POST", headers, body: o.raw ?? JSON.stringify(body) },
-          h.env(o.env),
-        );
-      } finally {
-        globalThis.fetch = reachable;
-      }
+      const res = await h.app.request(
+        `/admin/publish/${datasetId}/comment`,
+        { method: "POST", headers, body: o.raw ?? JSON.stringify(body) },
+        h.env({ ...o.env, EMAIL: o.bindingUnavailable ? unavailableBinding : CAPTURE_EMAIL }),
+      );
       const text = await res.text();
       let json: unknown = null;
       try {
@@ -144,7 +140,7 @@ function send(datasetId: string, body: unknown, o: SendOptions = {}): Promise<Se
       }
       return { res, calls, text, json };
     },
-    { status: o.resendStatus },
+    { code: o.mailCode },
   );
 }
 
@@ -168,7 +164,7 @@ function auditRows() {
 }
 
 /** What a refused or failed call leaves behind besides its answer: no mail, and no change. */
-function expectNothingMailed(calls: CapturedEmail[]) {
+function expectNothingMailed(calls: SentMail[]) {
   expect(calls).toHaveLength(0);
 }
 
@@ -188,9 +184,9 @@ describe("the mail is the typed words in a fixed frame, to the depositor", () =>
 
     // One send, to the depositor and to nobody else (not the administrator who typed it).
     expect(calls).toHaveLength(1);
-    expect(calls[0].path).toBe("/emails");
-    const mail = asSend(calls[0]);
-    expect(mail.to).toEqual([depositorEmail()]);
+    expect(typeof calls[0].to).toBe("string");
+    const mail = calls[0];
+    expect(mail.to).toBe(depositorEmail());
     expect(mail.subject).toBe(`About your publication request: ${PROD_DATASET}`);
 
     // The typed words, trimmed, escaped: a `<script>` arrives as text, never as markup.
@@ -229,8 +225,8 @@ describe("the mail is the typed words in a fixed frame, to the depositor", () =>
     request();
     const without = await send(PROD_DATASET, { message: "Please add a LICENSE file." });
     expect(without.res.status).toBe(200);
-    expect((without.calls[0].body as { reply_to?: string }).reply_to).toBeUndefined();
-    const bare = textOf(asSend(without.calls[0]).html);
+    expect(without.calls[0].replyTo).toBeUndefined();
+    const bare = textOf(without.calls[0].html);
     expect(bare).toContain(`${FRAME_SENTENCE}.`);
     expect(bare).not.toContain(REPLY_INVITATION);
     expect(bare).not.toContain("reply");
@@ -241,13 +237,11 @@ describe("the mail is the typed words in a fixed frame, to the depositor", () =>
       { env: { REPLY_TO } },
     );
     expect(withReply.res.status).toBe(200);
-    expect((withReply.calls[0].body as { reply_to?: string }).reply_to).toBe(REPLY_TO);
-    expect(textOf(asSend(withReply.calls[0]).html)).toContain(
-      `${FRAME_SENTENCE}; ${REPLY_INVITATION}.`,
-    );
+    expect(withReply.calls[0].replyTo).toBe(REPLY_TO);
+    expect(textOf(withReply.calls[0].html)).toContain(`${FRAME_SENTENCE}; ${REPLY_INVITATION}.`);
     // The rest of the frame does not depend on it.
-    expect(textOf(asSend(withReply.calls[0]).html)).toContain("Hello depositor_nm000480,");
-    expect(textOf(asSend(withReply.calls[0]).html)).toContain("Please add a LICENSE file.");
+    expect(textOf(withReply.calls[0].html)).toContain("Hello depositor_nm000480,");
+    expect(textOf(withReply.calls[0].html)).toContain("Please add a LICENSE file.");
   });
 
   test("the review is not gated by its switch: with the review off the mail still goes", async () => {
@@ -267,7 +261,7 @@ describe("the mail is the typed words in a fixed frame, to the depositor", () =>
       const { requestId } = request(datasetId, { requestStatus });
       const { res, calls } = await send(datasetId, { message: "A question about the data." });
       expect(res.status).toBe(200);
-      expect(asSend(calls[0]).to).toEqual([depositorEmail(datasetId)]);
+      expect(calls[0].to).toBe(depositorEmail(datasetId));
       expect(h.requestRow(requestId).status).toBe(requestStatus);
     }
   });
@@ -277,8 +271,8 @@ describe("the mail is the typed words in a fixed frame, to the depositor", () =>
     h.db.run("UPDATE users SET username = NULL WHERE email = ?", [depositorEmail()]);
     const { res, calls } = await send(PROD_DATASET, { message: "Please add a LICENSE file." });
     expect(res.status).toBe(200);
-    expect(asSend(calls[0]).to).toEqual([depositorEmail()]);
-    expect(textOf(asSend(calls[0]).html)).toContain("Hello there,");
+    expect(calls[0].to).toBe(depositorEmail());
+    expect(textOf(calls[0].html)).toContain("Hello there,");
   });
 });
 
@@ -329,7 +323,7 @@ describe("nothing of the review reaches the depositor", () => {
     });
     expect(res.status).toBe(200);
     expect(calls).toHaveLength(1);
-    const mail = asSend(calls[0]);
+    const mail = calls[0];
     const text = textOf(mail.html);
     // The typed words share none of the review's own, short ones included (a document label such
     // as "README" would collide with a message that mentions it).
@@ -411,7 +405,7 @@ describe("who may call it, and what it refuses", () => {
     expect(memberCookie.res.status).toBe(403);
     expectNothingMailed(memberCookie.calls);
 
-    const anonymous = await withFakeResend(async (calls) => {
+    const anonymous = await withMailCapture(async (calls) => {
       const res = await h.app.request(
         `/admin/publish/${PROD_DATASET}/comment`,
         { method: "POST", body: JSON.stringify({ message: "Hello." }) },
@@ -496,8 +490,8 @@ describe("who may call it, and what it refuses", () => {
       await send("not-a-dataset", { message: "Hello." }),
       await send(ds(7), { message: "Hello." }),
       await send(PROD_DATASET, { message: "" }),
-      await send(PROD_DATASET, { message: "Hello." }, { resendStatus: 422 }),
-      await send(PROD_DATASET, { message: "Hello." }, { resendStatus: 503 }),
+      await send(PROD_DATASET, { message: "Hello." }, { mailCode: "E_VALIDATION_ERROR" }),
+      await send(PROD_DATASET, { message: "Hello." }, { mailCode: "E_INTERNAL_SERVER_ERROR" }),
     ];
     const codes = answers.map((a) => (a.json as PublicationCommentErrorBody).code);
     expect(codes).toEqual([
@@ -559,39 +553,49 @@ describe("a send that fails, and whether the mail can have arrived", () => {
     expect(JSON.stringify(rows)).not.toContain(depositorEmail());
   }
 
-  // Resend answered with a 4xx: it refused the message itself, whatever the 4xx.
-  for (const resendStatus of [400, 401, 422, 429]) {
-    test(`Resend refusing the message (${resendStatus}) certainly delivered nothing: it says so and is audited not_sent`, async () => {
+  // Documented refusal codes mean the binding delivered nothing.
+  for (const [refusal, mailCode] of [
+    ["invalid message", "E_VALIDATION_ERROR"],
+    ["unverified sender", "E_SENDER_NOT_VERIFIED"],
+    ["invalid content", "E_VALIDATION_ERROR"],
+    ["rate limit", "E_RATE_LIMIT_EXCEEDED"],
+  ]) {
+    test(`a binding refusal (${refusal}) certainly delivered nothing: it says so and is audited not_sent`, async () => {
       const { requestId } = request();
       const before = h.requestRow(requestId);
-      const r = await send(PROD_DATASET, { message: typed }, { resendStatus });
-      // The send was attempted: it is Resend that refused.
+      const r = await send(PROD_DATASET, { message: typed }, { mailCode });
+      // The send was attempted: the binding refused it.
       expect(r.calls).toHaveLength(1);
       expectFailure(r, { code: "comment_not_sent", outcome: "not_sent" }, requestId, before);
     });
   }
 
-  // Resend answered with a 5xx: the mail may have been accepted and only the answer failed.
-  for (const resendStatus of [500, 502, 503, 504]) {
-    test(`a Resend outage (${resendStatus}) may have delivered the mail: it says so and is audited unknown`, async () => {
+  // Internal or unknown binding errors leave delivery uncertain.
+  for (const [failure, mailCode] of [
+    ["internal error", "E_INTERNAL_SERVER_ERROR"],
+    ["service error", "E_INTERNAL_SERVER_ERROR"],
+    ["service unavailable", "E_INTERNAL_SERVER_ERROR"],
+    ["unknown error", "E_UNEXPECTED_TEST_ERROR"],
+  ]) {
+    test(`a binding failure (${failure}) may have delivered the mail: it says so and is audited unknown`, async () => {
       const { requestId } = request();
       const before = h.requestRow(requestId);
-      const r = await send(PROD_DATASET, { message: typed }, { resendStatus });
+      const r = await send(PROD_DATASET, { message: typed }, { mailCode });
       expect(r.calls).toHaveLength(1);
       expectFailure(r, { code: "comment_not_confirmed", outcome: "unknown" }, requestId, before);
     });
   }
 
-  test("a host that cannot be reached may have delivered the mail: it says so and is audited unknown", async () => {
+  test("a binding that fails without a code may have delivered the mail: it says so and is audited unknown", async () => {
     const { requestId } = request();
     const before = h.requestRow(requestId);
-    const r = await send(PROD_DATASET, { message: typed }, { resendUnreachable: true });
-    // The request never reached the stand-in: the send threw before an answer came.
+    const r = await send(PROD_DATASET, { message: typed }, { bindingUnavailable: true });
+    // The unavailable binding throws before reaching the recorder.
     expect(r.calls).toHaveLength(0);
     expectFailure(r, { code: "comment_not_confirmed", outcome: "unknown" }, requestId, before);
   });
 
-  test("a depositor with no address on record is a certain non-delivery and nothing reaches Resend", async () => {
+  test("a depositor with no address on record is a certain non-delivery and nothing reaches the binding", async () => {
     const { userId, requestId } = request();
     h.db.run("UPDATE users SET email = '' WHERE id = ?", [userId]);
     const before = h.requestRow(requestId);
@@ -600,7 +604,7 @@ describe("a send that fails, and whether the mail can have arrived", () => {
     expectFailure(r, { code: "comment_not_sent", outcome: "not_sent" }, requestId, before);
   });
 
-  test("a depositor whose row cannot be read is a certain non-delivery and nothing reaches Resend", async () => {
+  test("a depositor whose row cannot be read is a certain non-delivery and nothing reaches the binding", async () => {
     const { requestId } = request();
     const before = h.requestRow(requestId);
     const DB = hookedD1(realD1(h.db), {
@@ -615,8 +619,16 @@ describe("a send that fails, and whether the mail can have arrived", () => {
 
   test("an ambiguous failure never reads as 'nothing was sent', and a certain one never invites a second check", async () => {
     request();
-    const certain = await send(PROD_DATASET, { message: typed }, { resendStatus: 422 });
-    const ambiguous = await send(PROD_DATASET, { message: typed }, { resendStatus: 503 });
+    const certain = await send(
+      PROD_DATASET,
+      { message: typed },
+      { mailCode: "E_VALIDATION_ERROR" },
+    );
+    const ambiguous = await send(
+      PROD_DATASET,
+      { message: typed },
+      { mailCode: "E_INTERNAL_SERVER_ERROR" },
+    );
     const say = (r: Sent) => (r.json as PublicationCommentErrorBody).error;
     expect(say(certain)).toContain("nothing was sent");
     expect(say(certain)).not.toContain("may also have arrived");
@@ -662,7 +674,7 @@ describe("a database fault", () => {
 describe("the environment's delivery fence", () => {
   const OTHER = "someone-else@example.org";
 
-  test("outside production a depositor off DEV_EMAIL_ALLOWLIST is 502 and nothing reaches Resend", async () => {
+  test("outside production a depositor off DEV_EMAIL_ALLOWLIST is 502 and nothing reaches the binding", async () => {
     const { requestId } = request();
     for (const env of [
       { ENVIRONMENT: "staging", DEV_EMAIL_ALLOWLIST: OTHER },
@@ -701,8 +713,8 @@ describe("the environment's delivery fence", () => {
     );
     expect(res.status).toBe(200);
     expect(calls).toHaveLength(1);
-    const mail = asSend(calls[0]);
-    expect(mail.to).toEqual([depositorEmail()]);
+    const mail = calls[0];
+    expect(mail.to).toBe(depositorEmail());
     // The development backend marks its mail so it is never read as a production one.
     expect(mail.subject).toBe(`[DEV] About your publication request: ${PROD_DATASET}`);
   });

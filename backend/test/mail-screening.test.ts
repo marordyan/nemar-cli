@@ -49,9 +49,7 @@ function env(extra: Partial<Bindings> = {}): Bindings {
     DB: d1,
     ENVIRONMENT: "production",
     FROM_EMAIL: "NEMAR Archive <noreply@nemar.org>",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding.binding,
-    RESEND_API_KEY: "resend-key",
     MAIL_INBOUND: bucket,
     ...extra,
   } as Bindings;

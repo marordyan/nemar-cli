@@ -13,6 +13,7 @@ import {
   compareManifestToListing,
   computeVersionIntegrity,
   isKeyPresentAtDeclaredSize,
+  manifestLookupFilter,
   parseManifestFiles,
 } from "../src/services/import-integrity";
 
@@ -270,5 +271,52 @@ describe("computeVersionIntegrity (#970, epic #967 Phase 3)", () => {
     expect(result.declaredBytes).toBe(0);
     expect(result.declaredFiles).toBe(0);
     expect(result.version).toBe("1.0.0");
+  });
+});
+
+// #3300: verifyDatasetVersionS3 holds only the listing entries the comparison can look up.
+describe("manifestLookupFilter", () => {
+  const files = {
+    "sub-01/eeg/a.edf": { key: "SHA256E-s10--a.edf", size: 10 },
+    "sub-01/eeg/big.edf": { key: "SHA256E-s3000--big.edf", size: 3000 },
+    "dataset_description.json": { key: "git:0123abcd", size: 2 },
+  };
+
+  test("keeps each annex key and the chunks of each annex key, nothing else", () => {
+    const keep = manifestLookupFilter(files);
+    expect(keep("SHA256E-s10--a.edf")).toBe(true);
+    expect(keep("SHA256E-s3000-S1024-C1--big.edf")).toBe(true);
+    expect(keep("SHA256E-s3000-S1024-C3--big.edf")).toBe(true);
+    expect(keep("SHA256E-s99--stranger.edf")).toBe(false);
+    expect(keep("SHA256E-s99-S1024-C1--stranger.edf")).toBe(false);
+    expect(keep("git:0123abcd")).toBe(false);
+  });
+
+  test("with no manifest nothing is looked up, so nothing is kept", () => {
+    expect(manifestLookupFilter(null)("SHA256E-s10--a.edf")).toBe(false);
+  });
+
+  test("the comparison over the kept entries equals the comparison over the whole listing", () => {
+    const whole = new Map<string, number>([
+      ["SHA256E-s10--a.edf", 10],
+      ["SHA256E-s3000-S1024-C1--big.edf", 1024],
+      ["SHA256E-s3000-S1024-C2--big.edf", 1024],
+      ["SHA256E-s3000-S1024-C3--big.edf", 952],
+      ["SHA256E-s99--stranger.edf", 99],
+    ]);
+    const keep = manifestLookupFilter(files);
+    const kept = new Map([...whole].filter(([key]) => keep(key)));
+    let bytes = 0;
+    for (const size of whole.values()) bytes += size;
+    const manifest = { version: "1.0.0", files };
+
+    expect(kept.size).toBe(4);
+    expect(computeVersionIntegrity(manifest, kept, { count: whole.size, bytes })).toEqual(
+      computeVersionIntegrity(manifest, whole),
+    );
+    // With no manifest the count of present objects comes from the totals, not the held map.
+    expect(computeVersionIntegrity(null, new Map(), { count: whole.size, bytes })).toEqual(
+      computeVersionIntegrity(null, whole),
+    );
   });
 });

@@ -182,6 +182,26 @@ describe("POST /archive-ready: 'ready' for the dataset's latest version", () => 
     expect(row.archive_status).toBe("ready");
     expect(row.archive_size).toBe(4242);
   });
+
+  test("an uppercase-V callback version applies against a bare stored latest", async () => {
+    const db = freshDb();
+    seedUser(db);
+    insertDataset(db, "nm000288");
+    insertVersion(db, "nm000288", "1.0.0", "2026-01-01 00:00:00");
+
+    const answer = await postArchiveReady(db, {
+      dataset_id: "nm000288",
+      status: "ready",
+      version: "V1.0.0",
+      size: 4343,
+    });
+
+    expect(answer.httpStatus).toBe(200);
+    expect(answer.applied).toBeUndefined();
+    const row = readArchiveRow(db, "nm000288");
+    expect(row.archive_status).toBe("ready");
+    expect(row.archive_size).toBe(4343);
+  });
 });
 
 describe("POST /archive-ready: 'ready' for an OLDER version, after the latest is already ready", () => {

@@ -26,6 +26,7 @@ import { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { spawn } from "bun";
 import { API_URL_OVERRIDE_ENV } from "../src/lib/api/client";
+import { requestUploadCredentials } from "../src/lib/api/data";
 import {
   type UploadProgress,
   readUploadProgress,
@@ -54,6 +55,8 @@ const scratch = makeScratch("upload-copy-request-shape");
 let standin: S3Standin;
 let cli: IsolatedCli;
 let env: Record<string, string>;
+/** What the backend names as a dataset's prefix, when not `<id>/objects`. */
+const NAMED_PREFIX = new Map<string, string>();
 
 function apiAnswer(req: RecordedRequest): Response {
   const match = /^\/datasets\/(nm\d{6})(\/.*)?$/.exec(req.path);
@@ -79,7 +82,11 @@ function apiAnswer(req: RecordedRequest): Response {
         session_token: "dummy-session-token",
         expiration: new Date(Date.now() + 2 * 3600_000).toISOString(),
       },
-      s3: { bucket: BUCKET, region: REGION, prefix: `${id}/objects` },
+      s3: {
+        bucket: BUCKET,
+        region: REGION,
+        prefix: NAMED_PREFIX.get(id) ?? `${id}/objects`,
+      },
     });
   }
   return Response.json({ error: "not stood in" }, { status: 404 });
@@ -401,6 +408,65 @@ describe(`after the remote is set up, the copy path asks S3 only for objects and
       expect(await main(bare)).toBe(await main(dir));
     }, 240_000);
   }
+});
+
+describe(`the backend names the place the data goes, on git-annex ${VERSION}`, () => {
+  // MUTATION: `${id}/objects` instead of `creds.s3.prefix` in openS3Remote or in the push.
+  test("a prefix under prepublish/ is the remote's, and every write and listing is under it", async () => {
+    const id = "nm099931";
+    const own = `prepublish/${id}/objects/`;
+    // The trailing slash is a form the server may send; the CLI uses one form.
+    NAMED_PREFIX.set(id, own);
+    // The server writes the marker of a staged prefix before it answers credentials for it.
+    const uuid = crypto.randomUUID();
+    standin.putObject(BUCKET, `${own}annex-uuid`, new TextEncoder().encode(uuid));
+    const outside = (entries: StandinLogEntry[]) =>
+      entries
+        .filter((e) => (e.op === "PutObject" || e.op === "ListObjectsV2") && !e.key.startsWith(own))
+        .map((e) => `${e.op} ${e.key}`);
+    const answered = await inProcess(() => requestUploadCredentials(id));
+    expect(answered.value.s3.prefix).toBe(`prepublish/${id}/objects`);
+    const { dir, bare } = await newDataset(id);
+    const first = writeData(dir, { "sub-01/eeg/a.edf": 4096 });
+
+    let from = standin.log.length;
+    const run = await upload(dir, id, first, first, null);
+    expect(run.status, run.text).toBe("ok");
+    expect(outside(since(from))).toEqual([]);
+    const remoteLog = await sh(dir, ["git", "show", "git-annex:remote.log"]);
+    expect(remoteLog).toContain(` fileprefix=${own} `);
+    expect(remoteLog).toStartWith(`${uuid} `);
+    const key = await sh(dir, ["git", "annex", "lookupkey", "sub-01/eeg/a.edf"]);
+    expect(standin.current(BUCKET, `${own}${key}`)?.data.length).toBe(4096);
+
+    writeData(dir, { "sub-02/eeg/b.edf": 2500 });
+    await sh(dir, ["git", "annex", "add", "sub-02/eeg/b.edf"]);
+    await sh(dir, ["git", "commit", "-q", "-m", "Add sub-02"]);
+    from = standin.log.length;
+    const pushed = await nemar(dir, ["dataset", "push"]);
+    expect(pushed.code, pushed.log).toBe(0);
+    const requests = since(from);
+    expect(requests.filter((e) => e.op === "PutObject")).toHaveLength(1);
+    expect(requests.filter((e) => e.op === "ListObjectsV2").length).toBeGreaterThan(0);
+    expect(outside(requests)).toEqual([]);
+    expect(await sh(bare, ["git", "rev-parse", "main"])).toBe(
+      await sh(dir, ["git", "rev-parse", "main"]),
+    );
+  }, 240_000);
+
+  test("another dataset's prefix stops the upload: no request to S3, and no advice to run it again", async () => {
+    const id = "nm099932";
+    NAMED_PREFIX.set(id, "nm099900/objects");
+    const { dir } = await newDataset(id);
+    const files = writeData(dir, { "sub-01/eeg/a.edf": 4096 });
+    const from = standin.log.length;
+    const run = await upload(dir, id, files, files, null);
+    expect(run.status).toBe("fail");
+    expect(since(from)).toEqual([]);
+    expect(run.text).toContain("which is not this dataset's storage. Update the NEMAR CLI (");
+    expect(run.text).toContain(`write to support@nemar.org about ${id}`);
+    expect(run.text).not.toContain("Re-run the command");
+  }, 60_000);
 });
 
 describe(`recorded files are judged by the listing alone, on git-annex ${VERSION}`, () => {

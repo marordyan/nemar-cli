@@ -1,0 +1,157 @@
+{
+  "provenance": "On 2026-12-18 UTC, `gh attestation verify` verified the exact manifest_text as the signed v0.1.16 CUDA image's cosign registry predicate (type `https://nemar.org/attestations/pipeline-manifest/v1`); the admitted release object was read with `nemar admin compute release show sha256:5c2e233abd828ae306c76659c9281a951102bd551c48ce6c457c200b04e6befd --json`, and the image digest and source commit match the public digest record signed by `image-nemar-python.yml` in https://github.com/nemarOrg/nemar-process/actions/runs/50068743507.",
+  "image": "ghcr.io/nemarorg/nemar-python@sha256:5c2e233abd828ae306c76659c9281a951102bd551c48ce6c457c200b04e6befd",
+  "source_commit": "6e3900e4d1c43e45ae144e6b908e9c753533682a",
+  "manifest_sha256": "925ba10ce0f0c781992524bfa678fbf707b1db6f0fa12a3a117c06a33188f38c",
+  "manifest_text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cuda\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\", \"signal_channels\"]}, {\"checkpoint\": \"preprocess\", \"steps\": [\"flatline\", \"drift\", \"line_noise_measure\", \"line_noise\", \"qc_amplitude\", \"bad_channels\", \"bad_windows\"]}, {\"checkpoint\": \"quality\", \"steps\": [\"qc\", \"signal\"]}], \"engine\": \"eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\", \"zarr\"], \"outputs\": {\"signals\": true}, \"plugins\": [], \"pre_checks\": [\"qc_amplitude\"], \"resources\": {\"memory\": {\"base_mib\": 256, \"bytes_per_channel_sample\": 88, \"cpu_percent\": 31, \"margin\": 1.25, \"max_width\": 8, \"rule\": \"nemar.width-memory.v1\"}}, \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b7\"}, {\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\", \"signal_channels\"]}, {\"checkpoint\": \"preprocess\", \"steps\": [\"floor_decisions\", \"flatline\", \"drift\", \"line_noise_measure\", \"line_noise\", \"qc_amplitude\", \"bad_channels\", \"bad_windows\", \"qc\", \"ica_eligibility\", \"iclabel_locations\", \"asr\", \"reref\"]}, {\"checkpoint\": \"ica\", \"steps\": [\"ica\"]}, {\"checkpoint\": \"iclabel\", \"steps\": [\"iclabel\"]}, {\"checkpoint\": \"quality\", \"steps\": [\"nemar-quality\", \"nemar-spectrum\"]}], \"engine\": \"eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51\", \"id\": \"nemar-ica\", \"inputs\": [\"bids\", \"zarr\"], \"plugins\": [{\"name\": \"nemar-quality\", \"version\": \"0.2.0\"}, {\"name\": \"nemar-spectrum\", \"version\": \"0.1.0\"}], \"pre_checks\": [\"floor_decisions\", \"qc_amplitude\", \"ica_eligibility\", \"iclabel_locations\"], \"terminal_exits\": {\"17\": \"ica_data_gated\", \"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b7\"}], \"provider\": \"nemar\", \"release\": \"0.1.16\", \"source\": {\"commit\": \"6e3900e4d1c43e45ae144e6b908e9c753533682a\", \"repository\": \"nemarOrg/nemar-process\"}}",
+  "version": {
+    "contract": {
+      "launch_spec": 3,
+      "progress": 1
+    },
+    "flavor": "cuda",
+    "format": "nemar.pipeline-manifest.v1",
+    "pipelines": [
+      {
+        "checkpoints": [
+          {
+            "checkpoint": "import",
+            "steps": [
+              "load",
+              "signal_channels"
+            ]
+          },
+          {
+            "checkpoint": "preprocess",
+            "steps": [
+              "flatline",
+              "drift",
+              "line_noise_measure",
+              "line_noise",
+              "qc_amplitude",
+              "bad_channels",
+              "bad_windows"
+            ]
+          },
+          {
+            "checkpoint": "quality",
+            "steps": [
+              "qc",
+              "signal"
+            ]
+          }
+        ],
+        "engine": "eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51",
+        "id": "nemar-floor",
+        "inputs": [
+          "bids",
+          "zarr"
+        ],
+        "outputs": {
+          "signals": true
+        },
+        "plugins": [],
+        "pre_checks": [
+          "qc_amplitude"
+        ],
+        "resources": {
+          "memory": {
+            "base_mib": 256,
+            "bytes_per_channel_sample": 88,
+            "cpu_percent": 31,
+            "margin": 1.25,
+            "max_width": 8,
+            "rule": "nemar.width-memory.v1"
+          }
+        },
+        "terminal_exits": {
+          "3": "nothing_to_process",
+          "7": "nothing_to_process"
+        },
+        "version": "1.0.0-b7"
+      },
+      {
+        "checkpoints": [
+          {
+            "checkpoint": "import",
+            "steps": [
+              "load",
+              "signal_channels"
+            ]
+          },
+          {
+            "checkpoint": "preprocess",
+            "steps": [
+              "floor_decisions",
+              "flatline",
+              "drift",
+              "line_noise_measure",
+              "line_noise",
+              "qc_amplitude",
+              "bad_channels",
+              "bad_windows",
+              "qc",
+              "ica_eligibility",
+              "iclabel_locations",
+              "asr",
+              "reref"
+            ]
+          },
+          {
+            "checkpoint": "ica",
+            "steps": [
+              "ica"
+            ]
+          },
+          {
+            "checkpoint": "iclabel",
+            "steps": [
+              "iclabel"
+            ]
+          },
+          {
+            "checkpoint": "quality",
+            "steps": [
+              "nemar-quality",
+              "nemar-spectrum"
+            ]
+          }
+        ],
+        "engine": "eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51",
+        "id": "nemar-ica",
+        "inputs": [
+          "bids",
+          "zarr"
+        ],
+        "plugins": [
+          {
+            "name": "nemar-quality",
+            "version": "0.2.0"
+          },
+          {
+            "name": "nemar-spectrum",
+            "version": "0.1.0"
+          }
+        ],
+        "pre_checks": [
+          "floor_decisions",
+          "qc_amplitude",
+          "ica_eligibility",
+          "iclabel_locations"
+        ],
+        "terminal_exits": {
+          "3": "nothing_to_process",
+          "7": "nothing_to_process",
+          "17": "ica_data_gated"
+        },
+        "version": "1.0.0-b7"
+      }
+    ],
+    "provider": "nemar",
+    "release": "0.1.16",
+    "source": {
+      "commit": "6e3900e4d1c43e45ae144e6b908e9c753533682a",
+      "repository": "nemarOrg/nemar-process"
+    }
+  }
+}

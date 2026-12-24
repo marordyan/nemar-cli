@@ -24,17 +24,21 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { PROVENANCE_PATH } from "../shared/privacy-correction-text";
 import { automaticPlanRefusal } from "../shared/repull-state";
 import { sourceSnapshotOf } from "../shared/source-snapshot";
-import { buildDoiBadge } from "../shared/standard-edits/readme";
+import { buildDoiBadge, planReadmeBadgeCommit } from "../shared/standard-edits/readme";
+import { httpUpstreamReader, scrubImportedTree } from "../src/lib/import-scrub";
 import { PLANNER_VERSION } from "../src/lib/repull/digest";
 import { gitBlobOid } from "../src/lib/repull/edits";
 import { assertAutomaticCounts } from "../src/lib/repull/execute/automatic";
 import { type PlanOptions, RepullCannotPlan, planRepull } from "../src/lib/repull/plan";
+import { versionCheck } from "../src/lib/repull/preflight";
 import { listBucketObjects } from "../src/lib/repull/sources";
 import { ADMIN_TOKEN, startGitHubStandin } from "./helpers/github-standin";
 import {
@@ -43,6 +47,7 @@ import {
   type LatestSnapshotStandin,
   NEMAR_ID,
   PATHS,
+  README_A,
   README_B,
   type RepullFixture,
   TAG_A,
@@ -208,6 +213,7 @@ describe("a plan from tag A to tag B over an imported mirror", () => {
 
   test("the counts that drive the digest", () => {
     expect(counts(body)).toMatchObject({
+      fif_attestation_carried: 0,
       copy_items: 2,
       copy_bytes: 3000 + 4256,
       copy_bytes_unknown: 0,
@@ -1029,6 +1035,298 @@ describe("the import's in-place edits are explained, and their near misses are n
   });
 });
 
+describe("re-pulls of a mirror with an unchecked FIF attestation", () => {
+  let fx: RepullFixture;
+  let upstream: string;
+  let mirror: string;
+  let note: string;
+  let publishedReadme: string;
+  const recording = "sub-01/meg/sub-01_task-unread_meg.fif";
+  const originalProvenance = '\uFEFF{\n  "files": []\n}\n';
+  const badge = buildDoiBadge(CONCEPT_DOI);
+
+  async function commit(repo: string, files: string[]): Promise<void> {
+    await gitIn(repo, ["-c", "annex.largefiles=nothing", "add", "--", ...files]);
+    await gitIn(repo, ["commit", "-qm", "Update fixture snapshot"]);
+  }
+
+  // Move only the disposable fixture's refs. Read by the planner through its local git remotes.
+  async function setRef(repo: string, ref: string, from: string): Promise<void> {
+    await gitIn(repo, ["fetch", "--no-tags", from, "HEAD"]);
+    await gitIn(repo, ["update-ref", ref, "FETCH_HEAD"]);
+  }
+
+  beforeAll(async () => {
+    fx = await buildRepullFixture({ noContributorEdits: true });
+    upstream = join(fx.root, "attested-upstream");
+    mirror = join(fx.root, "attested-mirror");
+    for (const [origin, work] of [
+      [fx.upstreamRepo, upstream],
+      [fx.originRepo, mirror],
+    ] as const) {
+      await gitIn(fx.root, ["clone", "--quiet", origin, work]);
+      await gitIn(work, ["config", "user.name", "NEMAR Test"]);
+      await gitIn(work, ["config", "user.email", "test@nemar.test"]);
+      await gitIn(work, ["annex", "init", "--quiet", "attested fixture"]);
+    }
+    await gitIn(upstream, ["checkout", "--quiet", "--detach", TAG_A]);
+    // The real FIF reader sees a file cut short inside its measurement info and subject blocks.
+    const header = Buffer.alloc(96);
+    const words = [
+      100, 31, 20, 0, 1, 0, 0, 0, 0, 104, 3, 4, 0, 100, 104, 3, 4, 0, 101, 104, 3, 4, 0, 106,
+    ];
+    words.forEach((word, index) => header.writeInt32BE(word, index * 4));
+    mkdirSync(dirname(join(upstream, recording)), { recursive: true });
+    writeFileSync(join(upstream, recording), header);
+    await gitIn(upstream, [
+      "-c",
+      "annex.largefiles=anything",
+      "annex",
+      "add",
+      "--quiet",
+      recording,
+    ]);
+    mkdirSync(dirname(join(upstream, PROVENANCE_PATH)), { recursive: true });
+    writeFileSync(join(upstream, PROVENANCE_PATH), originalProvenance);
+    writeFileSync(join(upstream, "README"), README_A.trimEnd());
+    await commit(upstream, [PROVENANCE_PATH, "README"]);
+    await setRef(fx.upstreamRepo, `refs/tags/${TAG_A}`, upstream);
+    const upstreamA = (await gitIn(upstream, ["rev-parse", "HEAD"])).trim();
+
+    await gitIn(mirror, ["fetch", "--no-tags", upstream, "HEAD"]);
+    await gitIn(mirror, ["checkout", "FETCH_HEAD", "--", recording, PROVENANCE_PATH]);
+    writeFileSync(join(mirror, "README.md"), README_A.trimEnd());
+    await commit(mirror, ["README.md", PROVENANCE_PATH, recording]);
+
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") ?? "");
+        if (!range) return new Response(header);
+        const start = Number(range[1]);
+        const end = Math.min(Number(range[2]), header.length - 1);
+        return new Response(header.subarray(start, end + 1), {
+          status: 206,
+          headers: { "Content-Range": `bytes ${start}-${end}/${header.length}` },
+        });
+      },
+    });
+    try {
+      const key = (await gitIn(mirror, ["annex", "lookupkey", recording])).trim();
+      const url = `http://127.0.0.1:${server.port}/recording`;
+      const scrubbed = await scrubImportedTree({
+        datasetPath: mirror,
+        nemarId: NEMAR_ID,
+        remoteName: "nemar-s3",
+        bucket: "nemar",
+        keyUrlMap: new Map([[key, url]]),
+        reader: httpUpstreamReader({ baseUrl: url }),
+        scope: new Set([recording, "README.md", PROVENANCE_PATH]),
+        unannexedData: [],
+        reimport: false,
+        skipData: false,
+        attestUnchecked: true,
+      });
+      expect(scrubbed.counts.fif_unchecked).toBe(1);
+    } finally {
+      server.stop(true);
+    }
+    note = JSON.parse(
+      readFileSync(join(mirror, PROVENANCE_PATH), "utf8").slice(1),
+    ).import_unchecked;
+    const publication = planReadmeBadgeCommit({
+      readmeContent: readFileSync(join(mirror, "README.md"), "utf8"),
+      doiBadge: badge,
+      conceptDoi: CONCEPT_DOI,
+      contentSourcePath: "README.md",
+    });
+    if (!publication.commit) throw new Error("fixture needs its publication badge");
+    publishedReadme = publication.content;
+    expect(publishedReadme.endsWith(`\n\n${note}\n`)).toBe(true);
+    writeFileSync(join(mirror, "README.md"), publishedReadme);
+    await commit(mirror, ["README.md"]);
+    await setRef(fx.originRepo, "refs/heads/main", mirror);
+
+    await gitIn(upstream, ["checkout", "--quiet", "--detach", TAG_B]);
+    await gitIn(upstream, ["checkout", upstreamA, "--", "README", PROVENANCE_PATH, recording]);
+    await commit(upstream, ["README", PROVENANCE_PATH, recording]);
+    await setRef(fx.upstreamRepo, `refs/tags/${TAG_B}`, upstream);
+  });
+
+  afterAll(() => fx?.cleanup());
+
+  test("keeps and explains the README and provenance when upstream leaves them alone", async () => {
+    const body = (await plan(fx)).body as Body;
+    for (const path of ["README", "README.md"]) {
+      expect(row(body, path)).toMatchObject({
+        class: "keep-ours",
+        explained_by_base: "readme-attestation-note",
+        target: { kind: "ours" },
+      });
+    }
+    expect(row(body, PROVENANCE_PATH)).toMatchObject({
+      class: "keep-ours",
+      explained_by_base: "provenance-unchecked-note",
+    });
+    expect(counts(body)).toMatchObject({
+      unexplained: 0,
+      conflicts: 0,
+      corrections: 0,
+      fif_attestation_carried: 1,
+    });
+  });
+
+  test("leaves an edited note unexplained", async () => {
+    const before = (await gitIn(mirror, ["rev-parse", "HEAD"])).trim();
+    try {
+      writeFileSync(
+        join(mirror, "README.md"),
+        publishedReadme.replace("could not read", "could not scan"),
+      );
+      await commit(mirror, ["README.md"]);
+      await setRef(fx.originRepo, "refs/heads/main", mirror);
+      const body = (await plan(fx)).body as Body;
+      expect(row(body, "README.md")).toMatchObject({
+        class: "correction",
+        explained_by_base: null,
+      });
+      expect(counts(body).fif_attestation_carried).toBe(0);
+    } finally {
+      await gitIn(mirror, ["reset", "--hard", before]);
+      await gitIn(fx.originRepo, ["update-ref", "refs/heads/main", before]);
+    }
+  });
+
+  test("a README symlink target cannot attest the recording", async () => {
+    const before = (await gitIn(mirror, ["rev-parse", "HEAD"])).trim();
+    try {
+      const readme = join(mirror, "README.md");
+      rmSync(readme);
+      symlinkSync(publishedReadme, readme);
+      await commit(mirror, ["README.md"]);
+      await setRef(fx.originRepo, "refs/heads/main", mirror);
+      const body = (await plan(fx)).body as Body;
+      expect(row(body, "README.md").class).toBe("correction");
+      expect(counts(body).fif_attestation_carried).toBe(0);
+    } finally {
+      await gitIn(mirror, ["reset", "--hard", before]);
+      await gitIn(fx.originRepo, ["update-ref", "refs/heads/main", before]);
+    }
+  });
+
+  test("a mismatched provenance note makes the plan unclean", async () => {
+    const before = (await gitIn(mirror, ["rev-parse", "HEAD"])).trim();
+    try {
+      const path = join(mirror, PROVENANCE_PATH);
+      writeFileSync(path, readFileSync(path, "utf8").replace("could not read", "could not scan"));
+      await commit(mirror, [PROVENANCE_PATH]);
+      await setRef(fx.originRepo, "refs/heads/main", mirror);
+      const body = (await plan(fx)).body as Body;
+      expect(row(body, PROVENANCE_PATH)).toMatchObject({
+        class: "correction",
+        explained_by_base: null,
+      });
+      expect(counts(body)).toMatchObject({ unexplained: 1, fif_attestation_carried: 0 });
+    } finally {
+      await gitIn(mirror, ["reset", "--hard", before]);
+      await gitIn(fx.originRepo, ["update-ref", "refs/heads/main", before]);
+    }
+  });
+
+  test("the README carries the attestation when upstream deletes provenance", async () => {
+    const before = (await gitIn(upstream, ["rev-parse", "HEAD"])).trim();
+    try {
+      rmSync(join(upstream, PROVENANCE_PATH));
+      await commit(upstream, [PROVENANCE_PATH]);
+      await setRef(fx.upstreamRepo, `refs/tags/${TAG_B}`, upstream);
+      const body = (await plan(fx)).body as Body;
+      expect(row(body, PROVENANCE_PATH)).toMatchObject({
+        class: "take-theirs",
+        deleted: true,
+        target: { kind: "absent" },
+      });
+      expect(counts(body)).toMatchObject({ unexplained: 0, fif_attestation_carried: 1 });
+    } finally {
+      await gitIn(upstream, ["reset", "--hard", before]);
+      await gitIn(fx.upstreamRepo, ["update-ref", `refs/tags/${TAG_B}`, before]);
+    }
+  });
+
+  test("carries the attestation into the README stub when upstream deletes its README", async () => {
+    const before = (await gitIn(upstream, ["rev-parse", "HEAD"])).trim();
+    try {
+      rmSync(join(upstream, "README"));
+      await commit(upstream, ["README"]);
+      await setRef(fx.upstreamRepo, `refs/tags/${TAG_B}`, upstream);
+      const collect = { computed: new Map<string, Buffer>() };
+      const body = (await plan(fx, { collect })).body as Body;
+      const readme = row(body, "README.md");
+      expect(readme).toMatchObject({
+        class: "take-theirs",
+        target: { kind: "git", computed: "readme-attestation-note" },
+      });
+      const doi = `10.18112/openneuro.${UPSTREAM_ID}.v${TAG_B}`;
+      const stub = [
+        "<!-- nemar:provenance -->",
+        "## Provenance",
+        "",
+        "This dataset is mirrored on NEMAR from OpenNeuro.",
+        "",
+        `- Source: [${UPSTREAM_ID}](https://openneuro.org/datasets/${UPSTREAM_ID})`,
+        `- DOI: [${doi}](https://doi.org/${doi})`,
+        "",
+      ].join("\n");
+      expect(collect.computed.get(readme.target.oid as string)).toEqual(
+        Buffer.from(`${badge}\n\n${stub}\n${note}\n`),
+      );
+      expect(counts(body).fif_attestation_carried).toBe(1);
+    } finally {
+      await gitIn(upstream, ["reset", "--hard", before]);
+      await gitIn(fx.upstreamRepo, ["update-ref", `refs/tags/${TAG_B}`, before]);
+    }
+  });
+
+  test("carries the exact note into an upstream README change and preserves the new provenance bytes", async () => {
+    const original = (await gitIn(upstream, ["rev-parse", "HEAD"])).trim();
+    try {
+      writeFileSync(join(upstream, "README"), README_B);
+      const provenanceB = '\uFEFF{\n  "files": [],\n  "revision": 2\n}\n';
+      writeFileSync(join(upstream, PROVENANCE_PATH), provenanceB);
+      await commit(upstream, ["README", PROVENANCE_PATH]);
+      await setRef(fx.upstreamRepo, `refs/tags/${TAG_B}`, upstream);
+      const collect = { computed: new Map<string, Buffer>() };
+      const body = (await plan(fx, { collect })).body as Body;
+      const readme = row(body, "README.md");
+      expect(readme).toMatchObject({
+        class: "take-theirs",
+        explained_by_base: "readme-attestation-note",
+      });
+      expect(collect.computed.get(readme.target.oid as string)).toEqual(
+        Buffer.from(`${badge}\n\n${README_B}\n${note}\n`),
+      );
+      const provenance = row(body, PROVENANCE_PATH);
+      expect(provenance).toMatchObject({
+        class: "take-theirs",
+        target: { kind: "git", computed: "provenance-unchecked-note" },
+      });
+      expect(collect.computed.get(provenance.target.oid as string)).toEqual(
+        Buffer.from(
+          `\uFEFF{\n  "files": [],\n  "revision": 2,\n  "import_unchecked": ${JSON.stringify(note)}\n}\n`,
+        ),
+      );
+      expect(counts(body)).toMatchObject({
+        unexplained: 0,
+        conflicts: 0,
+        corrections: 0,
+        fif_attestation_carried: 1,
+      });
+    } finally {
+      await gitIn(fx.upstreamRepo, ["update-ref", `refs/tags/${TAG_B}`, original]);
+    }
+  });
+});
+
 describe("the README family and the conflict and correction subtypes", () => {
   test("every subtype, and a README NEMAR edited that upstream changed", async () => {
     const fx = await buildRepullFixture({
@@ -1520,5 +1818,25 @@ describe("pipeline-owned paths (ADR 0111, the amendment of 2026-11-19)", () => {
     } finally {
       fx.cleanup();
     }
+  });
+});
+
+describe("the version check reads Version on main with a lowercase v only", () => {
+  test("a V1.0.0 Version on main is refused as a disagreement, not read as 1.0.0", () => {
+    const facts = versionCheck({
+      rows: [{ version: "1.0.0" }],
+      tags: ["v1.0.0"],
+      mainVersion: "V1.0.0",
+    });
+    expect(facts.check).toMatchObject({ status: "refused", code: "versions-disagree" });
+  });
+
+  test("the same version spelled v1.0.0 agrees", () => {
+    const facts = versionCheck({
+      rows: [{ version: "1.0.0" }],
+      tags: ["v1.0.0"],
+      mainVersion: "v1.0.0",
+    });
+    expect(facts.check).toMatchObject({ status: "ok" });
   });
 });

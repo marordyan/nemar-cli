@@ -21,36 +21,28 @@
  * remote and the mismatch, and nothing is verified.
  */
 
+import {
+  placeIsAmbiguous,
+  remoteLogFields,
+  uuidsNamedInRemoteLog,
+} from "../../../shared/annex-remote-log.js";
+import {
+  isStagedObjectsPrefix,
+  objectsWirePrefix,
+  otherObjectsPrefix,
+  publicStorageRoot,
+} from "../../../shared/storage-location.js";
 import { getDatasetIdFromRemote } from "./repo-state.js";
 import { runCommand } from "./run-command.js";
 import {
   type S3RemoteConfig,
   buildS3RemoteArgs,
+  fetchOriginAnnexBranch,
   loopbackTestEndpoint,
   readBucketAnnexUuid,
-  uuidsNamedInRemoteLog,
 } from "./s3-remote.js";
 
-/**
- * The configuration fields the git-annex branch's `remote.log` currently records for `uuid` (its
- * line with the latest timestamp), or null when it records none. Pure, for the test.
- */
-export function remoteLogFields(remoteLog: string, uuid: string): Map<string, string> | null {
-  let latest: { at: number; fields: Map<string, string> } | null = null;
-  for (const line of remoteLog.split("\n")) {
-    const tokens = line.trim().split(/\s+/).filter(Boolean);
-    if (tokens[0] !== uuid || tokens.length < 2) continue;
-    const fields = new Map<string, string>();
-    for (const token of tokens.slice(1)) {
-      const eq = token.indexOf("=");
-      if (eq > 0) fields.set(token.slice(0, eq), token.slice(eq + 1));
-    }
-    const at = Number.parseFloat((fields.get("timestamp") ?? "").replace(/s$/, ""));
-    const stamp = Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
-    if (!latest || stamp >= latest.at) latest = { at: stamp, fields };
-  }
-  return latest?.fields ?? null;
-}
+export { remoteLogFields };
 
 /**
  * The configuration fields `configureS3Remote` passes for `config`, as `remote.log` records them:
@@ -293,16 +285,15 @@ export function expectedFromS3Config(
 }
 
 /**
- * What NEMAR expects of the `nemar-s3` remote of dataset `datasetId` (`nm` or `on`) in a user's
- * clone: {@link expectedS3Remote} at `nemar/<id>/objects`, without the bucket marker, which a
- * user's clone has no credentials to read.
+ * What NEMAR expects of the `nemar-s3` remote of an `nm` or `on` dataset in a user's clone:
+ * {@link expectedS3Remote} at `prefix` in the `nemar` bucket, without the bucket marker, which a
+ * user's clone has no credentials to read. `prefix` is what the backend named, or the public root's
+ * `<id>/objects` where no answer names one ({@link defaultExpectedRemotes}).
  */
-export function expectedNemarS3Remote(datasetId: string): ExpectedRemote {
-  return expectedS3Remote(
-    { bucket: NEMAR_BUCKET, prefix: `${datasetId}/objects`, region: NEMAR_REGION },
-    undefined,
-    { marker: false },
-  );
+export function expectedNemarS3Remote(prefix: string): ExpectedRemote {
+  return expectedS3Remote({ bucket: NEMAR_BUCKET, prefix, region: NEMAR_REGION }, undefined, {
+    marker: false,
+  });
 }
 
 /**
@@ -343,16 +334,43 @@ export function expectedOpenNeuroPublicRemote(openneuroId: string): ExpectedRemo
  * (`getDatasetIdFromRemote`): `nemar-s3` for an `nm` or `on` dataset, and for an `on` dataset the
  * `s3-PUBLIC` it inherits from OpenNeuro (`on` and `ds` share the number). Empty for any other
  * origin, so nothing is vouched for by default there.
+ *
+ * `nemar-s3` is expected at the public root unless the server names another place
+ * ({@link stagedPlaceFromServer}). A caller that holds a server answer passes its own expectation, which
+ * replaces this one.
  */
 export async function defaultExpectedRemotes(path: string): Promise<ExpectedRemotes> {
   const id = await getDatasetIdFromRemote(path);
-  if (!id || !/^(nm|on)\d{6}$/.test(id)) return {};
+  if (!id) return {};
+  const staged = await stagedPlaceFromServer(path, id);
+  if (staged) return expectedFromS3Config(staged);
+  if (!/^(nm|on)\d{6}$/.test(id)) return {};
   return {
-    "nemar-s3": expectedNemarS3Remote(id),
+    "nemar-s3": expectedNemarS3Remote(objectsWirePrefix(publicStorageRoot(id))),
     ...(id.startsWith("on")
       ? { "s3-PUBLIC": expectedOpenNeuroPublicRemote(`ds${id.slice(2)}`) }
       : {}),
   };
+}
+
+/**
+ * Where the server says the dataset is stored, when this clone records its `nemar-s3` under
+ * `prepublish/` and the server names a place there too; null otherwise. What the clone records only
+ * decides whether to ask: a place is never accepted because a clone names it, and a server that does not
+ * answer (nobody signed in, no access, a public dataset) leaves the remote refused.
+ */
+async function stagedPlaceFromServer(
+  path: string,
+  datasetId: string,
+): Promise<Pick<S3RemoteConfig, "bucket" | "prefix" | "region"> | null> {
+  const log = await remoteLogAt(path, "refs/heads/git-annex").catch(() => "");
+  const recordedStaged = uuidsNamedInRemoteLog(log, "nemar-s3").some((uuid) =>
+    isStagedObjectsPrefix(remoteLogFields(log, uuid)?.get("fileprefix") ?? ""),
+  );
+  if (!recordedStaged) return null;
+  const { askObjectsPlace } = await import("../api/data.js");
+  const answer = await askObjectsPlace(datasetId);
+  return "place" in answer && isStagedObjectsPrefix(answer.place.prefix) ? answer.place : null;
 }
 
 /**
@@ -509,13 +527,16 @@ export async function listedPlaceProblem(
   return problem === null ? null : notShown(problem);
 }
 
+/** The confirmation `git annex verifyremote` asks for, when there is a change to confirm. */
+const SAFE_NONCE = /--safe (\d+)/;
+
 /**
  * Run `git annex verifyremote <name>` and confirm it with the nonce it prints, so git-annex lets
  * pushes and transfers through again. Only for a remote {@link verifyExpectedRemotes} matched.
  */
 async function vouchFor(path: string, name: string): Promise<void> {
   const asked = await runCommand(["git", "annex", "verifyremote", name], { cwd: path });
-  const nonce = /--safe (\d+)/.exec(`${asked.stdout}\n${asked.stderr}`)?.[1];
+  const nonce = SAFE_NONCE.exec(`${asked.stdout}\n${asked.stderr}`)?.[1];
   if (!nonce) {
     throw new Error(
       `git annex verifyremote ${name} did not offer a confirmation (${asked.stderr.trim() || asked.stdout.trim()})`,
@@ -527,6 +548,161 @@ async function vouchFor(path: string, name: string): Promise<void> {
   if (safe.exitCode !== 0) {
     throw new Error(`git annex verifyremote ${name} --safe failed: ${safe.stderr.trim()}`);
   }
+}
+
+/**
+ * Make git-annex use the configuration this clone's git-annex branch records for `name`. Once a remote
+ * is verified, git-annex 10.20261113 and later goes on using the configuration it verified, whatever is
+ * fetched and merged later, until `verifyremote` accepts the change; `listedPlaceProblem` reads the
+ * record, so without this the record would say one place and the files would go to another. Called only
+ * for a record that was just found to be the place the server names. A remote git-annex holds
+ * unverified is left to {@link verifyExpectedRemotes}. Returns why it could not be done, or null.
+ */
+async function useRecordedConfiguration(path: string, name: string): Promise<string | null> {
+  const state = (
+    await runCommand(["git", "config", "--get", `remote.${name}.annex-verified`], { cwd: path })
+  ).stdout.trim();
+  if (state !== "verified") return null;
+  const asked = await runCommand(["git", "annex", "verifyremote", name], { cwd: path });
+  if (asked.exitCode !== 0) {
+    return `git-annex did not say whether it uses the recorded configuration of ${name} (${asked.stderr.trim()})`;
+  }
+  if (!SAFE_NONCE.test(`${asked.stdout}\n${asked.stderr}`)) return null; // Nothing changed.
+  try {
+    await vouchFor(path, name);
+    return null;
+  } catch (error) {
+    return `git-annex did not take the new configuration of ${name}: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * {@link listedPlaceProblem}, asked a second time with origin's git-annex branch fetched and merged when
+ * the first answer is a problem, and then made true of the remote git-annex uses
+ * ({@link useRecordedConfiguration}). A dataset that moved keeps its remote and gets a new `fileprefix`
+ * on that branch (ADR 0194), so a clone from before the move only has to take it; the merge is
+ * git-annex's own and loses nothing recorded here. What it returns says what a person can still do.
+ */
+export async function placeProblemAfterFetch(
+  path: string,
+  name: string,
+  listed: { bucket: string; prefix: string; region: string },
+): Promise<string | null> {
+  const before = await listedPlaceProblem(path, name, listed);
+  if (before === null && (await recordIsAmbiguous(path, name))) {
+    await fetchOriginAnnexBranch(path);
+    await takeOriginsPlace(path, name, listed);
+  }
+  if (before !== null) {
+    const origin = await fetchOriginAnnexBranch(path);
+    if (origin.state !== "merged") {
+      const why = origin.error ? `could not be fetched: ${origin.error}` : "is not there yet";
+      return `${before}. If the dataset was moved, its git-annex branch at origin says where to, and that branch ${why}`;
+    }
+    let after = await listedPlaceProblem(path, name, listed);
+    if (after !== null && (await takeOriginsPlace(path, name, listed))) {
+      after = await listedPlaceProblem(path, name, listed);
+    }
+    if (after !== null) {
+      return `${after}. The git-annex branch at origin was fetched and does not change this, so running the command again will not either; write to support@nemar.org`;
+    }
+  }
+  return useRecordedConfiguration(path, name);
+}
+
+/** Whether this clone records two places for `name` under one date ({@link placeIsAmbiguous}). */
+async function recordIsAmbiguous(path: string, name: string): Promise<boolean> {
+  const log = await remoteLogAt(path, "refs/heads/git-annex").catch(() => "");
+  return uuidsNamedInRemoteLog(log, name).some((uuid) => placeIsAmbiguous(log, uuid));
+}
+
+/**
+ * Record `listed` for `name` in this clone when origin's git-annex branch records it there and only this
+ * clone's own does not. `git annex enableremote`, run in a clone that had not taken a move yet, writes the
+ * old configuration again with today's date, and git-annex goes by the latest line, so a merge does not
+ * help; nor does it when both have one date, and then this writes a later line. The uuid has to be the one enabled here; the rest is git-annex's to write. True when it did.
+ */
+async function takeOriginsPlace(
+  path: string,
+  name: string,
+  listed: { bucket: string; prefix: string; region: string },
+): Promise<boolean> {
+  const recorded = checkRecordedRemote(
+    await remoteLogAt(path, "refs/remotes/origin/git-annex").catch(() => ""),
+    name,
+    expectedS3Remote(listed, undefined, { marker: false }).fields,
+    expectedS3Remote(listed, undefined, { marker: false }).optional,
+  );
+  if ("problem" in recorded || recorded.uuid === null) return false;
+  const log = await remoteLogAt(path, "refs/heads/git-annex").catch(() => "");
+  const own = remoteLogFields(log, recorded.uuid);
+  const from = own?.get("fileprefix")?.replace(/\/$/, "");
+  const to = listed.prefix.replace(/\/$/, "");
+  // Only between the dataset's own two places, in either direction: published, or moved to `prepublish/`.
+  if (own?.get("name") !== name || from === undefined) return false;
+  const ambiguous = from === to && placeIsAmbiguous(log, recorded.uuid);
+  if (otherObjectsPrefix(to) !== from && !ambiguous) return false;
+  // A public address that spells the old prefix out moves with it, as it did at origin.
+  const publicUrl = own.get("publicurl");
+  const taken = await runCommand(
+    [
+      "git",
+      "annex",
+      "enableremote",
+      name,
+      `fileprefix=${to}/`,
+      ...(publicUrl?.includes(from) ? [`publicurl=${publicUrl.replaceAll(from, to)}`] : []),
+    ],
+    { cwd: path },
+  );
+  return taken.exitCode === 0;
+}
+
+/**
+ * What has to happen before `git annex enableremote` may run in this clone, which writes the
+ * configuration the clone records back with today's date: run over a record from before the dataset was
+ * published, or moved to `prepublish/` (ADR 0194), it would undo the move for this clone, and for everybody
+ * once it is pushed.
+ *
+ * `listed` is where the server says the objects are, when it was asked. Without it, a clone that records
+ * the staged place takes origin's git-annex branch, which is all a person who is not signed in has. A clone
+ * that records the public place asks nobody and answers `enable`, as does one with no such remote: a dataset
+ * that moved to `prepublish/` is private, and nobody is told of a private one without being signed in.
+ *
+ * `enabled`: leave it as it is, git-annex knows the remote. `problem`: neither; the sentence says why.
+ */
+export async function beforeEnablingRemote(
+  path: string,
+  name: string,
+  listed?: { bucket: string; prefix: string; region: string },
+): Promise<{ next: "enable" } | { next: "enabled" } | { problem: string }> {
+  const log = await remoteLogAt(path, "refs/heads/git-annex").catch(() => "");
+  const uuids = uuidsNamedInRemoteLog(log, name);
+  const recorded = uuids.length === 1 ? remoteLogFields(log, uuids[0] as string) : null;
+  const prefix = recorded?.get("fileprefix")?.replace(/\/$/, "");
+  if (!recorded || prefix === undefined) return { next: "enable" };
+  if (listed) {
+    const known = !placeIsAmbiguous(log, uuids[0] as string);
+    if (known && prefix === listed.prefix.replace(/\/$/, "")) return { next: "enable" };
+    const problem = await placeProblemAfterFetch(path, name, listed);
+    return problem === null ? { next: "enable" } : { problem };
+  }
+  if (!isStagedObjectsPrefix(prefix)) return { next: "enable" };
+  const id = await getDatasetIdFromRemote(path);
+  const bucket = recorded.get("bucket");
+  if (id && bucket) {
+    const problem = await placeProblemAfterFetch(path, name, {
+      bucket,
+      prefix: objectsWirePrefix(publicStorageRoot(id)),
+      region: recorded.get("datacenter") ?? NEMAR_REGION,
+    });
+    if (problem === null) return { next: "enable" };
+  }
+  // Not published as far as anybody here can say.
+  const enabled = await runCommand(["git", "config", "--get", `remote.${name}.annex-uuid`], {
+    cwd: path,
+  });
+  return { next: enabled.stdout.trim() === uuids[0] ? "enabled" : "enable" };
 }
 
 /**
@@ -578,19 +754,30 @@ export function wayForward(name: string): string {
 
 /**
  * What a copy with credentials expects: the dataset's `nemar-s3` ({@link expectedS3Remote} at
- * `nemar/<id>/objects`) with its bucket marker read using those credentials, for an `nm` or `on`
- * dataset `origin` names; nothing otherwise (the defaults then apply, without the marker).
+ * `nemar/<id>/objects`, or the staged place the server names, {@link stagedPlaceFromServer}) with its
+ * bucket marker read using those credentials, for an `nm` or `on` dataset `origin` names; nothing
+ * otherwise (the defaults then apply, without the marker).
  */
 export async function expectedForCopy(
   path: string,
   credentialsEnv: Record<string, string> | undefined,
 ): Promise<ExpectedRemotes> {
   if (!credentialsEnv) return {};
+  // Nothing to vouch for, so nothing to ask the server before each batch of an upload.
+  const unverified = await unverifiedSpecialRemotes(path).catch(() => null);
+  if (unverified?.length === 0) return {};
   const id = await getDatasetIdFromRemote(path);
-  if (!id || !/^(nm|on)\d{6}$/.test(id)) return {};
+  if (!id) return {};
+  const staged = await stagedPlaceFromServer(path, id);
+  if (staged) return expectedFromS3Config(staged, credentialsEnv);
+  if (!/^(nm|on)\d{6}$/.test(id)) return {};
   return {
     "nemar-s3": expectedS3Remote(
-      { bucket: NEMAR_BUCKET, prefix: `${id}/objects`, region: NEMAR_REGION },
+      {
+        bucket: NEMAR_BUCKET,
+        prefix: objectsWirePrefix(publicStorageRoot(id)),
+        region: NEMAR_REGION,
+      },
       credentialsEnv,
     ),
   };

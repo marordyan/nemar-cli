@@ -96,3 +96,8 @@ The cases are covered in `backend/test/public-gate-purge-paths.test.ts`.
 - Read on nemar-cli `dev` at `b75a65ca`: `backend/src/routes/zarr-data.ts` (the redirect before D1, `isRedirectCandidate`, `s3PublicUrl`, `allowedOrigin`, `corsHeaders`, the Range cache), `backend/src/middleware/rateLimit.ts` (the data-plane bucket and `observeOnly`), `backend/src/routes/quality.ts` (the tag `nemar-dq-{id}`), `backend/src/services/quality-documents.ts` (`QUALITY_DATASET_GATE_SQL`), `backend/src/services/compute-derivatives.ts` (`TAKEDOWN_SQL`), `backend/src/services/compute-product-location.ts` (`derivativeFileRef`, `readStoreObject` with its range), `shared/contract/derivatives.ts` (`DERIVATIVE_FOLDER_RE`, `DERIVATIVE_PUBLIC_PREFIX`) and `shared/contract/derivative-public-view.ts` (`isPrivate`, the public description).
 - ADR 0175 decisions 2, 6, 7 and 8; ADR 0176 decisions 6 and 9; ADR 0137 decision 7; ADR 0145; ADR 0174.
 - Tested by `backend/test/derivatives-host.test.ts` through the real Worker, a bun:sqlite D1 with every migration and an S3 stand-in that answers `Range`.
+
+## Amendment (release provenance)
+
+The folder answer and page use the public description to identify the recipe, engine and image that made it.
+When `GeneratedBy.release` is present, they also name the pipeline release.

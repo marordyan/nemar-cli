@@ -117,9 +117,8 @@ describe("nemar admin users revoke: addressing", () => {
       const result = await runCli(["admin", "users", "revoke", "--id", "31", "--yes"], server.url);
       expect(result.exitCode).toBe(0);
       expect(server.requests).toContain("/admin/revoke/by-id/31");
-      // The account has no username, so every line the admin sees names the id
-      // instead. (The spinner writes to stderr; the warning block to stdout.)
-      expect(result.stdout).toContain("Revoking access for: user id 31");
+      // The warning and the success spinner both identify the nameless account by id.
+      expect(result.stderr).toContain("Revoking access for: user id 31");
       expect(result.stderr).toContain("Revoked access for user id 31");
     } finally {
       server.stop();

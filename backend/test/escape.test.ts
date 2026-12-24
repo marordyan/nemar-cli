@@ -10,7 +10,7 @@
  *     broadcast.ts's exported, pure buildBroadcastHtml. Every send*Email
  *     builder in backend/src/services/email.ts inlines its HTML into a
  *     local variable and immediately hands it to the private (non-exported)
- *     sendEmail(), which performs a real network fetch to Resend -- there is
+ *     sendEmail(), which sends through the EMAIL binding. There is
  *     no way to obtain the built HTML without sending mail. buildBroadcastHtml
  *     is the pure email-template entry point the brief calls out as the
  *     fallback for exactly this shape.

@@ -129,7 +129,15 @@ function problemsOf(read: HeaderRead): string[] | null {
   return read.ok ? null : read.problems;
 }
 
-function issueLines(spec: unknown): string[] | null {
+/** The rule for a field that takes listed values: zod 4 reports an enum and a literal alike. */
+function allowedValues(values: readonly unknown[]): string {
+  return values.length === 1
+    ? `must be ${String(values[0])}`
+    : `must be one of ${values.map(String).join(", ")}`;
+}
+
+/** What is wrong with a drafted job specification, one `field: rule` line each; null when it parses. */
+export function jobSpecIssueLines(spec: unknown): string[] | null {
   const parsed = JobSpecSchema.safeParse(spec);
   if (parsed.success) return null;
   return parsed.error.issues.map((issue) => {
@@ -139,8 +147,8 @@ function issueLines(spec: unknown): string[] | null {
     const message =
       issue.code === "custom" && issue.message
         ? issue.message
-        : issue.code === "invalid_enum_value"
-          ? `must be one of ${issue.options.join(", ")}`
+        : issue.code === "invalid_value"
+          ? allowedValues(issue.values)
           : issue.code === "too_small" || issue.code === "too_big"
             ? "is out of range"
             : "is not valid";
@@ -324,7 +332,7 @@ function prepare(input: PrepareInput): PrepareResult {
   const withCode = kind !== "none";
   const placeholder = { size: 1, sha256: "0".repeat(64) };
   const draft = { ...base, ...(withCode ? { bundle: placeholder } : {}) };
-  const issues = issueLines(draft);
+  const issues = jobSpecIssueLines(draft);
   if (issues)
     return {
       ok: false,

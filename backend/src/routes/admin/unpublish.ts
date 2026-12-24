@@ -15,8 +15,8 @@
  * stays in the 2xx range so the CLI gets the structured result back and reports it as a failure.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { zValidator } from "../../middleware/validator";
 import { deferFromContext } from "../../services/public-gate";
 import { type UnpublishResult, unpublishDataset } from "../../services/unpublish";
 import type { AdminRouter } from "./shared";

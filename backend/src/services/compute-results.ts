@@ -112,7 +112,6 @@ export async function sendComputeResultsReadyEmail(
     person.email,
     "Your NEMAR compute job has finished",
     html,
-    env.RESEND_API_KEY ?? "",
     fromEmail,
     replyTo,
     isDev,

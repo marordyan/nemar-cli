@@ -174,7 +174,7 @@ describe("the closed list NEMAR vouches against", () => {
         expect(args.filter((a) => a.startsWith("protocol="))).toEqual(["protocol=https"]);
         // A real-AWS-shaped nemar-s3 still verifies, and one at that endpoint does not.
         expect(
-          check(NEMAR_SETS[0] as string, "nemar-s3", expectedNemarS3Remote("nm000133")),
+          check(NEMAR_SETS[0] as string, "nemar-s3", expectedNemarS3Remote("nm000133/objects")),
         ).toEqual({
           uuid: U,
         });
@@ -182,9 +182,9 @@ describe("the closed list NEMAR vouches against", () => {
           "host=s3.amazonaws.com",
           "host=127.0.0.1",
         );
-        expect(check(atEndpoint, "nemar-s3", expectedNemarS3Remote("nm000133"))).toHaveProperty(
-          "problem",
-        );
+        expect(
+          check(atEndpoint, "nemar-s3", expectedNemarS3Remote("nm000133/objects")),
+        ).toHaveProperty("problem");
       } finally {
         if (saved === undefined) Reflect.deleteProperty(process.env, "AWS_ENDPOINT_URL_S3");
         else process.env.AWS_ENDPOINT_URL_S3 = saved;
@@ -221,7 +221,9 @@ describe("the closed list NEMAR vouches against", () => {
   test("every field set the fleet sample records is accepted", () => {
     aws(() => {
       for (const line of NEMAR_SETS) {
-        expect(check(line, "nemar-s3", expectedNemarS3Remote("nm000133"))).toEqual({ uuid: U });
+        expect(check(line, "nemar-s3", expectedNemarS3Remote("nm000133/objects"))).toEqual({
+          uuid: U,
+        });
       }
       for (const line of PUBLIC_SETS) {
         expect(check(line, "s3-PUBLIC", expectedOpenNeuroPublicRemote("ds004745"))).toEqual({
@@ -233,7 +235,7 @@ describe("the closed list NEMAR vouches against", () => {
 
   test("legitimate variants of the same place are accepted", () => {
     aws(() => {
-      const e = expectedNemarS3Remote("nm099999");
+      const e = expectedNemarS3Remote("nm099999/objects");
       for (const extra of [
         // e2e-test.ts records the bucket URL followed by the prefix.
         "publicurl=https://nemar.s3.us-east-2.amazonaws.com/nm099999/objects",
@@ -250,7 +252,7 @@ describe("the closed list NEMAR vouches against", () => {
 
   test("anything else is another remote", () => {
     aws(() => {
-      const nemar = expectedNemarS3Remote("nm000133");
+      const nemar = expectedNemarS3Remote("nm000133/objects");
       const refused: Array<[string, string]> = [
         [`${NEMAR_BASE} chunk=1MiB`, "chunk=1MiB is not expected"],
         [`${NEMAR_BASE} embedcreds=yes`, "embedcreds=yes is not expected"],

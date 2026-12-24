@@ -26,8 +26,8 @@ fixture files are only read, never modified.
 """
 
 import json
-import struct
 import shutil
+import struct
 import tempfile
 from pathlib import Path
 
@@ -67,9 +67,7 @@ def patch_index_checksum(path: Path, n_inner: int) -> str:
 
 
 def main() -> None:
-    n_inner = json.loads((FIXTURES / "nm099500-expected.json").read_text())[
-        "n_inner_per_shard"
-    ]
+    n_inner = json.loads((FIXTURES / "nm099500-expected.json").read_text())["n_inner_per_shard"]
     with tempfile.TemporaryDirectory() as tmp:
         store_dir = Path(tmp) / "store"
         array_dir = store_dir / "level0"

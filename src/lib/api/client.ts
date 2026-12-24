@@ -74,7 +74,8 @@ const ERROR_OBJECT_TEXT_LIMIT = 500;
 
 /**
  * The text of a response's `error` field (#1840). A string is itself. An object is what a failed
- * `@hono/zod-validator` parse sends, the ZodError, whose first issue is shown as `path: message`
+ * request validation sends (`validationFailureBody` in `backend/src/middleware/validator.ts`:
+ * `{ name: "ZodError", issues }`), whose first issue is shown as `path: message`
  * (just the message when the path is empty); any other object is JSON text. Both are bounded to
  * `ERROR_OBJECT_TEXT_LIMIT` characters. Never `[object Object]`.
  */
@@ -104,14 +105,14 @@ function boundErrorText(text: string): string {
 }
 
 /**
- * The methods a transient answer is retried for: reads only. Every other method is sent once,
- * whatever the answer, because a write that reached the server before it failed must not be repeated.
+ * A transient 503 is retried for reads only: a failed write may already have run.
+ * A 429 refusal is separate and may be retried for any method within the server's short wait.
  */
 const TRANSIENT_RETRY_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
 
-/** The longest `Retry-After` a read waits out before its next attempt, in seconds. */
+/** The longest Retry-After waited out before the next attempt (a 503 read or any 429), in seconds. */
 const TRANSIENT_RETRY_AFTER_CAP_SECONDS = 30;
-/** Retries after a transient 503 (so at most three attempts). */
+/** Retries after a transient 503 or short 429 refusal (at most three attempts). */
 const TRANSIENT_RETRY_AFTER_MAX_RETRIES = 2;
 
 /**
@@ -126,15 +127,24 @@ function retryAfterSecondsOf(response: Response): number | undefined {
 }
 
 /**
- * The seconds to wait before sending a read again, or null when its answer is not transient. Only
+ * A 429 is retried only for a numeric Retry-After of at most 30 seconds.
+ * For 503, the seconds to wait before sending a read again, or null. Only
  * the contract of the decision "A transient backend condition answers 503 with Retry-After" counts:
  * a 503 with a numeric `Retry-After` whose body is not maintenance (`mode` is `read-only` or `full`,
  * which becomes a `MaintenanceError` at once). Any other 5xx is sent once: several routes answer a
  * 500, 502 or bare 503 on purpose, with a meaning the caller reads. A network failure (status 0)
  * never gets here; callers classify it.
  */
-function transientRetryWaitSeconds(response: Response, rawBody: string): number | null {
-  if (response.status !== 503) return null;
+function transientRetryWaitSeconds(
+  response: Response,
+  rawBody: string,
+  retryableRead: boolean,
+): number | null {
+  if (response.status === 429) {
+    const wait = retryAfterSecondsOf(response);
+    return wait !== undefined && wait <= TRANSIENT_RETRY_AFTER_CAP_SECONDS ? wait : null;
+  }
+  if (!retryableRead || response.status !== 503) return null;
   const retryAfter = retryAfterSecondsOf(response);
   if (retryAfter === undefined) return null;
   let mode: unknown;
@@ -200,9 +210,8 @@ async function waitBeforeRetry(
 }
 
 /**
- * The fetch options of `request()`, plus `retryTransient`: false sends a read once even when it is
- * answered with a transient 503 (a fire-and-forget read, or a caller that waits out `Retry-After` in
- * its own loop). True by default; a write is never retried either way.
+ * The fetch options of `request()`, plus `retryTransient`: false opts out of both 429 and 503
+ * retries for callers with their own retry ladder. True by default; 503 writes are never retried.
  */
 export type RequestOptions = RequestInit & { retryTransient?: boolean };
 
@@ -331,8 +340,8 @@ export async function request<T>(
       });
     }
     const retryWaitSeconds =
-      retryable && attempt <= TRANSIENT_RETRY_AFTER_MAX_RETRIES
-        ? transientRetryWaitSeconds(response, rawBody)
+      retryTransient && attempt <= TRANSIENT_RETRY_AFTER_MAX_RETRIES
+        ? transientRetryWaitSeconds(response, rawBody, retryable)
         : null;
     if (isDebugEnabled()) {
       recordHttpExchange({
@@ -359,6 +368,16 @@ export async function request<T>(
     await waitBeforeRetry(retryWaitSeconds, response, options.signal ?? undefined);
     attempt += 1;
     ({ response, rawBody, retryWaitSeconds } = await sendOnce(attempt));
+  }
+
+  // Only a caller that has NOT opted out hears the wait: one that runs its own retry ladder
+  // (the background completion refresh, the compute wait loop, the approval loop) passes
+  // `retryTransient: false` and already gets `retryAfterSeconds` on the thrown `ApiError`.
+  if (retryTransient && response.status === 429) {
+    const wait = retryAfterSecondsOf(response);
+    if (wait !== undefined) {
+      process.stderr.write(`NEMAR answered 429; retry after ${wait} s.\n`);
+    }
   }
 
   if (responseMode === "text" && response.ok) {

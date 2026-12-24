@@ -263,6 +263,23 @@ describe("the sweep never de-anonymizes a concealed deposit", () => {
     db.close();
   });
 
+  test.each(["prepublish", "promoting"])(
+    "nor completes one of a dataset still stored at %s, and goes on to the next",
+    async (location) => {
+      const db = freshDb();
+      seedDataset(db, "nm099821", CONCEALED_DOI, 0);
+      db.query("UPDATE datasets SET storage_location = ?").run(location);
+      seedDataset(db, "nm099822", STUCK_DOI, 0);
+      ezid.set(`doi:${CONCEALED_DOI}`, "reserved");
+      ezid.set(`doi:${STUCK_DOI}`, "reserved");
+
+      await reconcileReservedVersionDois(env(db));
+
+      expect(ezidWrites).toEqual([{ identifier: `doi:${STUCK_DOI}`, status: "public" }]);
+      db.close();
+    },
+  );
+
   test("the candidate query does not hide the anonymous row from the check", async () => {
     // The exclusion is `isAnonymous(row)` in the loop, deliberately NOT a
     // predicate in the WHERE clause: the sibling sweeps all key off

@@ -794,7 +794,7 @@ describe("the owner takes one derivative down", () => {
     const sync = await syncDerivatives(env);
     expect(sync).toMatchObject({ available: true, restored: 0, duplicate: 1, later: 0 });
     const skip = await env.DB.prepare(
-      "SELECT word, held_by FROM compute_derivative_skips WHERE stamp_id = ?1",
+      "SELECT derivative_skip AS word, derivative_held_by AS held_by FROM compute_pipeline_stamps WHERE id = ?1",
     )
       .bind(again)
       .first<{ word: string; held_by: number }>();

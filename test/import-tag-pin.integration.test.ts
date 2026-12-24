@@ -18,6 +18,9 @@ import { cloneOpenNeuroAtTag, openNeuroMirrorUrl } from "../src/lib/import-openn
 import { fetchOpenNeuroLatestTag } from "../src/lib/openneuro";
 import { makeScratch, run } from "./helpers/annex-repo";
 import { useTestGitIdentity } from "./helpers/git-identity";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(["openneuro.org"], "Read the latest snapshot tag from the OpenNeuro API.");
 
 const DATASET = "ds000001";
 const scratch = makeScratch("import-tag-pin-live");

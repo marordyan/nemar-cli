@@ -295,7 +295,7 @@ const env = (quiet: boolean): Bindings =>
     ENVIRONMENT: quiet ? "test" : "production",
     COMPUTE_ENABLED: "1",
     COMPUTE_RUNNERS_ENABLED: "1",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
     WEB_SESSION_COOKIE_DOMAIN: "",
   }) as unknown as Bindings;
 

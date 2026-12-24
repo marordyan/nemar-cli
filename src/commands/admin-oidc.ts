@@ -72,6 +72,7 @@ import {
   rotateOidcKeys,
 } from "../lib/api/oidc.js";
 import { confirm } from "../lib/confirm.js";
+import { writeJson } from "../lib/json-output.js";
 import { clip, plain } from "../lib/terminal-text.js";
 
 /** Whole minutes of a cache lifetime in seconds, as the help says it ("5 minutes"). */
@@ -134,7 +135,7 @@ async function run<T>(
   }
 }
 
-const printJson = (value: unknown): void => console.log(JSON.stringify(value, null, 2));
+const printJson = async (value: unknown): Promise<void> => await writeJson(value, 2);
 
 /** A comma-separated list, trimmed, with empty items dropped. */
 function list(value: string): string[] {
@@ -542,7 +543,7 @@ clientsCommand
     );
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     const out = say(false);
@@ -564,7 +565,7 @@ clientsCommand
     const result = await run(json, "list the clients", listOidcClients);
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     if (result.clients.length === 0) {
@@ -584,7 +585,7 @@ clientsCommand
     const result = await run(json, "show the client", () => getOidcClient(clientId));
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     for (const line of clientLines(result.client)) console.log(line);
@@ -610,7 +611,7 @@ clientsCommand
     );
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     const out = say(false);
@@ -647,7 +648,7 @@ clientsCommand
     const result = await run(json, "disable the client", () => disableOidcClient(clientId));
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     const out = say(false);
@@ -674,7 +675,7 @@ keysCommand
     const result = await run(json, "list the signing keys", listOidcKeys);
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     if (result.keys.length === 0) {
@@ -709,7 +710,7 @@ keysCommand
     );
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     const out = say(false);
@@ -745,7 +746,7 @@ keysCommand
     const result = await run(json, "revoke the signing key", () => revokeOidcKey(kid));
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     say(false)(
@@ -804,7 +805,7 @@ oidcCommand
       );
       if (!result) return;
       if (json) {
-        printJson(result);
+        await printJson(result);
         return;
       }
       const out = say(false);
@@ -842,7 +843,7 @@ oidcCommand
     );
     if (!result) return;
     if (json) {
-      printJson(result);
+      await printJson(result);
       return;
     }
     const counts = OIDC_LOGOUT_STATUSES.map((s) => `${s} ${result.counts[s] ?? 0}`).join(", ");

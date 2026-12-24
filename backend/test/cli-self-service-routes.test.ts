@@ -15,8 +15,7 @@
  * `signCliState`. The two external boundaries are reached through the
  * bindings production already uses to point at a mirror: ORCID is orcid-mock,
  * which issues a real authorization code per callback, and GitHub is a local
- * `Bun.serve()`. Resend is redirected to another local server by
- * `withFakeResend`, so services/email.ts runs unchanged including its
+ * `Bun.serve()`. Mail uses the recording EMAIL binding in `withMailCapture`, so services/email.ts runs unchanged including its
  * non-production delivery fence. No mocks.
  */
 
@@ -34,9 +33,9 @@ import { STATE_COOKIE_NAME, signCliState } from "../src/services/orcid-auth";
 import { hashApiKey } from "../src/services/token";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { useOrcidMock } from "./helpers/orcid-mock";
-import { type CapturedEmail, asSend, sendsTo, withFakeResend } from "./helpers/resend";
 
 const APP = "https://app.nemar.org";
 const ENCRYPTION_KEY = "cli-self-service-test-encryption-key-0123";
@@ -106,14 +105,14 @@ afterAll(() => {
  * `DEV_EMAIL_ALLOWLIST` defaults to the synthetic test domain so the mail this
  * suite asserts on is actually delivered. Individual tests pass "" to exercise
  * the fence, which is the state the dev worker is really in for a real user's
- * address (AGENTS.md: ~609 real addresses behind a live Resend key).
+ * address (AGENTS.md: ~609 real addresses behind a live EMAIL binding).
  */
 function env(allowlist = "@nemar.test"): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
     ENCRYPTION_KEY,
-    RESEND_API_KEY: "test-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.test>",
     DEV_EMAIL_ALLOWLIST: allowlist,
     ORCID_CLIENT_ID: "APP-TEST",
@@ -254,8 +253,8 @@ async function changeEmail(
   apiKey: string,
   newAddress: string,
   bindings: Bindings,
-): Promise<{ request: Response; verify: Response; mail: CapturedEmail[] }> {
-  return withFakeResend(async (calls) => {
+): Promise<{ request: Response; verify: Response; mail: SentMail[] }> {
+  return withMailCapture(async (calls) => {
     const request = await withToken(
       "/auth/email/change/request",
       apiKey,
@@ -310,7 +309,7 @@ describe("POST /auth/email/change/* with a bearer token", () => {
     // rolling it back over an undeliverable email would be the worse outcome.
     const ada = await seedUser("ada@nemar.test", ADA_KEY);
 
-    const result = await withFakeResend(
+    const result = await withMailCapture(
       async (calls) => {
         const request = await withToken("/auth/email/change/request", ADA_KEY, {
           email: "ada-new@nemar.test",
@@ -322,8 +321,8 @@ describe("POST /auth/email/change/* with a bearer token", () => {
         });
         return { verify, calls };
       },
-      // Resend refuses every send, exactly as a real outage does.
-      { status: 500 },
+      // The binding refuses every send, exactly as a real outage does.
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
 
     expect(result.verify.status).toBe(200);
@@ -336,7 +335,7 @@ describe("POST /auth/email/change/* with a bearer token", () => {
 
   test("off production the notice is fenced to allow-listed addresses", async () => {
     // The dev D1 carries ~609 real addresses and the dev worker holds a live
-    // Resend key (AGENTS.md). The old address is the one recipient in this
+    // EMAIL binding (AGENTS.md). The old address is the one recipient in this
     // flow that the caller did not choose, so the fence has to cover it.
     const ada = await seedUser("ada@nemar.test", ADA_KEY);
 
@@ -395,7 +394,7 @@ describe("POST /auth/email/change/* with a bearer token", () => {
     expect(userRow(ada)?.email).toBe("ada@nemar.test");
 
     // And the rightful owner's code still works afterwards.
-    const mine = await withFakeResend(() =>
+    const mine = await withMailCapture(() =>
       withToken("/auth/email/change/verify", ADA_KEY, {
         email: "shared@nemar.test",
         code: dev_code,
@@ -1211,7 +1210,7 @@ describe("the change code itself", () => {
     await seedUser("ada@nemar.test", ADA_KEY);
     // Echo-eligible targets skip the send (the echo IS the delivery off
     // production), so a non-synthetic target is what proves the recipient.
-    const mail = await withFakeResend(async (calls) => {
+    const mail = await withMailCapture(async (calls) => {
       await withToken(
         "/auth/email/change/request",
         ADA_KEY,
@@ -1224,6 +1223,6 @@ describe("the change code itself", () => {
     // `@nemar.test` is echo-eligible, so nothing is mailed for the CODE at
     // all -- which is the fence working, and is asserted so a change that
     // starts mailing dev targets fails here.
-    expect(mail.filter((c) => c.path === "/emails").map((c) => asSend(c).subject)).toEqual([]);
+    expect(mail.map((c) => c.subject)).toEqual([]);
   });
 });

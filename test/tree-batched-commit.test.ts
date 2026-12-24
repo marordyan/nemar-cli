@@ -210,6 +210,23 @@ describe("commitFilesAsTree", () => {
     ).toBe(1);
   });
 
+  test("reapplying an identical tree keeps the head and never writes a commit", async () => {
+    nextTreeSha = baseTreeSha;
+    const sha = await commitFilesAsTree(
+      REPO,
+      BRANCH,
+      getWorkflowTemplates(),
+      "Add CI workflows",
+      PAT,
+    );
+
+    expect(sha).toBe(baseCommitSha);
+    expect(fake.calls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      `GET /repos/nemarDatasets/${REPO}/branches/${BRANCH}`,
+      `POST /repos/nemarDatasets/${REPO}/git/trees`,
+    ]);
+  });
+
   test("six-file commit still makes exactly 4 calls, all files present in tree body", async () => {
     const files: TreeFile[] = Array.from({ length: 6 }, (_, i) => ({
       path: `.github/workflows/w${i}.yml`,

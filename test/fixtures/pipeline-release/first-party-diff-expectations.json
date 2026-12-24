@@ -1,0 +1,10 @@
+[
+  {
+    "name": "needs_a_nemar_release",
+    "expected": [
+      { "recipe": "contract", "change": "launch_spec", "class": "release" },
+      { "recipe": "contract", "change": "progress", "class": "release" },
+      { "recipe": "nemar-x", "change": "recipe_added", "class": "owner" }
+    ]
+  }
+]

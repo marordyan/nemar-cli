@@ -1,7 +1,9 @@
 /**
- * `nemar admin storage`: the public S3 bucket's policy (ADR 0145, amendment of 2026-12-10).
+ * `nemar admin storage`: the public S3 bucket's policy (ADR 0145, amendment of 2026-12-10), and the move of
+ * private datasets to `prepublish/` (`admin-storage-migrate.ts`).
  *
  *   nemar admin storage policy rewrite [--dry-run] [--json]
+ *   nemar admin storage migrate <id>
  *
  * The bucket is public by default; its policy keeps private every private dataset's prefix and the
  * derivative folder (`<id>/nemar-derivatives/`) of every public dataset whose license tier is `noderiv`
@@ -19,14 +21,17 @@ import {
 import { failMessage, failWith, requireSignedIn } from "../lib/admin-command.js";
 import { request } from "../lib/api/client.js";
 import { computeRefusalCode } from "../lib/api/compute.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
+import { storageMigrateCommand } from "./admin-storage-migrate.js";
 
 const REWRITE_HELP = `
 Rebuilds the bucket policy's derivative carve-outs from the database: one entry
 <id>/nemar-derivatives/* for every public dataset whose license tier is noderiv or unknown, none
 for a private dataset (its whole prefix is already private). The private datasets are kept as they
 are. Every visibility change and every license-tier change already does this; the command is for
-the first write after a deploy, and for a check.
+the first write after a deploy, and for a check. It also adds the entry that keeps prepublish/
+private (where data that is not published yet is stored) when the live policy lacks it.
 
   --dry-run  read the policy and the database, print what would change and the policy's size,
              and write nothing
@@ -53,6 +58,11 @@ function printRewrite(res: StoragePolicyRewriteResponse): void {
   if (res.closed) {
     console.log(
       "the exact entries do not fit beside the dataset carve-outs: one closed entry keeps every derivative folder private",
+    );
+  }
+  if (res.adds_prepublish) {
+    console.log(
+      `${lead} the entry that keeps prepublish/ private, where unpublished datasets are stored`,
     );
   }
   for (const id of res.added) console.log(`  + ${plain(id)}`);
@@ -91,7 +101,7 @@ storagePolicyCommand
         storagePolicyRewriteResponseSchema,
       );
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       printRewrite(res);
@@ -107,6 +117,7 @@ storagePolicyCommand
   });
 
 export const storageCommand = new Command("storage").description(
-  "The public S3 bucket: its policy (admin)",
+  "The public S3 bucket: its policy, and where private datasets are stored (admin)",
 );
 storageCommand.addCommand(storagePolicyCommand);
+storageCommand.addCommand(storageMigrateCommand);

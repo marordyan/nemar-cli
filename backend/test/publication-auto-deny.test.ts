@@ -5,7 +5,7 @@
  *
  * What is real: the Worker's routes behind their real token checks, the shared deny function the
  * admin route also takes, the cap's claim, the audit rows, and the mail builder behind the real
- * delivery fence (Resend is moved to a local server by `helpers/resend.ts`, so "no mail" is read off
+ * delivery fence (the EMAIL binding records each send, so "no mail" is read off
  * what a real send would have posted). GitHub is the harness's `Bun.serve` stand-in, which records
  * each dispatch. Interleavings land a real write through `hookedD1` just before the deny's batch.
  *
@@ -39,6 +39,7 @@ import { sweepPublicationReviews } from "../src/services/publication-review";
 import { RECORD_OVERRIDE_SQL } from "../src/services/publication-review-gate";
 import { readReview, rowViewOf } from "../src/services/publication-review-rows";
 import type { Bindings } from "../src/types/bindings";
+import { type SentMail, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { realD1 } from "./helpers/d1";
 import { mainRefAnswer } from "./helpers/identifier-screen";
 import {
@@ -58,29 +59,28 @@ import {
   createHarness,
   hookedD1,
 } from "./helpers/publication-review-harness";
-import { type CapturedEmail, asSend, sendsTo, withFakeResend } from "./helpers/resend";
 
 const h = createHarness();
 
 /**
- * Every send of this file goes to a local Resend (helpers/resend.ts), the ones a test does not
- * assert on included; a test that reads mail opens its own `withFakeResend` inside this one, which
+ * Every send of this file goes to the recording EMAIL binding, the ones a test does not
+ * assert on included; a test that reads mail opens its own `withMailCapture` inside this one, which
  * takes its sends while it runs. Nothing leaves loopback: without this, those sends went to the
- * real api.resend.com (#2724).
+ * real mail provider (#2724).
  */
-let releaseFileResend: () => void = () => {};
-let fileResend: Promise<void> = Promise.resolve();
+let releaseFileMailCapture: () => void = () => {};
+let fileMailCapture: Promise<void> = Promise.resolve();
 beforeAll(() => {
-  fileResend = withFakeResend(
+  fileMailCapture = withMailCapture(
     () =>
       new Promise<void>((resolve) => {
-        releaseFileResend = resolve;
+        releaseFileMailCapture = resolve;
       }),
   );
 });
 afterAll(async () => {
-  releaseFileResend();
-  await fileResend;
+  releaseFileMailCapture();
+  await fileMailCapture;
 });
 
 const ADMIN_EMAIL = "autodenyadmin@example.org";
@@ -233,17 +233,14 @@ function auditRows(action: string): Record<string, unknown>[] {
   >[];
 }
 
-function adminMails(calls: CapturedEmail[]) {
+function adminMails(calls: SentMail[]) {
   return sendsTo(calls, ADMIN_EMAIL);
 }
 
-function depositorMails(calls: CapturedEmail[], datasetId = PROD_DATASET) {
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((m) =>
-      m.subject.includes(`Publication request denied by an automated agent: ${datasetId}`),
-    );
+function depositorMails(calls: SentMail[], datasetId = PROD_DATASET) {
+  return calls.filter((m) =>
+    m.subject.includes(`Publication request denied by an automated agent: ${datasetId}`),
+  );
 }
 
 // ============================================================================
@@ -256,7 +253,7 @@ describe("the mode", () => {
       h.db.run("DELETE FROM publication_requests");
       h.calls = [];
       h.envOverrides = mode === undefined ? {} : { PUBLICATION_AUTO_DENY_MODE: mode };
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const { requestId, firstId } = await firstRun();
         expect(h.dispatches()).toHaveLength(0);
         expect(confirmOf(firstId)).toBeNull();
@@ -273,7 +270,7 @@ describe("the mode", () => {
   test("shadow: the confirming run is dispatched, agrees, and records would-deny; nothing is denied", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "shadow" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       // The confirming run is a row of its own, dispatched with the same coordinates.
       const confirm = confirmOf(firstId);
@@ -327,7 +324,7 @@ describe("on: a confirmed fail denies, as nemarAdmin, and says so", () => {
         email: OWNER_EMAIL,
       },
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, userId, firstId } = await firstRun();
       h.db.run("UPDATE datasets SET owner_user_id = ? WHERE dataset_id = ?", [
         ownerId,
@@ -375,7 +372,7 @@ describe("on: a confirmed fail denies, as nemarAdmin, and says so", () => {
 
       // The requester and the owner, once each; no administrator is mailed about it now.
       const mails = depositorMails(calls);
-      expect(mails.map((m) => m.to[0]).sort()).toEqual(
+      expect(mails.map((m) => m.to).sort()).toEqual(
         [OWNER_EMAIL, `depositor_${PROD_DATASET}@example.org`].sort(),
       );
       expect(userId).not.toBe(ownerId);
@@ -431,7 +428,7 @@ describe("on: a confirmed fail denies, as nemarAdmin, and says so", () => {
   test("steering alone is confirmed by steering", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       // A blocker finding of the code: the flag alone does not deny (ADR 0139, amended 2026-11-27).
       const steer = { blockers: ["steering_attempt"], steering: true };
       const { requestId, firstId } = await firstRun(steer);
@@ -447,7 +444,7 @@ describe("on: a confirmed fail denies, as nemarAdmin, and says so", () => {
   test("the mode is read again when the confirming run reports: switched off since, nothing is denied", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "shadow " };
       await confirmRun(firstId, confirmingBody());
@@ -468,7 +465,7 @@ describe("disagreement goes to the administrators", () => {
     test(`disagreed when ${name}`, async () => {
       await accounts();
       h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const { requestId, firstId } = await firstRun();
         await confirmRun(firstId, { outcome: "reported", report: body });
         expect(h.review(firstId).auto_deny_state).toBe("disagreed");
@@ -484,7 +481,7 @@ describe("disagreement goes to the administrators", () => {
   test("the administrator's card shows what each run found, and the depositor's mail shows neither", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // Both runs fail, on different documents: the first on CHANGES, the confirming on the README.
       const { firstId } = await firstRun({
         blockers: ["changes_inconsistent"],
@@ -550,7 +547,7 @@ describe("disagreement goes to the administrators", () => {
           source_titles_complete: complete,
         },
       });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, userId } = seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
       const firstId = seedPublicationReview(h.db, {
         requestId,
@@ -610,7 +607,7 @@ describe("disagreement goes to the administrators", () => {
   test("a first run the automatic denial has not acted on has no confirming run on its card", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "off" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await firstRun();
       const res = await h.app.request(
         `/admin/publish/${PROD_DATASET}/review`,
@@ -626,7 +623,7 @@ describe("disagreement goes to the administrators", () => {
   test("a confirming run that errors is confirm_failed, its own state with its own line, never a deny", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       await confirmRun(firstId, { outcome: "error", error: "model_truncated" });
       expect(h.review(firstId).auto_deny_state).toBe("confirm_failed");
@@ -642,7 +639,7 @@ describe("disagreement goes to the administrators", () => {
   test("a confirming row's report on the confirming model at any effort but max is refused", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       const confirmId = await confirmRun(firstId, confirmingBody({ effort: "high" }));
       expect(h.review(confirmId)).toMatchObject({ state: "errored", detail: "report_invalid" });
@@ -661,7 +658,7 @@ describe("disagreement goes to the administrators", () => {
     test(`a confirming row's report on ${label} is refused`, async () => {
       await accounts();
       h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         const { requestId, firstId } = await firstRun();
         const confirmId = await confirmRun(firstId, {
           outcome: "reported",
@@ -700,7 +697,7 @@ describe("disagreement goes to the administrators", () => {
   for (const [model, effort, dataset] of stored) {
     test(`a first run on ${model} at ${effort} is stored as reported`, async () => {
       await accounts();
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         const row = await storeFirst(dataset, model, [[model, effort]]);
         expect(row).toMatchObject({
           state: "reported",
@@ -719,7 +716,7 @@ describe("disagreement goes to the administrators", () => {
   for (const [model, effort, dataset] of retired) {
     test(`a first run on the retired ${model} is refused`, async () => {
       await accounts();
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         const row = await storeFirst(dataset, model, [[model, effort]]);
         expect(row).toMatchObject({ state: "errored", detail: "report_invalid" });
       });
@@ -768,7 +765,7 @@ describe("disagreement goes to the administrators", () => {
 
   test("a first run in the confirming run's exact shape is stored as a first run", async () => {
     await accounts();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const row = await storeFirst("nm000486", CONFIRMING_MODEL, [
         [CONFIRMING_MODEL, CONFIRMING_EFFORT],
       ]);
@@ -778,7 +775,7 @@ describe("disagreement goes to the administrators", () => {
 
   test("a first run on a model on no list is refused", async () => {
     await accounts();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const row = await storeFirst("nm000487", "claude-haiku-4-5", [["claude-haiku-4-5", "high"]]);
       expect(row).toMatchObject({ state: "errored", detail: "report_invalid" });
     });
@@ -819,7 +816,7 @@ describe("never eligible: no confirming run is started", () => {
     test(name, async () => {
       await accounts();
       h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         const { requestId, firstId } = await firstRun(o);
         expect(confirmOf(firstId)).toBeNull();
         expect(h.dispatches()).toHaveLength(0);
@@ -838,7 +835,7 @@ describe("never eligible: no confirming run is started", () => {
       state: "dispatched",
       claimed: true,
     });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await h.result(id, { outcome: "error", error: "model_unavailable" });
       expect(confirmOf(id)).toBeNull();
       expect(h.dispatches()).toHaveLength(0);
@@ -857,7 +854,7 @@ describe("never eligible: no confirming run is started", () => {
       );
     };
     earlier(3);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const one = await firstRun();
       expect(confirmOf(one.firstId)).not.toBeNull();
       h.db.run("UPDATE publication_requests SET status = 'denied', auto_denied = 1 WHERE id = ?", [
@@ -873,7 +870,7 @@ describe("the mail names what is true of the dataset (ADR 0139, amended 2026-11-
   test("a README coded description_incomplete while the README exists never denies (nm001032)", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun({ blockers: ["description_incomplete"] });
       // The platform has no fact that a README which exists is a stub: no confirming run.
       expect(confirmOf(firstId)).toBeNull();
@@ -932,7 +929,7 @@ describe("the mail names what is true of the dataset (ADR 0139, amended 2026-11-
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     const title =
       "Cross-validating models of continuous data from simulation and experiment by using linear regression and artificial neural networks";
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       // The Name is the paper's title, as the name rule folds it: no confirming run.
       const same = await firstRunServed(title.toLowerCase(), [title]);
       expect(confirmOf(same.firstId)).toBeNull();
@@ -953,7 +950,7 @@ describe("the daily cap", () => {
   test("past the cap, the request stays and the administrators' mail says recommended: deny", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on", PUBLICATION_AUTO_DENY_DAILY_CAP: "0" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       await confirmRun(firstId, confirmingBody());
       expect(h.review(firstId).auto_deny_state).toBe("capped");
@@ -970,7 +967,7 @@ describe("the daily cap", () => {
   test("two claims racing for the last place: exactly one denies, the other is capped", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on", PUBLICATION_AUTO_DENY_DAILY_CAP: "1" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const a = await firstRun({ datasetId: "nm000481" });
       const b = await firstRun({ datasetId: "nm000482" });
       const ida = Number(confirmOf(a.firstId)?.id);
@@ -993,7 +990,7 @@ describe("the daily cap", () => {
   test("shadow's would-deny counts against the same cap", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "shadow", PUBLICATION_AUTO_DENY_DAILY_CAP: "1" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const a = await firstRun({ datasetId: "nm000481" });
       await confirmRun(a.firstId, confirmingBody(), { datasetId: "nm000481" });
       const b = await firstRun({ datasetId: "nm000482" });
@@ -1008,7 +1005,7 @@ describe("races", () => {
   test("an approval that takes the request just before the deny's batch: nothing is denied, not_eligible", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       const confirmId = Number(confirmOf(firstId)?.id);
       expect((await h.claim(confirmId)).status).toBe(200);
@@ -1041,7 +1038,7 @@ describe("races", () => {
   test("a request blocked just before the deny's batch is not denied: the write is guarded on requested", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       const confirmId = Number(confirmOf(firstId)?.id);
       expect((await h.claim(confirmId)).status).toBe(200);
@@ -1073,7 +1070,7 @@ describe("races", () => {
   test("an approval already in flight when the confirming run reports: not_eligible, and the cap is not spent", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       const confirmId = Number(confirmOf(firstId)?.id);
       expect((await h.claim(confirmId)).status).toBe(200);
@@ -1105,7 +1102,7 @@ describe("the confirming run's inputs name its model", () => {
       );
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
     };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { firstId } = await firstRun();
       const confirmId = Number(confirmOf(firstId)?.id);
       expect((await h.claim(confirmId)).status).toBe(200);
@@ -1158,7 +1155,7 @@ describe("the reversal", () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     let requestId = 0;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const run = await firstRun();
       requestId = run.requestId;
       await confirmRun(run.firstId, confirmingBody());
@@ -1245,7 +1242,7 @@ describe("the dev Worker's mail gate", () => {
       PUBLICATION_AUTO_DENY_MODE: "on",
       DEV_EMAIL_ALLOWLIST: `depositor_${DEV_DATASET}@example.org`,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun({ datasetId: DEV_DATASET, env: devEnv });
       h.db.run("UPDATE datasets SET owner_user_id = ? WHERE dataset_id = ?", [
         ownerId,
@@ -1256,7 +1253,7 @@ describe("the dev Worker's mail gate", () => {
         env: devEnv,
       });
       expect(h.requestRow(requestId).status).toBe("denied");
-      const sent = depositorMails(calls, DEV_DATASET).map((m) => m.to[0]);
+      const sent = depositorMails(calls, DEV_DATASET).map((m) => m.to);
       expect(sent).toEqual([`depositor_${DEV_DATASET}@example.org`]);
       expect(sendsTo(calls, OWNER_EMAIL)).toHaveLength(0);
       // The dev Worker sends administrators nothing (getAdminEmailsForCategory's fence).
@@ -1269,7 +1266,7 @@ describe("the administrators' daily digest", () => {
   test("production only, once a day, listing what the automatic denial did", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const a = await firstRun({ datasetId: "nm000481" });
       await confirmRun(a.firstId, confirmingBody(), { datasetId: "nm000481" });
       const b = await firstRun({ datasetId: "nm000482" });
@@ -1290,7 +1287,7 @@ describe("the administrators' daily digest", () => {
       "UPDATE publication_reviews SET auto_deny_at = datetime('now', '-1 minute') WHERE auto_deny_at IS NOT NULL",
     );
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const dev = await sendAutoDenyDigest(h.env({ ENVIRONMENT: "development" }));
       expect(dev).toMatchObject({ skipped: true, claimed: false });
       expect(calls).toHaveLength(0);
@@ -1333,7 +1330,7 @@ describe("the administrators' mail for a review that passed (ADR 0139, decision 
       report: reportBody({ blockers: [], lineage: { outcome: "compatible", credited: true } }),
     });
     let text = "";
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(h.env(), requestId)).toBe("sent");
       const mail = adminMails(calls);
       expect(mail).toHaveLength(1);
@@ -1376,7 +1373,7 @@ describe("the administrators' mail for a review that passed (ADR 0139, decision 
       state: "reported",
       report: reportBody(),
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(h.env(), requestId)).toBe("sent");
       const text = textOf(adminMails(calls)[0]?.html ?? "");
       expect(text).toContain("Publication review: FAIL");
@@ -1420,7 +1417,7 @@ describe("a confirming run and the allowances (ADR 0139: the platform's own chec
       requestedBy: userId,
       status: "pending",
     });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await h.screenResult(requestId, "nm000485")).status).toBe(200);
     });
     const started = h.db
@@ -1445,7 +1442,7 @@ describe("a confirming run and the allowances (ADR 0139: the platform's own chec
         report: reportBody({ head: head(100 + i) }),
       });
     }
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       expect(confirmOf(firstId)).toMatchObject({ state: "declined", detail: "platform_limit" });
       expect(h.dispatches()).toHaveLength(0);
@@ -1479,7 +1476,7 @@ describe("the denial mail is never silent", () => {
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     let firstId = 0;
     let requestId = 0;
-    await withFakeResend(
+    await withMailCapture(
       async (calls) => {
         const run = await firstRun();
         firstId = run.firstId;
@@ -1488,26 +1485,26 @@ describe("the denial mail is never silent", () => {
         expect(h.requestRow(requestId).status).toBe("denied");
         expect(depositorMails(calls).length).toBeGreaterThan(0);
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(mailState(firstId)).toEqual({ state: "failed", attempts: 1 });
 
     // The daily tick tries it again; it fails again, and the digest (which reaches the
     // administrators this time) lists it.
     let tries = 0;
-    await withFakeResend(
+    await withMailCapture(
       async (calls) => {
         const r = await sendAutoDenyDigest(h.env());
         tries = depositorMails(calls).length;
         expect(r).toMatchObject({ claimed: true, retried: 1 });
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(tries).toBeGreaterThan(0);
     expect(mailState(firstId)).toEqual({ state: "failed", attempts: 2 });
 
     nextDigestDay();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       // Tried twice already: not tried a third time.
       expect(r).toMatchObject({ claimed: true, retried: 0, undelivered: 1 });
@@ -1525,7 +1522,7 @@ describe("the denial mail is never silent", () => {
     // Listed once: the next digest, whose window no longer holds the denial either way, does not
     // list it again.
     nextDigestDay();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       expect(r).toMatchObject({ claimed: true, undelivered: 0 });
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(0);
@@ -1537,14 +1534,14 @@ describe("the denial mail is never silent", () => {
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     let firstId = 0;
     let requestId = 0;
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         const run = await firstRun();
         firstId = run.firstId;
         requestId = run.requestId;
         await confirmRun(firstId, confirmingBody());
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     // Failed twice, and denied a week before the last digest that was sent.
     h.db.run(
@@ -1556,7 +1553,7 @@ describe("the denial mail is never silent", () => {
       `INSERT INTO publication_auto_deny_digests (day, window_end, sent_at)
        VALUES ('2000-01-01', datetime('now', '-1 hour'), datetime('now', '-1 hour'))`,
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       expect(r).toMatchObject({ claimed: true, rows: 0, undelivered: 1 });
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
@@ -1569,15 +1566,15 @@ describe("the denial mail is never silent", () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     let firstId = 0;
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         const run = await firstRun();
         firstId = run.firstId;
         await confirmRun(firstId, confirmingBody());
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       expect(r).toMatchObject({ retried: 1, undelivered: 0 });
       expect(depositorMails(calls).length).toBeGreaterThan(0);
@@ -1595,7 +1592,7 @@ describe("the denial mail is never silent", () => {
       PUBLICATION_AUTO_DENY_MODE: "on",
       DEV_EMAIL_ALLOWLIST: "",
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun({ datasetId: DEV_DATASET, env: devEnv });
       await confirmRun(firstId, confirmingBody(), { datasetId: DEV_DATASET, env: devEnv });
       expect(h.requestRow(requestId).status).toBe("denied");
@@ -1610,7 +1607,7 @@ describe("a confirming run that never confirms is confirm_failed, and the digest
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
     h.dispatchStatus = 500;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       expect(confirmOf(firstId)).toMatchObject({ state: "errored", detail: "dispatch_failed" });
       expect(h.review(firstId).auto_deny_state).toBe("confirm_failed");
@@ -1620,7 +1617,7 @@ describe("a confirming run that never confirms is confirm_failed, and the digest
         AUTO_DENY_STATE_COPY.confirm_failed.statement,
       );
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await sendAutoDenyDigest(h.env())).toMatchObject({ rows: 1 });
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
         "Confirming run did not finish (1)",
@@ -1631,7 +1628,7 @@ describe("a confirming run that never confirms is confirm_failed, and the digest
   test("the watchdog expires it", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const { requestId, firstId } = await firstRun();
       const confirmId = Number(confirmOf(firstId)?.id);
       expect(h.review(firstId).auto_deny_state).toBe("none");
@@ -1653,7 +1650,7 @@ describe("a confirming run that never confirms is confirm_failed, and the digest
       expect(h.requestRow(requestId).status).toBe("requested");
       expect(h.review(firstId).auto_deny_state).toBe("confirm_failed");
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await sendAutoDenyDigest(h.env())).toMatchObject({ rows: 1 });
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
         "Confirming run did not finish (1)",
@@ -1691,7 +1688,7 @@ describe("a stale review is never denied", () => {
   }
 
   test("a re-screen to a new head before the confirming result", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId, confirmId } = await claimed();
       rescreen(requestId, "f".repeat(40));
       // `decide` itself sees the review is no longer in force: the deny's batch never runs.
@@ -1711,7 +1708,7 @@ describe("a stale review is never denied", () => {
   });
 
   test("a withdrawal before it", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId, confirmId } = await claimed();
       h.db.run(
         `UPDATE publication_requests SET status = 'denied', withdrawn_at = datetime('now'),
@@ -1727,7 +1724,7 @@ describe("a stale review is never denied", () => {
   });
 
   test("a newer request of the dataset", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId, confirmId } = await claimed();
       const newer = seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
       h.db.run(
@@ -1747,7 +1744,7 @@ describe("a stale review is never denied", () => {
     h.db.run("UPDATE publication_requests SET id = 100, status = 'published' WHERE id = ?", [
       other.requestId,
     ]);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId, confirmId } = await claimed();
       expect(requestId).toBeGreaterThan(100);
       for (const id of [10, 11]) {
@@ -1764,7 +1761,7 @@ describe("a stale review is never denied", () => {
   });
 
   test("a head change between decide's read and the batch: the SQL guard alone stops the write", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId, confirmId } = await claimed();
       let landed = false;
       const raced = {
@@ -1791,7 +1788,7 @@ describe("restore marks the review restored", () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on", PUBLICATION_AUTO_DENY_DAILY_CAP: "1" };
     let run: FirstRun | null = null;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       run = await firstRun();
       await confirmRun(run.firstId, confirmingBody());
     });
@@ -1819,7 +1816,7 @@ describe("restore marks the review restored", () => {
     expect(h.dispatches()).toHaveLength(before);
 
     // The restored denial still holds the day's only place: another agreed fail is capped.
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const other = await firstRun({ datasetId: "nm000481" });
       await confirmRun(other.firstId, confirmingBody(), { datasetId: "nm000481" });
       expect(h.review(other.firstId).auto_deny_state).toBe("capped");
@@ -1845,7 +1842,7 @@ describe("the digest's robustness", () => {
   test("past 500 rows it lists 500, says how many more, and the next digest lists the rest", async () => {
     await accounts();
     seedDisagreed(503);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       expect(r).toMatchObject({ rows: 500, more: 3 });
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
@@ -1853,7 +1850,7 @@ describe("the digest's robustness", () => {
       );
     });
     nextDigestDay();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sendAutoDenyDigest(h.env());
       expect(r).toMatchObject({ rows: 3, more: 0 });
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
@@ -1877,7 +1874,7 @@ describe("the digest's robustness", () => {
         },
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await expect(sendAutoDenyDigest(faulty)).rejects.toThrow("simulated");
       expect(h.db.query("SELECT COUNT(*) AS n FROM publication_auto_deny_digests").get()).toEqual({
         n: 0,
@@ -1892,13 +1889,13 @@ describe("the digest's robustness", () => {
       email: ADMIN_EMAIL,
     });
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { requestId, firstId } = await firstRun();
       await confirmRun(firstId, confirmingBody());
       expect(h.review(firstId).auto_deny_state).toBe("no_service_account");
       expect(h.requestRow(requestId).status).toBe("requested");
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sendAutoDenyDigest(h.env());
       expect(textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "")).toContain(
         "Service account missing; nothing was denied (1)",
@@ -1914,7 +1911,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
   async function cappedRun(datasetId = PROD_DATASET, body: BodyOptions = {}): Promise<FirstRun> {
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on", PUBLICATION_AUTO_DENY_DAILY_CAP: "0" };
     let run: FirstRun | null = null;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       run = await firstRun({ datasetId, ...body });
       await confirmRun((run as FirstRun).firstId, confirmingBody(body), { datasetId });
     });
@@ -1959,7 +1956,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     const confirmId = Number(confirmOf(run.firstId)?.id);
     limit("1");
     const counted = seedCounted("+1 minute");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The counted denial is 23 hours 59 minutes old: no room, nothing read.
       expect(await resumeCappedDenials(h.env())).toMatchObject({ room: 0, read: 0, denied: 0 });
       expect(h.review(run.firstId).auto_deny_state).toBe("capped");
@@ -2037,7 +2034,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [again.firstId],
     );
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ read: 5, denied: 0, ended: 5 });
       expect(depositorMails(calls, "nm000481")).toHaveLength(0);
     });
@@ -2051,7 +2048,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     h.db.run(
       "UPDATE publication_reviews SET auto_deny_at = datetime('now', '-1 minute') WHERE auto_deny_at IS NOT NULL",
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sendAutoDenyDigest(h.env());
       const text = textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "");
       expect(text).toContain("Waited for the limit, not denied; a person decides (5)");
@@ -2084,7 +2081,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     expect(restore.status).toBe(200);
     expect(h.requestRow(run.requestId).status).toBe("requested");
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ read: 0, denied: 0 });
       expect(depositorMails(calls)).toHaveLength(0);
     });
@@ -2097,7 +2094,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [other.requestId],
     );
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 1 });
     });
     notResumed(other, "not_requested");
@@ -2121,7 +2118,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     // Capped in shadow (a limit of 0), then the mode is on: still a person's.
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "shadow", PUBLICATION_AUTO_DENY_DAILY_CAP: "0" };
     let shadowed: FirstRun | null = null;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       shadowed = await firstRun({ datasetId: "nm000481" });
       await confirmRun((shadowed as FirstRun).firstId, confirmingBody(), {
         datasetId: "nm000481",
@@ -2133,7 +2130,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       auto_deny_capped_mode: "shadow",
     });
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ read: 1, denied: 1 });
     });
     expect(h.review(s.firstId).auto_deny_state).toBe("capped");
@@ -2146,7 +2143,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     const a = await cappedRun("nm000481");
     const b = await cappedRun("nm000482");
     limit("1");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const results = await Promise.all([
         resumeCappedDenials(h.env()),
         resumeCappedDenials(h.env()),
@@ -2161,7 +2158,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       ).toBe(1);
     });
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const results = await Promise.all([
         resumeCappedDenials(h.env()),
         resumeCappedDenials(h.env()),
@@ -2191,7 +2188,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       ]);
     }
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({
         denied: AUTO_DENY_RESUME_BATCH,
       });
@@ -2201,7 +2198,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     // The two oldest were taken; the newest of the rest waits.
     expect(h.review(runs[AUTO_DENY_RESUME_BATCH]?.firstId ?? 0).auto_deny_state).toBe("denied");
     expect(h.review(runs[AUTO_DENY_RESUME_BATCH - 1]?.firstId ?? 0).auto_deny_state).toBe("capped");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 2 });
     });
     expect(runs.every((r) => h.review(r.firstId).auto_deny_state === "denied")).toBe(true);
@@ -2210,7 +2207,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
   test("the copy: the administrators' mail, the card and the digest name the 24-hour limit and the resume", async () => {
     await accounts();
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "on", PUBLICATION_AUTO_DENY_DAILY_CAP: "0" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const run = await firstRun();
       await confirmRun(run.firstId, confirmingBody());
       const text = textOf(adminMails(calls)[0]?.html ?? "");
@@ -2222,7 +2219,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     h.db.run(
       "UPDATE publication_reviews SET auto_deny_at = datetime('now', '-1 minute') WHERE auto_deny_at IS NOT NULL",
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sendAutoDenyDigest(h.env());
       const text = textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "");
       expect(text).toContain("Recommended: deny (24-hour limit reached) (1)");
@@ -2272,7 +2269,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         },
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(watched)).toMatchObject({ denied: 0, ended: 1 });
       expect(await resumeCappedDenials(watched)).toMatchObject({ read: 0, denied: 0 });
       expect(depositorMails(calls)).toHaveLength(0);
@@ -2298,7 +2295,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         },
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(raced)).toMatchObject({ denied: 0, ended: 1 });
       expect(depositorMails(calls)).toHaveLength(0);
     });
@@ -2327,7 +2324,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         },
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(raced)).toMatchObject({ denied: 0, ended: 1 });
       expect(depositorMails(calls)).toHaveLength(0);
     });
@@ -2359,7 +2356,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       );
     }
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 2 });
     });
     notResumed(anon, "not_current");
@@ -2381,7 +2378,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [failed.firstId],
     );
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 2 });
     });
     notResumed(gone, "review_changed");
@@ -2407,7 +2404,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     const on = await cappedRun("nm000481");
     h.envOverrides = { PUBLICATION_AUTO_DENY_MODE: "shadow", PUBLICATION_AUTO_DENY_DAILY_CAP: "0" };
     let shadowed: FirstRun | null = null;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       shadowed = await firstRun({ datasetId: "nm000482" });
       await confirmRun((shadowed as FirstRun).firstId, confirmingBody(), {
         datasetId: "nm000482",
@@ -2442,7 +2439,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     h.db.run(
       "UPDATE publication_reviews SET auto_deny_at = datetime('now', '-1 minute') WHERE auto_deny_at IS NOT NULL",
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sendAutoDenyDigest(h.env());
       const text = textOf(sendsTo(calls, ADMIN_EMAIL)[0]?.html ?? "");
       expect(text).toContain("Recommended: deny (24-hour limit reached) (3)");
@@ -2469,7 +2466,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [sample.requestId],
     );
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 2, ended: 1 });
       expect(textOf(depositorMails(calls, "nm000481")[0]?.html ?? "")).toContain(
         AUTO_DENY_CODE_COPY.changes_inconsistent.statement,
@@ -2500,7 +2497,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     );
     expect(h.review(run.firstId).auto_deny_codes).toBe("changes_inconsistent");
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 1 });
       expect(depositorMails(calls, "nm000481")).toHaveLength(0);
     });
@@ -2517,7 +2514,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     const run = await cappedRun();
     h.githubAnswer = (req) => mainRefAnswer(req, "f".repeat(40));
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 1 });
       expect(depositorMails(calls)).toHaveLength(0);
     });
@@ -2548,7 +2545,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       reads++;
       return new Response("upstream error", { status: 502 });
     };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 0 });
       expect(depositorMails(calls)).toHaveLength(0);
     });
@@ -2559,7 +2556,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     });
     expect(h.requestRow(run.requestId).status).toBe("requested");
     h.githubAnswer = null;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 1 });
     });
     expect(h.review(run.firstId).auto_deny_state).toBe("denied");
@@ -2583,7 +2580,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [old.firstId],
     );
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 1, ended: 1 });
       expect(depositorMails(calls, "nm000481")).toHaveLength(0);
     });
@@ -2610,7 +2607,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
       [adminId(), before.requestId],
     );
     limit("100");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 1, ended: 1 });
       expect(depositorMails(calls, "nm000481")).toHaveLength(0);
     });
@@ -2628,7 +2625,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         ? new Response("upstream error", { status: 502 })
         : null;
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({
         read: 3,
         denied: 2,
@@ -2654,7 +2651,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         ? new Response("upstream error", { status: 502 })
         : null;
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({
         read: RESUME_MAX_UNVERIFIED_IN_A_ROW,
         denied: 0,
@@ -2673,7 +2670,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
     ]);
     h.db.run("UPDATE publication_requests SET status = 'published' WHERE id = ?", [run.requestId]);
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({ denied: 0, ended: 1 });
     });
     notResumed(run, "not_requested", "published");
@@ -2690,7 +2687,7 @@ describe("the resume of a capped request (ADR 0139, amended by the owner on 2026
         ? new Response("upstream error", { status: 502 })
         : null;
     limit("100");
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await resumeCappedDenials(h.env())).toMatchObject({
         read: 5,
         denied: 1,

@@ -38,6 +38,7 @@ import {
   DERIVATIVE_KEY_REDIRECT_CACHE_CONTROL,
   derivativeContentType,
 } from "../../shared/contract/derivative-host";
+import type { DerivativeRelease } from "../../shared/contract/derivative-public-view";
 import { derivativeFolder } from "../../shared/contract/derivatives";
 import worker from "../src/index";
 import { __selectBucket } from "../src/middleware/rateLimit";
@@ -51,6 +52,8 @@ import { ICA, newJobId, seedDerivative, seedIcaStamp } from "./helpers/quality-f
 const BUCKET = "nemar-dev";
 const HOST = "derivatives-test.nemar.org";
 const PAGE = "https://nemar.org";
+const IMAGE_DIGEST = `sha256:${"07024ff88265".padEnd(64, "a")}`;
+const RELEASE = { provider: "nemar", release: "0.1.12", manifest_sha256: "b".repeat(64) };
 
 // --- The S3 stand-in ---------------------------------------------------------------------------------------
 
@@ -240,6 +243,8 @@ async function derivative(
     copied?: boolean;
     files?: Record<string, Uint8Array>;
     storedAt?: string;
+    engine?: string;
+    release?: DerivativeRelease;
   } = {},
 ): Promise<Seeded> {
   const d1 = realD1(db);
@@ -281,9 +286,10 @@ async function derivative(
     GeneratedBy: {
       recipe: "nemar-ica",
       recipe_version: ICA.version,
-      engine: "e",
-      image_digest: "i",
+      engine: over.engine ?? "e",
+      image_digest: IMAGE_DIGEST,
       job_id: jobId,
+      ...(over.release === undefined ? {} : { release: over.release }),
     },
     SourceDatasets: [
       {
@@ -602,6 +608,13 @@ describe("the gated index", () => {
       bytes: 1000,
       license: "CC-BY-4.0",
       attribution: `${DS}, ${DS} version v1.0.0, licensed CC-BY-4.0.`,
+      generated_by: {
+        recipe: "nemar-ica",
+        recipe_version: ICA.version,
+        engine: "e",
+        image_digest: IMAGE_DIGEST,
+        release: null,
+      },
       href: `/${DS}/${canary.folder}/`,
     });
     expect([cat.retention, cat.reviewed, cat.key]).toEqual(["catalog", true, catalog.key]);
@@ -665,6 +678,49 @@ describe("the gated index", () => {
     now += 300_000;
     await ask(`/${DS}/${folder}/`);
     expect(statements.length).toBe(2);
+  });
+
+  test.each([
+    ["with release", RELEASE, " in nemar 0.1.12"],
+    ["without release", undefined, ""],
+  ] as const)(
+    "folder provenance %s is listed and its engine is escaped",
+    async (_name, release, label) => {
+      seedDataset(DS);
+      const { folder, prefix } = await derivative(DS, { engine: "<script>", release });
+      const path = `/${DS}/${folder}/`;
+      const res = await ask(path);
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const generated = {
+        recipe: "nemar-ica",
+        recipe_version: ICA.version,
+        engine: "<script>",
+        image_digest: IMAGE_DIGEST,
+        release: release ?? null,
+      };
+      expect(body.folder.generated_by).toEqual(generated);
+      expect(s3Log.filter((read) => read.key === `${prefix}derivative.json`)).toHaveLength(1);
+      const listing = await (await ask(`/${DS}/`)).json();
+      expect(listing.folders[0].generated_by).toEqual(generated);
+      const html = await (await ask(path, { headers: { Accept: "text/html" } })).text();
+      expect(html).toContain(
+        `<dt>Made by</dt><dd>nemar-ica ${ICA.version} (&lt;script&gt;)${label}, image 07024ff88265</dd>`,
+      );
+      expect(html).not.toContain("<script>");
+    },
+  );
+
+  test("a malformed stored release omits folder provenance and the Made by row", async () => {
+    seedDataset(DS);
+    const { folder } = await derivative(DS, { release: { ...RELEASE, manifest_sha256: "short" } });
+    const path = `/${DS}/${folder}/`;
+    const json = await ask(path);
+    expect(json.status).toBe(200);
+    expect((await json.json()).folder.generated_by).toBeNull();
+    const html = await ask(path, { headers: { Accept: "text/html" } });
+    expect(html.status).toBe(200);
+    expect(await html.text()).not.toContain("Made by");
   });
 
   test("HTML when Accept prefers it: no script, every name escaped, the canary labeled, the CSP sent", async () => {

@@ -1,7 +1,6 @@
 /**
- * `nemar admin notify` on the Cloudflare provider (epic #1893, ADR 0110): one message per
- * allowed recipient through the `send_email` binding, with the same fence and the same result
- * accounting as the Resend batch path (email-delivery-fence.test.ts).
+ * `nemar admin notify` sends one message per allowed recipient through the `send_email` binding
+ * (ADR "Email moves to the Cloudflare Email Service").
  *
  * Real D1 for the broadcast_emails audit write; the binding is the recorder from
  * helpers/cloudflare-email.ts, the external boundary.
@@ -12,8 +11,8 @@ import { describe, expect, test } from "bun:test";
 import { sendBroadcast } from "../src/services/broadcast";
 import type { CloudflareSendEmail, EmailDeliveryEnv } from "../src/services/email";
 import { bindingError, recordingBinding } from "./helpers/cloudflare-email";
+import { withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { withFakeResend } from "./helpers/resend";
 
 const FROM = "NEMAR Staging <noreply@staging.nemar.test>";
 const REPLY_TO = "support@staging.nemar.test";
@@ -34,15 +33,13 @@ function stagingEnv(binding: EmailDeliveryEnv["EMAIL"]): EmailDeliveryEnv {
   return {
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
   };
 }
 
-function broadcast(db: Database, recipients: string[], env: EmailDeliveryEnv, apiKey = "") {
+function broadcast(db: Database, recipients: string[], env: EmailDeliveryEnv) {
   return sendBroadcast(
     realD1(db),
-    apiKey,
     FROM,
     {
       sentById: seedSender(db),
@@ -57,17 +54,17 @@ function broadcast(db: Database, recipients: string[], env: EmailDeliveryEnv, ap
   );
 }
 
-describe("sendBroadcast on the Cloudflare provider", () => {
+describe("sendBroadcast through the binding", () => {
   test("sends one message per allowed recipient; fenced recipients never reach the binding", async () => {
     const { binding, sent } = recordingBinding();
     const db = freshDb();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const result = await broadcast(
         db,
         ["a@nemar.test", "outsider@example.org", "b@nemar.test", "other@example.net"],
         stagingEnv(binding),
       );
-      expect(calls.length).toBe(0); // no Resend batch, and no key was needed
+      expect(calls.length).toBe(0);
       expect(result.recipient_count).toBe(2);
       expect(result.failure_count).toBe(0);
       expect(result.failed_recipients).toEqual([]);
@@ -135,7 +132,6 @@ describe("sendBroadcast on the Cloudflare provider", () => {
     const db = freshDb();
     const result = await sendBroadcast(
       realD1(db),
-      "",
       FROM,
       {
         sentById: seedSender(db),
@@ -155,18 +151,6 @@ describe("sendBroadcast on the Cloudflare provider", () => {
     expect(result.failure_count).toBe(1);
   });
 
-  test("a mistyped EMAIL_PROVIDER aborts as unconfigured and sends nothing", async () => {
-    const { binding, sent } = recordingBinding();
-    const result = await broadcast(
-      freshDb(),
-      ["a@nemar.test"],
-      { ...stagingEnv(binding), EMAIL_PROVIDER: "cloudfare" },
-      "re_key_present",
-    );
-    expect(result.error).toBe("email_service_unconfigured");
-    expect(sent.length).toBe(0);
-  });
-
   test("an all-suppressed broadcast calls the binding zero times", async () => {
     const { binding, sent } = recordingBinding();
     const result = await broadcast(
@@ -179,30 +163,13 @@ describe("sendBroadcast on the Cloudflare provider", () => {
     expect(result.recipient_count).toBe(0);
   });
 
-  test("the provider set to cloudflare with no binding aborts as unconfigured and sends nothing", async () => {
+  test("no binding aborts as unconfigured and sends nothing", async () => {
     const db = freshDb();
-    await withFakeResend(async (calls) => {
-      const result = await broadcast(db, ["a@nemar.test"], stagingEnv(undefined), "re_key_present");
+    await withMailCapture(async (calls) => {
+      const result = await broadcast(db, ["a@nemar.test"], stagingEnv(undefined));
       expect(result.error).toBe("email_service_unconfigured");
       expect(result.broadcast_id).toBe(-1);
-      expect(calls.length).toBe(0); // a Resend key on hand is not a fallback
+      expect(calls.length).toBe(0);
     });
-  });
-
-  test("without EMAIL_PROVIDER the broadcast stays on the Resend batch path", async () => {
-    const { binding, sent } = recordingBinding();
-    const db = freshDb();
-    await withFakeResend(async (calls) => {
-      const result = await broadcast(
-        db,
-        ["a@nemar.test"],
-        { ...stagingEnv(binding), EMAIL_PROVIDER: undefined },
-        "re_key",
-      );
-      expect(result.recipient_count).toBe(1);
-      expect(calls.length).toBe(1);
-      expect(calls[0].path).toBe("/emails/batch");
-    });
-    expect(sent.length).toBe(0);
   });
 });

@@ -25,13 +25,36 @@ runs:
     # must match a SHA256 that apt's signed package lists, already on the runner image, give for
     # that name, version and architecture. Only the copies reach dpkg, so nothing changes between
     # the hash and the install. That costs one copy, one sha256sum and one apt-cache call per
-    # package and no network. A mismatch or any other package fails the step. A package for
-    # another architecture, or a version the lists do not hold (they are older or newer than the
-    # cached files), is never installed either: the cache is set aside and apt installs from the
-    # mirror, checking what it downloads. Bump the -v suffix of the key above if that repeats.
+    # package and no network when the Ubuntu archive lists are already on the image. Image
+    # 20261207.23.1 (#3044) lacked the Ubuntu archive, so the step adds a signed source when
+    # refreshing the lists still shows no Ubuntu origin. A mismatch or any other package fails
+    # the step. A package for another architecture, or a version the lists do not hold (they are
+    # older or newer than the cached files), is never installed either: the cache is set aside
+    # and apt installs from the mirror, checking what it downloads. Bump the -v suffix of the key
+    # above if that repeats.
     - name: Install git-annex
       shell: bash
       run: |
+        policy="$(apt-cache policy 2> /dev/null || true)"
+        if ! grep -qF 'o=Ubuntu,' <<< "$policy"; then
+          sudo timeout 300 apt-get -o DPkg::Lock::Timeout=60 update || true
+          policy="$(apt-cache policy 2> /dev/null || true)"
+          if ! grep -qF 'o=Ubuntu,' <<< "$policy"; then
+            ls -l /etc/apt/sources.list.d/ || true
+            grep -Eh '^(URIs:|deb )' /etc/apt/sources.list /etc/apt/sources.list.d/* || true
+            codename="$(lsb_release -cs)"
+            sudo tee /etc/apt/sources.list.d/nemar-ubuntu-archive.sources > /dev/null <<EOF
+        Types: deb
+        URIs: http://archive.ubuntu.com/ubuntu
+        Suites: $codename $codename-updates $codename-security
+        Components: main universe
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF
+            echo "::warning::the runner image lists no Ubuntu archive in apt's sources; added archive.ubuntu.com for $codename, signed by the Ubuntu archive keyring"
+            sudo timeout 300 apt-get -o DPkg::Lock::Timeout=60 update
+          fi
+        fi
+
         cached=()
         unverified=""
         seen=" "

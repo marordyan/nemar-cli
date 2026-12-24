@@ -8,10 +8,44 @@
 // bypass the gate, which runs unchanged.
 
 import type { Database } from "bun:sqlite";
+import { type KeySet, keySetDigestWeb } from "../../../shared/content-recovery-report";
 import { parseScreenReport } from "../../../shared/identifier-screen-report";
 
 /** The commit the default clean screen read, and the default `main` head of the stand-ins. */
 export const SCREENED_HEAD = "0123456789abcdef0123456789abcdef01234567";
+
+/** A parser-validated screen with a short set of FIF reads and a measurement date. */
+export function shortFifScreen(datasetId: string, head: string, keys: KeySet, photos = 0) {
+  return parseScreenReport({
+    version: 2,
+    scanner: "identifier-scan@abcdef1",
+    head,
+    scan: {
+      id: datasetId,
+      version: null,
+      scanned_at: "2026-12-14T12:00:00.000Z",
+      status: "unchecked",
+      incomplete: true,
+      incomplete_reasons: ["person-field-unread"],
+      read_by_format: { fif: { files: keys.count, read: 0, partial: keys.count, failed: 0 } },
+      fif_short_keys: { ...keys, unkeyed: 0, entries: keys.count },
+      findings_by_kind: { "fif-meas-date": 1 },
+      bids_photo_files: photos,
+    },
+  });
+}
+
+/** Record the complete mirror import's key set in SQLite, as the import leaves it. */
+export async function seedFifAttestation(db: Database, datasetId: string): Promise<KeySet> {
+  const digest = await keySetDigestWeb(["WORM--one.fif"]);
+  db.run(
+    `INSERT INTO import_jobs (dataset_id, source, source_id, status,
+       scrub_unchecked_keys, scrub_unchecked_digest, scrub_unchecked_total)
+     VALUES (?, 'openneuro', ?, 'complete', 1, ?, 1)`,
+    [datasetId, `ds${datasetId.slice(2)}`, digest],
+  );
+  return { count: 1, digest };
+}
 
 /** A clean scan report of `datasetId` at `head`, as the workflow would post it. */
 export function cleanScreenReportBody(

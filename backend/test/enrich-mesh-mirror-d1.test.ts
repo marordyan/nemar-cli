@@ -21,8 +21,8 @@ import { type FakeGithubServer, json, startFakeGithub } from "../../test/helpers
 import { enrichDataset } from "../src/services/enrich-dataset";
 import type { Bindings } from "../src/types/bindings";
 import { loadMeshFixture } from "./helpers/mesh-mirror";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 
 const REPO = "nm099991";
 const COMMIT_SHA = "c0".repeat(20);
@@ -87,16 +87,17 @@ beforeAll(() => {
  */
 const kept = keepMiniflareForFile({
   start: () =>
-    startMiniflare(
-      () =>
+    startMiniflareWithD1Template(
+      ["enrich-mesh-mirror"],
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           modules: true,
           script: "export default { fetch() { return new Response('ok'); } }",
           d1Databases: { DB: "enrich-mesh-mirror" },
         }),
       async (mf) => {
         const mirrorDb = (await mf.getD1Database("DB")) as unknown as D1Database;
-        await applyMigrations(mirrorDb, migrationFiles());
         await loadMeshFixture(mirrorDb, new Date());
         await mirrorDb
           .prepare(

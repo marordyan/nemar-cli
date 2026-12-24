@@ -5,7 +5,7 @@
  * router with a real hashed key, the real `revokeUserIamAccess`, and IAM columns encrypted by the
  * real `encrypt` under the test key. The one thing replaced is the network peer: IAM is a local
  * stand-in (`helpers/iam-standin.ts`) reached through the `NEMAR_IAM_API_URL` override, so no
- * request leaves this machine. RESEND_API_KEY is unset with ENVIRONMENT "test", so the revocation
+ * request leaves this machine. the EMAIL binding is absent with ENVIRONMENT "test", so the revocation
  * mail is refused before any network call, and the target holds no dataset, so GitHub is not called.
  *
  * What it holds: a failed IAM cleanup never stops the revocation and is never lost. The account is
@@ -65,7 +65,7 @@ function env(): Bindings {
   return {
     DB: d1,
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
     ENCRYPTION_KEY,
     AWS_ACCESS_KEY_ID: "AKIASTANDINOWNER0000",
     AWS_SECRET_ACCESS_KEY: OWNER_SECRET,

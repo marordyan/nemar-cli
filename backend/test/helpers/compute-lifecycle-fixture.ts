@@ -1,3 +1,4 @@
+import { recordingBinding } from "./cloudflare-email";
 /**
  * The world the compute lifecycle suites run in (epic #2005 phase A5, #2010; ADR 0118).
  *
@@ -13,7 +14,7 @@
  * Miniflare's R2 reached through the Worker's own bindings; the S3 interface the signer addresses is
  * the real local server over those buckets; the Tapis tenant is the A4 stand-in (a real HTTP server
  * built from Tapis's published specifications, no response of which was recorded from a real tenant);
- * mail goes to a local server in place of `api.resend.com`. The services and routes under test are the
+ * mail goes through a recording EMAIL binding. The services and routes under test are the
  * production ones.
  *
  * The one thing added here is a forwarding proxy in front of the Tapis stand-in (`LossyProxy`), a real
@@ -119,54 +120,7 @@ export function startLossyProxy(upstream: string): LossyProxy {
 
 // --- Mail, captured at the boundary ----------------------------------------------------------------
 
-export interface CapturedMail {
-  to: string[];
-  subject: string;
-  html: string;
-}
-
-export interface MailCapture {
-  mails: CapturedMail[];
-  stop(): void;
-}
-
-/** `api.resend.com` redirected to a local server for as long as the capture lives (as `withFakeResend` does). */
-export function startMailCapture(): MailCapture {
-  const mails: CapturedMail[] = [];
-  const server = Bun.serve({
-    port: 0,
-    hostname: "127.0.0.1",
-    fetch: async (req) => {
-      const body = (await req.json().catch(() => null)) as CapturedMail | null;
-      if (body && typeof body === "object" && "subject" in body) mails.push(body);
-      return new Response(JSON.stringify({ id: "mail-ok" }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    },
-  });
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    const req =
-      input instanceof Request
-        ? input
-        : new Request(input instanceof URL ? input.href : input, init);
-    const url = new URL(req.url);
-    if (url.hostname === "api.resend.com") {
-      return realFetch(
-        new Request(new URL(url.pathname, `http://127.0.0.1:${server.port}`).href, req),
-      );
-    }
-    return realFetch(input as RequestInfo, init);
-  }) as typeof fetch;
-  return {
-    mails,
-    stop() {
-      globalThis.fetch = realFetch;
-      server.stop(true);
-    },
-  };
-}
+type MailCapture = ReturnType<typeof recordingBinding>;
 
 // --- The fixture -----------------------------------------------------------------------------------
 
@@ -174,7 +128,7 @@ export interface LifecycleFixture {
   harness: ComputeHarness;
   tapis: TapisStandin;
   proxy: LossyProxy;
-  mail: MailCapture;
+  mail: { mails: MailCapture["sent"] };
   /** The owner account policy writes are made as. */
   ownerId: number;
   /**
@@ -211,7 +165,7 @@ export async function startLifecycleFixture(
     tapisDown = false;
   };
   const proxy = startLossyProxy(tapis.url);
-  const mail = startMailCapture();
+  const mail = recordingBinding();
   const previous = (globalThis as { NEMAR_TAPIS_API_URL?: string }).NEMAR_TAPIS_API_URL;
   (globalThis as { NEMAR_TAPIS_API_URL?: string }).NEMAR_TAPIS_API_URL = proxy.url;
   __resetTapisTokenCacheForTests();
@@ -220,7 +174,7 @@ export async function startLifecycleFixture(
     harness,
     tapis,
     proxy,
-    mail,
+    mail: { mails: mail.sent },
     tags,
     ownerId: 0,
     env(over = {}) {
@@ -235,7 +189,7 @@ export async function startLifecycleFixture(
         API_BASE_URL: "http://127.0.0.1:9",
         APP_BASE_URL: APP_BASE,
         COMPUTE_RUNTIME_IMAGE: RUNTIME_IMAGE,
-        RESEND_API_KEY: "re_lifecycle_test",
+        EMAIL: mail.binding,
         FROM_EMAIL: "NEMAR <noreply@example.test>",
         ...over,
       });
@@ -245,7 +199,7 @@ export async function startLifecycleFixture(
       tapis.up();
       tapis.reset();
       proxy.loseSubmitAnswers(0);
-      mail.mails.length = 0;
+      mail.sent.length = 0;
       tags?.reset();
       __resetTapisTokenCacheForTests();
       fx.ownerId = await seedUser(fx.env().DB, { role: "owner" });
@@ -254,7 +208,6 @@ export async function startLifecycleFixture(
     },
     async dispose() {
       tags?.stop();
-      mail.stop();
       proxy.stop();
       tapis.stop();
       (globalThis as { NEMAR_TAPIS_API_URL?: string }).NEMAR_TAPIS_API_URL = previous;

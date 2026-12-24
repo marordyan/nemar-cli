@@ -26,6 +26,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { allowLiveHosts } from "./helpers/network-guard";
 import {
   CENTRAL_WORKFLOW_URL,
   extractFilterSurface,
@@ -62,6 +63,9 @@ function serve(routes: Record<string, { status: number; body: string }>): string
 const liveRun =
   process.env.NEMAR_VALIDATION_DRIFT_LIVE === "1" ||
   process.env.GITHUB_WORKFLOW === "Nightly Tests";
+if (liveRun) {
+  allowLiveHosts(["raw.githubusercontent.com"], "Compare the deployed validation workflow.");
+}
 
 describe("the deployed validation workflow", () => {
   // Skipped with a reason on a pull request: see BLAST RADIUS in the header.

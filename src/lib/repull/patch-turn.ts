@@ -29,6 +29,7 @@
 import { AwsCliError, failureWord } from "../../../scripts/scrub/s3/s3-lib.js";
 import { repullPatchTrailerLine, repullTrailerLines } from "../../../shared/repull-squash.js";
 import { type RepullRow, patchVersionOf } from "../../../shared/repull-state.js";
+import { objectsPrefix, publicStorageRoot } from "../../../shared/storage-location.js";
 import { getApiUrl } from "../api/client.js";
 import { transitionRepull } from "../api/repull.js";
 import { type PlanBody, defaultPlanPath } from "./digest.js";
@@ -372,10 +373,10 @@ async function makePatch(
 ): Promise<Turn> {
   const nemar = await nemarBucket(ctx);
   const { scratch } = nemar;
-  if (nemar.prefix !== `${ctx.datasetId}/objects/`) {
+  if (nemar.prefix !== objectsPrefix(publicStorageRoot(ctx.datasetId))) {
     throw new ExecuteRefused(
       "destination-prefix",
-      `NEMAR's nemar-s3 is not at ${ctx.datasetId}/objects/, where the keys N.0.1 replays are read.`,
+      `NEMAR's nemar-s3 is not at ${objectsPrefix(publicStorageRoot(ctx.datasetId))}, where the keys N.0.1 replays are read.`,
     );
   }
   // `main`: the N.0.0 merge, or an enrichment-shaped descendant of it, NEMAR's acceptance of that

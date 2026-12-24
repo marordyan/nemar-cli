@@ -13,7 +13,7 @@
  *
  * Real engine throughout: bun:sqlite behind realD1 with every migration applied, the real `userRoutes`
  * and `authWebRoutes` behind their real middleware, real hashed API keys, real session issuance. The one
- * external boundary, Resend, is a local `Bun.serve()` (helpers/resend.ts). No mocks of NEMAR logic.
+ * external mail boundary uses a recording EMAIL binding. No mocks of NEMAR logic.
  *
  * `COMPUTE_TERMS_PUBLISHED` is false, so the two payloads withhold every `compute_access` block until
  * the terms are published (the owner's ruling, see `ProfileGapOptions`). The published view is shown on
@@ -39,8 +39,8 @@ import {
 import { hashApiKey } from "../src/services/token";
 import { SESSION_LOOKUP_SQL, hashCookieId, issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { withFakeResend } from "./helpers/resend";
 
 const USER_KEY = "orcidgap-user-key-0123456789abcdef0123456789ab";
 const ENCRYPTION_KEY = "orcid-gap-test-encryption-key-0123456789abcdef";
@@ -58,7 +58,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "test",
     ENCRYPTION_KEY,
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     WEB_SESSION_COOKIE_DOMAIN: "",
@@ -140,7 +140,7 @@ async function authMeGaps(userId: number): Promise<Gap[]> {
 }
 
 async function requestCompute(): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await withFakeResend(() =>
+  const res = await withMailCapture(() =>
     app.request(
       "/users/me/compute-access/request",
       {

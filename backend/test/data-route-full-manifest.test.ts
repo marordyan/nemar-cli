@@ -14,6 +14,7 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publicStorageRoot } from "../../shared/storage-location";
 import worker from "../src/index";
 import { __resetServerErrorCapForTests } from "../src/middleware/server-errors";
 import { MAX_MANIFEST_JSON_ENTRIES } from "../src/routes/data";
@@ -492,8 +493,8 @@ describe("a key S3 cannot be asked for", () => {
   test("is a permanent refusal, decided before any request to S3", async () => {
     const outcome = await ensureFullList({
       s3: s3OptionsFromEnv(env()),
-      datasetId: "nm000132#x",
-      version: "v1.1.1",
+      root: publicStorageRoot("nm000132"),
+      version: "v1.1.1#x",
       dataOrigin: DATA_ORIGIN,
       entryOf: () => {
         throw new Error("no entry is built for a refused key");

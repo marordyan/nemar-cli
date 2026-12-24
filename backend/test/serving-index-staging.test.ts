@@ -25,7 +25,6 @@ import { createHash } from "node:crypto";
 import {
   RECIPE_SERVING_INDEX_FLAG,
   RECIPE_SOURCE_COMMIT_FLAG,
-  findRecipe,
   recipeArguments,
 } from "../../shared/compute-recipes";
 import {
@@ -38,6 +37,7 @@ import {
   decodeLaunchSpecEnv,
   launchStagedBytes,
 } from "../../shared/contract/compute-launch";
+import { publicStorageRoot } from "../../shared/storage-location";
 import { createJob } from "../src/services/compute-jobs";
 import { LAUNCH_DATASET_LIMITS, buildLaunch } from "../src/services/compute-lifecycle";
 import {
@@ -75,6 +75,7 @@ import {
   startLifecycleFixture,
 } from "./helpers/compute-lifecycle-fixture";
 import {
+  fixtureRecipe,
   fundPipelines,
   seedEegDataset,
   seedPipelinesAccount,
@@ -86,6 +87,10 @@ import {
 } from "./helpers/github-compare-standin";
 import { logged } from "./helpers/logs";
 import { startS3ManifestStandin } from "./helpers/s3-manifest-standin";
+import {
+  SIGNAL_NEUTRAL_DELTA_CASES,
+  seedSignalNeutralDelta,
+} from "./helpers/serving-index-fixture";
 
 let fx: LifecycleFixture;
 let github: GithubCompareStandin;
@@ -120,6 +125,9 @@ const devEnv = (over: Partial<Bindings> = {}): Bindings =>
 const T = "0123456789abcdef0123456789abcdef01234567";
 const S = "89abcdef0123456789abcdef0123456789abcdef";
 const ID = "nm000104";
+
+/** The dataset's row as the caller loaded it. */
+const at = (dataset_id: string, storage_location = "public") => ({ dataset_id, storage_location });
 const TAG = "v1.0.0";
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 
@@ -161,7 +169,7 @@ describe("the index is staged only when it was built from the tag's own commit",
     const text = indexText(T);
     github.tag(ID, TAG, T);
     github.index(ID, text);
-    const staged = await stageServingIndex(devEnv(), ID, T);
+    const staged = await stageServingIndex(devEnv(), at(ID), T);
     const bytes = new TextEncoder().encode(text);
     expect(staged).toEqual({ staged: true, sha256: sha(bytes), size: bytes.length });
     const kept = await fx.harness.records.get(servingIndexKey(sha(bytes)));
@@ -174,7 +182,7 @@ describe("the index is staged only when it was built from the tag's own commit",
   test("an index of another commit that GitHub does not show on the tag's line is index_diverged, and nothing is kept (MUTATION: accept any commit)", async () => {
     github.tag(ID, TAG, T);
     github.index(ID, indexText(S));
-    expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
       staged: false,
       reason: "index_diverged",
     });
@@ -192,7 +200,7 @@ describe("the index is staged only when it was built from the tag's own commit",
       files: [{ filename: ".nemar/zarr.json", status: "modified" }],
     });
     const bytes = new TextEncoder().encode(text);
-    expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
       staged: true,
       sha256: sha(bytes),
       size: bytes.length,
@@ -254,7 +262,7 @@ describe("anything else stages nothing, with a word, and never throws", () => {
   for (const [label, arrange, reason] of cases) {
     test(`${label}: ${reason}`, async () => {
       arrange();
-      expect(await stageServingIndex(devEnv(), ID, T)).toEqual({ staged: false, reason });
+      expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({ staged: false, reason });
       expect(await servingCopies()).toEqual([]);
     });
   }
@@ -262,7 +270,7 @@ describe("anything else stages nothing, with a word, and never throws", () => {
   test("an index over the recipe's 64 MiB is not read past its bound (MUTATION: drop the bound)", async () => {
     github.tag(ID, TAG, T);
     github.index(ID, { stream: " ".repeat(COMPUTE_SERVING_INDEX_MAX_BYTES + 1) });
-    expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
       staged: false,
       reason: "index_too_large",
     });
@@ -275,7 +283,7 @@ describe("anything else stages nothing, with a word, and never throws", () => {
     await fx.harness.records.put(servingIndexKey(sha(text)), "other bytes");
     let staged: unknown;
     const lines = await logged(async () => {
-      staged = await stageServingIndex(devEnv(), ID, T);
+      staged = await stageServingIndex(devEnv(), at(ID), T);
     });
     expect(staged).toEqual({ staged: false, reason: "index_not_stored" });
     // Its own line, with the digest, never the generic one (MUTATION: share the put failure's line).
@@ -289,8 +297,8 @@ describe("anything else stages nothing, with a word, and never throws", () => {
   test("a copy already kept with the same bytes is staged again, as one object", async () => {
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const first = await stageServingIndex(devEnv(), ID, T);
-    const second = await stageServingIndex(devEnv(), ID, T);
+    const first = await stageServingIndex(devEnv(), at(ID), T);
+    const second = await stageServingIndex(devEnv(), at(ID), T);
     expect(second).toEqual(first);
     expect(await servingCopies()).toHaveLength(1);
   });
@@ -303,7 +311,7 @@ describe("anything else stages nothing, with a word, and never throws", () => {
     const lines = await logged(async () => {
       staged = await stageServingIndex(
         { ...env, COMPUTE_RECORDS: undefined } as unknown as Bindings,
-        ID,
+        at(ID),
         T,
       );
     });
@@ -328,7 +336,7 @@ describe("anything else stages nothing, with a word, and never throws", () => {
     } as unknown as R2Bucket;
     let staged: unknown;
     const lines = await logged(async () => {
-      staged = await stageServingIndex({ ...env, COMPUTE_RECORDS: broken }, ID, T);
+      staged = await stageServingIndex({ ...env, COMPUTE_RECORDS: broken }, at(ID), T);
     });
     expect(staged).toEqual({ staged: false, reason: "index_not_stored" });
     expect(lines.filter((l) => l.startsWith("[serving-index]"))).toEqual([
@@ -378,7 +386,7 @@ describe("an index the recipe cannot use is index_unusable, and the run goes ahe
     test(`${label}: index_unusable, nothing kept, and no deferral`, async () => {
       github.tag(ID, TAG, T);
       github.index(ID, text);
-      expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+      expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
         staged: false,
         reason: "index_unusable",
       });
@@ -397,7 +405,9 @@ describe("an index the recipe cannot use is index_unusable, and the run goes ahe
       github.reset();
       github.tag(ID, TAG, T);
       github.index(ID, indexText(T, over));
-      expect((await stageServingIndex(devEnv(), ID, T)).staged, JSON.stringify(over)).toBe(true);
+      expect((await stageServingIndex(devEnv(), at(ID), T)).staged, JSON.stringify(over)).toBe(
+        true,
+      );
     }
   });
 });
@@ -405,7 +415,7 @@ describe("an index the recipe cannot use is index_unusable, and the run goes ahe
 // --- (c3): a fault defers the run, for at most 24 hours ------------------------------------------------------
 
 describe("a fault defers the run; after 24 hours, or for an absent index, it runs without one", () => {
-  const run = (env: Bindings) => servingIndexForRun(env, ica, "bids", ID, TAG, T);
+  const run = (env: Bindings) => servingIndexForRun(env, ica, "bids", at(ID), TAG, T);
   const deferredStamps = async (env: Bindings) =>
     (
       await env.DB.prepare(
@@ -673,12 +683,12 @@ describe("signed serving-index reads distinguish refusal from absence", () => {
           .run();
         github.tag(ID, TAG, T);
         s3.setFixedStatus(path, 403);
-        expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toMatchObject({
+        expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toMatchObject({
           kind: "deferred",
           reason: "index_unreadable",
         });
         s3.setFixedStatus(path, null);
-        expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toEqual({
+        expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toEqual({
           kind: "run",
           servingIndex: { staged: false, reason: "no_index" },
         });
@@ -693,6 +703,39 @@ describe("signed serving-index reads distinguish refusal from absence", () => {
     });
   }
 
+  test("the index is read at the root the row records, with no read of D1 (MUTATION: publicStorageRoot)", async () => {
+    const s3 = startS3ManifestStandin();
+    const seam = seams.NEMAR_ZARR_INDEX_BASE;
+    seams.NEMAR_ZARR_INDEX_BASE = undefined;
+    try {
+      const env = {
+        ...devEnv({
+          S3_BUCKET: s3Options.bucket,
+          AWS_REGION: s3Options.region,
+          AWS_ACCESS_KEY_ID: s3Options.accessKeyId,
+          AWS_SECRET_ACCESS_KEY: s3Options.secretAccessKey,
+          S3_ENDPOINT_URL: s3.url,
+        }),
+        DB: undefined,
+      } as unknown as Bindings;
+      const path = `/prepublish/${ID}/zarr/index.json`;
+      s3.put(path, indexText(T));
+      expect(await stageServingIndex(env, at(ID, "prepublish"), T)).toMatchObject({ staged: true });
+      expect(await stageServingIndex(env, at(ID, "promoting"), T)).toMatchObject({ staged: true });
+      expect(await stageServingIndex(env, at(ID, "elsewhere"), T)).toEqual({
+        staged: false,
+        reason: "index_unreadable",
+      });
+      expect(s3.log.map((r) => [r.method, r.path, r.signed, r.status])).toEqual([
+        ["GET", path, true, 200],
+        ["GET", path, true, 200],
+      ]);
+    } finally {
+      seams.NEMAR_ZARR_INDEX_BASE = seam;
+      s3.stop();
+    }
+  });
+
   test("parsed and unread index readers surface signed 403 and return null on 404", async () => {
     const s3 = startS3ManifestStandin();
     const path = `/${ID}/zarr/index.json`;
@@ -700,15 +743,17 @@ describe("signed serving-index reads distinguish refusal from absence", () => {
     try {
       for (const read of [getZarrIndex, getZarrIndexResponse]) {
         s3.setFixedStatus(path, 403);
-        await expect(read(options, ID)).rejects.toThrow("HTTP 403");
+        await expect(read(options, publicStorageRoot(ID))).rejects.toThrow("HTTP 403");
         s3.setFixedStatus(path, null);
-        expect(await read(options, ID)).toBeNull();
+        expect(await read(options, publicStorageRoot(ID))).toBeNull();
       }
       s3.setFixedStatus(path, 500);
-      await expect(getZarrIndexResponse(options, ID)).rejects.toThrow("HTTP 500");
+      await expect(getZarrIndexResponse(options, publicStorageRoot(ID))).rejects.toThrow(
+        "HTTP 500",
+      );
       s3.setFixedStatus(path, null);
       s3.put(path, "{}");
-      expect((await getZarrIndexResponse(options, ID))?.status).toBe(200);
+      expect((await getZarrIndexResponse(options, publicStorageRoot(ID)))?.status).toBe(200);
     } finally {
       s3.stop();
     }
@@ -858,8 +903,8 @@ describe("every run of the archive reads its tag's commit first: a fault defers 
 
 // --- (d): the job --------------------------------------------------------------------------------------------
 
-const ica = findRecipe("nemar-ica") as NonNullable<ReturnType<typeof findRecipe>>;
-const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+const ica = fixtureRecipe("nemar-ica") as NonNullable<ReturnType<typeof fixtureRecipe>>;
+const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
 const image = { ref: RUNTIME_IMAGE, digest: RUNTIME_IMAGE_DIGEST };
 const HEX = "7".repeat(64);
 const STAGED = { staged: true as const, sha256: HEX, size: 812 };
@@ -1113,7 +1158,7 @@ describe("an index built from another commit than the tag's (on007823 in the loc
     // Every `.gitattributes` at S is listed and read whole too (its one): it turns no CR LF conversion on.
     github.tree(ID, S, { paths: ON007823_TREE_AT_S });
     github.contents(ID, S, ".gitattributes", ON007823_GITATTRIBUTES_AT_S);
-    const decided = await servingIndexForRun(env, ica, "bids", ID, TAG, T);
+    const decided = await servingIndexForRun(env, ica, "bids", at(ID), TAG, T);
     if (decided.kind !== "run" || !decided.servingIndex.staged) throw new Error("not staged");
     const spec = icaSpec(decided.servingIndex);
     expect(spec.serving_index).toEqual({
@@ -1159,7 +1204,7 @@ describe("an index built from another commit than the tag's (on007823 in the loc
       ahead_by: 7,
       files: [...ON007823_DELTA, { filename: "participants.tsv", status: "modified" }],
     });
-    const decided = await servingIndexForRun(env, ica, "bids", ID, TAG, T);
+    const decided = await servingIndexForRun(env, ica, "bids", at(ID), TAG, T);
     expect(decided).toEqual({
       kind: "run",
       servingIndex: { staged: false, reason: "index_content_changed" },
@@ -1174,6 +1219,26 @@ describe("an index built from another commit than the tag's (on007823 in the loc
 });
 
 describe("what an index ahead of its tag is admitted for, and the word for what is not (ADR 0144)", () => {
+  for (const { files, refused } of SIGNAL_NEUTRAL_DELTA_CASES) {
+    const paths = files.flatMap(({ filename, previous_filename }) =>
+      previous_filename === undefined ? [filename] : [filename, previous_filename],
+    );
+    test(`staging ${refused ? "refuses" : "admits"} ${paths.join(", ")}`, async () => {
+      github.index(ID, indexText(S));
+      seedSignalNeutralDelta(github, ID, T, S, files);
+      const staged = await stageServingIndex(devEnv(), at(ID), T);
+      if (refused) {
+        expect(staged).toEqual({ staged: false, reason: "index_content_changed" });
+        expect(await servingCopies()).toEqual([]);
+      } else {
+        expect(staged).toMatchObject({
+          staged: true,
+          ahead: { tagCommit: T, indexCommit: S, deltaPaths: [...paths].sort() },
+        });
+      }
+    });
+  }
+
   /** A changed file; a `.gitattributes` one carries an annex-only patch unless a case gives its own. */
   const files = (...names: string[]) =>
     names.map((filename) =>
@@ -1230,9 +1295,13 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
       "index_content_changed",
     ],
     [
-      ".bidsignore, which the dataset's authors own too",
-      { status: "ahead", behind_by: 0, files: files(".bidsignore") },
-      "index_content_changed",
+      "signal-neutral root files and DataLad configuration",
+      {
+        status: "ahead",
+        behind_by: 0,
+        files: files(".bidsignore", "README.md", ".datalad/config"),
+      },
+      3,
     ],
     [
       "a data file renamed into .nemar/",
@@ -1442,7 +1511,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
       github.tree(ID, S, {
         paths: [...ON007823_TREE_AT_S.filter((path) => path !== ".gitattributes"), ...kept],
       });
-      const staged = await stageServingIndex(devEnv(), ID, T);
+      const staged = await stageServingIndex(devEnv(), at(ID), T);
       if (typeof expected === "number") {
         expect(staged).toMatchObject({ staged: true, ahead: { tagCommit: T, indexCommit: S } });
         expect(staged.staged && staged.ahead?.deltaPaths).toHaveLength(expected);
@@ -1465,7 +1534,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
         { filename: ".nemar/new.json", status: "modified" },
       ],
     } as never);
-    const staged = await stageServingIndex(devEnv(), ID, T);
+    const staged = await stageServingIndex(devEnv(), at(ID), T);
     expect(staged.staged && staged.ahead?.deltaPaths).toEqual([
       ".github/x.yml",
       ".nemar/new.json",
@@ -1488,7 +1557,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     github.tag(ID, TAG, T);
     github.index(ID, indexText(S));
     github.compare(ID, T, S, { status: "ahead", behind_by: 0, files: longPaths(24) } as never);
-    const staged = await stageServingIndex(devEnv(), ID, T);
+    const staged = await stageServingIndex(devEnv(), at(ID), T);
     expect(staged.staged && staged.ahead?.deltaPaths).toHaveLength(24);
     const spec = icaSpec(staged);
     expect(spec.args).toHaveLength(64);
@@ -1499,7 +1568,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     github.tag(ID, TAG, T);
     github.index(ID, indexText(S));
     github.compare(ID, T, S, { status: "ahead", behind_by: 0, files: longPaths(25) } as never);
-    expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
       staged: false,
       reason: "index_delta_unlisted",
     });
@@ -1514,7 +1583,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
       behind_by: 0,
       files: [{ filename: ".nemar/a\ud800.json", status: "added" }],
     } as never);
-    expect(await stageServingIndex(devEnv(), ID, T)).toEqual({
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toEqual({
       staged: false,
       reason: "index_content_changed",
     });
@@ -1531,7 +1600,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
       files: [],
       padding: "x".repeat(8 * 1024 * 1024 + 1),
     } as never);
-    expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toEqual({
+    expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toEqual({
       kind: "run",
       servingIndex: { staged: false, reason: "index_delta_unlisted" },
     });
@@ -1543,11 +1612,11 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     github.tag(ID, TAG, T);
     github.index(ID, indexText(S));
     github.compare(ID, T, S, { http: 502 });
-    expect(await stageServingIndex(env, ID, T)).toEqual({
+    expect(await stageServingIndex(env, at(ID), T)).toEqual({
       staged: false,
       reason: "github_unreadable",
     });
-    expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toMatchObject({
+    expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toMatchObject({
       kind: "deferred",
       reason: "github_unreadable",
     });
@@ -1571,7 +1640,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     } as never);
     github.tree(ID, S, { paths: ON007823_TREE_AT_S });
     if (atS !== null) github.contents(ID, S, ".gitattributes", atS);
-    return stageServingIndex(devEnv(), ID, T);
+    return stageServingIndex(devEnv(), at(ID), T);
   }
 
   test("an unchanged `* text eol=crlf` far from the hunk, read in the whole file at S, refuses (MUTATION: read the patch alone)", async () => {
@@ -1620,7 +1689,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     await seedEegDataset(env, ID);
     github.reset();
     await stagedWithFileAtS({ http: 502 });
-    expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toMatchObject({
+    expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toMatchObject({
       kind: "deferred",
       reason: "github_unreadable",
     });
@@ -1648,7 +1717,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     } as never);
     github.tree(ID, S, { paths: ["c/.gitattributes", "participants.tsv"] });
     github.contents(ID, S, "c/.gitattributes", "* annex.backend=SHA256E\n");
-    expect(await stageServingIndex(devEnv(), ID, T)).toMatchObject({ staged: true });
+    expect(await stageServingIndex(devEnv(), at(ID), T)).toMatchObject({ staged: true });
     expect(contentReads()).toEqual(["c/.gitattributes"]);
   });
 
@@ -1682,7 +1751,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     } as never);
     github.tree(ID, S, tree);
     for (const [path, text] of Object.entries(texts)) github.contents(ID, S, path, text);
-    return stageServingIndex(devEnv(), ID, T);
+    return stageServingIndex(devEnv(), at(ID), T);
   }
 
   const NESTED_TREE = {
@@ -1798,7 +1867,7 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     await seedEegDataset(env, ID);
     github.reset();
     await stagedWithTreeAtS({ http: 502 }, clean);
-    expect(await servingIndexForRun(env, ica, "bids", ID, TAG, T)).toMatchObject({
+    expect(await servingIndexForRun(env, ica, "bids", at(ID), TAG, T)).toMatchObject({
       kind: "deferred",
       reason: "github_unreadable",
     });
@@ -1822,13 +1891,13 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
   test("an index of the tag's own commit asks no compare and records nothing admitted", async () => {
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const staged = await stageServingIndex(devEnv(), ID, T);
+    const staged = await stageServingIndex(devEnv(), at(ID), T);
     expect(staged.staged && "ahead" in staged).toBe(false);
     expect(compareRequests()).toEqual([]);
     expect(icaSpec(staged).serving_index).not.toHaveProperty("ahead_of_tag");
   });
 
-  test("the path rule: NEMAR's own metadata only", () => {
+  test("the path rule requires a plain, admitted path", () => {
     for (const path of [
       ".nemar/a.json",
       ".github/workflows/x.yml",
@@ -1839,8 +1908,6 @@ describe("what an index ahead of its tag is admitted for, and the word for what 
     }
     for (const path of [
       "participants.tsv",
-      "README",
-      ".bidsignore",
       "sub-01/eeg/x.json",
       ".nemarx/a",
       ".gitattributes/x",
@@ -1861,7 +1928,7 @@ describe("the launch specification and the serving index route", () => {
     const text = indexText(T);
     github.tag(ID, TAG, T);
     github.index(ID, text);
-    const staged = await stageServingIndex(env, ID, T);
+    const staged = await stageServingIndex(env, at(ID), T);
     if (!staged.staged) throw new Error(staged.reason);
     const job = await icaJob(env, staged);
     const launch = await launchOf(env, job.id);
@@ -1895,7 +1962,7 @@ describe("the launch specification and the serving index route", () => {
     const env = devEnv();
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const staged = await stageServingIndex(env, ID, T);
+    const staged = await stageServingIndex(env, at(ID), T);
     if (!staged.staged) throw new Error(staged.reason);
     const job = await icaJob(env, staged);
     expect(await stagedOf(env, job.id)).toBe(staged.size + LAUNCH_DATASET_LIMITS.maxTotalBytes);
@@ -1922,7 +1989,7 @@ describe("the launch specification and the serving index route", () => {
     const env = devEnv();
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const staged = await stageServingIndex(env, ID, T);
+    const staged = await stageServingIndex(env, at(ID), T);
     if (!staged.staged) throw new Error(staged.reason);
     const job = await icaJob(env, staged);
     const token = await tokenOf(env, job.id);
@@ -1939,7 +2006,7 @@ describe("the launch specification and the serving index route", () => {
     const env = devEnv();
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const staged = await stageServingIndex(env, ID, T);
+    const staged = await stageServingIndex(env, at(ID), T);
     if (!staged.staged) throw new Error(staged.reason);
     const job = await icaJob(env, staged);
     const key = `records/${job.id}/spec.json`;
@@ -1953,7 +2020,7 @@ describe("the launch specification and the serving index route", () => {
     const env = devEnv();
     github.tag(ID, TAG, T);
     github.index(ID, indexText(T));
-    const staged = await stageServingIndex(env, ID, T);
+    const staged = await stageServingIndex(env, at(ID), T);
     if (!staged.staged) throw new Error(staged.reason);
     const job = await icaJob(env, staged);
     const token = await tokenOf(env, job.id);

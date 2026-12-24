@@ -22,7 +22,15 @@ never fails. Re-running re-fills the same nulls deterministically.
 
 Usage:
     patch_duration.py --records-path /tmp/out/records.json \\
-        --dataset-id nm099999 --version 1.0.0 --repo-dir /tmp/repo
+        --dataset-id nm099999 --version 1.0.0 --repo-dir /tmp/repo \\
+        --storage-root nm099999/
+
+--storage-root is where the dataset is stored, as the Worker's
+GET /webhooks/storage-location/<id> answered: `<id>/` or `prepublish/<id>/`. It is
+never assumed. Any other value is a usage error (exit 2), the one failure here that is
+not best-effort. Without the option nothing is read and every null stays null: the
+caller (nemarDatasets/.github generate-records.yml) runs this file from `main`, so for
+a short time after a release it does not pass the option yet.
 """
 
 from __future__ import annotations
@@ -56,7 +64,7 @@ def read_duration(
     *,
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     relpath: str,
     head_files: set[str],
     tag: str,
@@ -73,7 +81,7 @@ def read_duration(
     work = tempfile.mkdtemp(prefix="rec-dur-")
     try:
         primary_local, _events, _key = generate_zarr.materialize_recording(
-            repo_dir, bucket, dataset_id, relpath, head_files, tag, work
+            repo_dir, bucket, storage_root, relpath, head_files, tag, work
         )
         # The Zarr converter's BrainVision policy (generate_zarr.convert_recording): a
         # multiplexed file that ends in a partial frame and declares no positive
@@ -99,7 +107,7 @@ def patch_records(
     *,
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     version: str,
 ) -> tuple[int, int]:
     """Fill null recording_duration (and null ntimes) in place via biosigIO.
@@ -136,7 +144,7 @@ def patch_records(
             dur, nsamp = read_duration(
                 repo_dir=repo_dir,
                 bucket=bucket,
-                dataset_id=dataset_id,
+                storage_root=storage_root,
                 relpath=relpath,
                 head_files=head_files,
                 tag=tag,
@@ -169,9 +177,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--bucket",
         default=os.environ.get("S3_BUCKET", "nemar"),
-        help="S3 bucket holding <id>/objects/<annexKey> (default: $S3_BUCKET or 'nemar')",
+        help="S3 bucket holding <storage root>objects/<annexKey> (default: $S3_BUCKET or 'nemar')",
     )
-    return p.parse_args(argv)
+    p.add_argument(
+        "--storage-root",
+        help="where the dataset is stored: <id>/ or prepublish/<id>/ (without it, nothing is read)",
+    )
+    args = p.parse_args(argv)
+    if args.storage_root is not None and args.storage_root not in (f"{args.dataset_id}/", f"prepublish/{args.dataset_id}/"):
+        p.error(f"--storage-root is not a storage root of {args.dataset_id}")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -180,6 +195,14 @@ def main(argv: list[str] | None = None) -> int:
     # warning rather than failing the publish. (The neuroschema validation
     # step runs immediately before this, so a valid JSON array is the norm.)
     args = parse_args(argv)
+    if args.storage_root is None:
+        print(
+            "::warning::[patch_duration] no --storage-root, so where the recordings are is unknown; "
+            "skipping Tier-2",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 0
     records_path = Path(args.records_path)
     try:
         records = json.loads(records_path.read_text())
@@ -202,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         records,
         repo_dir=args.repo_dir,
         bucket=args.bucket,
-        dataset_id=args.dataset_id,
+        storage_root=args.storage_root,
         version=args.version,
     )
     try:

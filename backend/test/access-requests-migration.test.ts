@@ -3,7 +3,7 @@
  * #715).
  *
  * Runs against a real in-memory SQLite database via bun:sqlite (no mocks).
- * Applies migrations 0001-0039 to build the real schema, then exercises the
+ * Applies the full migration chain to build the real schema, then exercises the
  * access_requests table that backs the publish-gated request-access queue.
  *
  * Invariants verified:
@@ -19,35 +19,9 @@
  *     and nulls decided_by.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-
-const MIGRATIONS_DIR = join(import.meta.dir, "../src/db/migrations");
-const M0039 = readFileSync(join(MIGRATIONS_DIR, "0039_access_requests.sql"), "utf-8");
-
-// Minimal real schema for the FK targets 0039 references. Mirrors the
-// single-migration-on-base-schema pattern used by user-soft-delete.unit.test.ts:
-// applying the full 0001-0039 chain under bun:sqlite is not viable because
-// 0026's multi-statement `users` table rebuild trips bun:sqlite's exec() quirk.
-const BASE_SCHEMA = `
-CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  username TEXT NOT NULL UNIQUE,
-  email TEXT,
-  status TEXT
-);
-CREATE TABLE datasets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dataset_id TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  owner_user_id INTEGER NOT NULL,
-  github_repo TEXT,
-  visibility TEXT,
-  FOREIGN KEY (owner_user_id) REFERENCES users(id)
-);
-`;
+import { freshDbWithForeignKeys } from "./helpers/d1";
 
 /** prepare().run() surfaces CHECK/UNIQUE errors that exec() can swallow. */
 function execInsert(db: Database, sql: string): void {
@@ -55,17 +29,12 @@ function execInsert(db: Database, sql: string): void {
 }
 
 /**
- * Fresh in-memory DB with the base schema + the real 0039 migration applied, FK
- * enforcement ON, and a private dataset (id=1) owned by user 1, plus a
+ * Fresh migrated database with foreign keys enforced and a private dataset
+ * (id=1) owned by user 1, plus a
  * requester (2) and an admin (3).
  */
 function buildDb(): Database {
-  const db = new Database(":memory:");
-  db.exec(BASE_SCHEMA);
-  db.exec(M0039);
-  // FK enforcement is off by default in SQLite; turn it on AFTER DDL so the
-  // cascade/set-null tests exercise the real constraints.
-  db.exec("PRAGMA foreign_keys = ON");
+  const db = freshDbWithForeignKeys();
 
   for (const [id, username] of [
     [1, "owner"],

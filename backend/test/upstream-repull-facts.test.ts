@@ -21,6 +21,7 @@ import { parseScreenReport } from "../../shared/identifier-screen-report";
 import { NEMAR_APP_BOT_LOGIN, NEMAR_APP_BOT_USER_ID, NEMAR_APP_ID } from "../../shared/nemar-app";
 import { type MachineCleanStage, machineClean } from "../../shared/repull-machine-clean";
 import type { RepullStatus } from "../../shared/repull-state";
+import { SYSTEM_USER_ID } from "../src/lib/constants";
 import { __resetRateLimitStateForTests } from "../src/services/github/transport";
 import { IMPORT_STATUSES, TERMINAL_IMPORT_STATUSES } from "../src/services/import-recovery";
 import { getRepull } from "../src/services/upstream-repull";
@@ -34,6 +35,7 @@ import {
 import { __setRepullGitHubReadTimeoutForTests } from "../src/services/upstream-repull-github";
 import type { Bindings } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
+import { shortFifScreen } from "./helpers/identifier-screen";
 import { goodReport, seedReview } from "./helpers/pr-queue-fixtures";
 import {
   type CheckRunAnswer,
@@ -114,7 +116,7 @@ function seedRepull(status: RepullStatus, over: Row = {}): number {
     dataset_id: DS,
     upstream_ds: UPSTREAM,
     origin: "automatic",
-    planner: 4,
+    planner: 5,
     actor_user_id: adminId,
     head_sha: HEAD,
     base_sha: BASE,
@@ -997,7 +999,7 @@ describe("the review of the record's own head is waived (ADR 0117)", () => {
   });
 });
 
-describe("the screen, read for the head and never acknowledged", () => {
+describe("the screen, read for the head", () => {
   test("an `xx` dataset's screen is exempt, which is never clear", async () => {
     expect(await readScreenFact(realD1(db), { id: repullId, dataset_id: "xx090123" }, HEAD)).toBe(
       "exempt",
@@ -1009,6 +1011,27 @@ describe("the screen, read for the head and never acknowledged", () => {
       "absent",
     );
   });
+
+  test.each([
+    ["the server", true, 0, HEAD, "attested"],
+    ["an administrator", false, 0, HEAD, "unchecked"],
+    ["the server with a photograph", true, 1, HEAD, "unchecked"],
+    ["the server on another head", true, 0, OTHER, "unchecked"],
+  ] as const)(
+    "an unchecked screen acknowledged by %s reads as expected",
+    async (_who, server, photos, head, expected) => {
+      markScreen("unchecked", { ack: true });
+      const report = shortFifScreen(DS, head, { count: 1, digest: "a".repeat(64) }, photos);
+      db.run("UPDATE upstream_repull_screens SET report = ?, ack_by = ? WHERE repull_id = ?", [
+        JSON.stringify(report),
+        server ? SYSTEM_USER_ID : adminId,
+        repullId,
+      ]);
+      expect(await readScreenFact(realD1(db), { id: repullId, dataset_id: DS }, HEAD)).toBe(
+        expected,
+      );
+    },
+  );
 });
 
 describe("the merge stage", () => {

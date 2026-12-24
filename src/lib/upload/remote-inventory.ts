@@ -30,18 +30,6 @@ import {
 } from "../git-annex/s3-remote.js";
 import { isExpiredCredentialError } from "./s3-copy-session.js";
 
-/** What follows a dataset id in the prefix its annexed objects are stored and listed under. */
-export const DATASET_OBJECTS_SUFFIX = "/objects/";
-
-/**
- * The exact `prefix` every inventory listing sends for a dataset: `<id>/objects/`. A session
- * policy that conditions `s3:ListBucket` on a prefix has to allow this string, or every upload
- * ends in "could not verify".
- */
-export function datasetObjectsPrefix(datasetId: string): string {
-  return `${datasetId}${DATASET_OBJECTS_SUFFIX}`;
-}
-
 export type RemoteInventory =
   | {
       status: "listed";
@@ -152,7 +140,7 @@ function parsePage(body: string): Page {
  * `encoding-type=url` because a key can hold characters XML cannot), following
  * `NextContinuationToken` to the end.
  *
- * `unavailable` when: there are no credentials; `expectedPrefix` is given and is not `prefix`; a
+ * `unavailable` when: there are no credentials; a
  * page has no usable answer; a page is not a listing, is cut short without a next token, repeats a
  * token, has no count or closing tag, disagrees with its own count, or names a key outside the
  * prefix or a key already listed;
@@ -174,8 +162,6 @@ export async function listS3Inventory(args: {
   region: string;
   /** The prefix to list, with or without its trailing slash. */
   prefix: string;
-  /** The prefix the remote is configured for; a different `prefix` is refused. */
-  expectedPrefix?: string;
   credentials: S3Credentials | undefined;
   testEndpoint?: string;
   /** Per request; a test shortens it. */
@@ -189,11 +175,6 @@ export async function listS3Inventory(args: {
 }): Promise<RemoteInventory> {
   const prefix = withSlash(args.prefix);
   if (prefix === "/") return unavailable("the listing has no prefix to ask for");
-  if (args.expectedPrefix !== undefined && withSlash(args.expectedPrefix) !== prefix) {
-    return unavailable(
-      `the backend names the prefix ${prefix} and the remote is configured for ${withSlash(args.expectedPrefix)}`,
-    );
-  }
   const credentials = args.credentials;
   if (!credentials?.accessKeyId || !credentials.secretAccessKey) {
     return unavailable("there are no upload credentials to list the remote with");
@@ -272,7 +253,6 @@ export function s3Inventory(target: {
   bucket: string;
   region: string;
   prefix: string;
-  expectedPrefix?: string;
   testEndpoint?: string;
 }): ListInventory {
   return (credentials, onPage) => listS3Inventory({ ...target, credentials, onPage });

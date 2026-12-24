@@ -23,6 +23,7 @@ import type { AccountKind, AccountStatus } from "../../../shared/contract/user.j
 import { isPartnerHost } from "../../../shared/partner-hosts.js";
 import { flag } from "../db/flag";
 import { type Bindings, type UserRole, parseRole } from "../types/bindings";
+import { SESSION_IP_INFO, keyedPseudonym } from "./log-pseudonym";
 import { orcidSignedInColumn } from "./profile-gaps";
 
 /** The app session cookie's name once `HOST_PREFIXED_SESSION_COOKIE` is on (ADR 0119 decision 10).
@@ -124,11 +125,15 @@ export async function hashCookieId(cookieIdRaw: string): Promise<string> {
   return out;
 }
 
-/** Best-effort SHA-256 of an IP for privacy-preserving storage. Returns
- *  null on empty input; callers should record null then. */
-export async function hashIp(ip: string | null | undefined): Promise<string | null> {
+/** Keyed address hash for storage, per "A request without CF-Connecting-IP is
+ *  rate limited by the visitor its caller forwards, and the account is the trust
+ *  boundary". A missing address or secret stores NULL and never an unkeyed hash. */
+export async function hashIp(
+  secret: string | undefined,
+  ip: string | null | undefined,
+): Promise<string | null> {
   if (!ip) return null;
-  return hashCookieId(ip);
+  return keyedPseudonym(secret, SESSION_IP_INFO, ip);
 }
 
 /** Best-effort client IP off the request, preferring Cloudflare's
@@ -583,7 +588,7 @@ export async function prepareSessionInsert(
   const cookieIdRaw = generateCookieId();
   const cookieIdHash = await hashCookieId(cookieIdRaw);
   const ttlSeconds = Math.floor((remember ? REMEMBER_TTL_MS : NON_REMEMBER_TTL_MS) / 1000);
-  const ipHash = await hashIp(ip);
+  const ipHash = await hashIp(env.ENCRYPTION_KEY, ip);
 
   return {
     cookieIdRaw,

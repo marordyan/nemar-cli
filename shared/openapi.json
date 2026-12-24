@@ -46,6 +46,7 @@
         "required": [
           "error"
         ],
+        "additionalProperties": {},
         "description": "Generic error envelope returned by these routes on a 4xx/5xx."
       },
       "DatasetListEnvelope": {
@@ -505,7 +506,8 @@
                 "created_at",
                 "participants",
                 "file_size"
-              ]
+              ],
+              "additionalProperties": {}
             }
           },
           "count": {
@@ -538,6 +540,7 @@
           "datasets",
           "count"
         ],
+        "additionalProperties": {},
         "description": "GET /datasets response envelope: a page of the public dataset catalog."
       },
       "DatasetDetailEnvelope": {
@@ -1138,7 +1141,8 @@
                 "required": [
                   "count",
                   "detail_ref"
-                ]
+                ],
+                "additionalProperties": {}
               }
             },
             "required": [
@@ -1149,12 +1153,14 @@
               "created_at",
               "participants",
               "file_size"
-            ]
+            ],
+            "additionalProperties": {}
           }
         },
         "required": [
           "dataset"
         ],
+        "additionalProperties": {},
         "description": "GET /datasets/{id} response envelope: one dataset's full detail record."
       },
       "DatasetSearchEnvelope": {
@@ -1230,7 +1236,8 @@
               "required": [
                 "id",
                 "name"
-              ]
+              ],
+              "additionalProperties": {}
             }
           },
           "count": {
@@ -1301,6 +1308,7 @@
           "results",
           "count"
         ],
+        "additionalProperties": {},
         "description": "GET /datasets/search response envelope: hybrid search hits."
       },
       "DatasetFacetsEnvelope": {
@@ -1498,6 +1506,7 @@
             "type": "string"
           }
         },
+        "additionalProperties": {},
         "description": "GET /datasets/facets response envelope: the declared facet vocabulary with counts."
       },
       "MeshLookupResponse": {

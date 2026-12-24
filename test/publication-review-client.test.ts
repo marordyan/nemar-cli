@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withMailCapture } from "../backend/test/helpers/cloudflare-email";
 import { interceptingD1, realD1 } from "../backend/test/helpers/d1";
 import {
   failingReport,
@@ -26,7 +27,6 @@ import {
   textOf,
 } from "../backend/test/helpers/publication-review";
 import { PROD_DATASET, createHarness } from "../backend/test/helpers/publication-review-harness";
-import { asSend, withFakeResend } from "../backend/test/helpers/resend";
 import {
   APPROVAL_CLOSED_DURING_RUN_MESSAGE,
   APPROVAL_IN_FLIGHT_MESSAGE,
@@ -343,22 +343,22 @@ describe("commentOnPublication, against the real router", () => {
 
   test("resolves the route's 200 once the depositor was mailed the words, and the request stays open", async () => {
     const { requestId } = seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
-    const { answer, calls } = await withFakeResend(async (sent) => ({
+    const { answer, calls } = await withMailCapture(async (sent) => ({
       answer: await commentOnPublication(PROD_DATASET, "Please add a license."),
       calls: sent,
     }));
     expect(answer).toEqual({ dataset_id: PROD_DATASET, request_id: requestId, mailed: true });
     expect(calls).toHaveLength(1);
-    expect(asSend(calls[0]).to).toEqual([`depositor_${PROD_DATASET}@example.org`]);
-    expect(textOf(asSend(calls[0]).html)).toContain("Please add a license.");
+    expect(calls[0].to).toBe(`depositor_${PROD_DATASET}@example.org`);
+    expect(textOf(calls[0].html)).toContain("Please add a license.");
     expect(h.requestRow(requestId).status).toBe("requested");
   });
 
   test("a message that certainly was not mailed throws the route's 502 with its closed word and says nothing was sent", async () => {
     seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
-    const err = await withFakeResend(
+    const err = await withMailCapture(
       () => thrown(() => commentOnPublication(PROD_DATASET, "Please add a license.")),
-      { status: 422 },
+      { code: "E_VALIDATION_ERROR" },
     );
     expect(err.statusCode).toBe(502);
     expect(reviewErrorCode(err)).toBe("comment_not_sent");
@@ -369,9 +369,9 @@ describe("commentOnPublication, against the real router", () => {
 
   test("a message that may have been mailed throws the route's 502 with its own closed word and the hedge", async () => {
     seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
-    const err = await withFakeResend(
+    const err = await withMailCapture(
       () => thrown(() => commentOnPublication(PROD_DATASET, "Please add a license.")),
-      { status: 503 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(err.statusCode).toBe(502);
     expect(reviewErrorCode(err)).toBe("comment_not_confirmed");
@@ -382,7 +382,9 @@ describe("commentOnPublication, against the real router", () => {
 
   test("a message the route refuses (blank) throws its 400 with its closed word", async () => {
     seedScreenedRequest(h.db, { datasetId: PROD_DATASET });
-    const err = await withFakeResend(() => thrown(() => commentOnPublication(PROD_DATASET, "   ")));
+    const err = await withMailCapture(() =>
+      thrown(() => commentOnPublication(PROD_DATASET, "   ")),
+    );
     expect(err.statusCode).toBe(400);
     expect(reviewErrorCode(err)).toBe("invalid_body");
   });

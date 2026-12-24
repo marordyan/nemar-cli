@@ -7,7 +7,7 @@
  * parser. The other half is the send, driven through
  * `sendIdentifierSweepWeeklyReport` and `GET /admin/identifier-sweep` against
  * real migrations, with the state built by the real tick and callback and the
- * mail caught by the shared Resend capture.
+ * mail caught by the shared binding capture.
  *
  * The rules that matter most: the report arrives whether or not anything is
  * wrong; unknown is never rendered as zero; a dataset counts as screened only
@@ -46,8 +46,14 @@ import {
 } from "../src/services/identifier-sweep-report";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import {
+  CAPTURE_EMAIL,
+  type SentMail,
+  bindingError,
+  recordingBinding,
+  withMailCapture,
+} from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
-import { type CapturedEmail, asSend, withFakeResend } from "./helpers/resend";
 
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const LEAK = "SMITH";
@@ -621,7 +627,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     GITHUB_ADMIN_PAT: "ghp_sweep_report",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;
@@ -702,13 +708,13 @@ describe("the weekly send", () => {
     );
     // nm000762 never reports; its attempt is still in flight.
     const when = nextWeek();
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const first = await sendIdentifierSweepWeeklyReport(env(), when);
       expect(first).toMatchObject({ claimed: true, attempted: 1, delivered: 1, attention: true });
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+      const sends = calls;
       expect(sends).toHaveLength(1);
       const mail = sends[0] as { to: string[]; subject: string; html: string };
-      expect(mail.to).toEqual(["reportadmin@example.org"]);
+      expect(mail.to).toBe("reportadmin@example.org");
       expect(mail.subject).toBe(
         `[NEMAR] Identifier sweep ${reportWindow(when).week}: 1 with identifiers, 1 unchecked`,
       );
@@ -722,7 +728,7 @@ describe("the weekly send", () => {
       // The second tick of the week finds it sent: no claim, no mail.
       const second = await sendIdentifierSweepWeeklyReport(env(), when);
       expect(second?.claimed).toBe(false);
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+      expect(calls).toHaveLength(1);
     });
     const sent = auditRows(IDENTIFIER_SWEEP_REPORT_SENT_ACTION);
     expect(sent).toHaveLength(1);
@@ -740,10 +746,10 @@ describe("the weekly send", () => {
     seedDataset("nm000765");
     await runIdentifierSweepTick(env());
     await answer("nm000765", scanBody("nm000765", "clean"));
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport(env(), nextWeek());
       expect(out).toMatchObject({ claimed: true, delivered: 1, attention: false });
-      const mail = asSend(calls.find((c) => c.path === "/emails") as CapturedEmail);
+      const mail = calls[0];
       expect(mail.html).toContain("Nothing needs attention this week.");
     });
   });
@@ -753,10 +759,10 @@ describe("the weekly send", () => {
     const failing = interceptingD1(realD1(db), (sql) => {
       if (sql === IDENTIFIER_SWEEP_ROWS_SQL) throw new Error("D1 unavailable");
     });
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport({ ...env(), DB: failing }, nextWeek());
       expect(out).toMatchObject({ claimed: true, delivered: 1, attention: true });
-      const mail = asSend(calls.find((c) => c.path === "/emails") as CapturedEmail);
+      const mail = calls[0];
       expect(mail.subject).toContain("unknown with identifiers, unknown unchecked");
       expect(mail.html).toContain("Public datasets in scope: unknown");
       expect(mail.html).toContain("Could not read: the sweep&#39;s records could not be read.");
@@ -770,7 +776,7 @@ describe("the weekly send", () => {
         throw new Error("D1 unavailable");
       }
     });
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport({ ...env(), DB: failing }, nextWeek());
       expect(out?.claimed).toBe(false);
       expect(calls).toHaveLength(0);
@@ -781,17 +787,17 @@ describe("the weekly send", () => {
     seedDataset("nm000768");
     const when = nextWeek();
     const week = reportWindow(when).week;
-    await withFakeResend(
-      async (calls: CapturedEmail[]) => {
+    await withMailCapture(
+      async (calls: SentMail[]) => {
         const out = await sendIdentifierSweepWeeklyReport(env(), when);
         expect(out).toMatchObject({ claimed: true, attempted: 1, delivered: 0 });
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+        expect(calls).toHaveLength(1);
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(auditRows(IDENTIFIER_SWEEP_REPORT_SENT_ACTION)).toHaveLength(0);
     // Inside the lease, the next tick does not claim.
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       expect((await sendIdentifierSweepWeeklyReport(env(), when))?.claimed).toBe(false);
       expect(calls).toHaveLength(0);
     });
@@ -799,12 +805,12 @@ describe("the weekly send", () => {
     db.run("UPDATE audit_log SET timestamp = datetime('now', '-121 minutes') WHERE action = ?", [
       IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION,
     ]);
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       expect(await sendIdentifierSweepWeeklyReport(env(), when)).toMatchObject({
         claimed: true,
         delivered: 1,
       });
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+      expect(calls).toHaveLength(1);
     });
     expect(auditRows(IDENTIFIER_SWEEP_REPORT_SENT_ACTION).map((r) => r.resource_id)).toEqual([
       week,
@@ -813,7 +819,7 @@ describe("the weekly send", () => {
     db.run("UPDATE audit_log SET timestamp = datetime('now', '-1 days') WHERE action = ?", [
       IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION,
     ]);
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       expect((await sendIdentifierSweepWeeklyReport(env(), when))?.claimed).toBe(false);
       expect(calls).toHaveLength(0);
     });
@@ -830,7 +836,7 @@ describe("the weekly send", () => {
         [IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION, week],
       );
     }
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport(env(), when);
       expect(out?.claimed).toBe(false);
       // Out of claims with nothing sent: the week will not arrive, and it says so.
@@ -841,16 +847,16 @@ describe("the weekly send", () => {
     db.run("DELETE FROM audit_log WHERE id = (SELECT MAX(id) FROM audit_log WHERE action = ?)", [
       IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION,
     ]);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await sendIdentifierSweepWeeklyReport(env(), when))?.claimed).toBe(true);
     });
   });
 
   test("an admin who opted out of identifier_sweep is not mailed while another is", async () => {
     await seedUser("optedout", "admin", { identifier_sweep: false });
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       await sendIdentifierSweepWeeklyReport(env(), nextWeek());
-      const to = calls.filter((c) => c.path === "/emails").flatMap((c) => asSend(c).to);
+      const to = calls.map((c) => c.to);
       expect(to).toEqual(["reportadmin@example.org"]);
     });
   });
@@ -859,18 +865,18 @@ describe("the weekly send", () => {
     seedDataset("nm000790");
     const when = nextWeek();
     for (let i = 0; i < IDENTIFIER_SWEEP_REPORT_MAX_CLAIMS + 2; i++) {
-      await withFakeResend(
+      await withMailCapture(
         async () => {
           const out = await sendIdentifierSweepWeeklyReport(env(), when);
           expect(out).toMatchObject({ claimed: true, delivered: 0 });
         },
-        { status: 401 },
+        { code: "E_SENDER_NOT_VERIFIED" },
       );
       db.run("UPDATE audit_log SET timestamp = datetime('now', '-121 minutes') WHERE action = ?", [
         IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION,
       ]);
     }
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect(await sendIdentifierSweepWeeklyReport(env(), when)).toMatchObject({
         claimed: true,
         delivered: 1,
@@ -881,24 +887,24 @@ describe("the weekly send", () => {
   test("a send that ended without an answer counts toward the cap: it may have been delivered", async () => {
     seedDataset("nm000795");
     const when = nextWeek();
-    await withFakeResend(
+    await withMailCapture(
       async () => {
         const out = await sendIdentifierSweepWeeklyReport(env(), when);
         expect(out).toMatchObject({ claimed: true, delivered: 0, ambiguous: 1 });
       },
-      { status: 503 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     const claims = auditRows(IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION);
     expect(claims).toHaveLength(1);
     expect(claims[0]?.details).toBeNull();
   });
 
-  test("a send Resend never answers is cut off, and counts as one that may have landed", async () => {
+  test("a send the binding never answers is cut off, and counts as one that may have landed", async () => {
     seedDataset("nm000798");
     const when = nextWeek();
     const started = Date.now();
-    await withFakeResend(
-      async (calls: CapturedEmail[]) => {
+    await withMailCapture(
+      async (calls: SentMail[]) => {
         const out = await sendIdentifierSweepWeeklyReport(env(), when);
         expect(out).toMatchObject({ claimed: true, delivered: 0, ambiguous: 1 });
         expect(calls).toHaveLength(1);
@@ -919,10 +925,10 @@ describe("the weekly send", () => {
         throw new Error("D1 unavailable");
       }
     });
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport({ ...env(), DB: failing }, when);
       expect(out).toMatchObject({ claimed: true, delivered: 1 });
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+      expect(calls).toHaveLength(1);
     });
     expect(auditRows(IDENTIFIER_SWEEP_REPORT_SENT_ACTION)).toHaveLength(0);
     const claims = auditRows(IDENTIFIER_SWEEP_REPORT_CLAIM_ACTION);
@@ -939,11 +945,11 @@ describe("the weekly send", () => {
       logged.push(args.map(String).join(" "));
     };
     try {
-      await withFakeResend(
+      await withMailCapture(
         async () => {
           await sendIdentifierSweepWeeklyReport(env(), nextWeek());
         },
-        { status: 500 },
+        { code: "E_INTERNAL_SERVER_ERROR" },
       );
     } finally {
       console.error = realError;
@@ -959,22 +965,12 @@ describe("the weekly send", () => {
     seedDataset("nm000792");
     let n = 0;
     const realFetch = globalThis.fetch;
-    await withFakeResend(async () => {
-      const resendFetch = globalThis.fetch;
-      globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = new URL(input instanceof Request ? input.url : String(input));
-        if (url.hostname === "api.resend.com" && ++n === 2) {
-          return Promise.resolve(Response.json({ message: "refused" }, { status: 422 }));
-        }
-        return resendFetch(input as RequestInfo, init);
-      }) as typeof fetch;
-      try {
-        const out = await sendIdentifierSweepWeeklyReport(env(), nextWeek());
-        expect(out).toMatchObject({ claimed: true, attempted: 2, delivered: 1 });
-      } finally {
-        globalThis.fetch = resendFetch;
-      }
-    });
+    const { binding, sent: messages } = recordingBinding(() =>
+      ++n === 2 ? bindingError("E_VALIDATION_ERROR") : undefined,
+    );
+    const out = await sendIdentifierSweepWeeklyReport({ ...env(), EMAIL: binding }, nextWeek());
+    expect(out).toMatchObject({ claimed: true, attempted: 2, delivered: 1 });
+    expect(messages).toHaveLength(2);
     expect(globalThis.fetch).toBe(realFetch);
     const sent = auditRows(IDENTIFIER_SWEEP_REPORT_SENT_ACTION);
     expect(JSON.parse(sent[0]?.details as string)).toMatchObject({ delivered: 1, attempted: 2 });
@@ -985,10 +981,10 @@ describe("the weekly send", () => {
     const failing = interceptingD1(realD1(db), (sql) => {
       if (sql.startsWith("SELECT COUNT(*) AS n") && sql.includes("GLOB")) throw new Error("boom");
     });
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const out = await sendIdentifierSweepWeeklyReport({ ...env(), DB: failing }, nextWeek());
       expect(out).toMatchObject({ claimed: true, delivered: 1, attention: true });
-      const mail = asSend(calls.find((c) => c.path === "/emails") as CapturedEmail);
+      const mail = calls[0];
       expect(mail.html).toContain("Owed a screen: unknown (due now: unknown;");
       expect(mail.html).toContain("Whether the sweep ran this week: unknown");
       expect(mail.html).toContain("Could not read: the queue could not be counted.");
@@ -998,7 +994,7 @@ describe("the weekly send", () => {
   for (const environment of ["development", "staging", "test"]) {
     test(`ENVIRONMENT=${environment}: nothing is claimed and nothing is mailed`, async () => {
       seedDataset("nm000770");
-      await withFakeResend(async (calls: CapturedEmail[]) => {
+      await withMailCapture(async (calls: SentMail[]) => {
         expect(await sendIdentifierSweepWeeklyReport(env({ ENVIRONMENT: environment }))).toBeNull();
         // The opt-in that lets staging test admin mail does not open this one either.
         expect(
@@ -1094,7 +1090,7 @@ describe("round two: the weekly record", () => {
 describe("GET /admin/identifier-sweep", () => {
   test("renders the report on demand, on staging too, and sends nothing", async () => {
     seedDataset("nm000780");
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       const res = await app.request(
         "/admin/identifier-sweep",
         { headers: { Authorization: `Bearer ${ADMIN_KEY}` } },

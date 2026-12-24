@@ -48,6 +48,7 @@ import {
 } from "../src/services/neurobagel-verify";
 import { runNeurobagelWriter } from "../src/services/neurobagel-writer";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { realD1, wrapD1 } from "./helpers/d1";
 import {
   type Harness,
@@ -56,7 +57,6 @@ import {
   seedSynthetic,
   startHarness,
 } from "./helpers/neurobagel-harness";
-import { withFakeResend } from "./helpers/resend";
 
 const ROOT = join(import.meta.dir, "../..");
 const VERIFY_FIXTURES = join(import.meta.dir, "fixtures/neurobagel-verify");
@@ -580,8 +580,8 @@ describe("the node probe", () => {
     const withDeposit = [...NODE_DATASETS, { ...NODE_DATASETS[0], dataset_uuid: iri }];
     world.node = () => json(withDeposit);
 
-    const calls = await withFakeResend(async (mail) => {
-      const r = await sweep({ NEUROBAGEL_NODE_URL: NODE_URL(), RESEND_API_KEY: "re_test" });
+    const calls = await withMailCapture(async (mail) => {
+      const r = await sweep({ NEUROBAGEL_NODE_URL: NODE_URL(), EMAIL: CAPTURE_EMAIL });
       expect(verdictOf(r, "node")).toBe("alarm");
       expect(r.checks.node.counts).toMatchObject({ ineligible_served: 1 });
       // The sentence can reach a public-facing report: it says what is wrong and not what kind of
@@ -1136,13 +1136,13 @@ describe("the run and its heartbeat", () => {
     seedDatasetRow(h.db, "nm000803", { visibility: "private" });
     await plantStore(["nm000803"], ["nm000802", "nm000803"]);
     const before = await bucketState();
-    const mail = await withFakeResend(async (calls) => {
+    const mail = await withMailCapture(async (calls) => {
       await sweep(
-        { ENVIRONMENT: "production", RESEND_API_KEY: "re_live_key" },
+        { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
         { now: new Date(Date.now() + 24 * 3_600_000) },
       );
       await sweep(
-        { ENVIRONMENT: "production", RESEND_API_KEY: "re_live_key" },
+        { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
         { now: new Date(Date.now() + 48 * 3_600_000) },
       );
       return calls;

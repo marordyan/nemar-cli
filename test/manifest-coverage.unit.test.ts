@@ -21,6 +21,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Server, TCPSocketListener } from "bun";
+import { publicStorageRoot, storageRootDatasetId } from "../shared/storage-location";
 
 import { freshDb, realD1 } from "../backend/test/helpers/d1";
 
@@ -48,7 +49,7 @@ describe("probeSummary schema classification", () => {
   test("schema 1.1 → ok", async () => {
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: "1.1" } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("ok");
@@ -58,7 +59,7 @@ describe("probeSummary schema classification", () => {
   test("schema 1.0 (legacy) → stale", async () => {
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: "1.0" } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("stale");
@@ -72,7 +73,7 @@ describe("probeSummary schema classification", () => {
     // meantime.
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: "1.2" } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("ok");
@@ -82,7 +83,7 @@ describe("probeSummary schema classification", () => {
   test("schema 2.0 (future major) → ok", async () => {
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: "2.0" } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("ok");
@@ -91,7 +92,11 @@ describe("probeSummary schema classification", () => {
   test("fetcher returns null → missing", async () => {
     // SummaryFetcher's contract: null means "definitely not there" (S3 404).
     // probeSummary maps that to {kind: missing}.
-    const state = await probeSummary(stubFetcher({ kind: "null" }), "nm000999", "1.0.0");
+    const state = await probeSummary(
+      stubFetcher({ kind: "null" }),
+      publicStorageRoot("nm000999"),
+      "1.0.0",
+    );
     expect(state.kind).toBe("missing");
   });
 
@@ -101,7 +106,7 @@ describe("probeSummary schema classification", () => {
     // abort on one bad row.
     const state = await probeSummary(
       stubFetcher({ kind: "throw", error: new Error("S3 503 Service Unavailable") }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("error");
@@ -117,7 +122,7 @@ describe("probeSummary schema classification", () => {
     // of the generator does not clear it, so it must not read like a soft
     // "missing schema_version" error.
     const stub: SummaryFetcher = async () => "{not: valid json}";
-    const state = await probeSummary(stub, "nm000999", "1.0.0");
+    const state = await probeSummary(stub, publicStorageRoot("nm000999"), "1.0.0");
     expect(state.kind).toBe("corrupt");
     if (state.kind === "corrupt") {
       expect(state.reason).toContain("invalid JSON");
@@ -127,7 +132,7 @@ describe("probeSummary schema classification", () => {
 
   test("corrupt preview is capped at 200 characters of the raw body (#631)", async () => {
     const raw = `<html>${"x".repeat(500)}`;
-    const state = await probeSummary(async () => raw, "nm000999", "1.0.0");
+    const state = await probeSummary(async () => raw, publicStorageRoot("nm000999"), "1.0.0");
     expect(state.kind).toBe("corrupt");
     if (state.kind === "corrupt") {
       expect(state.preview).toBe(raw.slice(0, 200));
@@ -141,7 +146,7 @@ describe("probeSummary schema classification", () => {
     ["a string", '"1.1"'],
     ["an array", "[1, 2]"],
   ])("valid JSON that is not an object (%s) → corrupt, not error (#631)", async (kind, raw) => {
-    const state = await probeSummary(async () => raw, "nm000999", "1.0.0");
+    const state = await probeSummary(async () => raw, publicStorageRoot("nm000999"), "1.0.0");
     expect(state.kind).toBe("corrupt");
     if (state.kind === "corrupt") {
       expect(state.reason).toContain("not a JSON object");
@@ -156,7 +161,7 @@ describe("probeSummary schema classification", () => {
       lines.push(args.map(String).join(" "));
     };
     try {
-      await probeSummary(async () => "<html>half-written", "nm000999", "1.0.0");
+      await probeSummary(async () => "<html>half-written", publicStorageRoot("nm000999"), "1.0.0");
     } finally {
       console.error = original;
     }
@@ -173,7 +178,7 @@ describe("probeSummary schema classification", () => {
     // mass-dispatch every malformed-payload version on --fix.
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: "" } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("error");
@@ -187,7 +192,7 @@ describe("probeSummary schema classification", () => {
   test("missing schema_version key → error", async () => {
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { totals: { files: 0 } } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("error");
@@ -199,7 +204,7 @@ describe("probeSummary schema classification", () => {
     // because `typeof !== "string"`. Pin the contract.
     const state = await probeSummary(
       stubFetcher({ kind: "ok", body: { schema_version: 1.1 } }),
-      "nm000999",
+      publicStorageRoot("nm000999"),
       "1.0.0",
     );
     expect(state.kind).toBe("error");
@@ -213,20 +218,20 @@ describe("probeSummary schema classification", () => {
     // (when this probed `data.nemar.org/<id>/v<version>/summary.json`) now
     // lives in `loadSummary` (backend/src/services/s3.ts, line ~493). Tests
     // for that normalisation belong with loadSummary, not here.
-    let captured: { id: string; version: string } | null = null;
-    const stub: SummaryFetcher = async (id, version) => {
-      captured = { id, version };
+    let captured: { root: string; version: string } | null = null;
+    const stub: SummaryFetcher = async (root, version) => {
+      captured = { root, version };
       return JSON.stringify({ schema_version: "1.1" });
     };
-    await probeSummary(stub, "on007315", "v2.1.0");
-    expect(captured).toEqual({ id: "on007315", version: "v2.1.0" });
+    await probeSummary(stub, publicStorageRoot("on007315"), "v2.1.0");
+    expect(captured).toEqual({ root: "on007315/", version: "v2.1.0" });
   });
 
   test("hanging fetcher times out at the injected cap instead of starving the slot", async () => {
     // The cap is injected (production's is PROBE_TIMEOUT_MS, 8 s), so nothing here waits on a
     // wall clock: if probeSummary did not race the fetcher, this would hang to the test timeout.
     const hangingFetcher: SummaryFetcher = () => new Promise(() => {});
-    const state = await probeSummary(hangingFetcher, "nm000999", "1.0.0", 20);
+    const state = await probeSummary(hangingFetcher, publicStorageRoot("nm000999"), "1.0.0", 20);
     expect(state.kind).toBe("error");
     if (state.kind === "error") {
       expect(state.error_kind).toBe("timeout");
@@ -250,7 +255,11 @@ describe("buildCoverageReport", () => {
   ): Bindings {
     const fakeDB = {
       prepare: (_sql: string) => ({
-        all: async <T>() => ({ results: rows as unknown as T[], success: true, meta: {} }),
+        all: async <T>() => ({
+          results: rows.map((row) => ({ ...row, storage_location: "public" })) as unknown as T[],
+          success: true,
+          meta: {},
+        }),
       }),
     };
     return { DB: fakeDB } as unknown as Bindings;
@@ -277,7 +286,8 @@ describe("buildCoverageReport", () => {
       nm000104: async () => JSON.stringify({ schema_version: "1.1" }), // ok
       nm000105: async () => "<html>not json", // corrupt
     };
-    const fetcher: SummaryFetcher = (id) => scripted[id]?.() ?? Promise.resolve(null);
+    const fetcher: SummaryFetcher = (root) =>
+      scripted[storageRootDatasetId(root)]?.() ?? Promise.resolve(null);
 
     const report = await buildCoverageReport(env, fetcher);
 
@@ -301,16 +311,17 @@ describe("buildCoverageReport", () => {
     // The CLI table and cron markdown rely on out[i] === rows[i] ordering.
     // A future refactor to out.push(...) would silently break this.
     const env = stubEnv([
-      { dataset_id: "nm000aaa", version: "1.0.0", doi: "d", concept_doi: "c" },
-      { dataset_id: "nm000bbb", version: "1.0.0", doi: "d", concept_doi: "c" },
-      { dataset_id: "nm000ccc", version: "1.0.0", doi: "d", concept_doi: "c" },
-      { dataset_id: "nm000ddd", version: "1.0.0", doi: "d", concept_doi: "c" },
+      { dataset_id: "nm000201", version: "1.0.0", doi: "d", concept_doi: "c" },
+      { dataset_id: "nm000202", version: "1.0.0", doi: "d", concept_doi: "c" },
+      { dataset_id: "nm000203", version: "1.0.0", doi: "d", concept_doi: "c" },
+      { dataset_id: "nm000204", version: "1.0.0", doi: "d", concept_doi: "c" },
     ]);
     // Reverse delays: first row sleeps longest, so out-of-order completion
     // is forced. If the implementation pushes (not index-assigns), the
     // returned order would be the inverse of the input.
-    const fetcher: SummaryFetcher = async (id) => {
-      const delay = { nm000aaa: 80, nm000bbb: 60, nm000ccc: 40, nm000ddd: 20 }[id] ?? 0;
+    const fetcher: SummaryFetcher = async (root) => {
+      const delay =
+        { nm000201: 80, nm000202: 60, nm000203: 40, nm000204: 20 }[storageRootDatasetId(root)] ?? 0;
       await new Promise((resolve) => setTimeout(resolve, delay));
       return JSON.stringify({ schema_version: "1.1" });
     };
@@ -318,10 +329,10 @@ describe("buildCoverageReport", () => {
     const report = await buildCoverageReport(env, fetcher);
 
     expect(report.versions.map((v) => v.dataset_id)).toEqual([
-      "nm000aaa",
-      "nm000bbb",
-      "nm000ccc",
-      "nm000ddd",
+      "nm000201",
+      "nm000202",
+      "nm000203",
+      "nm000204",
     ]);
   });
 });

@@ -51,6 +51,7 @@ import type { Bindings } from "../types/bindings.js";
 import { resolveEzidAuth } from "./doi.js";
 import { resolveDatasetLandingBase } from "./environment.js";
 import { conceptEzidIdentifier, ensureDoiScheme, makePublic, makeUnavailable } from "./ezid.js";
+import { refuseUnpromoted } from "./prepublish.js";
 import { type GateDefer, gatePurgeError } from "./public-gate.js";
 import { applyDatasetVisibility } from "./visibility.js";
 import type { VisibilityTransitionResult } from "./visibility.js";
@@ -75,7 +76,11 @@ export interface DoiStepResult {
 export type VisibilityStepResult =
   | { status: "planned" }
   | { status: "ok" }
-  | { status: "failed"; stage: "not_found" | "no_repo" | "invalid_repo" | "github"; error: string }
+  | {
+      status: "failed";
+      stage: "not_found" | "no_repo" | "invalid_repo" | "not_promotable" | "github";
+      error: string;
+    }
   | { status: "failed"; stage: "s3"; error: string; githubReverted: boolean; revertError?: string }
   | {
       status: "failed";
@@ -124,6 +129,7 @@ interface TransitionOptions {
 
 interface WithdrawCandidate {
   dataset_id: string;
+  storage_location: string;
   concept_doi: string | null;
   ezid_status: string | null;
   visibility: string;
@@ -199,7 +205,7 @@ async function loadDatasetForTransition(
 ): Promise<WithdrawCandidate | null> {
   return db
     .prepare(
-      `SELECT dataset_id, concept_doi, ezid_status, visibility, is_sandbox, withdrawn_at
+      `SELECT dataset_id, storage_location, concept_doi, ezid_status, visibility, is_sandbox, withdrawn_at
        FROM datasets WHERE dataset_id = ?`,
     )
     .bind(datasetId)
@@ -558,6 +564,17 @@ export async function restoreDataset(
 
   const versions = await loadVersionDois(db, datasetId);
   const plannedDois = buildPlannedDois(conceptIdentifier, versions, "public");
+
+  // Said by the dry run too: it is known before anything is tried (ADR 0194).
+  const unpromoted = refuseUnpromoted(dataset);
+  if (unpromoted) {
+    return {
+      dataset_id: datasetId,
+      dry_run: dryRun,
+      visibility: { status: "failed", stage: "not_promotable", error: unpromoted.error },
+      dois: plannedDois,
+    };
+  }
 
   if (dryRun) {
     return {

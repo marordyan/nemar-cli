@@ -5,8 +5,8 @@ import { API_URL_OVERRIDE_ENV, request } from "../src/lib/api/client";
 import { ApiError } from "../src/lib/api/errors";
 
 // A Bun.serve stand-in answers with the body the test sets; the real API is never contacted.
-// The zod-style body is what @hono/zod-validator sends on a failed parse: `error` is the
-// ZodError object itself, not a string (#1840).
+// The zod-style body is what a failed request validation sends (`validationFailureBody` in
+// backend/src/middleware/validator.ts): `error` is `{ name: "ZodError", issues }`, not a string (#1840).
 
 let nextBody: unknown = {};
 let nextStatus = 400;
@@ -193,6 +193,8 @@ describe("a collaborator invite refusal", () => {
     { code: "github_refused", status: 502, key: "collaborator.invite.github_refused" },
     { code: "github_handle_not_found", status: 409, key: "collaborator.invite.handle_not_found" },
     { code: "github_handle_changed", status: 409, key: "collaborator.invite.handle_changed" },
+    { code: "collaborator_access_differs", status: 409, key: "collaborator.access.differs" },
+    { code: "grant_removed", status: 409, key: "collaborator.invite.grant_removed" },
   ] as const;
 
   for (const { code, status, key } of cases) {

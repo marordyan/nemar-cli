@@ -655,6 +655,7 @@ describe("launcher details and who pays", () => {
         "unsupported_runtime",
         "scratch_in_output",
         "scratch_unavailable",
+        "runner_stopping",
         "no_container_runtime",
         "image_missing",
         "image_unverified",

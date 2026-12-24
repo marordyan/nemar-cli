@@ -197,7 +197,7 @@ export function installMethodForPath(
  * directories are `BUN_INSTALL`, `BUN_INSTALL_GLOBAL_DIR` (a moved global directory) and `.bun`
  * in the home directory, each as given and as resolved.
  */
-function detectInstallMethod(): CliInstallMethod {
+export function detectInstallMethod(): CliInstallMethod {
   const argv1 = process.argv[1] || "";
   if (argv1.includes("bunx") || argv1.includes(".cache/bun")) return "bunx";
   if (!argv1) return "bun";

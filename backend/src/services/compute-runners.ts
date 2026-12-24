@@ -113,6 +113,23 @@ const BY_RUNNER = "= ?";
  */
 export const OWNER_STANDING_SQL =
   "u.role = 'owner' AND u.status = 'approved' AND u.deleted_at IS NULL";
+
+/** The largest registration a claim would honor in this pool, or null when there is none. */
+export async function largestLiveRunnerMemoryMb(
+  db: D1Database,
+  pool: ComputePool,
+): Promise<number | null> {
+  const row = await db
+    .prepare(
+      `SELECT MAX(r.memory_mb) AS memory_mb FROM compute_runners r
+        JOIN users u ON u.id = r.registered_by
+        WHERE r.pool = ? AND r.revoked_at IS NULL AND ${OWNER_STANDING_SQL}`,
+    )
+    .bind(pool)
+    .first<{ memory_mb: number | null }>();
+  return row?.memory_mb ?? null;
+}
+
 const BY_OWNER =
   "IN (SELECT id FROM compute_runners WHERE registered_by = ? AND revoked_at IS NULL)";
 

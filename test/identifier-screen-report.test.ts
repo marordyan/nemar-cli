@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { keySetDigestWeb } from "../shared/content-recovery-report";
 import { DATE_KINDS, type FindingKind } from "../shared/identifier-scan";
 import {
   DATASET_STATUSES,
@@ -77,6 +78,54 @@ function refusal(input: unknown): string {
   }
   throw new Error("accepted a report it should have refused");
 }
+
+describe("FIF short-read counts", () => {
+  const read_by_format = { fif: { files: 4, read: 1, partial: 2, failed: 1 } };
+  const input = (fif_short_keys: unknown, tallies: object = read_by_format) =>
+    report({
+      version: 2,
+      scan: scan({
+        status: "unchecked",
+        incomplete: true,
+        incomplete_reasons: ["corrupt"],
+        files: { total: 4, edf_bdf: 0, header_read: 0, header_read_failed: 0 },
+        findings_by_kind: {},
+        edf_bdf_files_by_kind: {},
+        edf_bdf_files_flagged: 0,
+        read_by_format: tallies,
+        fif_short_keys,
+      }),
+    });
+  const valid = async () => ({
+    count: 2,
+    digest: await keySetDigestWeb(["WORM--one.fif", "WORM--two.fif"]),
+    unkeyed: 1,
+    entries: 3,
+  });
+
+  test("parses a value-free FIF key set with its tally", async () => {
+    const set = await valid();
+    expect(parseScreenReport(input(set)).scan?.fif_short_keys).toEqual(set);
+  });
+
+  test.each([
+    ["extra field", { key: "private" }],
+    ["malformed digest", { digest: "private" }],
+    ["entries below tally", { entries: 2, count: 1 }],
+    ["entries above tally", { entries: 4 }],
+    ["count plus unkeyed above entries", { unkeyed: 2 }],
+    ["zero keys for a keyed entry", { count: 0 }],
+    ["negative count", { count: -1 }],
+    ["fractional unkeyed count", { unkeyed: 0.5 }],
+    ["string entries", { entries: "3" }],
+  ])("refuses %s", async (_description, override) => {
+    expect(refusal(input({ ...(await valid()), ...override }))).toBe("scan-fif-keys");
+  });
+
+  test("refuses a key set without a FIF tally", async () => {
+    expect(refusal(input(await valid(), {}))).toBe("scan-fif-keys");
+  });
+});
 
 describe("parseScreenReport: what passes", () => {
   test("a real-shaped scan report round-trips unchanged", () => {

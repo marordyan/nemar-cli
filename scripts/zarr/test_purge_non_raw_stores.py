@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import purge_non_raw_stores  # type: ignore[import-not-found]
+from catalog_standin import base_url, serve_catalog  # type: ignore[import-not-found]
 from purge_non_raw_stores import (  # type: ignore[import-not-found]
     INDEX_FORMAT,
     IndexPreconditionFailed,
@@ -43,6 +44,7 @@ from purge_non_raw_stores import (  # type: ignore[import-not-found]
     dataset_has_issue,
     decide_target_action,
     interpret_s3_ls_result,
+    list_dataset_ids,
     load_snapshot_index,
     main,
     parse_s3_ls_summary,
@@ -50,7 +52,6 @@ from purge_non_raw_stores import (  # type: ignore[import-not-found]
     plan_live_index_rewrite,
     prepare_targets,
     purge_dataset,
-    list_dataset_ids,
     read_index_with_etag,
     rewrite_index,
     select_purge_candidates,
@@ -66,7 +67,12 @@ DATASET = "nm000123"
 
 def _store(path: str, **extra) -> dict:
     root, _, _ext = path.rpartition(".")
-    entry = {"path": path, "zarr": f"{root}.zarr", "source_key": path, "updated_utc": "2026-01-01T00:00:00Z"}
+    entry = {
+        "path": path,
+        "zarr": f"{root}.zarr",
+        "source_key": path,
+        "updated_utc": "2026-01-01T00:00:00Z",
+    }
     entry.update(extra)
     return entry
 
@@ -117,9 +123,7 @@ class SelectPurgeCandidatesTests(unittest.TestCase):
         index = {"stores": [_store("sub-01/derivatives/denoised/sub-01_task-x_eeg.set")]}
         candidates, _ = select_purge_candidates(index)
         self.assertEqual(len(candidates), 1)
-        self.assertEqual(
-            candidates[0]["path"], "sub-01/derivatives/denoised/sub-01_task-x_eeg.set"
-        )
+        self.assertEqual(candidates[0]["path"], "sub-01/derivatives/denoised/sub-01_task-x_eeg.set")
 
     def test_segment_boundary_negatives_not_selected(self):
         # "code", "derivatives", "sourcedata" must match a full path segment,
@@ -202,9 +206,7 @@ class PrepareTargetsTests(unittest.TestCase):
             targets[0]["key_prefix"],
             f"s3://{BUCKET}/{DATASET}/zarr/derivatives/pipeline-x/sub-01/eeg/sub-01_task-x_eeg.zarr/",
         )
-        self.assertTrue(
-            targets[0]["key_prefix"].startswith(f"s3://{BUCKET}/{DATASET}/zarr/")
-        )
+        self.assertTrue(targets[0]["key_prefix"].startswith(f"s3://{BUCKET}/{DATASET}/zarr/"))
 
     def test_path_traversal_zarr_value_is_rejected_not_deleted(self):
         entry = {"path": None, "zarr": "derivatives/../../../etc/evil.zarr"}
@@ -246,7 +248,10 @@ class PrepareTargetsTests(unittest.TestCase):
         # the identical S3 location, so only ONE target (and one stat/delete
         # attempt) should ever be produced for it.
         first = {"path": "derivatives/x/sub-01_task-a_eeg.set", "zarr": "derivatives/x/shared.zarr"}
-        second = {"path": "derivatives/y/sub-02_task-b_eeg.set", "zarr": "derivatives/x/shared.zarr"}
+        second = {
+            "path": "derivatives/y/sub-02_task-b_eeg.set",
+            "zarr": "derivatives/x/shared.zarr",
+        }
         targets, rejected = prepare_targets(BUCKET, DATASET, [first, second])
         self.assertEqual(len(targets), 1)
         self.assertIs(targets[0]["entry"], first)
@@ -269,7 +274,9 @@ class AssertWithinZarrPrefixTests(unittest.TestCase):
 
     def test_refuses_the_bare_zarr_root_itself(self):
         with self.assertRaises(AssertionError):
-            assert_within_zarr_prefix(f"s3://{BUCKET}/{DATASET}/zarr/", bucket=BUCKET, dataset_id=DATASET)
+            assert_within_zarr_prefix(
+                f"s3://{BUCKET}/{DATASET}/zarr/", bucket=BUCKET, dataset_id=DATASET
+            )
 
     def test_refuses_a_different_bucket(self):
         with self.assertRaises(AssertionError):
@@ -312,8 +319,10 @@ class RewriteIndexTests(unittest.TestCase):
             ],
             "failure_count": 2,
             "failures": [
-                _failure("derivatives/pipeline-x/sub-01_task-broken_eeg.set",
-                          "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr"),
+                _failure(
+                    "derivatives/pipeline-x/sub-01_task-broken_eeg.set",
+                    "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr",
+                ),
                 _failure("sub-03/eeg/sub-03_task-z_eeg.set", "sub-03/eeg/sub-03_task-z_eeg.zarr"),
             ],
         }
@@ -322,14 +331,18 @@ class RewriteIndexTests(unittest.TestCase):
         index = self._index()
         purged = {"derivatives/pipeline-x/sub-01_task-x_eeg.zarr"}
         out = rewrite_index(index, purged)
-        self.assertEqual([e["zarr"] for e in out["stores"]],
-                          ["sub-01/eeg/sub-01_task-x_eeg.zarr", "sub-02/eeg/sub-02_task-y_eeg.zarr"])
+        self.assertEqual(
+            [e["zarr"] for e in out["stores"]],
+            ["sub-01/eeg/sub-01_task-x_eeg.zarr", "sub-02/eeg/sub-02_task-y_eeg.zarr"],
+        )
         self.assertEqual(out["store_count"], 2)
 
     def test_drops_matching_failure_entries_keeps_others(self):
         index = self._index()
-        purged = {"derivatives/pipeline-x/sub-01_task-x_eeg.zarr",
-                   "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr"}
+        purged = {
+            "derivatives/pipeline-x/sub-01_task-x_eeg.zarr",
+            "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr",
+        }
         out = rewrite_index(index, purged)
         self.assertEqual(len(out["failures"]), 1)
         self.assertEqual(out["failures"][0]["zarr"], "sub-03/eeg/sub-03_task-z_eeg.zarr")
@@ -378,8 +391,10 @@ class RewriteIndexTests(unittest.TestCase):
 
     def test_idempotent_rerun_on_its_own_output(self):
         index = self._index()
-        purged = {"derivatives/pipeline-x/sub-01_task-x_eeg.zarr",
-                   "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr"}
+        purged = {
+            "derivatives/pipeline-x/sub-01_task-x_eeg.zarr",
+            "derivatives/pipeline-x/sub-01_task-broken_eeg.zarr",
+        }
         once = rewrite_index(index, purged)
         twice = rewrite_index(once, purged)
         self.assertEqual(once, twice)
@@ -406,9 +421,7 @@ class RewriteIndexTests(unittest.TestCase):
         index["events_parquet"] = "https://nemar.s3.us-east-2.amazonaws.com/x/zarr/events.parquet"
         index["events_row_count"] = 41
         # Only the derivatives FAILURE entry matches; every store survives.
-        out = rewrite_index(
-            index, {"derivatives/pipeline-x/sub-01_task-broken_eeg.zarr"}
-        )
+        out = rewrite_index(index, {"derivatives/pipeline-x/sub-01_task-broken_eeg.zarr"})
         self.assertEqual(out["stores"], index["stores"])
         self.assertEqual(out["failure_count"], 1)
         self.assertNotIn("events_parquet", out)
@@ -453,8 +466,10 @@ class FullPurePipelineTests(unittest.TestCase):
             ],
             "failure_count": 1,
             "failures": [
-                _failure("derivatives/pipeline-x/sub-03_task-broken_eeg.set",
-                          "derivatives/pipeline-x/sub-03_task-broken_eeg.zarr"),
+                _failure(
+                    "derivatives/pipeline-x/sub-03_task-broken_eeg.set",
+                    "derivatives/pipeline-x/sub-03_task-broken_eeg.zarr",
+                ),
             ],
         }
 
@@ -560,9 +575,21 @@ class SummarizeTargetOutcomesTests(unittest.TestCase):
         # dropped from index.json -- its entry has to survive to be retried.
         outcomes = [
             {"rel_store": "a.zarr", "state": "purged", "object_count": 3, "bytes": 300},
-            {"rel_store": "b.zarr", "state": "delete_error", "object_count": 2, "bytes": 200, "error": "boom"},
+            {
+                "rel_store": "b.zarr",
+                "state": "delete_error",
+                "object_count": 2,
+                "bytes": 200,
+                "error": "boom",
+            },
             {"rel_store": "c.zarr", "state": "already_absent", "object_count": 0, "bytes": 0},
-            {"rel_store": "d.zarr", "state": "stat_error", "object_count": 0, "bytes": 0, "error": "timeout"},
+            {
+                "rel_store": "d.zarr",
+                "state": "stat_error",
+                "object_count": 0,
+                "bytes": 0,
+                "error": "timeout",
+            },
             {"rel_store": "e.zarr", "state": "would_purge", "object_count": 1, "bytes": 10},
         ]
         summary = summarize_target_outcomes(outcomes)
@@ -575,7 +602,9 @@ class SummarizeTargetOutcomesTests(unittest.TestCase):
     def test_already_absent_never_counted_as_freed_bytes_or_objects(self):
         # Folding an already-gone target into purged_rels must not inflate
         # "freed" accounting for data this run did not actually delete.
-        outcomes = [{"rel_store": "a.zarr", "state": "already_absent", "object_count": 0, "bytes": 0}]
+        outcomes = [
+            {"rel_store": "a.zarr", "state": "already_absent", "object_count": 0, "bytes": 0}
+        ]
         summary = summarize_target_outcomes(outcomes)
         self.assertEqual(summary["purged_rels"], {"a.zarr"})
         self.assertEqual(summary["bytes_freed"], 0)
@@ -620,7 +649,9 @@ class DatasetHasIssueTests(unittest.TestCase):
     def test_extra_on_s3_not_in_index_is_an_issue(self):
         # This is the exact gap the bulk exit code had: a dry run that finds
         # real unindexed excluded-tree stores on S3 must not exit 0.
-        self.assertTrue(dataset_has_issue({"status": "ok", "extra_on_s3_not_in_index": ["derivatives/x.zarr"]}))
+        self.assertTrue(
+            dataset_has_issue({"status": "ok", "extra_on_s3_not_in_index": ["derivatives/x.zarr"]})
+        )
 
     def test_extra_on_s3_check_error_is_an_issue(self):
         self.assertTrue(dataset_has_issue({"status": "ok", "extra_on_s3_check_error": "timeout"}))
@@ -898,8 +929,15 @@ class MainSnapshotWiringTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = main(["--all", "--from-index-snapshot", td, "--audit-log",
-                           str(Path(td) / "audit.json")])
+                rc = main(
+                    [
+                        "--all",
+                        "--from-index-snapshot",
+                        td,
+                        "--audit-log",
+                        str(Path(td) / "audit.json"),
+                    ]
+                )
             out = buf.getvalue()
             # Non-zero, like the nonexistent-directory check above: "--all found
             # nothing" is never a normal outcome (the bucket holds ~800 dataset
@@ -1033,6 +1071,9 @@ if args[:2] == ["s3api", "list-objects-v2"]:
     if os.environ.get("PURGE_TEST_LIST_FAIL"):
         sys.stderr.write("An error occurred (AccessDenied) when calling ListObjectsV2\\n")
         sys.exit(1)
+    if os.environ.get("PURGE_TEST_LIST_PREFIXES"):
+        print("\\t".join(os.environ["PURGE_TEST_LIST_PREFIXES"].split()))
+        sys.exit(0)
     if os.environ.get("PURGE_TEST_LIST_EMPTY"):
         print("None")
         sys.exit(0)
@@ -1072,9 +1113,12 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         os.environ["PURGE_TEST_S3_ROOT"] = self.s3
         self.put_index(self.index_doc())
         # One object under the non-raw store, so it is a real delete target.
-        with open(os.path.join(
-            self.s3, f"{BUCKET}_{DATASET}_zarr_derivatives_prep_sub-01_task-x_eeg.zarr_c_0_0"
-        ), "wb") as fh:
+        with open(
+            os.path.join(
+                self.s3, f"{BUCKET}_{DATASET}_zarr_derivatives_prep_sub-01_task-x_eeg.zarr_c_0_0"
+            ),
+            "wb",
+        ) as fh:
             fh.write(b"chunk")
 
     def tearDown(self):
@@ -1167,9 +1211,7 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         # unconditional PUT would have dropped from the index.
         live = self.live_index()
         self.assertEqual(live["source_commit"], "b" * 40)
-        self.assertIn(
-            "sub-99/eeg/sub-99_task-new_eeg.zarr", [e["zarr"] for e in live["stores"]]
-        )
+        self.assertIn("sub-99/eeg/sub-99_task-new_eeg.zarr", [e["zarr"] for e in live["stores"]])
 
     def test_the_rewrite_is_recomputed_from_the_live_document(self):
         """Not from the document the candidates came from. A store published
@@ -1180,14 +1222,16 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         def read_after_publish(bucket, dataset_id):
             # Publish BEFORE the rewrite's read, so the ETag matches and the
             # write succeeds: the added store must still be in what is written.
-            self.put_index(self.index_doc(
-                stores=[
-                    _store(self.NON_RAW),
-                    _store("sub-01/eeg/sub-01_task-x_eeg.set"),
-                    _store("sub-99/eeg/sub-99_task-new_eeg.set"),
-                ],
-                store_count=3,
-            ))
+            self.put_index(
+                self.index_doc(
+                    stores=[
+                        _store(self.NON_RAW),
+                        _store("sub-01/eeg/sub-01_task-x_eeg.set"),
+                        _store("sub-99/eeg/sub-99_task-new_eeg.set"),
+                    ],
+                    store_count=3,
+                )
+            )
             return original_read(bucket, dataset_id)
 
         purge_non_raw_stores.read_index_with_etag = read_after_publish
@@ -1252,6 +1296,65 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             list_dataset_ids(BUCKET)
 
+    def test_all_takes_dataset_prefixes_only(self):
+        """`prepublish/` holds unpublished datasets and `staging/` pull requests; neither
+        is a dataset id, and a purge of either would look under the wrong prefix."""
+        os.environ["PURGE_TEST_LIST_PREFIXES"] = "nm000002/ prepublish/ staging/ on000001/ logs/"
+        self.addCleanup(os.environ.pop, "PURGE_TEST_LIST_PREFIXES", None)
+        self.assertEqual(list_dataset_ids(BUCKET), ["nm000002", "on000001"])
+
+    def run_execute(self, answer, target=("--dataset", DATASET)) -> tuple[int, dict]:
+        server, _ = serve_catalog(answer)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        audit = os.path.join(self.dir, "audit.json")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = main(
+                [*target, "--bucket", BUCKET, "--audit-log", audit]
+                + ["--execute", "--skip-extra-check", "--api-base", base_url(server)]
+            )
+        with open(audit) as fh:
+            return rc, json.load(fh)["datasets"][0]
+
+    def test_a_dataset_that_is_not_public_is_refused_and_untouched(self):
+        before = {name: Path(self.s3, name).read_bytes() for name in os.listdir(self.s3)}
+        for answer in (
+            (200, {"dataset": {"dataset_id": DATASET, "visibility": "private"}}),
+            (404, {"error": "Dataset not found"}),
+        ):
+            with self.subTest(answer):
+                rc, result = self.run_execute(lambda _id, a=answer: a)
+                self.assertEqual(rc, 1)
+                self.assertEqual(result["status"], "error")
+                self.assertIn("refused, nothing was read or deleted", result["error"])
+                after = {name: Path(self.s3, name).read_bytes() for name in os.listdir(self.s3)}
+                self.assertEqual(after, before)
+
+    def test_all_leaves_a_dataset_that_is_not_public_alone_without_an_issue(self):
+        os.environ["PURGE_TEST_LIST_PREFIXES"] = f"{DATASET}/"
+        self.addCleanup(os.environ.pop, "PURGE_TEST_LIST_PREFIXES", None)
+        before = {name: Path(self.s3, name).read_bytes() for name in os.listdir(self.s3)}
+        private = {"dataset": {"dataset_id": DATASET, "visibility": "private"}}
+        for answer, code, status in (
+            ((200, private), 0, "not_public"),
+            ((404, {"error": "Dataset not found"}), 0, "not_public"),
+            ((403, {"error": "Forbidden"}), 1, "error"),
+            ((500, {}), 1, "error"),
+        ):
+            with self.subTest(answer):
+                rc, result = self.run_execute(lambda _id, a=answer: a, ("--all",))
+                self.assertEqual((rc, result["status"]), (code, status), result)
+                after = {name: Path(self.s3, name).read_bytes() for name in os.listdir(self.s3)}
+                self.assertEqual(after, before)
+
+    def test_a_public_dataset_is_still_purged(self):
+        rc, result = self.run_execute(
+            lambda _id: (200, {"dataset": {"dataset_id": DATASET, "visibility": "public"}})
+        )
+        self.assertEqual((rc, result["status"]), (0, "ok"), result)
+        self.assertEqual(len(result["purged"]), 1)
+        self.assertTrue(result["index_rewritten"])
+
     def test_all_exits_non_zero_when_the_listing_returns_nothing(self):
         """The bucket holds ~800 dataset prefixes, so an empty `--all` means the
         listing was wrong (bad bucket, no credentials, wrong profile), not that
@@ -1261,8 +1364,9 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         self.addCleanup(os.environ.pop, "PURGE_TEST_LIST_EMPTY", None)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = main(["--all", "--bucket", BUCKET, "--audit-log",
-                       os.path.join(self.dir, "audit.json")])
+            rc = main(
+                ["--all", "--bucket", BUCKET, "--audit-log", os.path.join(self.dir, "audit.json")]
+            )
         self.assertEqual(rc, 2)
         self.assertIn("no datasets", buf.getvalue())
 
@@ -1277,8 +1381,9 @@ class ConditionalIndexWriteTests(unittest.TestCase):
         self.addCleanup(os.environ.pop, "PURGE_TEST_LIST_FAIL", None)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = main(["--all", "--bucket", BUCKET, "--audit-log",
-                       os.path.join(self.dir, "audit.json")])
+            rc = main(
+                ["--all", "--bucket", BUCKET, "--audit-log", os.path.join(self.dir, "audit.json")]
+            )
         out = buf.getvalue()
         self.assertEqual(rc, 2)
         self.assertIn("could not list", out)

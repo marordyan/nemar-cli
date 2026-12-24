@@ -1,8 +1,7 @@
-// The external boundary for tests of the Cloudflare mail provider (epic #1893, ADR 0110).
+// The external boundary for tests of "Email moves to the Cloudflare Email Service".
 //
-// Not a mock of the email service: services/email.ts runs unchanged. Only what stands behind
-// `env.EMAIL`, the `send_email` binding, is replaced by a recorder, the way `withFakeResend`
-// redirects `api.resend.com` to a local server. It exists because the binding's failures carry a
+// services/email.ts still builds the message and applies the delivery fence. A recorder
+// stands behind `env.EMAIL`, the `send_email` binding. The binding's failures carry a
 // Cloudflare `.code` that Miniflare's simulator never raises (email-send-binding.test.ts drives
 // the simulator for what it does implement).
 
@@ -60,10 +59,9 @@ export function headerRefusal(headers: Record<string, string> | undefined): Erro
 
 /**
  * A `send_email` binding that records what it is handed and refuses, as the real service does, a
- * message carrying a header the platform controls (`Message-ID`, `Date`, ...): such a send throws
- * and is NOT recorded as accepted work, so a test that sets one fails. `failure`, when given, is
- * called per send with the message and returns what to throw (or undefined to let that send
- * succeed). Each accepted send answers a distinct valid Message-ID.
+ * message carrying a header the platform controls (`Message-ID`, `Date`, ...). `failure`, when
+ * given, receives each valid message and returns what to throw, or undefined to accept the send.
+ * The recorder includes refused attempts. Each accepted send returns a distinct Message-ID.
  */
 export function recordingBinding(failure?: (message: BindingMessage) => unknown) {
   const sent: BindingMessage[] = [];
@@ -85,4 +83,59 @@ export function recordingBinding(failure?: (message: BindingMessage) => unknown)
 /** An error the way the binding raises one: an Error with a `code`. */
 export function bindingError(code: string | undefined, message = "refused"): Error {
   return Object.assign(new Error(message), code ? { code } : {});
+}
+
+export type SentMail = BindingMessage & { to: string };
+
+export interface MailCaptureOptions {
+  code?: string;
+  hang?: boolean;
+}
+
+const captures: CloudflareSendEmail[] = [];
+
+/** Use as EMAIL on a test Worker that sends within withMailCapture. */
+export const CAPTURE_EMAIL: CloudflareSendEmail = {
+  async send(message) {
+    const capture = captures.at(-1);
+    if (!capture) {
+      throw new Error("mail-capture: a send reached CAPTURE_EMAIL outside withMailCapture");
+    }
+    if (typeof message.to !== "string") {
+      throw new Error("mail-capture: sendEmail sends to one address");
+    }
+    return capture.send(message);
+  },
+};
+
+export async function withMailCapture<T>(
+  fn: (sent: SentMail[]) => Promise<T>,
+  options: MailCaptureOptions = {},
+): Promise<T> {
+  const { binding, sent } = recordingBinding(() =>
+    options.code === undefined ? undefined : bindingError(options.code),
+  );
+  const capture: CloudflareSendEmail = {
+    async send(message) {
+      const result = await binding.send(message);
+      if (options.hang) return new Promise(() => {});
+      return result;
+    },
+  };
+  captures.push(capture);
+  try {
+    // CAPTURE_EMAIL checks every recipient before this recorder sees it.
+    return await fn(sent as SentMail[]);
+  } finally {
+    captures.splice(captures.indexOf(capture), 1);
+  }
+}
+
+export function subjects(sent: SentMail[]): string[] {
+  return sent.map((message) => message.subject);
+}
+
+export function sendsTo(sent: SentMail[], recipient: string): SentMail[] {
+  const address = recipient.toLowerCase();
+  return sent.filter((message) => message.to.toLowerCase() === address);
 }

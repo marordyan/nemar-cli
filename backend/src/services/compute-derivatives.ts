@@ -86,18 +86,16 @@
 
 import { createHash } from "node:crypto";
 import {
-  COMPUTE_RECIPES,
   INPUT_DIGEST_SCHEME_V3,
   RECIPE_PRODUCT_OUTPUT_PREFIX,
   RECIPE_SERVING_INDEX_COMMIT_FLAG,
   RECIPE_SERVING_INDEX_DELTA_PATH_FLAG,
   RECIPE_SERVING_INDEX_FLAG,
   RECIPE_SOURCE_COMMIT_FLAG,
+  type RecipeCheckpoint,
   type RecipeInput,
-  findRecipe,
   inputBlockWithStores,
   isSignalFile,
-  recipeCheckpointMap,
   recipeImageDigestArg,
   recipeKeysServingIndex,
   recipeQualityPlugins,
@@ -116,6 +114,7 @@ import {
   isPrivate,
   publicDescription,
   publicDescriptionText,
+  readDerivativeRelease,
   runnerFactProblems,
 } from "../../../shared/contract/derivative-public-view.js";
 import {
@@ -136,6 +135,7 @@ import {
   inputDigestV3,
   validateDerivativeKeyFields,
 } from "../../../shared/contract/derivatives.js";
+import { derivativesPrefix, publicStorageRoot } from "../../../shared/storage-location.js";
 import {
   AUDIT_IF_PREVIOUS_CHANGED_SQL,
   AUDIT_LOG_INSERT_SQL,
@@ -193,6 +193,12 @@ import {
 } from "./compute-s3.js";
 import { readDoc, readRecordedSpec } from "./compute-verify.js";
 import { isValidDatasetId } from "./datasetId.js";
+import {
+  boundObject,
+  legacyCheckpointMaps,
+  resolveRunCheckpointMap,
+  runRecipe,
+} from "./pipeline-release-resolve.js";
 import { isExactProduction } from "./repull-switches.js";
 import {
   createS3Client,
@@ -666,6 +672,7 @@ interface CandidateStamp {
   job_id: string;
   input_digest: string | null;
   spec_digest: string;
+  image_digest: string | null;
   /** The parent's key the stamp records (migration 0171), null for a run with no parent. */
   parent_key: string | null;
   /** Set when the stamp's job had its product signed direct (migration 0196, card D2); null otherwise. */
@@ -778,11 +785,25 @@ const handedSourceCommits = (args: readonly string[]): string[] =>
  * `DerivativeContractError`, and here that is one stamp's `undigestable` or `key_invalid`, never the sync's.
  * A bucket that throws is `later`: nothing is decided from what could not be read.
  */
-export async function keyStamp(stores: Stores, stamp: CandidateStamp): Promise<Keying> {
+export async function keyStamp(
+  stores: Stores,
+  db: D1Database,
+  stamp: CandidateStamp,
+): Promise<Keying> {
   if (stamp.input_digest === null) return unkeyable("no_input_digest");
-  const recipe = findRecipe(stamp.recipe);
-  if (recipe === null) return unkeyable("recipe_unknown");
+  const releaseEnv = { DB: db, COMPUTE_RECORDS: stores.records };
   try {
+    const lookup = await runRecipe(releaseEnv, {
+      recipe: stamp.recipe,
+      version: stamp.recipe_version,
+      imageDigest: stamp.image_digest,
+    });
+    if (lookup.kind === "later") return { kind: "later" };
+    if (lookup.kind === "unknown") {
+      // Leave the stamp eligible for keying if the bound object can be restored.
+      return lookup.word === undefined ? unkeyable("recipe_unknown") : { kind: "later" };
+    }
+    const { recipe } = lookup;
     // 0. Where the job's product is: a stamp signed direct reads its declaration once (card D2 decision 22).
     const product =
       stamp.product_signed_until === null ? null : await readJobProduct(stores.env, stamp.job_id);
@@ -1032,8 +1053,7 @@ export async function keyStamp(stores: Stores, stamp: CandidateStamp): Promise<K
  * The plugins a recipe version runs at its `quality` checkpoint, as the JSON the row keeps, or null when the
  * registry does not hold that version (the quality route then serves no view of the derivative).
  */
-export function qualityPluginsOf(recipe: string, recipeVersion: string): string | null {
-  const map = recipeCheckpointMap(recipe, recipeVersion);
+export function qualityPluginsOf(map: readonly RecipeCheckpoint[] | null): string | null {
   return map === null ? null : JSON.stringify(recipeQualityPlugins({ checkpoints: map }));
 }
 
@@ -1043,8 +1063,7 @@ export function qualityPluginsOf(recipe: string, recipeVersion: string): string 
  * recording's outcomes are read through it (`quality-processing.ts`), so a derivative made by a version the
  * registry has since moved past is still read with its own version's map.
  */
-export function checkpointMapOf(recipe: string, recipeVersion: string): string | null {
-  const map = recipeCheckpointMap(recipe, recipeVersion);
+export function checkpointMapOf(map: readonly RecipeCheckpoint[] | null): string | null {
   return map === null
     ? null
     : JSON.stringify(map.map((c) => ({ checkpoint: c.checkpoint, steps: [...c.steps] })));
@@ -1086,7 +1105,7 @@ const DATASET_FILTER_SQL = (alias: string, param: string): string =>
 const candidateStampsSql = (
   eligible: string,
 ): string => `SELECT s.id, s.dataset_id, s.version, s.recipe, s.recipe_version, s.engine,
-       s.input, s.job_id, s.input_digest, j.spec_digest, s.parent_key, s.product_signed_until
+       s.input, s.job_id, s.input_digest, j.spec_digest, j.image_digest, s.parent_key, s.product_signed_until
   FROM compute_pipeline_stamps s JOIN compute_jobs j ON j.id = s.job_id
  WHERE s.state = 'succeeded' AND j.state = 'finished'
    AND ${ADDRESSES_EXPIRED_SQL("s")} AND ${DATASET_FILTER_SQL("s", "?2")}
@@ -1768,7 +1787,7 @@ async function keyNewStamps(
   for (const stamp of candidates) {
     counts.examined++;
     try {
-      const decision = await keyStamp(stores, stamp);
+      const decision = await keyStamp(stores, db, stamp);
       if (decision.kind === "later") {
         counts.later++;
         continue;
@@ -1778,6 +1797,20 @@ async function keyNewStamps(
         continue;
       }
       const f = decision.fields;
+      const resolved = await resolveRunCheckpointMap(env, {
+        recipe: f.recipe,
+        version: f.recipe_version,
+        imageDigest: stamp.image_digest,
+      });
+      if (resolved.kind === "refused") {
+        counts.later++;
+        continue;
+      }
+      if (resolved.kind === "release_recipe_mismatch") {
+        await skipStamp(db, stamp, "key_invalid", counts, "recipe_version");
+        continue;
+      }
+      const map = resolved.kind === "map" ? resolved.map : null;
       let inserted: D1Result;
       try {
         inserted = await db
@@ -1798,8 +1831,8 @@ async function keyNewStamps(
             decision.objectCount,
             decision.bytes,
             f.serving_index ?? null,
-            qualityPluginsOf(f.recipe, f.recipe_version),
-            checkpointMapOf(f.recipe, f.recipe_version),
+            qualityPluginsOf(map),
+            checkpointMapOf(map),
             stamp.parent_key,
             decision.unreadStores,
             decision.direct ? 1 : 0,
@@ -1843,8 +1876,8 @@ async function keyNewStamps(
               decision.imageDigest,
               decision.objectCount,
               decision.bytes,
-              qualityPluginsOf(f.recipe, f.recipe_version),
-              checkpointMapOf(f.recipe, f.recipe_version),
+              qualityPluginsOf(map),
+              checkpointMapOf(map),
               stamp.parent_key,
               held.stamp_id,
               decision.direct ? 1 : 0,
@@ -1956,11 +1989,16 @@ async function describe(
   db: D1Database,
   row: DerivativeRow,
   files: ProductFile[],
+  priorDescription: string | null,
   product: JobProduct | null = null,
 ): Promise<string | null> {
-  const recipe = findRecipe(row.recipe);
-  if (recipe === null) return null;
-  const wanted = recipeRequiredOutputs(recipe);
+  // A keyed row already names its recipe's outputs. Only a new description reads release provenance.
+  const binding =
+    priorDescription === null
+      ? await boundObject({ DB: db, COMPUTE_RECORDS: stores.records }, row.image_digest)
+      : null;
+  if (binding?.kind === "refused" && binding.retryable) throw new Error(binding.word);
+  const wanted = recipeRequiredOutputs({ name: row.recipe });
   const recordDoc = await readJson(
     stores,
     outputRef(row.job_id, product, wanted.record),
@@ -2020,6 +2058,13 @@ async function describe(
     row.version
   }${doi === null ? "" : `, DOI ${doi}`}, licensed ${license ?? "under an unknown license"}.`;
   const location = row.location === null ? derivativePublicPrefixOf(row) : (row.location as string);
+  // Relocation carries the provenance recorded when the derivative was stored.
+  const release =
+    priorDescription === null
+      ? binding?.kind === "bound"
+        ? binding.object
+        : null
+      : readDerivativeRelease(asObject(JSON.parse(priorDescription).GeneratedBy)?.release);
   const description: Record<string, unknown> = {
     format: DERIVATIVE_DESCRIPTION_FORMAT,
     key_text: derivativeKeyText(fields),
@@ -2029,6 +2074,15 @@ async function describe(
       recipe_version: row.recipe_version,
       engine: row.engine,
       image_digest: row.image_digest,
+      ...(release == null
+        ? {}
+        : {
+            release: {
+              provider: release.provider,
+              release: release.release,
+              manifest_sha256: release.manifest_sha256,
+            },
+          }),
       job_id: row.job_id,
       process: processBlock,
     },
@@ -2125,7 +2179,7 @@ async function copyRow(
     counts.copied++;
   }
   if (copied < files.length) return;
-  const text = await describe(stores, db, row, files);
+  const text = await describe(stores, db, row, files, null);
   if (text === null) return failRow(stores, db, row, "source_missing", budgets, counts);
   const description = derivativeFileRef(row, DERIVATIVE_DESCRIPTION_FILE, isPrivate);
   await bucketOf(stores, description).put(description.key, text, {
@@ -2317,7 +2371,7 @@ async function storeDirectRow(
   if (copied < files.length) return;
 
   // Publish: the full description beside the runner file, the public one in the folder, then the row.
-  const text = await describe(stores, db, row, files, product);
+  const text = await describe(stores, db, row, files, null, product);
   if (text === null) return failDirectRow(db, row, "source_missing", counts);
   await stores.records.put(derivativeRecordsRef(row, DERIVATIVE_DESCRIPTION_FILE).key, text, {
     httpMetadata: { contentType: "application/json" },
@@ -2406,6 +2460,18 @@ const bounded = (requested: number | undefined, fallback: number, most: number):
   return Math.max(1, Math.min(most, Number.isFinite(value) ? Math.floor(value) : 1));
 };
 
+/** Rows made before migration 0160 use the frozen versions' maps. */
+async function backfillCheckpointMaps(db: D1Database): Promise<void> {
+  let filled = 0;
+  for (const { name, version, checkpoints } of legacyCheckpointMaps()) {
+    const map = checkpointMapOf(checkpoints);
+    if (map === null) continue;
+    const done = await db.prepare(FILL_CHECKPOINT_MAP_SQL).bind(map, name, version).run();
+    filled += done.meta?.changes ?? 0;
+  }
+  if (filled > 0) console.log(`[compute-derivatives] checkpoint_maps_filled rows=${filled}`);
+}
+
 /**
  * One bounded pass over the store: mark what is due `expired` and delete the objects of failed and expired rows,
  * decide the stamps that have no derivative (a row for each keyable one), copy, and resolve the `stored`
@@ -2490,20 +2556,8 @@ export async function syncDerivatives(
       counts.errored++;
     }
 
-    // 1b. A row made before migration 0160 has no checkpoint map: one whose recipe version the registry still
-    //     holds gets that version's map, so its recordings' outcomes are read after the registry moves on.
     try {
-      let filled = 0;
-      for (const recipe of COMPUTE_RECIPES) {
-        const map = checkpointMapOf(recipe.name, recipe.version);
-        if (map === null) continue;
-        const done = await db
-          .prepare(FILL_CHECKPOINT_MAP_SQL)
-          .bind(map, recipe.name, recipe.version)
-          .run();
-        filled += done.meta?.changes ?? 0;
-      }
-      if (filled > 0) console.log(`[compute-derivatives] checkpoint_maps_filled rows=${filled}`);
+      await backfillCheckpointMaps(db);
     } catch (err) {
       console.error(`[compute-derivatives] checkpoint_map_fill_failed error=${errorName(err)}`);
       counts.errored++;
@@ -3797,7 +3851,8 @@ async function copyRelocated(
   );
   if (described.kind === "later") return refuseRelocate("relocate_unavailable");
   if (described.kind !== "ok") return mismatch(`description_${described.kind}`);
-  const files = describedFiles(new TextDecoder().decode(described.bytes), row);
+  const priorDescription = new TextDecoder().decode(described.bytes);
+  const files = describedFiles(priorDescription, row);
   if (files === null) return mismatch("description_invalid");
   // Every file must fit one read before any is written, so no call stops on one after copying the others.
   if (files.some((f) => f.size > RELOCATE_FILE_MAX_BYTES)) {
@@ -3932,7 +3987,7 @@ async function copyRelocated(
     source: `${RECIPE_PRODUCT_OUTPUT_PREFIX}${f.path}`,
     ...f,
   }));
-  const text = await describe(stores, db, folderRow, productFiles, product);
+  const text = await describe(stores, db, folderRow, productFiles, priorDescription, product);
   if (text === null) return mismatch("record_unreadable");
   await stores.records.put(derivativeRecordsRef(folderRow, DERIVATIVE_DESCRIPTION_FILE).key, text, {
     httpMetadata: { contentType: "application/json" },
@@ -4245,12 +4300,10 @@ async function orphanTargets(stores: Stores, stamp: OrphanStamp): Promise<Orphan
     if (folder !== null && !folders.some((f) => f.public === folder.public)) folders.push(folder);
   };
   if (declared !== null) {
-    const folder = declared.product_location.slice(
-      `${stamp.dataset_id}/${DERIVATIVE_PUBLIC_PREFIX}/`.length,
-      -1,
-    );
+    const under = derivativesPrefix(publicStorageRoot(stamp.dataset_id));
+    const folder = declared.product_location.slice(under.length, -1);
     if (
-      !declared.product_location.startsWith(`${stamp.dataset_id}/${DERIVATIVE_PUBLIC_PREFIX}/`) ||
+      !declared.product_location.startsWith(under) ||
       !folder.endsWith(`_${stamp.job_id}`) ||
       folder.includes("/")
     ) {

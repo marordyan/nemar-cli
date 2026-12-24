@@ -9,23 +9,10 @@
  * normalization relies on.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { AUDIT_LOG_INSERT_SQL, auditLogParams } from "../backend/src/db/audit-log";
-
-// Verbatim from backend/src/db/migrations/0001_initial.sql.
-const AUDIT_LOG_DDL = `CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  timestamp TEXT NOT NULL DEFAULT (datetime('now')),
-  user_id INTEGER,
-  action TEXT NOT NULL,
-  resource_type TEXT,
-  resource_id TEXT,
-  details TEXT,
-  ip_address TEXT,
-
-  FOREIGN KEY (user_id) REFERENCES users(id)
-)`;
+import { freshDb } from "../backend/test/helpers/d1";
 
 interface AuditRow {
   id: number;
@@ -41,8 +28,7 @@ interface AuditRow {
 let db: Database;
 
 beforeEach(() => {
-  db = new Database(":memory:");
-  db.run(AUDIT_LOG_DDL);
+  db = freshDb();
 });
 
 function lastRow(where = "1=1"): AuditRow {

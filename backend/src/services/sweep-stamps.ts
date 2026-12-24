@@ -122,6 +122,15 @@ export const ANONYMITY_ATTEMPTED_AT_PATH = "$.anonymity_attempted_at";
  */
 export const ZARR_REQUEUE_AT_PATH = "$.zarr_requeue_at";
 
+/** When the last converting callback arrived or the sweep first saw an unstamped pending row. */
+export const ZARR_CONVERTING_AT_PATH = "$.zarr_converting_at";
+
+/** When the sweep failed a silent conversion, also used as the stamp for any requeue it issued. */
+export const ZARR_SILENT_AT_PATH = "$.zarr_silent_at";
+
+/** Consecutive silent conversions with no terminal callback between them. */
+export const ZARR_SILENT_COUNT_PATH = "$.zarr_silent_count";
+
 // ============================================================================
 // Four sweeps' resumability markers
 // ============================================================================
@@ -144,6 +153,13 @@ export const DATA_CHECKED_AT_PATH = "$.data_checked_at";
 
 /** When the per-file availability report was last generated. */
 export const AVAILABILITY_REPORT_AT_PATH = "$.availability_report_at";
+
+/**
+ * When the availability report sweep last started on the dataset, written before its reads, whatever
+ * came of it. Orders the sweep's candidates, never-tried first, so a dataset that fails or cuts its
+ * run off cannot hold the front of the queue (#3300). Never a verdict.
+ */
+export const AVAILABILITY_REPORT_ATTEMPTED_AT_PATH = "$.availability_report_attempted_at";
 
 /**
  * When the availability summary backfill last read a stamped dataset's committed report and got no

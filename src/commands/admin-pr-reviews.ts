@@ -66,6 +66,7 @@ import { openInBrowser } from "../lib/browser.js";
 import { getConfigDir } from "../lib/config.js";
 import { confirm } from "../lib/confirm.js";
 import { dlog, markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import {
   type ApprovalGate,
   MERGE_METHODS,
@@ -793,7 +794,7 @@ prReviewsCommand
         failApi(err, spinner, "Could not read the pull-request queue", options.json);
       }
       if (options.json) {
-        console.log(JSON.stringify(q, null, 2));
+        await writeJson(q, 2);
         // stdout stays the JSON; a count taken from it alone must not look complete when it is not.
         for (const l of incompleteLines(q)) console.error(l);
         return;
@@ -880,7 +881,7 @@ prReviewsCommand
       failApi(err, spinner, "Could not read the review", options.json);
     }
     if (options.json) {
-      console.log(JSON.stringify(d, null, 2));
+      await writeJson(d, 2);
       return;
     }
 
@@ -1397,7 +1398,7 @@ any other and declined by the Worker, which says so; after 'allow', the same com
       // command says the flag did nothing and fails.
       const ignored = options.redo === true && r.redo !== true;
       if (options.json) {
-        console.log(JSON.stringify(ignored ? { ...r, redo_ignored: true } : r, null, 2));
+        await writeJson(ignored ? { ...r, redo_ignored: true } : r, 2);
         if (ignored) markReportedExit();
         if (ignored || (!r.dispatched && START_FAULTS.has(r.reason))) process.exit(1);
         return;
@@ -1669,17 +1670,14 @@ async function startAll(options: {
   }
   if (todo.length === 0) {
     if (json) {
-      console.log(
-        JSON.stringify(
-          {
-            ...common,
-            results: [],
-            failed: 0,
-            ...(concurrency !== undefined ? { not_started: [] } : {}),
-          },
-          null,
-          2,
-        ),
+      await writeJson(
+        {
+          ...common,
+          results: [],
+          failed: 0,
+          ...(concurrency !== undefined ? { not_started: [] } : {}),
+        },
+        2,
       );
     }
     return;
@@ -1693,7 +1691,7 @@ async function startAll(options: {
         // Under --redo, which of them have a finished review that would be spent again.
         ...(redo ? { verdict: e.verdict } : {}),
       }));
-      console.log(JSON.stringify({ ...common, dry_run: true, would_start: would }, null, 2));
+      await writeJson({ ...common, dry_run: true, would_start: would }, 2);
     } else {
       if (concurrency !== undefined) {
         console.log(
@@ -1837,27 +1835,24 @@ async function startAll(options: {
       : null;
 
   if (json) {
-    console.log(
-      JSON.stringify(
-        {
-          ...common,
-          results,
-          failed,
-          ...(redoIgnored ? { redo_ignored: true } : {}),
-          ...(stoppedEarly ? { stopped_by: stoppedEarly } : {}),
-          ...(concurrency !== undefined || outcome.notStarted.length > 0
-            ? {
-                not_started: outcome.notStarted.map((e) => ({
-                  dataset_id: e.dataset_id,
-                  pr_number: e.pr_number,
-                  author_login: e.author_login,
-                })),
-              }
-            : {}),
-        },
-        null,
-        2,
-      ),
+    await writeJson(
+      {
+        ...common,
+        results,
+        failed,
+        ...(redoIgnored ? { redo_ignored: true } : {}),
+        ...(stoppedEarly ? { stopped_by: stoppedEarly } : {}),
+        ...(concurrency !== undefined || outcome.notStarted.length > 0
+          ? {
+              not_started: outcome.notStarted.map((e) => ({
+                dataset_id: e.dataset_id,
+                pr_number: e.pr_number,
+                author_login: e.author_login,
+              })),
+            }
+          : {}),
+      },
+      2,
     );
   } else {
     const answered = results.filter(
@@ -2783,7 +2778,7 @@ async function setContributor(
     const r = await setPrReviewAuthor(login, mode, options.reason);
     spinner?.stop();
     if (options.json) {
-      console.log(JSON.stringify(r, null, 2));
+      await writeJson(r, 2);
       return;
     }
     console.log(
@@ -2936,7 +2931,7 @@ async function waiveNaming(
     failApi(err, spinner, "Could not waive the naming rule", options.json);
   }
   if (options.json) {
-    console.log(JSON.stringify(r, null, 2));
+    await writeJson(r, 2);
   } else {
     for (const l of waiverLines(r, dataset, pr)) console.log(l);
     envNote(r.environment);
@@ -3071,7 +3066,7 @@ prReviewsCommand
       const r = await clearPrReviewAuthor(login);
       spinner?.stop();
       if (options.json) {
-        console.log(JSON.stringify(r, null, 2));
+        await writeJson(r, 2);
         return;
       }
       console.log(
@@ -3107,7 +3102,7 @@ prReviewsCommand
       const s = await getPrReviewAuthor(login);
       spinner?.stop();
       if (options.json) {
-        console.log(JSON.stringify(s, null, 2));
+        await writeJson(s, 2);
         return;
       }
       console.log();

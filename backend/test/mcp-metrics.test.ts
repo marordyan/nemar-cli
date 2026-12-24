@@ -213,6 +213,7 @@ describe("withToolMetrics wiring, driven through the real sub-app", () => {
           "Content-Type": "application/json",
           "Mcp-Method": "tools/call",
           "Mcp-Name": name,
+          "MCP-Protocol-Version": MODERN_META["io.modelcontextprotocol/protocolVersion"],
         },
         body: JSON.stringify({
           jsonrpc: "2.0",
@@ -393,6 +394,7 @@ describe("cache_status metrics for the three recording-level tools (PR review it
           "Content-Type": "application/json",
           "Mcp-Method": "tools/call",
           "Mcp-Name": name,
+          "MCP-Protocol-Version": MODERN_META["io.modelcontextprotocol/protocolVersion"],
         },
         body: JSON.stringify({
           jsonrpc: "2.0",

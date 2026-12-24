@@ -296,7 +296,7 @@ nemar dataset validate <path>  # Validate BIDS dataset
 nemar dataset upload <path>    # Upload new dataset
 nemar dataset download <id>    # Download dataset (with data)
 nemar dataset clone <id>       # Clone metadata only (--host <origin> for an authenticated data host)
-nemar dataset get [files]      # Download annexed data files
+nemar dataset get [files]      # Download annexed data files (--all includes historical versions)
 nemar dataset drop [files]     # Free local copies of data
 nemar dataset list             # List all datasets (--mine for own)
 nemar dataset search <query>   # Search every dataset you can see: public ones, plus your own and collaborated private datasets when signed in, and all datasets for administrators
@@ -313,7 +313,9 @@ nemar dataset manifest [ver]   # View version manifests
 
 ```bash
 nemar dataset request-access <id>          # Request collaborator access
-nemar dataset invite <user> <id>           # Invite collaborator
+nemar dataset invite <user> <id>           # Invite collaborator (read by default)
+nemar dataset approve <user> <id>          # Also: nemar dataset access approve
+nemar dataset collaborator-access <id> <user> read|write  # Change a collaborator's tier
 nemar dataset collaborators <id>           # List collaborators
 ```
 
@@ -419,6 +421,7 @@ nemar admin dataset doi update <id>        # Update DOI metadata
 nemar admin dataset doi enrich <id>        # Enrich DOI metadata
 
 # Changes to an existing dataset
+nemar admin rework delete-version-tag <id> [tag] # Inspect or remove an early tag, release and archive before first publication
 nemar admin rework revert <id>             # Revert a dataset to a previous version (via PR)
 nemar admin rework annex normalize <id>    # Move data kept in git into the annex; --apply makes the change
 

@@ -3238,11 +3238,9 @@ describe("what an entry, a command, args and an include pattern mean is part of 
   const props = (launchSchema as Doc).properties;
   const includeSchema = props.datasets.items.properties.include;
   const LAUNCH_ONE = " Exactly one of entry and command is present.";
-  /** The zod object of each schema, behind the refinement that wraps it. */
-  const jobShape = (JobSpecSchema as unknown as { _def: { schema: z.AnyZodObject } })._def.schema
-    .shape;
-  const launchShape = (LaunchSpecSchema as unknown as { _def: { schema: z.AnyZodObject } })._def
-    .schema.shape;
+  /** The members of each schema (zod 4 keeps an object refined as the object itself). */
+  const jobShape = JobSpecSchema.shape;
+  const launchShape = LaunchSpecSchema.shape;
 
   test("the entry: python /code/<entry>, or /code/<entry> directly for an image", () => {
     const text = COMPUTE_ENTRY_DESCRIPTION;
@@ -3311,11 +3309,11 @@ describe("what an entry, a command, args and an include pattern mean is part of 
     expect(jobShape.command.description).toBe(COMPUTE_COMMAND_DESCRIPTION);
     expect(jobShape.args.description).toBe(COMPUTE_ARGS_DESCRIPTION);
     // The element of `datasets`, through the default a job gives it.
-    const include = (shape: z.AnyZodObject["shape"]) => {
+    const include = (shape: { datasets: z.ZodType }) => {
       // biome-ignore lint/suspicious/noExplicitAny: zod's definitions are walked by key
       let field: any = shape.datasets;
-      while (field._def.innerType) field = field._def.innerType;
-      return field._def.type.shape.include.description;
+      while (field.def.innerType) field = field.def.innerType;
+      return field.def.element.shape.include.description;
     };
     expect(include(launchShape)).toBe(COMPUTE_INCLUDE_DESCRIPTION);
     expect(include(jobShape)).toBe(COMPUTE_INCLUDE_DESCRIPTION);
@@ -5576,7 +5574,7 @@ describe("the JSON Schema file read back against the constants it mirrors", () =
         )
         .sort(),
     );
-    expect(Object.keys(LaunchSpecSchema.innerType().shape).sort()).toEqual([...keys].sort());
+    expect(Object.keys(LaunchSpecSchema.shape).sort()).toEqual([...keys].sort());
   });
 
   test("its enumerations are the constants'", () => {

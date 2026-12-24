@@ -223,15 +223,7 @@ async function notify(
       console.error(`[mesh-sync:alert] no admin recipients for ${condition}`);
     } else {
       const { fromEmail, replyTo, isDev } = resolveEmailConfig(env);
-      delivered = await sendMeshMirrorAlertEmail(
-        adminEmails,
-        text,
-        env.RESEND_API_KEY ?? "",
-        fromEmail,
-        replyTo,
-        isDev,
-        env,
-      );
+      delivered = await sendMeshMirrorAlertEmail(adminEmails, text, fromEmail, replyTo, isDev, env);
     }
   } catch (err) {
     console.error(

@@ -17,7 +17,7 @@
  *
  * Real engine only: bun:sqlite behind realD1, the real auth middleware and
  * routes, a Bun.serve stand-in for api.github.com answering the gate's one read
- * (`git/ref/heads/main`) and recording dispatches, and the Resend capture.
+ * (`git/ref/heads/main`) and recording dispatches, and the binding capture.
  */
 
 import type { Database } from "bun:sqlite";
@@ -36,9 +36,9 @@ import {
 import { hashApiKey } from "../src/services/token";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { SCREENED_HEAD, cleanScreenReportBody, markScreen } from "./helpers/identifier-screen";
-import { type CapturedEmail, type ResendSendBody, asSend, withFakeResend } from "./helpers/resend";
 
 const SECRET = "gate-test-secret";
 const ADMIN_KEY = "gate-admin-key-0123456789abcdef0123456789abcdef";
@@ -127,7 +127,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_gate_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...envOverrides,
   } as Bindings;
@@ -263,11 +263,8 @@ async function refusal(res: Response) {
   return (await res.json()) as { error: string; gate: string; headline: string; message: string };
 }
 
-function sendsTo(calls: CapturedEmail[], to: string): ResendSendBody[] {
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((b) => b.to.includes(to));
+function sendsTo(calls: SentMail[], to: string): SentMail[] {
+  return calls.filter((b) => b.to === to);
 }
 
 const REASON = "Looked at every flagged file; the free text is a device serial.";
@@ -679,7 +676,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
   }
 
   test("the request is blocked, the admins hear the result, the depositor hears what to fix", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const id = await requestAndReport("direct-identifiers", { "edf-patient-name": 4 });
       const row = requestRow(id);
       expect(row?.status).toBe("blocked");
@@ -713,7 +710,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
   });
 
   test("a finding that lands after the request stopped being active blocks nothing and tells nobody", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const id = await requestAndReport("direct-identifiers", { "edf-patient-name": 4 }, (rid) =>
         db.run("UPDATE publication_requests SET status = 'denied' WHERE id = ?", [rid]),
       );
@@ -746,7 +743,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
   });
 
   test("a finding that needs review does not block", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const id = await requestAndReport("review", { "edf-patient-freetext": 2 });
       expect(requestRow(id)?.status).toBe("requested");
       expect(sendsTo(calls, OWNER_EMAIL)).toHaveLength(0);
@@ -754,7 +751,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
   });
 
   test("re-requesting the blocked request unblocks it and screens it again", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const id = await requestAndReport("direct-identifiers", { "edf-patient-name": 4 });
       dispatches = [];
       const res = await app.request(
@@ -778,12 +775,12 @@ describe("direct identifiers block the request and tell the depositor", () => {
       logged.push(args.map(String).join(" "));
     };
     try {
-      // Resend refuses every send, so the admin mail and the depositor's notice both fail.
-      await withFakeResend(
+      // The binding refuses every send, so the admin mail and the depositor's notice both fail.
+      await withMailCapture(
         async () => {
           await requestAndReport("direct-identifiers", { "edf-patient-name": 4 });
         },
-        { status: 500 },
+        { code: "E_INTERNAL_SERVER_ERROR" },
       );
     } finally {
       console.error = realError;
@@ -799,7 +796,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
 
   test("outside production the depositor's notice obeys the delivery fence", async () => {
     envOverrides = { ENVIRONMENT: "staging" } as Partial<Bindings>;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const id = await requestAndReport("direct-identifiers", { "edf-patient-name": 4 });
       expect(requestRow(id)?.status).toBe("blocked");
       expect(calls).toHaveLength(0);
@@ -836,7 +833,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
       dataset: OTHER,
     });
     envOverrides = { PRESCREEN_CALLBACK_SECRET: undefined } as Partial<Bindings>;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sweepBlockedBidsValidationRequests(env());
       expect(requestRow(id)?.status).toBe("requested");
       expect(requestRow(id)?.identifier_screen_status).toBe("error");
@@ -863,7 +860,7 @@ describe("direct identifiers block the request and tell the depositor", () => {
         }
       }),
     } as Bindings;
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await sweepBlockedBidsValidationRequests(failing);
     });
     const row = requestRow(id);
@@ -925,7 +922,7 @@ describe("the admin re-run (POST /admin/publish/:id/identifier-screen)", () => {
     expect(audit?.user_id).toBe(adminId);
 
     // Its result is mailed like a new request's.
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const token = await signIdentifierScreenCallbackToken(
         { datasetId: DATASET, requestId: id, nonce: row?.identifier_screen_nonce as string },
         SECRET,
@@ -986,7 +983,7 @@ describe("the admin re-run (POST /admin/publish/:id/identifier-screen)", () => {
   test("a screen that cannot start is recorded and mailed, as for a new request", async () => {
     const id = seedRequest();
     envOverrides = { PRESCREEN_CALLBACK_SECRET: undefined } as Partial<Bindings>;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await rerun();
       expect(res.status).toBe(202);
       expect(((await res.json()) as { status: string }).status).toBe("error");
@@ -1072,7 +1069,7 @@ describe("the admin re-run (POST /admin/publish/:id/identifier-screen)", () => {
         },
         env(),
       );
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await post(earlierToken)).status).toBe(401);
       const token = await signIdentifierScreenCallbackToken(
         { datasetId: DATASET, requestId: id, nonce },
@@ -1094,7 +1091,7 @@ describe("the admin re-run (POST /admin/publish/:id/identifier-screen)", () => {
       { datasetId: DATASET, requestId: id, nonce },
       SECRET,
     );
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const res = await app.request(
         "/webhooks/identifier-screen-result",
         {

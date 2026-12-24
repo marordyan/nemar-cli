@@ -26,7 +26,9 @@
  * compressed stream has no byte that is the tag; told by its gzip magic or by its name), a birthday
  * tag that is not a Julian day, tags whose data overlap, and a range that would overwrite any tag
  * header the walk read or inferred (both only from a hostile `next` chain).
- * A read the reader could not finish is reported as `incomplete`. The caller never vouches it clean.
+ * A read the reader could not finish, or one with a text field the rules read only in part (past the
+ * text rules' 4,096 characters), is reported as `incomplete`, exactly as the screen reports it
+ * (`fifCoverage`). The caller never vouches it clean.
  *
  * The original tag values stay in memory for planning and proof. The patchers do not log them.
  */
@@ -40,6 +42,7 @@ import {
   type FifRead,
   type FifScrubbedField,
   TAG_HEADER_BYTES,
+  fifCoverage,
   fifMeasurementDay,
   fifString,
   locateFifIdentifiers,
@@ -151,8 +154,9 @@ function replacementBirthday(julian: number): Uint8Array {
 export function patchOfRead(read: FifRead, path: string): FifPatchPlan {
   const tags = locateFifIdentifiers(read, path);
   const fields = [...new Set(tags.map((t) => t.field))].sort();
+  const { incomplete } = fifCoverage(read, path);
   const base = {
-    ...(read.incomplete ? { incomplete: read.incomplete } : {}),
+    ...(incomplete ? { incomplete } : {}),
     tags,
     fields,
   };
@@ -248,6 +252,7 @@ async function datePlanOfRead(
   scrub: readonly PatchRange[],
 ): Promise<FifDatePlan> {
   const refused: FifDatePlan = { refused: true, ranges: [] };
+  // The tag walk locates the dates independently of how much text the screen's rules read.
   if (read.incomplete) return refused;
   const ranges: CheckedPatchRange[] = [];
   const measured = read.header.measDate?.[0] ?? read.header.measId?.secs;
@@ -327,6 +332,7 @@ export async function planFifPatch(
     timeMs,
   );
   if (read === "time") return { incomplete: "time", tags: [], ranges: [], fields: [] };
+  // The dates-only plan depends on the tag walk, which locates dates independently of text rules.
   const plan: FifPatchPlan =
     mode === "dates"
       ? {
@@ -454,6 +460,8 @@ export async function proveFifPatch(
   if (planned.refused || want.join(",") !== [...got].sort(byOffset).join(",")) {
     reasons.add("ranges-not-the-tags");
   }
+  // The proof checks walk coverage. A patched name holds the subject label or NUL bytes,
+  // never long text.
   if (now.incomplete) reasons.add("after-incomplete");
   const layout = (r: FifRead) =>
     r.located.map((t) => `${t.subject}:${t.kind}:${t.type}:${t.offset}:${t.size}`).join(",");

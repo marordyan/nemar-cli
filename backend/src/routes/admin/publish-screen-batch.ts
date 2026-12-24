@@ -15,9 +15,9 @@
  *     404 screen_batch_not_found                  no such batch, or its digest was already sent
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { auditLogStatement } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { isValidDatasetId } from "../../services/datasetId";
 import { isScreenExempt } from "../../services/identifier-screen-stored";
 import { errorMessage } from "../../services/repo-metadata";

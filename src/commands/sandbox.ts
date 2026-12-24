@@ -40,6 +40,7 @@ import { type ExpectedRemotes, expectedFromS3Config } from "../lib/git-annex/rem
 import {
   clearAnnexCredentials,
   configureS3Remote,
+  loopbackTestEndpoint,
   toS3Credentials,
 } from "../lib/git-annex/s3-remote.js";
 import { copyToAnnexRemote } from "../lib/git-annex/transfer.js";
@@ -288,7 +289,6 @@ async function sandboxAction(): Promise<void> {
   let sshUrl: string;
   let githubUrl: string;
   let s3Config: { bucket: string; region: string; public_url: string };
-  let s3Prefix: string;
 
   try {
     const response = await createDataset({
@@ -311,7 +311,6 @@ async function sandboxAction(): Promise<void> {
     sshUrl = response.dataset.ssh_url;
     githubUrl = response.dataset.github_url;
     s3Config = response.s3_config;
-    s3Prefix = response.dataset.s3_prefix;
 
     apiSpinner.succeed(`Sandbox dataset created: ${chalk.cyan(datasetId)}`);
     console.log(chalk.dim(`  GitHub: ${githubUrl}`));
@@ -414,9 +413,11 @@ async function sandboxAction(): Promise<void> {
   const remoteConfig = {
     name: "nemar-s3",
     bucket: credsResponse.s3.bucket,
-    prefix: `${s3Prefix}/objects`,
+    prefix: credsResponse.s3.prefix,
     region: credsResponse.s3.region,
     publicUrl: s3Config.public_url,
+    // A local S3 stand-in, only when a test names one on this machine; unset in every real run.
+    testEndpoint: loopbackTestEndpoint(),
   };
   const remoteResult = await configureS3Remote(datasetPath, remoteConfig, credentials);
   if (!remoteResult.success) {
@@ -442,7 +443,11 @@ async function sandboxAction(): Promise<void> {
   addSpinner.succeed("Data files tracked by git-annex");
 
   const uploadSpinner = ora("Uploading data files to S3...").start();
-  const uploadResult = await copyToAnnexRemote(datasetPath, "nemar-s3", 4, credentials);
+  const uploadResult = await copyToAnnexRemote(datasetPath, "nemar-s3", 4, credentials, {
+    // Nothing is there yet, and credentials that may list only their own prefix get a 403, not a
+    // 404, for a key that is not there, which git-annex reads as a failure.
+    fast: true,
+  });
 
   // Clear cached STS creds so subsequent `git annex get` falls back to publicurl
   await clearAnnexCredentials(datasetPath);

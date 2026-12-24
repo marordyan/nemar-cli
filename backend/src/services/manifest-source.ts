@@ -81,6 +81,7 @@
  */
 
 import { toVersionTag } from "../../../shared/contract/version.js";
+import { type StorageRoot, storageRootDatasetId } from "../../../shared/storage-location.js";
 import type { ResolvedFile } from "./data-router";
 import type { ManifestFile } from "./manifest";
 import { ManifestAnswerMemo } from "./manifest-answer-memo";
@@ -757,12 +758,13 @@ export function resetEdgeCopyNotices(): void {
  */
 export async function readManifest<T>(
   source: ManifestSource,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   makeQuery: () => ManifestQuery<T>,
   queryDescriptor?: string,
   lookup?: PathAnswerLookup<T>,
 ): Promise<ManifestRead<T>> {
+  const datasetId = storageRootDatasetId(root);
   const key = manifestCacheKey(source.cacheOrigin, datasetId, version);
   const cached = source.cache ? await matchEdgeCopy(source.cache, key) : null;
   const now = source.now ? source.now() : Date.now();
@@ -839,7 +841,7 @@ export async function readManifest<T>(
       return fromS3(
         source,
         key,
-        await fetchManifestObject(source.s3, datasetId, version),
+        await fetchManifestObject(source.s3, root, toVersionTag(version)),
         makeQuery,
         { datasetId, version, queryDescriptor, pathLayer },
         now,
@@ -848,7 +850,7 @@ export async function readManifest<T>(
 
     let fetched: ManifestObjectFetch;
     try {
-      fetched = await fetchManifestObject(source.s3, datasetId, version, {
+      fetched = await fetchManifestObject(source.s3, root, toVersionTag(version), {
         ifNoneMatch: cached.etag,
       });
     } catch (err) {
@@ -946,7 +948,7 @@ export async function readManifest<T>(
       return fromS3(
         source,
         key,
-        await fetchManifestObject(source.s3, datasetId, version),
+        await fetchManifestObject(source.s3, root, toVersionTag(version)),
         makeQuery,
         { datasetId, version, queryDescriptor, pathLayer },
         now,
@@ -978,7 +980,7 @@ export async function readManifest<T>(
   return fromS3(
     source,
     key,
-    await fetchManifestObject(source.s3, datasetId, version),
+    await fetchManifestObject(source.s3, root, toVersionTag(version)),
     makeQuery,
     { datasetId, version, queryDescriptor, pathLayer },
     now,

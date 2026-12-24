@@ -72,7 +72,7 @@ export function registerGithubRemovalRoutes(admin: AdminRouter) {
       status: 400 | 403 | 404 | 409,
     ) => c.json({ error, message }, status);
 
-    const raw = c.req.param("id");
+    const raw = c.req.param("id") as string;
     const id = /^[1-9][0-9]{0,14}$/.test(raw) ? Number.parseInt(raw, 10) : Number.NaN;
     if (!Number.isInteger(id)) return refuse("invalid_id", "Invalid record id", 400);
 

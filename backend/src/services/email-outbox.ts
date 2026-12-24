@@ -205,7 +205,6 @@ async function prepareCategorizedMessage(
 export type OutboxEnv = BroadcastEnv &
   Pick<Bindings, "ANALYTICS_ERRORS"> & {
     DB: D1Database;
-    RESEND_API_KEY?: string;
     FROM_EMAIL?: string;
     REPLY_TO?: string;
   };
@@ -371,7 +370,6 @@ export async function handleOutboxBatch(
         to,
         row.subject,
         html,
-        env.RESEND_API_KEY ?? "",
         fromEmail,
         replyTo,
         isDev,

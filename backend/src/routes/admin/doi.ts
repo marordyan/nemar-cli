@@ -8,8 +8,9 @@
  * audit-log INSERTs routed through auditLogStatement().
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { zValidator } from "../../middleware/validator";
+import { storageRootOf } from "../../services/storage-root.js";
 
 import { accountCopy } from "../../../../shared/contract/account-copy.js";
 import {
@@ -40,10 +41,13 @@ import {
 } from "../../services/ezid";
 import {
   commitEnrichmentWithBidsignore,
+  findTreeBlob,
   getBlobContent,
   getTreeAtRef,
+  requireCompleteTree,
 } from "../../services/github";
 import { getDatasetsToken } from "../../services/github-auth";
+import { refuseUnpromoted } from "../../services/prepublish";
 import { errorMessage, extractRepoName, readRepoMetadata } from "../../services/repo-metadata";
 import {
   OWNER_NAME_MISSING_MESSAGE,
@@ -129,11 +133,17 @@ export function registerDoiRoutes(admin: AdminRouter): void {
         enrichment_json: string | null;
         // Selected by `d.*` above; declared because the mint reads it.
         anonymous: number | null;
+        storage_location: string;
       }>();
 
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
     }
+    // This only reserves the DOI, but a publication reserves its own after it has made the dataset public
+    // (`doi_create` follows `repo_public`), so nothing needs one here, and every later path that makes a
+    // DOI public starts from a reserved one.
+    const unpromoted = refuseUnpromoted(dataset);
+    if (unpromoted) return c.json(unpromoted, 409);
 
     // ADR 0007: EZID is the sole DOI provider. The datasets table no longer
     // carries a doi_provider column (#1182), so a zenodo mint could not be
@@ -457,11 +467,14 @@ export function registerDoiRoutes(admin: AdminRouter): void {
           is_sandbox: number | null;
           is_exemplar: number | null;
           anonymous: number | null;
+          storage_location: string;
         }>();
 
       if (!dataset) {
         return c.json({ error: "Dataset not found" }, 404);
       }
+      const unpromoted = refuseUnpromoted(dataset);
+      if (unpromoted) return c.json(unpromoted, 409);
 
       // Block DOI publishing for sandbox datasets, except staging exemplars (epic #923).
       if (
@@ -671,7 +684,7 @@ export function registerDoiRoutes(admin: AdminRouter): void {
     const dataset = await db
       .prepare(
         `
-      SELECT d.dataset_id, d.concept_doi, d.ezid_status, d.anonymous,
+      SELECT d.dataset_id, d.storage_location, d.concept_doi, d.ezid_status, d.anonymous,
              d.github_repo, d.name, d.is_sandbox, d.source, d.is_exemplar,
              u.username as owner_username, u.orcid as owner_orcid,
              u.given_name as owner_given_name, u.family_name as owner_family_name
@@ -683,6 +696,7 @@ export function registerDoiRoutes(admin: AdminRouter): void {
       .bind(datasetId)
       .first<{
         dataset_id: string;
+        storage_location: string;
         concept_doi: string | null;
         ezid_status: string | null;
         anonymous: number | null;
@@ -699,6 +713,11 @@ export function registerDoiRoutes(admin: AdminRouter): void {
 
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
+    }
+
+    if (body.status === "public") {
+      const unpromoted = refuseUnpromoted(dataset);
+      if (unpromoted) return c.json(unpromoted, 409);
     }
 
     // EZID is the sole provider (ADR 0007); the identifier derives from
@@ -796,14 +815,19 @@ export function registerDoiRoutes(admin: AdminRouter): void {
         }
         const pat = await getDatasetsToken(c.env);
         const tree = await getTreeAtRef(repoName, "main", pat);
-        const descFile = tree.find((f) => f.path === "dataset_description.json");
-        if (!descFile) {
+        const descFile = findTreeBlob(tree, "dataset_description.json");
+        const uncheckedError =
+          "Cannot refresh metadata: the repository tree was not read completely";
+        if (descFile.kind === "unknown") {
+          return c.json({ error: uncheckedError, reason: descFile.reason }, 503);
+        }
+        if (descFile.kind === "absent") {
           return c.json(
             { error: "Cannot refresh metadata: dataset_description.json not found in repo" },
             400,
           );
         }
-        const content = await getBlobContent(repoName, descFile.sha, pat);
+        const content = await getBlobContent(repoName, descFile.entry.sha, pat);
         const parsed = JSON.parse(content);
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
           return c.json(
@@ -818,12 +842,13 @@ export function registerDoiRoutes(admin: AdminRouter): void {
         let enrichment = buildOrcidEnrichment(bidsDesc, refreshUploader);
 
         // Read enrichment metadata (.nemar/metadata.json first, fall back to nemar_metadata.json)
-        const nemarMetaFile =
-          tree.find((f) => f.path === ".nemar/metadata.json") ||
-          tree.find((f) => f.path === "nemar_metadata.json");
-        if (nemarMetaFile) {
+        const nemarMetaFile = findTreeBlob(tree, ".nemar/metadata.json", "nemar_metadata.json");
+        if (nemarMetaFile.kind === "unknown") {
+          return c.json({ error: uncheckedError, reason: nemarMetaFile.reason }, 503);
+        }
+        if (nemarMetaFile.kind === "found") {
           try {
-            const nemarContent = await getBlobContent(repoName, nemarMetaFile.sha, pat);
+            const nemarContent = await getBlobContent(repoName, nemarMetaFile.entry.sha, pat);
             const nemarParsed = parseNemarMetadata(JSON.parse(nemarContent));
             if (nemarParsed) {
               enrichment = nemarMetadataToEnrichment(nemarParsed, enrichment);
@@ -902,18 +927,23 @@ export function registerDoiRoutes(admin: AdminRouter): void {
               continue;
             }
             const tree = await getTreeAtRef(repoName, "main", pat);
-            const descFile = tree.find((f) => f.path === "dataset_description.json");
-            if (!descFile) continue;
-            const content = await getBlobContent(repoName, descFile.sha, pat);
+            const descFile = findTreeBlob(tree, "dataset_description.json");
+            const nemarMetaFile = findTreeBlob(tree, ".nemar/metadata.json", "nemar_metadata.json");
+            const unread = [descFile, nemarMetaFile].find((file) => file.kind === "unknown");
+            if (unread) {
+              warnings.push(
+                `Version ${ver.version}: skipped DOI update (the repository tree was not read completely: ${unread.reason})`,
+              );
+              continue;
+            }
+            if (descFile.kind !== "found") continue;
+            const content = await getBlobContent(repoName, descFile.entry.sha, pat);
             const bidsDesc = JSON.parse(content) as Record<string, unknown>;
 
             let vEnrichment = buildOrcidEnrichment(bidsDesc, refreshUploader);
-            const nemarMetaFile =
-              tree.find((f) => f.path === ".nemar/metadata.json") ||
-              tree.find((f) => f.path === "nemar_metadata.json");
-            if (nemarMetaFile) {
+            if (nemarMetaFile.kind === "found") {
               try {
-                const nemarContent = await getBlobContent(repoName, nemarMetaFile.sha, pat);
+                const nemarContent = await getBlobContent(repoName, nemarMetaFile.entry.sha, pat);
                 const nemarParsed = parseNemarMetadata(JSON.parse(nemarContent));
                 if (nemarParsed) vEnrichment = nemarMetadataToEnrichment(nemarParsed, vEnrichment);
               } catch (metaErr) {
@@ -1223,9 +1253,11 @@ export function registerDoiRoutes(admin: AdminRouter): void {
     const db = c.env.DB;
 
     const dataset = await db
-      .prepare("SELECT github_repo FROM datasets WHERE dataset_id = ?")
+      .prepare(
+        "SELECT dataset_id, storage_location, github_repo FROM datasets WHERE dataset_id = ?",
+      )
       .bind(datasetId)
-      .first<{ github_repo: string | null }>();
+      .first<{ dataset_id: string; storage_location: string; github_repo: string | null }>();
 
     if (!dataset?.github_repo) {
       return c.json({ error: "Dataset not found or has no GitHub repository" }, 404);
@@ -1238,9 +1270,7 @@ export function registerDoiRoutes(admin: AdminRouter): void {
 
     try {
       const tree = await getTreeAtRef(repoName, "main", await getDatasetsToken(c.env));
-      const files = tree
-        .filter((f) => f.type === "blob")
-        .map((f) => ({ path: f.path, size: f.size || 0 }));
+      const files = requireCompleteTree(tree).map((f) => ({ path: f.path, size: f.size || 0 }));
 
       // Use S3 for real sizes (git tree shows symlink sizes for annexed files)
       let totalSize = files.reduce((sum, f) => sum + f.size, 0);
@@ -1254,7 +1284,7 @@ export function registerDoiRoutes(admin: AdminRouter): void {
             accessKeyId: c.env.AWS_ACCESS_KEY_ID,
             secretAccessKey: c.env.AWS_SECRET_ACCESS_KEY,
           },
-          datasetId,
+          storageRootOf(dataset),
         );
         if (s3Stats.totalSize > totalSize) {
           totalSize = s3Stats.totalSize;

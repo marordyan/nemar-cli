@@ -8,6 +8,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { Hono } from "../backend/node_modules/hono";
+import { publicStorageRoot } from "../shared/storage-location";
 import "./setup";
 
 import { escapeHtml } from "../backend/src/lib/escape";
@@ -254,7 +255,7 @@ describe("buildRedirectUrl", () => {
     // quietly producing a URL that cannot serve a private repo.
     await expect(
       buildRedirectUrl({
-        datasetId: "nm099999",
+        root: publicStorageRoot("nm099999"),
         version: "v1.0.0",
         bidsPath: "dataset_description.json",
         file: { key: "git:abc123", size: 480, checksum: "git:abc123" },
@@ -265,7 +266,7 @@ describe("buildRedirectUrl", () => {
 
   test("SHA256E annex keys produce a presigned S3 GET URL against objects/<key>", async () => {
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "sub-01/eeg/sub-01_task-rest_eeg.edf",
       file: {
@@ -283,7 +284,7 @@ describe("buildRedirectUrl", () => {
 
   test("annex-keyed presigned URLs carry response-content-disposition with BIDS basename (#513)", async () => {
     const url = await buildRedirectUrl({
-      datasetId: "nm000104",
+      root: publicStorageRoot("nm000104"),
       version: "v2.0.0",
       bidsPath: "sub-01438774/ses-1625258895/emg/sub-01438774_ses-1625258895_task-typing_emg.bdf",
       file: {
@@ -308,7 +309,7 @@ describe("buildRedirectUrl", () => {
 
   test("response-content-disposition uses BIDS basename, not the SHA-named key (#513)", async () => {
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "sub-01/eeg/sub-01_task-rest_eeg.edf",
       file: {
@@ -329,7 +330,7 @@ describe("buildRedirectUrl", () => {
     // Without the filter(Boolean), `"sub-01/eeg/".split("/").pop()` returns
     // "" and the fallback would put the whole path in the filename.
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "sub-01/eeg/sub-01_task-rest_eeg.edf/",
       file: { key: "SHA256E-s10--abc.edf", size: 10, checksum: "sha256:abc" },
@@ -346,7 +347,7 @@ describe("buildRedirectUrl", () => {
     // but #509 fixed cases where small root files like dataset_description.json
     // can be annex pointers; the disposition path must work for them too.
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "CHANGES",
       file: { key: "SHA256E-s512--root.txt", size: 512, checksum: "sha256:root" },
@@ -362,7 +363,7 @@ describe("buildRedirectUrl", () => {
     // the signed URL. Pinning this defends against a future presigner refactor
     // that appends the param after signing (which would unsign it).
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "sub-01/eeg/sub-01_task-rest_eeg.edf",
       file: {
@@ -381,7 +382,7 @@ describe("buildRedirectUrl", () => {
 
   test("MD5E annex keys also presign (legacy OpenNeuro imports)", async () => {
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "sub-01/eeg/x.edf",
       file: { key: "MD5E-s100--cafe.edf", size: 100, checksum: "md5:cafe" },
@@ -393,7 +394,7 @@ describe("buildRedirectUrl", () => {
 
   test("SHA1E annex keys also presign", async () => {
     const url = await buildRedirectUrl({
-      datasetId: "nm099999",
+      root: publicStorageRoot("nm099999"),
       version: "v1.0.0",
       bidsPath: "x.bin",
       file: { key: "SHA1E-s50--feed.bin", size: 50, checksum: "sha1:feed" },
@@ -405,7 +406,7 @@ describe("buildRedirectUrl", () => {
   test("rejects manifest keys it cannot classify", async () => {
     await expect(
       buildRedirectUrl({
-        datasetId: "nm099999",
+        root: publicStorageRoot("nm099999"),
         version: "v1.0.0",
         bidsPath: "x.bin",
         file: { key: "weird-format", size: 1, checksum: "x:y" },

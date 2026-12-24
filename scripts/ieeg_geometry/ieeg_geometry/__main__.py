@@ -192,7 +192,7 @@ def open_pr(args: argparse.Namespace, urls: dict[str, str] | None = None) -> int
     return 0
 
 
-def upload_surfaces(args: argparse.Namespace) -> int:
+def upload_surfaces(args: argparse.Namespace, urls: dict[str, str] | None = None) -> int:
     """The `upload-surfaces` subcommand: exit 0 when done, 1 on a refusal or an aws failure."""
     try:
         upload.upload(
@@ -201,8 +201,9 @@ def upload_surfaces(args: argparse.Namespace) -> int:
             bucket=args.bucket,
             profile=args.profile,
             dry_run=args.dry_run,
+            api_url=(urls or {}).get("api_url") or fetch.API_URL,
         )
-    except (upload.UploadRefusal, pipeline.RefusedDataset) as exc:
+    except (upload.UploadRefusal, pipeline.RefusedDataset, fetch.FetchError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     return 0
@@ -247,7 +248,7 @@ def main(argv: list[str] | None = None, urls: dict[str, str] | None = None) -> i
     if args.command == "pr":
         return open_pr(args, urls=urls)
     if args.command == "upload-surfaces":
-        return upload_surfaces(args)
+        return upload_surfaces(args, urls=urls)
     return inspect(args.dataset_dir)
 
 

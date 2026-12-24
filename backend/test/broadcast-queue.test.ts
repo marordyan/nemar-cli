@@ -33,7 +33,6 @@ function env(queue: Queue | undefined): { env: BroadcastEnv; sent: unknown[] } {
     env: {
       ENVIRONMENT: "development",
       DEV_EMAIL_ALLOWLIST: "@nemar.test",
-      EMAIL_PROVIDER: "cloudflare",
       EMAIL: binding,
       EMAIL_OUTBOX: queue,
     },
@@ -43,7 +42,6 @@ function env(queue: Queue | undefined): { env: BroadcastEnv; sent: unknown[] } {
 function run(db: Database, recipients: string[], e: BroadcastEnv) {
   return sendBroadcast(
     realD1(db),
-    "",
     FROM,
     {
       sentById: seedSender(db),

@@ -19,30 +19,15 @@
  * comparison semantics are asserted against actual SQLite behaviour.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 // The real predicate and projection, imported rather than copied, so a
 // change to the service that reintroduces the bug fails here.
 import { NOTICE_ACTIVE_FILTER, NOTICE_COLUMNS } from "../src/services/notices";
 
-/** Minimal notices table matching the schema after migration 0063. */
-function freshDb(): Database {
-  const db = new Database(":memory:");
-  db.exec(`
-    CREATE TABLE notices (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      message TEXT NOT NULL,
-      level TEXT NOT NULL DEFAULT 'tip'
-        CHECK (level IN ('tip','announcement','maintenance','warning','critical')),
-      scope TEXT NOT NULL DEFAULT 'all'
-        CHECK (scope IN ('all','admins','members')),
-      created_at TEXT NOT NULL DEFAULT (datetime('now')),
-      created_by INTEGER NOT NULL,
-      expires_at TEXT
-    );
-  `);
-  return db;
-}
+import { freshDb } from "./helpers/d1";
 
 const ACTIVE_FILTER = NOTICE_ACTIVE_FILTER;
 
@@ -243,18 +228,22 @@ describe("#1024 — wire format", () => {
 });
 
 describe("#1024 — migration 0064 backfill", () => {
-  const BACKFILL = `UPDATE notices SET expires_at = datetime(expires_at)
-                     WHERE expires_at IS NOT NULL AND datetime(expires_at) IS NOT NULL`;
+  const migrations = join(import.meta.dir, "../src/db/migrations");
+  const migration = "0064_normalize_notice_expiry.sql";
+  const earlierMigrations = readdirSync(migrations)
+    .filter((file) => file.endsWith(".sql") && file < migration)
+    .sort();
+  const migrationSql = readFileSync(join(migrations, migration), "utf8");
 
   test("normalizes legacy ISO rows and leaves null ones alone", () => {
-    const db = freshDb();
+    const db = freshDb(earlierMigrations);
     db.prepare(
       "INSERT INTO notices (message, level, scope, created_by, expires_at) VALUES ('iso','tip','all',1,'2026-10-31T00:00:00.000Z')",
     ).run();
     db.prepare(
       "INSERT INTO notices (message, level, scope, created_by, expires_at) VALUES ('none','tip','all',1,NULL)",
     ).run();
-    db.exec(BACKFILL);
+    db.exec(migrationSql);
     const rows = db.prepare("SELECT message, expires_at FROM notices ORDER BY id").all() as {
       message: string;
       expires_at: string | null;
@@ -270,22 +259,22 @@ describe("#1024 — migration 0064 backfill", () => {
   // timestamp would be silently promoted from expired to permanent — the
   // worst direction for a banner nobody can dismiss.
   test("leaves an unparseable timestamp untouched instead of nulling it", () => {
-    const db = freshDb();
+    const db = freshDb(earlierMigrations);
     db.prepare(
       "INSERT INTO notices (message, level, scope, created_by, expires_at) VALUES ('bad','tip','all',1,'not a date')",
     ).run();
-    db.exec(BACKFILL);
+    db.exec(migrationSql);
     const row = db.prepare("SELECT expires_at FROM notices").get() as { expires_at: string | null };
     expect(row.expires_at).toBe("not a date");
   });
 
   test("is idempotent when re-run", () => {
-    const db = freshDb();
+    const db = freshDb(earlierMigrations);
     db.prepare(
       "INSERT INTO notices (message, level, scope, created_by, expires_at) VALUES ('iso','tip','all',1,'2026-10-31T00:00:00.000Z')",
     ).run();
-    db.exec(BACKFILL);
-    db.exec(BACKFILL);
+    db.exec(migrationSql);
+    db.exec(migrationSql);
     const row = db.prepare("SELECT expires_at FROM notices").get() as { expires_at: string };
     expect(row.expires_at).toBe("2026-10-31 00:00:00");
   });

@@ -6,8 +6,8 @@
  * screen stores, sends no per-request mail to the administrators and none to the depositor, and
  * the batch sends ONE digest when it ends. Real engine only: bun:sqlite behind realD1 with every
  * migration applied, the real auth middleware, the real routes (`/admin`, `/webhooks`) through
- * Hono's `app.request()`. GitHub is a `Bun.serve()` stand-in that records each dispatch; Resend is
- * the shared real-boundary capture (`helpers/resend.ts`), so the mail counted is the mail that
+ * Hono's `app.request()`. GitHub is a `Bun.serve()` stand-in that records each dispatch; mail uses
+ * the shared EMAIL binding capture, so the mail counted is the mail that
  * would go and nothing is sent.
  */
 
@@ -31,9 +31,9 @@ import {
 } from "../src/services/screen-batch";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1, yieldingD1 } from "./helpers/d1";
 import { SCREENED_HEAD, cleanScreenReportBody } from "./helpers/identifier-screen";
-import { type CapturedEmail, type ResendSendBody, asSend, withFakeResend } from "./helpers/resend";
 
 const SECRET = "batch-test-secret";
 const ADMIN_KEY = "batch-admin-key-0123456789abcdef0123456789abcdef";
@@ -93,7 +93,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_batch_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -250,23 +250,12 @@ function callback(datasetId: string, report: unknown, bindings: Bindings = env()
   );
 }
 
-const subjectsOf = (calls: CapturedEmail[]): string[] =>
-  calls.filter((c) => c.path === "/emails").map((c) => asSend(c).subject);
-const digestsOf = (calls: CapturedEmail[]): ResendSendBody[] =>
-  calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((m) => m.subject.startsWith("[NEMAR] Re-screen batch"));
-const perRequestMails = (calls: CapturedEmail[]): ResendSendBody[] =>
-  calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((m) => m.subject.startsWith("[NEMAR] Publication request"));
-const toOwner = (calls: CapturedEmail[]): ResendSendBody[] =>
-  calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((m) => m.to.includes(OWNER_EMAIL));
+const subjectsOf = (calls: SentMail[]): string[] => calls.map((c) => c.subject);
+const digestsOf = (calls: SentMail[]): SentMail[] =>
+  calls.filter((m) => m.subject.startsWith("[NEMAR] Re-screen batch"));
+const perRequestMails = (calls: SentMail[]): SentMail[] =>
+  calls.filter((m) => m.subject.startsWith("[NEMAR] Publication request"));
+const toOwner = (calls: SentMail[]): SentMail[] => calls.filter((m) => m.to === OWNER_EMAIL);
 
 // ============================================================================
 
@@ -331,7 +320,7 @@ describe("a batch of three screens", () => {
     seedRequest(A, { screen: "clean" });
     seedRequest(B, { screen: "review" });
     seedRequest(C);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B, C]);
       for (const id of [A, B, C]) expect((await screen(id, batchId)).status).toBe(202);
       expect(dispatches).toHaveLength(3);
@@ -363,7 +352,7 @@ describe("a batch of three screens", () => {
       expect(subjectsOf(calls)).toEqual([
         `[NEMAR] Re-screen batch ${batchId} finished: all 3 reported`,
       ]);
-      expect(digests[0].to).toEqual([ADMIN_EMAIL]);
+      expect(digests[0].to).toBe(ADMIN_EMAIL);
       expect(batchRow(batchId).digest_sent_at).not.toBeNull();
 
       // What the digest says: the states before and after, the kinds, and what changed.
@@ -387,7 +376,7 @@ describe("a batch of three screens", () => {
   test("each stored result is what a single screen of the same report stores", async () => {
     seedRequest(A);
     seedRequest(D);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       await screen(D);
@@ -409,7 +398,7 @@ describe("a batch of three screens", () => {
   test("a request outside the batch still mails as before, beside a batch that does not", async () => {
     seedRequest(A);
     seedRequest(D);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       await screen(D);
@@ -429,7 +418,7 @@ describe("a batch of three screens", () => {
   test("a block is not mailed to the depositor, and the digest names it", async () => {
     seedRequest(A);
     seedRequest(D);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "direct-identifiers", { "edf-patient-name": 4 }));
@@ -459,7 +448,7 @@ describe("a batch of three screens", () => {
       blockReason: "identifier_screen_findings",
       screen: "direct-identifiers",
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "clean"));
@@ -481,7 +470,7 @@ describe("the digest is sent exactly once", () => {
   test("two callbacks racing for the last two reports send one", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const racing = { ...env(), DB: yieldingD1(realD1(db)) } as Bindings;
       const batchId = await createBatch([A, B], racing);
       await screen(A, batchId, racing);
@@ -498,7 +487,7 @@ describe("the digest is sent exactly once", () => {
 
   test("two senders claiming a due digest: one sends, the other finds it held", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       db.run("UPDATE screen_batches SET reported = total WHERE id = ?", [batchId]);
       const racing = { ...env(), DB: yieldingD1(realD1(db)) } as Bindings;
@@ -518,7 +507,7 @@ describe("the digest is sent exactly once", () => {
 
   test("a digest that reached nobody is released, and the watchdog sends it", async () => {
     seedRequest(A);
-    const batchId = await withFakeResend(async () => {
+    const batchId = await withMailCapture(async () => {
       const id = await createBatch([A]);
       await screen(A, id);
       // No administrator can be reached: the digest is claimed, found no recipient, and released.
@@ -528,7 +517,7 @@ describe("the digest is sent exactly once", () => {
     });
     expect(batchRow(batchId)).toMatchObject({ digest_sent_at: null, digest_claimed_at: null });
     db.run("UPDATE users SET status = 'approved' WHERE role = 'admin'");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const swept = await sweepIdentifierScreens(env());
       expect(swept.digests).toBe(1);
       expect(digestsOf(calls)).toHaveLength(1);
@@ -541,7 +530,7 @@ describe("a screen that never reports", () => {
   test("the watchdog sends the digest two hours after the last dispatch, naming it, with no per-request mail", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       await screen(A, batchId);
       await screen(B, batchId);
@@ -585,7 +574,7 @@ describe("a screen that never reports", () => {
 
   test("a report that arrives after the digest is mailed as an ordinary one", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       db.run(
@@ -609,7 +598,7 @@ describe("a screen that never reports", () => {
     seedRequest(A);
     seedRequest(B);
     seedRequest(C);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B, C]);
       await screen(A, batchId);
       const closed = await asAdmin(`/admin/publish/screen-batches/${batchId}/close`);
@@ -636,7 +625,7 @@ describe("every way out of a dispatch settles the request, and is named", () => 
   test("a screen that cannot start stores its error, mails nobody, and the digest says it did not run", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       dispatchStatus = 500;
       const res = await screen(A, batchId);
@@ -672,7 +661,7 @@ describe("every way out of a dispatch settles the request, and is named", () => 
   test("a dispatch the Worker refuses settles the request; a repeat call is not counted twice", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       // A's request ends (denied) after the batch selected it: refused, and settled.
       db.run("UPDATE publication_requests SET status = 'denied' WHERE dataset_id = ?", [A]);
@@ -700,7 +689,7 @@ describe("every way out of a dispatch settles the request, and is named", () => 
     seedRequest(B);
     seedRequest(C);
     seedRequest(D);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B, C, D]);
       // A reports.
       await screen(A, batchId);
@@ -754,7 +743,7 @@ describe("every way out of a dispatch settles the request, and is named", () => 
 
   test("a request replaced since the batch selected it is not screened under the batch", async () => {
     const first = seedRequest(A);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const batchId = await createBatch([A]);
       db.run("UPDATE publication_requests SET status = 'denied' WHERE id = ?", [first]);
       db.run(
@@ -773,7 +762,7 @@ describe("the screen route's batch id", () => {
   test("a bad id, an unknown batch, a dataset outside it and a finished batch are refused", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const batchId = await createBatch([A]);
       for (const bad of [0, -1, 1.5, "1", null]) {
         const res = await asAdmin(`/admin/publish/${A}/identifier-screen`, { batch_id: bad });
@@ -824,7 +813,7 @@ describe("the screen route's batch id", () => {
 
   test("a later single screen resets the batch id, so it mails as one always did", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "clean"));
@@ -843,7 +832,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a store, then the close, then the settle: the digest waits for the settle", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       await screen(A, batchId);
       const requestId = requestRow(A).id;
@@ -869,7 +858,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("counting the same request twice counts it once, and never completes the batch early", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "clean"));
@@ -889,7 +878,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a batch closed with nothing dispatched sends its digest at once, naming every request", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       expect(digestsOf(calls)).toHaveLength(0);
       await asAdmin(`/admin/publish/screen-batches/${batchId}/close`);
@@ -906,7 +895,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a request the batch already screened is refused a second dispatch, and nothing is settled", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "clean"));
@@ -923,7 +912,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
 
   test("an overdue screen the batch dispatched can be dispatched again by it, and is counted once", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A]);
       await screen(A, batchId);
       db.run(
@@ -946,7 +935,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
     seedRequest(A);
     seedRequest(B);
     seedRequest(C);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const batchId = await createBatch([A, B, C]);
       await screen(A, batchId);
       await callback(A, reportBody(A, "clean"));
@@ -986,7 +975,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
 
   test("a recent screen outside the batch refuses the dispatch, and the digest says why with the real deadline", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await screen(A)).status).toBe(202);
       const batchId = await createBatch([A]);
       const refused = await screen(A, batchId);
@@ -1003,7 +992,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a settle landing between the route's read and its claim makes the claim lose, atomically", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const batchId = await createBatch([A, B]);
       await screen(A, batchId);
       // The screen is overdue, so the claim's own guard would let a second dispatch through.
@@ -1048,7 +1037,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a refused request the batch later dispatches and settles is counted once, as reported", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // A has a screen running that is not the batch's: the batch's dispatch is refused.
       expect((await screen(A)).status).toBe(202);
       const batchId = await createBatch([A, B]);
@@ -1086,7 +1075,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
 
   test("a screen that finishes after the claim loses is recorded as changed in the batch digest", async () => {
     seedRequest(A);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await screen(A)).status).toBe(202);
       const batchId = await createBatch([A]);
       const racing = env();
@@ -1112,7 +1101,7 @@ describe("a request settles once, and the digest waits for what was stored", () 
   test("a refused request the batch dispatched and a single screen then replaced is named as screened again, not as refused", async () => {
     seedRequest(A);
     seedRequest(B);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await screen(A)).status).toBe(202);
       const batchId = await createBatch([A, B]);
       expect((await screen(A, batchId)).status).toBe(409);

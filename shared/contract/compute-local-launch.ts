@@ -56,17 +56,12 @@ export const LOCAL_LAUNCH_MAX_DATASETS = LAUNCH_SPEC_MAX_DATASETS;
  */
 export const LOCAL_DATASET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-/** The members a local job shares with the launch specification, taken from it, not copied. */
-const shared = LaunchSpecSchema.innerType().pick({
-  runtime: true,
-  entry: true,
-  command: true,
-  args: true,
-  bundle: true,
-  image: true,
-  env: true,
-  resources: true,
-}).shape;
+/**
+ * The members a local job shares with the launch specification, taken from it, not copied. Read from
+ * `.shape` because zod refuses `.pick()` on an object schema that carries a refinement.
+ */
+const { runtime, entry, command, args, bundle, image, env, resources } = LaunchSpecSchema.shape;
+const shared = { runtime, entry, command, args, bundle, image, env, resources };
 
 /** One dataset a local job reads: its name only. */
 export const LocalLaunchDatasetSchema = z

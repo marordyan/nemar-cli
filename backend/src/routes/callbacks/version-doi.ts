@@ -9,9 +9,9 @@
  * The mint/dispatch machinery lives in services/central-manifest.ts.
  */
 
+import { toBareVersionAnyCase, toVersionTag } from "../../../../shared/contract/version.js";
 import { timingSafeEqual } from "../../lib/constant-time.js";
 import { isAnonymous } from "../../services/anonymity";
-import { normalizeVersion } from "../../services/archive-retry.js";
 import {
   type EzidVersionDoiDataset,
   dispatchCentralManifestJob,
@@ -25,12 +25,14 @@ import { getDatasetsToken } from "../../services/github-auth.js";
 import { downloadReleaseArchive } from "../../services/github.js";
 import { generateManifest } from "../../services/manifest.js";
 import { scheduleNeurobagelSync } from "../../services/neurobagel-hooks.js";
+import { refuseUnpromoted } from "../../services/prepublish.js";
 import { errorMessage, extractRepoName, readRepoMetadata } from "../../services/repo-metadata.js";
 import { uploadManifest } from "../../services/s3.js";
 import {
   INSERT_DATASET_VERSION_SQL,
   columnsFromDescription,
 } from "../../services/source-snapshot.js";
+import { storageRootOf } from "../../services/storage-root.js";
 import * as zenodo from "../../services/zenodo.js";
 import type { Bindings } from "../../types/bindings.js";
 import type { WebhookContext, WebhookRouter } from "../webhooks/shared.js";
@@ -83,7 +85,7 @@ export function registerVersionDoiRoutes(webhooks: WebhookRouter): void {
     const { dataset_id, version: rawVersion, release_url } = body;
 
     // Normalize version: strip leading "v" or "V" prefix if present
-    const version = normalizeVersion(rawVersion);
+    const version = toBareVersionAnyCase(rawVersion);
 
     // Validate semver format: only stable versions get permanent DOIs.
     // Pre-release versions (beta, rc, dev) are transient and must not receive
@@ -107,6 +109,7 @@ export function registerVersionDoiRoutes(webhooks: WebhookRouter): void {
       .first<{
         id: number;
         dataset_id: string;
+        storage_location: string;
         name: string;
         description: string | null;
         github_repo: string | null;
@@ -114,6 +117,7 @@ export function registerVersionDoiRoutes(webhooks: WebhookRouter): void {
         zenodo_concept_id: string | null;
         ezid_status: string | null;
         anonymous: number | null;
+        visibility: string;
       }>();
 
     if (!dataset) {
@@ -149,6 +153,24 @@ export function registerVersionDoiRoutes(webhooks: WebhookRouter): void {
             "Dataset is an anonymous deposit: a version DOI resolves, and publishing one would disclose it. Publish the dataset for real first.",
           skipped: true,
         },
+        200,
+      );
+    }
+
+    // The same rule for a dataset that is not public: its version DOI would resolve to a page nobody can
+    // read, for good. A publication makes the row public (`repo_public`) before it creates the tag that
+    // brings a request here, and mints the version DOI itself, so it loses nothing to this.
+    const unpromoted = refuseUnpromoted(dataset);
+    if (unpromoted || dataset.visibility !== "public") {
+      console.warn(`[version-doi] ${dataset_id}: refusing to mint a version DOI: not public`);
+      return c.json(
+        unpromoted
+          ? { ...unpromoted, skipped: true }
+          : {
+              error:
+                "Dataset is not public: a version DOI is permanent and would resolve to data nobody can read. It is minted when the dataset is published.",
+              skipped: true,
+            },
         200,
       );
     }
@@ -201,7 +223,7 @@ export function registerVersionDoiRoutes(webhooks: WebhookRouter): void {
     if (!datasetId || !rawVersion) {
       return c.json({ error: "Missing required query params: dataset_id, version" }, 400);
     }
-    const version = normalizeVersion(rawVersion);
+    const version = toBareVersionAnyCase(rawVersion);
 
     let job: { status: string; doi: string | null; error_message: string | null } | null;
     try {
@@ -385,6 +407,7 @@ async function handleEzidVersionDoi(
   dataset: {
     id: number;
     dataset_id: string;
+    storage_location: string;
     name: string;
     description: string | null;
     github_repo: string | null;
@@ -414,6 +437,7 @@ async function handleEzidVersionDoiAsync(
   dataset: {
     id: number;
     dataset_id: string;
+    storage_location: string;
     name: string;
     description: string | null;
     github_repo: string | null;
@@ -593,6 +617,7 @@ async function handleEzidVersionDoiLegacy(
   dataset: {
     id: number;
     dataset_id: string;
+    storage_location: string;
     name: string;
     description: string | null;
     github_repo: string | null;
@@ -748,8 +773,8 @@ async function handleEzidVersionDoiLegacy(
             accessKeyId: c.env.AWS_ACCESS_KEY_ID,
             secretAccessKey: c.env.AWS_SECRET_ACCESS_KEY,
           },
-          dataset.dataset_id,
-          version,
+          storageRootOf(dataset),
+          toVersionTag(version),
           JSON.stringify(manifest, null, 2),
         );
         manifestGenerated = true;
@@ -830,6 +855,7 @@ async function handleZenodoVersionDoi(
   dataset: {
     id: number;
     dataset_id: string;
+    storage_location: string;
     name: string;
     description: string | null;
     github_repo: string | null;
@@ -1014,8 +1040,8 @@ async function handleZenodoVersionDoi(
             accessKeyId: c.env.AWS_ACCESS_KEY_ID,
             secretAccessKey: c.env.AWS_SECRET_ACCESS_KEY,
           },
-          dataset.dataset_id,
-          version,
+          storageRootOf(dataset),
+          toVersionTag(version),
           JSON.stringify(manifest, null, 2),
         );
         manifestGenerated = true;

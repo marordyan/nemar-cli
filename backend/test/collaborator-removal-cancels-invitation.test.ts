@@ -19,6 +19,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { COLLABORATOR_ATTESTATION_VERSION } from "../../shared/contract/collaborators.js";
 import {
   GITHUB_REMOVAL_ATTESTATION,
   githubRemovalCloseResponseSchema,
@@ -35,10 +36,12 @@ import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { nextTestDatasetId } from "./helpers/fixture-ids";
+import { startFixtureServer } from "./helpers/fixture-server";
 import {
   type CollaboratorStandIn,
   startCollaboratorStandIn,
 } from "./helpers/github-collaborators-standin";
+import { startOpenNeuroStandin } from "./helpers/openneuro-standin";
 
 const CLI_VERSION = "0.10.70";
 const PAT = "c4-standin-token";
@@ -145,7 +148,7 @@ function githubHolds(repo: string): { collaborator: number; invitations: number 
 const NOTHING_ON_GITHUB = { collaborator: 0, invitations: 0 };
 
 function env(d1: D1Database = realD1(db)): Bindings {
-  return { DB: d1, ENVIRONMENT: "test", GITHUB_ADMIN_PAT: PAT, RESEND_API_KEY: "" } as Bindings;
+  return { DB: d1, ENVIRONMENT: "test", GITHUB_ADMIN_PAT: PAT, EMAIL: undefined } as Bindings;
 }
 
 /**
@@ -883,7 +886,10 @@ describe("a removal that is no longer owed is superseded, and GitHub is not aske
           "X-CLI-Version": CLI_VERSION,
           Authorization: `Bearer ${OWNER_KEY}`,
         },
-        body: JSON.stringify({ username: "c4-target" }),
+        body: JSON.stringify({
+          username: "c4-target",
+          attestation: { version: COLLABORATOR_ATTESTATION_VERSION },
+        }),
       },
       env(),
     );
@@ -1518,7 +1524,10 @@ describe("the final review's probes", () => {
           "X-CLI-Version": CLI_VERSION,
           Authorization: `Bearer ${OWNER_KEY}`,
         },
-        body: JSON.stringify({ username: "c4-target" }),
+        body: JSON.stringify({
+          username: "c4-target",
+          attestation: { version: COLLABORATOR_ATTESTATION_VERSION },
+        }),
       },
       env(),
     );
@@ -1715,6 +1724,41 @@ describe("the daily job github-removals-owed", () => {
   // The whole daily tick runs, every other job included; it takes 10 to 20 seconds on an idle
   // machine, so the limits leave room for a loaded one.
   const SETTLE_TIMEOUT_MS = 75_000;
+
+  const guardedFetch = globalThis.fetch;
+  const globals = globalThis as { NEMAR_NEUROBAGEL_UPSTREAM_URL?: string };
+  let dashboard: ReturnType<typeof startFixtureServer>;
+  let openNeuro: ReturnType<typeof startOpenNeuroStandin>;
+  let savedUpstream: string | undefined;
+
+  beforeAll(() => {
+    dashboard = startFixtureServer();
+    openNeuro = startOpenNeuroStandin();
+    openNeuro.status(503);
+    savedUpstream = globals.NEMAR_NEUROBAGEL_UPSTREAM_URL;
+    globals.NEMAR_NEUROBAGEL_UPSTREAM_URL = github.url;
+    globalThis.fetch = new Proxy(guardedFetch, {
+      apply(fetch, _this, args: Parameters<typeof fetch>) {
+        const [input, init] = args;
+        const request = new Request(input, init);
+        const url = new URL(request.url);
+        if (url.origin === "https://dashboard.nemar.org") {
+          return fetch(new Request(`${dashboard.url}${url.pathname}${url.search}`, request));
+        }
+        if (url.href === "https://openneuro.org/crn/graphql") {
+          return fetch(new Request(openNeuro.url, request));
+        }
+        return fetch(...args);
+      },
+    });
+  });
+
+  afterAll(() => {
+    globalThis.fetch = guardedFetch;
+    globals.NEMAR_NEUROBAGEL_UPSTREAM_URL = savedUpstream;
+    openNeuro.stop();
+    dashboard.stop();
+  });
 
   /** Fire the daily tick through the Worker's own `scheduled()` and wait for all it handed out. */
   async function fireDaily(environment: string): Promise<void> {

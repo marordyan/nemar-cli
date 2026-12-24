@@ -52,6 +52,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { AUTO_IMPORT_CRON } from "../src/services/auto-import";
+import { AVAILABILITY_REPORT_SWEEP_CRON } from "../src/services/availability-report";
+import { RUNNER_FEED_CRON } from "../src/services/compute-pipeline-runner-queue";
 import { HELD_IMPORT_SWEEP_CRON } from "../src/services/import-release";
 import { MESH_SYNC_CRON } from "../src/services/mesh/cron";
 
@@ -90,8 +92,8 @@ const INDEX_PATH = join(import.meta.dir, "../src/index.ts");
  *                   that branch's own `if (!isNonProductionEnv(env)) {` guard: a
  *                   production-only job whose cadence the daily tick cannot meet
  *  - `own-cron-prod-only` driven from a branch of `scheduled()` keyed on the job's OWN cron
- *                   string (named in {@link OWN_CRON_BRANCH}), inside that branch's own
- *                   `if (!isNonProductionEnv(env)) {` guard; the branch returns before the daily
+ *                   string (named in {@link OWN_CRON_BRANCH}), inside its declared production
+ *                   guard; the branch returns before the daily
  *                   section, so the job gets an invocation (and a subrequest budget) to itself
  */
 const SWEEP_WIRING: Record<
@@ -109,12 +111,16 @@ const SWEEP_WIRING: Record<
   manifestIntegritySweep: "prod-only",
   sweepImportRetries: "prod-only",
   runAvailabilityReportSweep: "cron-wrapped",
-  runAvailabilityReportSweepCron: "prod-only",
+  // Its own production trigger since #3300: in the shared daily invocation its manifest read and
+  // report write ended every job with it (`exceededMemory`).
+  runAvailabilityReportSweepCron: "own-cron-prod-only",
   runRecordingStatsSweep: "cron-wrapped",
   runRecordingStatsSweepCron: "prod-only",
   runSignalDefaultsSweep: "cron-wrapped",
   runSignalDefaultsSweepCron: "prod-only",
   runZarrFidelitySweep: "all-envs",
+  // Silent Zarr conversions are checked on the 30-minute production tick.
+  runZarrStaleConversionSweep: "tick-prod-only",
   // #1409: mints a GitHub App token against the shared nemarDatasets org
   // to read PRIVATE dataset repositories, and emails a real depositor when
   // it finds something. Either disqualifies it from the dev tick.
@@ -157,6 +163,13 @@ const SWEEP_WIRING: Record<
   // from DEV_CRON_ALLOWLIST; it also refuses outside exact production on its own, and acts only
   // while AUTO_REPULL_ENABLED is exactly "1".
   runRepullSchedulerCron: "prod-only",
+  sweepStuckPullRequestChecks: "prod-only",
+  // The merged-but-untagged backstop: it reads the shared nemarDatasets org and, only under the
+  // owner's PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED switch, dispatches run-pr-merge there, so it is
+  // production-only, absent from DEV_CRON_ALLOWLIST and self-fenced to exact production.
+  sweepUntaggedMerges: "prod-only",
+  // Its publication check: a D1 read the sweep calls, never a cron entry point.
+  isPublishedForSweep: "helper",
   // ADR 0111, the Phase 7f and 7g slices: the automatic re-pull's advance tick. It reads and acts
   // on the automatic re-pulls' pull requests in the shared nemarDatasets org every 30 minutes, and
   // merges a machine-clean one there, so it rides that tick's production guard and is absent from
@@ -238,6 +251,8 @@ const SWEEP_WIRING: Record<
   // approvals against the shared nemarDatasets org, so it is production-only there and absent from
   // DEV_CRON_ALLOWLIST; it also refuses outside production on its own.
   sweepHeldImports: "own-cron-prod-only",
+  // The automatic runner feed has its own exact-production trigger and invocation budget.
+  runComputeRunnerFeedCron: "own-cron-prod-only",
   // Epic #1610 phase 5 (ADR 0088): the scheduled identifier sweep and its weekly
   // report. Both ride the 30-minute tick: the sweep's deadline is the screen's 50
   // minutes, and the report retries on a later tick when a send reached nobody. The
@@ -269,16 +284,23 @@ const SWEEP_WIRING: Record<
   availabilityReportSweepRemainingQuery: "helper",
 };
 
-/** For each `own-cron-prod-only` job, the constant its branch of `scheduled()` compares `event.cron` to. */
-const OWN_CRON_BRANCH: Record<string, string> = {
-  runMeshSyncCron: "MESH_SYNC_CRON",
-  sweepHeldImports: "HELD_IMPORT_SWEEP_CRON",
+/** Each dedicated job's cron constant and the production guard inside its branch. */
+const OWN_CRON_BRANCH: Record<string, { constant: string; guard: string }> = {
+  runMeshSyncCron: { constant: "MESH_SYNC_CRON", guard: "!isNonProductionEnv" },
+  sweepHeldImports: { constant: "HELD_IMPORT_SWEEP_CRON", guard: "!isNonProductionEnv" },
+  runComputeRunnerFeedCron: { constant: "RUNNER_FEED_CRON", guard: "isExactProduction" },
+  runAvailabilityReportSweepCron: {
+    constant: "AVAILABILITY_REPORT_SWEEP_CRON",
+    guard: "!isNonProductionEnv",
+  },
 };
 
 /** Each own-cron constant's value, imported from its module, for the trigger tests below. */
 const OWN_CRON_VALUE: Record<string, string> = {
   MESH_SYNC_CRON,
   HELD_IMPORT_SWEEP_CRON,
+  RUNNER_FEED_CRON,
+  AVAILABILITY_REPORT_SWEEP_CRON,
 };
 
 /** The committed triggers: production's `[triggers]` and staging's `[env.dev.triggers]`. */
@@ -413,12 +435,12 @@ function tickProdOnlyBlockLines(lines: string[]): string[] {
  */
 function ownCronBranch(
   lines: string[],
-  constant: string,
+  { constant, guard }: { constant: string; guard: string },
 ): { body: string[]; guarded: string[]; start: number } {
   const branch = blockAfter(lines, `if (event.cron === ${constant}) {`);
   return {
     body: branch.body,
-    guarded: blockAfter(branch.body, "if (!isNonProductionEnv(env)) {").body,
+    guarded: blockAfter(branch.body, `if (${guard}(env)) {`).body,
     start: branch.start,
   };
 }
@@ -494,25 +516,25 @@ describe("every sweep service is declared and driven", () => {
     if (kind === "helper" || kind === "cron-wrapped" || kind === "nonprod-only") continue;
 
     if (kind === "own-cron-prod-only") {
-      const constant = OWN_CRON_BRANCH[name];
+      const branchSpec = OWN_CRON_BRANCH[name];
 
       test(`${name} names the cron constant its own branch is keyed on`, () => {
-        expect(constant).toBeDefined();
+        expect(branchSpec?.constant).toBeDefined();
       });
 
       test(`${name} is wrapped in ctx.waitUntil inside its own cron branch's production guard`, () => {
-        const guarded = codeLines(ownCronBranch(indexLines, constant).guarded).join("\n");
+        const guarded = codeLines(ownCronBranch(indexLines, branchSpec).guarded).join("\n");
         expect(isScheduled(guarded, name)).toBe(true);
       });
 
       test(`${name} is called ONLY inside its own cron branch's production guard`, () => {
-        const guarded = codeLines(ownCronBranch(indexLines, constant).guarded).join("\n");
+        const guarded = codeLines(ownCronBranch(indexLines, branchSpec).guarded).join("\n");
         expect(callCount(guarded, name)).toBe(1);
         expect(callCount(allCode, name)).toBe(1);
       });
 
       test(`${name}'s branch returns before the daily section, which every other cron string reaches`, () => {
-        const branch = ownCronBranch(indexLines, constant);
+        const branch = ownCronBranch(indexLines, branchSpec);
         const indent = " ".repeat(
           indexLines[branch.start].length - indexLines[branch.start].trimStart().length + 2,
         );
@@ -535,7 +557,7 @@ describe("every sweep service is declared and driven", () => {
       });
 
       test(`${name}'s cron fires in production only, and is neither the tick's nor the daily one`, () => {
-        const value = OWN_CRON_VALUE[constant];
+        const value = OWN_CRON_VALUE[branchSpec.constant];
         expect(value).toBeDefined();
         expect(WRANGLER.triggers?.crons?.filter((cron) => cron === value)).toEqual([value]);
         expect(WRANGLER.env?.dev?.triggers?.crons ?? []).not.toContain(value);
@@ -641,7 +663,8 @@ describe("every sweep service is declared and driven", () => {
     });
 
     test(`${name} declares a cron wrapper that is itself wired prod-only`, () => {
-      expect(SWEEP_WIRING[cronName]).toBe("prod-only");
+      // On the daily tick's production block, or on a production-only trigger of its own.
+      expect(["prod-only", "own-cron-prod-only"]).toContain(SWEEP_WIRING[cronName]);
     });
 
     test(`${cronName} actually delegates to ${name}`, () => {
@@ -1040,11 +1063,15 @@ describe("runCollaboratorReconcile is wired production-only, on the daily tick",
       "*/30 * * * *",
       "20 5 * * *",
       "15,45 * * * *",
+      // Dedicated production runner feed.
+      RUNNER_FEED_CRON,
+      // Dedicated production availability report sweep (#3300).
+      AVAILABILITY_REPORT_SWEEP_CRON,
     ]);
     expect(WRANGLER.env?.dev?.triggers?.crons).toEqual(["0 4 * * *"]);
   });
 
-  test("the service imports only readers, the stamp statement and its own plumbing", () => {
+  test("the service imports only readers, pure role checks and the stamp statement", () => {
     // An allowlist, not a list of forbidden names: a writer exported under a new name, or a new
     // module with one, fails here until someone adds it to this list on purpose.
     const ALLOWED: Record<string, string[]> = {
@@ -1052,13 +1079,21 @@ describe("runCollaboratorReconcile is wired production-only, on the daily tick",
       "../types/bindings": ["Bindings"],
       "./collaborator-grants": [
         "GrantGithubSeen",
+        "RepoGrantLists", // Type-only result of reading the repository grant lists.
         "isGrantAccount",
         "matchGrant",
         "readRepoGrantLists",
         "stampStatement",
       ],
       "./github-auth": ["getDatasetsTokenWithRefresher"],
-      "./github/collaborators": ["GRANT_LIST_MAX_PAGES", "GrantAuth", "readOrgOwners"],
+      "./github/collaborators": [
+        "DirectCollaborator",
+        "GRANT_LIST_MAX_PAGES",
+        "GrantAuth",
+        "githubRoleForTier",
+        "readOrgOwners",
+        "roleRank",
+      ],
       "./github/shared": ["errText"],
       "./repull-switches": ["isExactProduction"],
     };
@@ -1083,23 +1118,27 @@ describe("runCollaboratorReconcile is wired production-only, on the daily tick",
     expect(codeLines(source.split("\n")).join("\n")).not.toMatch(/\bfetch\s*\(/);
   });
 
-  test("the service sends GitHub no write and no mail, and touches no upload permission", () => {
+  test("the service sends GitHub no write or mail and never changes upload permissions", () => {
     const code = serviceFileCodeLinesDefining(NAME)?.join("\n") ?? "";
     expect(code).not.toBe("");
     for (const forbidden of [
-      "putPushCollaborator",
+      "putCollaborator",
+      "patchRepoInvitationPermission",
       "deleteRepoInvitation",
       "addCollaborator",
       "removeCollaborator",
       "ensureCollaboratorGrant",
       "sendEmail",
-      "user_s3_permissions",
       'method: "PUT"',
+      'method: "PATCH"',
       'method: "DELETE"',
       'method: "POST"',
     ]) {
       expect(code).not.toContain(forbidden);
     }
+    expect(code).not.toMatch(
+      /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["`[]?user_s3_permissions\b/i,
+    );
   });
 });
 
@@ -1138,5 +1177,53 @@ describe("performOwedGithubRemovals is wired production-only, on the daily tick"
     const refusal = body.indexOf("if (!isExactProduction(env))");
     expect(refusal).toBeGreaterThan(-1);
     expect(refusal).toBeLessThan(body.indexOf("env.DB"));
+  });
+});
+
+// The delete of staged copies (#3323), another daily job without "sweep" or "Cron" in its name. It DELETES from
+// the bucket and may write to a dataset's git-annex branch, so it is production-only twice over as well;
+// staged-cleanup.test.ts runs its own refusal.
+describe("runStagedCleanup is wired production-only, on the daily tick", () => {
+  const NAME = "runStagedCleanup";
+
+  test("is called exactly once in scheduled(), inside the prod-only block", () => {
+    expect(callCount(allCode, NAME)).toBe(1);
+    expect(callCount(prodOnlyCode, NAME)).toBe(1);
+  });
+
+  test("reports under its heartbeat id, with the raw job inside beat", () => {
+    const body = waitUntilBody(prodOnlyCode, `beat("staged-copy-cleanup"`);
+    expect(body).toMatch(/beat\("staged-copy-cleanup",\s*\(\)\s*=>\s*runStagedCleanup\(env\)\)/);
+  });
+
+  test("it is NOT in DEV_CRON_ALLOWLIST", () => {
+    const allowlist = /DEV_CRON_ALLOWLIST[^;]*;/s.exec(allowlistCode)?.[0] ?? "";
+    expect(allowlist).not.toContain(NAME);
+    expect(allowlist).not.toContain("staged-copy-cleanup");
+  });
+});
+
+// The look at datasets that moved to `prepublish/` (#3323), whose name carries neither word either. It writes the
+// bucket policy, only to make something private again, and mails administrators; dataset-migration.test.ts runs
+// its own refusal.
+describe("runMovedDatasetsLook is wired production-only, on the daily tick", () => {
+  const NAME = "runMovedDatasetsLook";
+
+  test("is called exactly once in scheduled(), inside the prod-only block", () => {
+    expect(callCount(allCode, NAME)).toBe(1);
+    expect(callCount(prodOnlyCode, NAME)).toBe(1);
+  });
+
+  test("reports under its heartbeat id, with the raw job inside beat", () => {
+    const body = waitUntilBody(prodOnlyCode, `beat("moved-datasets-look"`);
+    expect(body).toMatch(
+      /beat\("moved-datasets-look",\s*\(\)\s*=>\s*runMovedDatasetsLook\(env\)\)/,
+    );
+  });
+
+  test("it is NOT in DEV_CRON_ALLOWLIST", () => {
+    const allowlist = /DEV_CRON_ALLOWLIST[^;]*;/s.exec(allowlistCode)?.[0] ?? "";
+    expect(allowlist).not.toContain(NAME);
+    expect(allowlist).not.toContain("moved-datasets-look");
   });
 });

@@ -8,6 +8,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { ABSENT_DATASET_ID } from "../backend/src/services/datasetId";
 import rootPkg from "../package.json";
+import { COLLABORATOR_ATTESTATION_VERSION } from "../shared/contract/collaborators";
 import { LIVE_TARGET_BLOCKED, TEST_CONFIG, sleep, testRequest } from "./setup";
 
 /**
@@ -644,9 +645,13 @@ describeLive("Dataset Collaborators API", () => {
   });
 
   describe("POST /datasets/:id/invite", () => {
+    const headers = { "X-CLI-Version": rootPkg.version };
+    const attestation = { version: COLLABORATOR_ATTESTATION_VERSION };
+
     test("unauthenticated request returns 401", async () => {
       const { status } = await testRequest("/datasets/nm000001/invite", {
         method: "POST",
+        headers,
         body: JSON.stringify({ username: "someone" }),
       });
 
@@ -657,7 +662,7 @@ describeLive("Dataset Collaborators API", () => {
       // nm099999 is owned by test-admin; test-user is not the owner
       const { status, data } = await testRequest<{ error: string }>(
         "/datasets/nm099999/invite",
-        { method: "POST", body: JSON.stringify({ username: "someone" }) },
+        { method: "POST", headers, body: JSON.stringify({ attestation, username: "someone" }) },
         TEST_CONFIG.userApiKey,
       );
 
@@ -668,7 +673,7 @@ describeLive("Dataset Collaborators API", () => {
     test("non-existent dataset returns 404", async () => {
       const { status } = await testRequest<{ error: string }>(
         "/datasets/nm999999/invite",
-        { method: "POST", body: JSON.stringify({ username: "test-user" }) },
+        { method: "POST", headers, body: JSON.stringify({ attestation, username: "test-user" }) },
         TEST_CONFIG.adminApiKey,
       );
 
@@ -678,7 +683,11 @@ describeLive("Dataset Collaborators API", () => {
     test("inviting non-existent user returns 404", async () => {
       const { status, data } = await testRequest<{ error: string }>(
         "/datasets/nm099999/invite",
-        { method: "POST", body: JSON.stringify({ username: "nonexistent-user-12345" }) },
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ attestation, username: "nonexistent-user-12345" }),
+        },
         TEST_CONFIG.adminApiKey,
       );
 
@@ -689,7 +698,7 @@ describeLive("Dataset Collaborators API", () => {
     test("missing username returns 400", async () => {
       const { status } = await testRequest(
         "/datasets/nm000001/invite",
-        { method: "POST", body: JSON.stringify({}) },
+        { method: "POST", headers, body: JSON.stringify({ attestation }) },
         TEST_CONFIG.adminApiKey,
       );
 

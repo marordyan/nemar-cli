@@ -5,6 +5,7 @@
 **Accepted:** 2026-12-14
 **Owner:** Seyed Yahya Shirazi
 **Supersedes in part:** [ADR 0089, An import scrubs before it copies and waits for the identifier screen](0089-an-import-scrubs-before-it-copies-and-waits-for-the-identifier-screen.md) and [ADR 0159, A FIF recording's identifying subject values are replaced in place, size for size, by the import and by every correction](0159-a-fif-recordings-identifying-subject-values-are-replaced-in-place-size-for-size.md), for eligible unchecked FIFs on first imports and their unreleased retries.
+**Superseded in part by:** [ADR 0188, The server acknowledges a mirror's unchecked FIF recordings only by their attested annex keys](0188-the-server-acknowledges-a-mirrors-unchecked-fif-recordings-only-by-their-attested-annex-keys.md) (the server reads the attestation for this case, as of 0.10.77).
 
 ## Context
 
@@ -52,7 +53,7 @@ The re-pull scrubs only its delta paths, and a delta key NEMAR already holds is 
 Its identifier screen reads the whole head of the release branch and cannot read the recording either, so every re-pull of such a mirror waits for an administrator's reason: `nemar admin repull resume <id> --acknowledge-identifier-screen "<reason>"`.
 A re-pull that adds or changes an unreadable FIF recording still refuses as `scrub-unverified`.
 
-Accepting attested recordings in the server's acknowledgment is deferred to release 0.10.76 (owner, 2026-12-13).
+Accepting attested recordings in the server's acknowledgment is deferred to release 0.10.76 (shipped as 0.10.77) (owner, 2026-12-13).
 A rule that compares the count of unread recordings with the attested total can credit a recording the import never attested, so the next design matches the attested recordings themselves.
 Until then each such mirror, the two of #3071 included, is approved individually.
 
@@ -64,4 +65,4 @@ The owner chose to retain the bytes with the explicit attestation.
 ## Receipts
 
 [Issue #3071](https://github.com/nemarOrg/nemar-cli/issues/3071) records the original refusals.
-On 2026-12-13, the owner deferred server acknowledgment of attested recordings to release 0.10.76 and directed individual approval of the mirrors in #3071.
+On 2026-12-13, the owner deferred server acknowledgment of attested recordings to release 0.10.76 (the epic was renumbered 0.10.77) and directed individual approval of the mirrors in #3071.

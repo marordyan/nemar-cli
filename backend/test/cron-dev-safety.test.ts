@@ -3,7 +3,7 @@
  *
  * Phase 7 enables a daily cron on the dev/staging worker for the first time.
  * That worker's D1 is a partial PRODUCTION MIRROR (real nm* dataset rows, real
- * user email addresses) and the worker holds a live RESEND_API_KEY, so the
+ * user email addresses) and the worker holds an EMAIL binding that restricts senders, not recipients, so the
  * daily job set has to be narrowed before the trigger is safe to add.
  *
  * These tests pin the two guarantees that keep it safe:
@@ -26,7 +26,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { runAccessReportCron } from "../src/services/access-attributes";
 import { archiveRetrySweep } from "../src/services/archive-retry";
 import { runComputeAdvanceCron, sweepComputeCancellations } from "../src/services/compute-advance";
@@ -51,7 +51,9 @@ import { runRepullAdvanceCron } from "../src/services/upstream-repull-advance";
 import { sweepUnreportedDispatches } from "../src/services/upstream-repull-dispatch";
 import { runRepullSchedulerCron } from "../src/services/upstream-repull-scheduler";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
+import { seedUser } from "./helpers/tickets";
 
 /** Seed an aged, active dataset row (old enough to be a cleanup candidate). */
 function seedAged(db: Database, ids: string[], isExemplar = 0): void {
@@ -146,6 +148,98 @@ describe("non-production sandbox cleanup query", () => {
       .all<{ dataset_id: string }>();
 
     expect(rows.results.map((r) => r.dataset_id).sort()).toEqual(["xx000042", "xx089999"]);
+  });
+});
+
+describe("production daily cleanup mail", () => {
+  async function runDailyCleanup(db: Database, email: Bindings["EMAIL"]): Promise<string[]> {
+    const errors: string[] = [];
+    const errorLog = spyOn(console, "error").mockImplementation((message) => {
+      errors.push(String(message));
+    });
+    // The daily tick also runs jobs that call external services.
+    const fetchStub = spyOn(globalThis, "fetch").mockImplementation(async () => {
+      return new Response("Outbound fetch is disabled in this test", { status: 503 });
+    });
+    const env = {
+      ENVIRONMENT: "production",
+      DB: realD1(db),
+      FROM_EMAIL: "NEMAR <noreply@example.test>",
+      EMAIL: email,
+    } as Bindings;
+    const waits: Promise<unknown>[] = [];
+    const ctx: ExecutionContext = {
+      waitUntil: (promise) => void waits.push(promise),
+      passThroughOnException: () => {},
+      props: {},
+    };
+    try {
+      await (await import("../src/index")).default.scheduled(
+        { cron: "0 3 * * *", scheduledTime: Date.now() } as ScheduledEvent,
+        env,
+        ctx,
+      );
+    } finally {
+      for (let done = 0; done < waits.length; ) {
+        const batch = waits.slice(done);
+        done = waits.length;
+        await Promise.allSettled(batch);
+      }
+      fetchStub.mockRestore();
+      errorLog.mockRestore();
+    }
+    return errors;
+  }
+
+  test("skips the exemplar-invariant email without EMAIL and alerts an admin with EMAIL", async () => {
+    using db = freshDb();
+    const admin = "admin@example.test";
+    seedUser(db, { role: "admin", email: admin });
+    seedAged(db, ["xx099906"], 1);
+
+    await withMailCapture(async (sent) => {
+      const errors = await runDailyCleanup(db, undefined);
+      expect(errors.some((line) => line.includes("INVARIANT VIOLATION: 1 is_exemplar"))).toBe(true);
+      expect(errors).toContain(
+        "[cleanup] exemplar-invariant alert skipped: the EMAIL send_email binding is not configured",
+      );
+      expect(errors.some((line) => /failed to send exemplar-invariant alert/i.test(line))).toBe(
+        false,
+      );
+      expect(sent).toHaveLength(0);
+
+      await runDailyCleanup(db, CAPTURE_EMAIL);
+      expect(sent).toMatchObject([
+        { to: admin, subject: "[NEMAR] ALERT: 1 exemplar row(s) leaked into production" },
+      ]);
+    });
+  });
+
+  test("skips the staleness warning without EMAIL and retries it with EMAIL", async () => {
+    using db = freshDb();
+    const owner = "owner@example.test";
+    const ownerId = seedUser(db, { role: "member", email: owner });
+    const datasetId = "nm099901";
+    db.run(
+      `INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility, created_at)
+       VALUES (?, 'Stale draft', ?, 'active', 'private', datetime('now', '-75 days', '-12 hours'))`,
+      [datasetId, ownerId],
+    );
+    const stage = db.query("SELECT staleness_warn_stage FROM datasets WHERE dataset_id = ?");
+
+    await withMailCapture(async (sent) => {
+      const errors = await runDailyCleanup(db, undefined);
+      expect(errors).toContain(
+        "Scheduled cleanup: the EMAIL send_email binding is not configured; staleness notifications are skipped and will retry next run.",
+      );
+      expect(errors).not.toContain(`Scheduled cleanup: warning email failed for ${datasetId}:`);
+      expect(sent).toHaveLength(0);
+      expect(stage.get(datasetId)).toEqual({ staleness_warn_stage: null });
+
+      await runDailyCleanup(db, CAPTURE_EMAIL);
+      expect(sent).toMatchObject([{ to: owner, subject: expect.stringContaining(datasetId) }]);
+      expect(stage.get(datasetId)).toEqual({ staleness_warn_stage: 30 });
+    });
   });
 });
 

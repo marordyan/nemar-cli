@@ -28,6 +28,11 @@ and sent back or the condition protecting them from each other is decorative.
 Safety design
 -------------
 * Dry-run by default. Nothing is deleted or rewritten without `--execute`.
+* Public datasets only. Each dataset is checked against the public catalog
+  first (`public_dataset_refusal`); one that is not public, or that cannot be
+  checked, is neither read nor written. A failed check is an error. A dataset
+  that is not public is an error when it was named with `--dataset`, and the
+  status `not_public`, which is no issue, when `--all` met it.
 * Targets are DERIVED from the published `index.json`, never from a path
   pattern alone (`select_purge_candidates`), then CONFIRMED against S3 --
   object count and total bytes -- before anything is deleted (`stat_prefix`).
@@ -111,12 +116,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_zarr import (  # type: ignore[import-not-found]  (sibling module via sys.path)
     _AWS_OP_TIMEOUT,
     _AWS_TIMEOUTS,
+    DATASET_NOT_PUBLIC,
+    DEFAULT_API_BASE,
     EXCLUDED_TREES,
     IndexPreconditionFailed,
     _aws_env,
     _rm_recursive,
     _s3_child_prefixes,
     is_excluded_from_discovery,
+    public_dataset_refusal,
     read_index_with_etag,
     s3_read_json,
     safe_store_prefix,
@@ -131,6 +139,8 @@ AUDIT_FORMAT_VERSION = 1
 # when loading a snapshot so `--from-index-snapshot` cannot be pointed at some
 # other JSON file that happens to have a `stores` list.
 INDEX_FORMAT = "nemar-zarr-index"
+
+DATASET_ID_RE = re.compile(r"[a-z]{2}[0-9]{6}")
 
 
 # --- Pure: candidate selection -------------------------------------------
@@ -591,7 +601,13 @@ def _execute_target_step(bucket: str, dataset_id: str, step: dict, *, execute: b
         assert_within_zarr_prefix(key_prefix, bucket=bucket, dataset_id=dataset_id)
         _rm_recursive(key_prefix)
     except Exception as exc:  # noqa: BLE001 - reported as this target's outcome
-        return {**base, "state": "delete_error", "object_count": count, "bytes": total_bytes, "error": str(exc)}
+        return {
+            **base,
+            "state": "delete_error",
+            "object_count": count,
+            "bytes": total_bytes,
+            "error": str(exc),
+        }
     return {**base, "state": "purged", "object_count": count, "bytes": total_bytes}
 
 
@@ -635,8 +651,12 @@ def write_audit_log(path: str, report: dict) -> None:
     """
     directory = os.path.dirname(os.path.abspath(path)) or "."
     with tempfile.NamedTemporaryFile(
-        "w", prefix=".purge-audit-", suffix=".json.tmp", dir=directory,
-        delete=False, encoding="utf-8",
+        "w",
+        prefix=".purge-audit-",
+        suffix=".json.tmp",
+        dir=directory,
+        delete=False,
+        encoding="utf-8",
     ) as fh:
         json.dump(report, fh, indent=2, sort_keys=True)
         tmp_path = fh.name
@@ -644,15 +664,14 @@ def write_audit_log(path: str, report: dict) -> None:
 
 
 def list_dataset_ids(bucket: str) -> list[str]:
-    """Every top-level `<id>/` prefix in the bucket, excluding `staging/`
-    (the PR staging area, described on the validated workflows page,
-    https://docs.nemar.org/admin/operations/validated-workflows/, which is
-    never a dataset).
+    """Every top-level `<id>/` prefix in the bucket. The bucket's other prefixes
+    (`staging/`, `prepublish/`) do not have the shape of a dataset id, and
+    unpublished datasets live under the second one (ADR 0194).
     """
     ids = []
     for child in _s3_child_prefixes(f"s3://{bucket}/"):
         rel = child[len(f"s3://{bucket}/") :].rstrip("/")
-        if rel and rel != "staging":
+        if DATASET_ID_RE.fullmatch(rel):
             ids.append(rel)
     return sorted(ids)
 
@@ -843,6 +862,10 @@ def dataset_has_issue(result: dict) -> bool:
     zero purged and zero errors is the same output a genuinely clean dataset
     produces, so an operator gating `--execute` on `$?` would get a green light
     while a named target went untouched.
+
+    `not_public` is no issue either: only `--all` gives it, for a dataset this
+    tool is not for. The bucket always holds some, so counting them would make
+    every `--all` exit 1.
     """
     return bool(
         result.get("status") in ("error", "no_snapshot")
@@ -874,6 +897,9 @@ def _print_dataset_summary(result: dict) -> None:
             f"dataset; nothing was examined or deleted",
             flush=True,
         )
+        return
+    if status == "not_public":
+        print(f"[purge] {dataset_id}: not public -- left alone, nothing was read", flush=True)
         return
     if status == "error":
         print(f"[purge] {dataset_id}: ERROR -- {result.get('error')}", flush=True)
@@ -908,7 +934,11 @@ def _print_outcome_table(results: list[dict]) -> None:
     print("-" * len(header), flush=True)
     for r in results:
         flagged = len(r.get("anomalies", [])) + len(r.get("rejected", []))
-        drift = "ERR" if r.get("extra_on_s3_check_error") else str(len(r.get("extra_on_s3_not_in_index", [])))
+        drift = (
+            "ERR"
+            if r.get("extra_on_s3_check_error")
+            else str(len(r.get("extra_on_s3_not_in_index", [])))
+        )
         print(
             f"{r.get('dataset_id', ''):<14} {r.get('status', ''):<10} "
             f"{len(r.get('purged', [])):>7} {len(r.get('already_absent', [])):>7} "
@@ -924,7 +954,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     target = ap.add_mutually_exclusive_group(required=True)
     target.add_argument(
-        "--dataset", action="append", dest="datasets", metavar="ID",
+        "--dataset",
+        action="append",
+        dest="datasets",
+        metavar="ID",
         help="dataset id to purge; repeatable",
     )
     target.add_argument(
@@ -932,16 +965,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--bucket", default=DEFAULT_BUCKET)
     ap.add_argument(
-        "--execute", action="store_true",
+        "--api-base",
+        default=DEFAULT_API_BASE,
+        help="the catalog each dataset must be public in; one that is not, or that "
+        "cannot be checked, is refused and untouched (default %(default)s)",
+    )
+    ap.add_argument(
+        "--execute",
+        action="store_true",
         help="actually delete stores and rewrite index.json; omit for a dry run",
     )
     ap.add_argument(
-        "--skip-extra-check", action="store_true",
+        "--skip-extra-check",
+        action="store_true",
         help="skip the S3-vs-index reconciliation listing (faster, less thorough)",
     )
     ap.add_argument("--audit-log", default=None, help="path for the JSON audit record")
     ap.add_argument(
-        "--from-index-snapshot", default=None, metavar="DIR",
+        "--from-index-snapshot",
+        default=None,
+        metavar="DIR",
         help="read each dataset's store list from DIR/<dataset_id>.json (a saved "
         "index.json) instead of the live one. For stores stranded in S3 after a "
         "converter rebuild dropped them from the published index: the live index "
@@ -1005,16 +1048,37 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
         try:
-            result = purge_dataset(
-                args.bucket, dataset_id,
-                execute=args.execute,
-                check_extra=not args.skip_extra_check,
-                snapshot_dir=snapshot_dir,
-            )
+            refusal = public_dataset_refusal(args.api_base, dataset_id)
+            if refusal is not None and args.all and refusal[0] == DATASET_NOT_PUBLIC:
+                result = {
+                    "dataset_id": dataset_id,
+                    "bucket": args.bucket,
+                    "execute": args.execute,
+                    "status": "not_public",
+                }
+            elif refusal is not None:
+                result = {
+                    "dataset_id": dataset_id,
+                    "bucket": args.bucket,
+                    "execute": args.execute,
+                    "status": "error",
+                    "error": f"refused, nothing was read or deleted: {refusal[1]}",
+                }
+            else:
+                result = purge_dataset(
+                    args.bucket,
+                    dataset_id,
+                    execute=args.execute,
+                    check_extra=not args.skip_extra_check,
+                    snapshot_dir=snapshot_dir,
+                )
         except Exception as exc:  # noqa: BLE001 - one dataset must never abort the batch
             result = {
-                "dataset_id": dataset_id, "bucket": args.bucket, "execute": args.execute,
-                "status": "error", "error": f"unhandled exception: {exc}",
+                "dataset_id": dataset_id,
+                "bucket": args.bucket,
+                "execute": args.execute,
+                "status": "error",
+                "error": f"unhandled exception: {exc}",
             }
         per_dataset.append(result)
         _print_dataset_summary(result)

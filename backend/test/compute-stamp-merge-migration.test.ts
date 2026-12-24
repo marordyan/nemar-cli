@@ -23,7 +23,6 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Miniflare } from "miniflare";
-import { findRecipe } from "../../shared/compute-recipes";
 import { PROGRESS_FORMAT } from "../../shared/contract/compute-progress";
 import { RESTORE_REPOINT_SQL, SKIP_STAMP_SQL } from "../src/services/compute-derivatives";
 import {
@@ -35,6 +34,7 @@ import {
   recordProgress,
   stampForJob,
 } from "../src/services/compute-pipeline-progress";
+import { fixtureRecipe } from "./helpers/compute-pipeline-fixture";
 import { realD1 } from "./helpers/d1";
 import {
   MIGRATIONS_DIR,
@@ -812,7 +812,7 @@ describe("the deploy window: the old Worker and the new one side by side", () =>
     async (pre) => {
       const e = await migrated(pre);
       await job(e, JOB(1));
-      const recipe = findRecipe("nemar-floor");
+      const recipe = fixtureRecipe("nemar-floor");
       if (!recipe) throw new Error("no nemar-floor in the registry");
       const id = await stamp(e, {
         dataset_id: "nm000104",
@@ -820,7 +820,7 @@ describe("the deploy window: the old Worker and the new one side by side", () =>
         job_id: JOB(1),
         recipe_version: recipe.version,
       });
-      const lookup = await stampForJob(e.d1, JOB(1));
+      const lookup = await stampForJob({ DB: e.d1 }, JOB(1));
       if (!lookup.ok) throw new Error(lookup.reason);
       const counts = Object.fromEntries(
         lookup.stamp.checkpoints.map((c) => [

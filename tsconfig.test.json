@@ -415,6 +415,7 @@
     "test/validation-filter-drift.integration.test.ts",
     "test/validator-compare-gating.integration.test.ts",
     "test/verbose.test.ts",
+    "test/version-brand.unit.test.ts",
     "test/view-digest-contract.unit.test.ts",
     "test/withdrawn-datasets.test.ts",
     "test/zarr-assemble-channel-major.test.ts",

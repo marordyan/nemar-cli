@@ -61,8 +61,6 @@ import {
   type RecipeCheckpoint,
   STORED_CHECKPOINT,
   declaredCheckpoints,
-  findRecipe,
-  recipeCheckpointMap,
   recipeQualityDocumentPath,
   recipeQualityPlugins,
   recipeRequiredOutputs,
@@ -72,6 +70,7 @@ import {
   type Progress,
   type ProgressCheckpointCounts,
 } from "../../../shared/contract/compute-progress.js";
+import { PIPELINE_INTERRUPTION_WORDS } from "../../../shared/contract/compute-stamp.js";
 import { DATA_QUALITY_MAX_BYTES } from "../../../shared/contract/data-quality.js";
 import { isPrivate } from "../../../shared/contract/derivative-public-view.js";
 import { sha256HexOfBytes } from "../../../shared/contract/view-digest.js";
@@ -84,6 +83,12 @@ import {
   readStoreObject,
 } from "./compute-product-location.js";
 import { type PipelineExtensions, pipelineExtensions } from "./data-router.js";
+import {
+  type BoundObject,
+  boundObject,
+  resolveRunCheckpointMap,
+  runRecipe,
+} from "./pipeline-release-resolve.js";
 import {
   CURRENT_PUBLIC_DERIVATIVE_SQL,
   CURRENT_QUALITY_DOCUMENTS_SQL,
@@ -119,24 +124,34 @@ export interface ProgressStamp {
 
 export type StampLookup =
   | { ok: true; stamp: ProgressStamp }
-  | { ok: false; reason: "no_stamp" | "no_checkpoint_map" };
+  | { ok: false; reason: "no_stamp" | "no_checkpoint_map" | "release_unavailable" };
 
 /** The DISPATCHED stamp of a job: a hold stamp (failed, `tuple_mismatch`) shares the job and is never it. */
-export const STAMP_FOR_JOB_SQL = `SELECT id, dataset_id, recipe, recipe_version
-  FROM compute_pipeline_stamps WHERE job_id = ?1 AND state = 'dispatched'
-  ORDER BY id DESC LIMIT 1`;
+export const STAMP_FOR_JOB_SQL = `SELECT s.id, s.dataset_id, s.recipe, s.recipe_version, j.image_digest
+  FROM compute_pipeline_stamps s LEFT JOIN compute_jobs j ON j.id = s.job_id
+  WHERE s.job_id = ?1 AND s.state = 'dispatched'
+  ORDER BY s.id DESC LIMIT 1`;
 
 /** The dispatched stamp of a job and its recipe version's checkpoint map, or why there is none. */
-export async function stampForJob(db: D1Database, jobId: string): Promise<StampLookup> {
-  const row = await db.prepare(STAMP_FOR_JOB_SQL).bind(jobId).first<{
+export async function stampForJob(
+  env: Pick<Bindings, "DB" | "COMPUTE_RECORDS">,
+  jobId: string,
+): Promise<StampLookup> {
+  const row = await env.DB.prepare(STAMP_FOR_JOB_SQL).bind(jobId).first<{
     id: number;
     dataset_id: string;
     recipe: string;
     recipe_version: string;
+    image_digest: string | null;
   }>();
   if (!row) return { ok: false, reason: "no_stamp" };
-  const checkpoints = recipeCheckpointMap(row.recipe, row.recipe_version);
-  if (!checkpoints) return { ok: false, reason: "no_checkpoint_map" };
+  const resolved = await resolveRunCheckpointMap(env, {
+    recipe: row.recipe,
+    version: row.recipe_version,
+    imageDigest: row.image_digest,
+  });
+  if (resolved.kind === "refused") return { ok: false, reason: "release_unavailable" };
+  if (resolved.kind !== "map") return { ok: false, reason: "no_checkpoint_map" };
   return {
     ok: true,
     stamp: {
@@ -144,7 +159,7 @@ export async function stampForJob(db: D1Database, jobId: string): Promise<StampL
       datasetId: row.dataset_id,
       recipe: row.recipe,
       recipeVersion: row.recipe_version,
-      checkpoints,
+      checkpoints: resolved.map,
     },
   };
 }
@@ -299,12 +314,12 @@ async function refusalOf(
  * dropped with a fixed-word log line. Only a heartbeat of phase `started` carries progress.
  */
 export async function recordHeartbeatProgress(
-  db: D1Database,
+  env: Pick<Bindings, "DB" | "COMPUTE_RECORDS">,
   input: { jobId: string; runnerId: string; leaseId: string; phase: string; progress: Progress },
 ): Promise<RecordResult | "ignored"> {
   try {
     if (input.phase !== "started") return "ignored";
-    const lookup = await stampForJob(db, input.jobId);
+    const lookup = await stampForJob(env, input.jobId);
     if (!lookup.ok) {
       console.log(`${LOG} heartbeat_progress_dropped reason=${lookup.reason}`);
       return "ignored";
@@ -314,7 +329,7 @@ export async function recordHeartbeatProgress(
       console.log(`${LOG} heartbeat_progress_dropped reason=${problem}`);
       return "ignored";
     }
-    const result = await recordProgress(db, {
+    const result = await recordProgress(env.DB, {
       jobId: input.jobId,
       stamp: lookup.stamp,
       reporter: { executor: "runner", runnerId: input.runnerId, leaseId: input.leaseId },
@@ -337,10 +352,13 @@ export const PIPELINE_STALLED_SQL = `(s.state = 'dispatched' AND (j.state = 'unr
     OR (j.state IN (${quoted(STALLABLE_JOB_STATES)}) AND s.reported_at IS NOT NULL
       AND s.reported_at < datetime('now', '-${PIPELINE_STALLED_SECONDS} seconds'))))`;
 
+/** A failed stamp (s) whose word records a platform interruption. */
+export const PIPELINE_INTERRUPTED_SQL = `(s.state = 'failed' AND COALESCE(s.refusal_code IN (${quoted(PIPELINE_INTERRUPTION_WORDS)}), 0))`;
+
 /**
  * What a run shows (`pipelineRunStatus`), as a SQL expression over a stamp `s`, which carries its run, and its
  * job `j` (each may be absent: a LEFT JOIN), in exactly the order of the TypeScript rule: a missing stamp is
- * `not_started`; an ended stamp is `finished` or `failed`; a terminal job is its end; an `unreported` job,
+ * `not_started`; an ended stamp is `finished`, `interrupted` or `failed`; a terminal job is its end; an `unreported` job,
  * or a `submitted`, `queued` or `running` job whose last report is older than {@link PIPELINE_STALLED_SECONDS},
  * is `stalled`; a job that never reported and has not started (or has no job yet) is `waiting`; anything
  * else is `running`. `compute-pipeline-grid.test.ts` holds it equal to `pipelineRunStatus` over every
@@ -349,6 +367,7 @@ export const PIPELINE_STALLED_SQL = `(s.state = 'dispatched' AND (j.state = 'unr
 export const PIPELINE_RUN_STATUS_SQL = `(CASE
     WHEN s.id IS NULL THEN 'not_started'
     WHEN s.state = 'succeeded' THEN 'finished'
+    WHEN ${PIPELINE_INTERRUPTED_SQL} THEN 'interrupted'
     WHEN s.state IN ('failed', 'refused') THEN 'failed'
     WHEN j.state = 'finished' THEN 'finished'
     WHEN j.state IN ('failed', 'cancelled') THEN 'failed'
@@ -528,7 +547,7 @@ export type ReconcileOutcome = (typeof RECONCILE_OUTCOMES)[number];
 export interface ReconcileResult {
   /** Ended runs given an outcome, and `stored` rows resolved, by this call. */
   reconciled: number;
-  /** Runs left for a later call: a bucket that is not bound or did not answer. */
+  /** Examined runs left for a later call because their release or results could not be read. */
   later: number;
   /** Runs or `stored` rows whose reconciliation threw: left as they were. */
   errored: number;
@@ -537,13 +556,16 @@ export interface ReconcileResult {
 /**
  * Ended stamps with a job whose run is not reconciled, oldest end first. A hold stamp (failed
  * `tuple_mismatch` whose job belongs to another stamp) is not a run of its own and is never a candidate.
+ * Refills skip the stamp IDs already examined and every run of a digest already refused in this call.
  */
 export const RECONCILE_CANDIDATES_SQL = `SELECT s.id, s.dataset_id, s.version, s.recipe, s.recipe_version,
-    s.input, s.state, s.job_id
-  FROM compute_pipeline_stamps s
+    s.input, s.state, s.job_id, j.image_digest
+  FROM compute_pipeline_stamps s LEFT JOIN compute_jobs j ON j.id = s.job_id
   WHERE s.state IN ('succeeded', 'failed') AND s.job_id IS NOT NULL
     AND s.reconciled_at IS NULL
     AND ${NOT_HOLD_STAMP_SQL("s")}
+    AND s.id NOT IN (SELECT value FROM json_each(?2))
+    AND (j.image_digest IS NULL OR j.image_digest NOT IN (SELECT value FROM json_each(?3)))
   ORDER BY s.updated_at ASC, s.id ASC LIMIT ?1`;
 
 /**
@@ -598,6 +620,7 @@ interface CandidateRow {
   input: "bids" | "zarr";
   state: "succeeded" | "failed";
   job_id: string;
+  image_digest: string | null;
 }
 
 interface CountsRow {
@@ -651,8 +674,9 @@ function sjVersionOf(text: string): string | null {
 
 /**
  * Reconcile the ended runs and the pending `stored` rows, at most `limit` of each, each in its own
- * try/catch. Never changes a stamp; once a run is reconciled no report moves a count. Idempotent: a second
- * caller's gate finds the run reconciled and writes nothing, and is not counted.
+ * try/catch. A release refusal spends one attempt for its digest, and refills the window if siblings
+ * took slots. The next call retries the digest. Once a run is reconciled no report moves a count.
+ * Idempotent: a second caller's gate finds the run reconciled and writes nothing, and is not counted.
  */
 export async function reconcilePipelineProgress(
   env: Bindings,
@@ -660,17 +684,27 @@ export async function reconcilePipelineProgress(
 ): Promise<ReconcileResult> {
   const result: ReconcileResult = { reconciled: 0, later: 0, errored: 0 };
   const db = env.DB;
-  const candidates = (await db.prepare(RECONCILE_CANDIDATES_SQL).bind(limit).all<CandidateRow>())
-    .results;
-  for (const stamp of candidates) {
-    try {
-      const outcome = await reconcileRun(env, stamp);
-      if (outcome === "later") result.later++;
-      else if (outcome.won) result.reconciled++;
-    } catch (err) {
-      console.error(`${LOG} reconcile_failed stamp=${stamp.id} class=${errClass(err)}`);
-      result.errored++;
+  const examined: number[] = [];
+  const refusedDigests = new Set<string>();
+  while (examined.length < limit) {
+    const remaining = limit - examined.length;
+    const { results: candidates } = await db
+      .prepare(RECONCILE_CANDIDATES_SQL)
+      .bind(remaining, JSON.stringify(examined), JSON.stringify([...refusedDigests]))
+      .all<CandidateRow>();
+    for (const stamp of candidates) {
+      if (stamp.image_digest !== null && refusedDigests.has(stamp.image_digest)) continue;
+      examined.push(stamp.id);
+      try {
+        const outcome = await reconcileRun(env, stamp, refusedDigests);
+        if (outcome === "later") result.later++;
+        else if (outcome.won) result.reconciled++;
+      } catch (err) {
+        console.error(`${LOG} reconcile_failed stamp=${stamp.id} class=${errClass(err)}`);
+        result.errored++;
+      }
     }
+    if (candidates.length < remaining) break;
   }
   const stored = await resolveDecidedStored(db, limit);
   result.reconciled += stored.resolved;
@@ -715,21 +749,36 @@ export async function resolveDecidedStored(
  *  - a failed stamp: null (the run ended without a record NEMAR shows; a failed run is never promoted);
  *  - a succeeded stamp of a known recipe: the `completed` link built from its record, which needs no
  *    checkpoint map; a record that cannot make one keeps none (`link_not_written reason=record_unlinkable`);
- *  - a succeeded stamp of a recipe the registry does not know: nothing to read, none kept
+ *  - a succeeded stamp of an unknown recipe: nothing to read, none kept
  *    (`link_not_written reason=recipe_unknown`).
+ *  - a transient release or record read: later, leaving reconciliation pending.
  */
 async function runLink(
   env: Bindings,
   stamp: CandidateRow,
+  binding: BoundObject | undefined,
   /** The record, when the caller has read it already. */
   read?: BytesRead,
 ): Promise<string | null | "later"> {
   if (stamp.state === "failed") return null;
-  const recipe = findRecipe(stamp.recipe);
-  if (!recipe) {
+  const lookup = await runRecipe(
+    env,
+    {
+      recipe: stamp.recipe,
+      version: stamp.recipe_version,
+      imageDigest: stamp.image_digest,
+    },
+    binding,
+  );
+  if (lookup.kind === "later") {
+    console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=${lookup.word}`);
+    return "later";
+  }
+  if (lookup.kind === "unknown") {
     console.log(`${LOG} link_not_written stamp=${stamp.id} reason=recipe_unknown`);
     return null;
   }
+  const { recipe } = lookup;
   const results = env.COMPUTE_RESULTS;
   if (!results) {
     console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=results_unbound`);
@@ -802,7 +851,7 @@ async function qualityDocumentStatement(
   db: D1Database,
   env: StoreEnv,
   stamp: CandidateRow,
-  recipe: ComputeRecipe,
+  recipe: Pick<ComputeRecipe, "name">,
   checkpoints: readonly RecipeCheckpoint[],
   writeId: string,
   rows: readonly RecordingRow[],
@@ -853,9 +902,10 @@ async function outcomeOnly(
   env: Bindings,
   stamp: CandidateRow,
   outcome: ReconcileOutcome,
+  binding: BoundObject | undefined,
 ): Promise<{ outcome: ReconcileOutcome; won: boolean } | "later"> {
   const db = env.DB;
-  const link = await runLink(env, stamp);
+  const link = await runLink(env, stamp, binding);
   if (link === "later") return "later";
   const done = await db.batch([
     db
@@ -865,16 +915,34 @@ async function outcomeOnly(
   return { outcome, won: gateWon(done[0]) };
 }
 
-/** Reconcile one ended run from its recordings table; `later` when the results bucket cannot be read. */
+/** Reconcile one ended run from its recordings table; `later` when its release or results cannot be read. */
 async function reconcileRun(
   env: Bindings,
   stamp: CandidateRow,
+  refusedDigests: Set<string>,
 ): Promise<{ outcome: ReconcileOutcome; won: boolean } | "later"> {
   const db = env.DB;
-  const recipe = findRecipe(stamp.recipe);
-  if (!recipe) return outcomeOnly(env, stamp, "recipe_unknown");
-  const checkpoints = recipeCheckpointMap(stamp.recipe, stamp.recipe_version);
-  if (!checkpoints) return outcomeOnly(env, stamp, "no_checkpoint_map");
+  const run = {
+    recipe: stamp.recipe,
+    version: stamp.recipe_version,
+    imageDigest: stamp.image_digest,
+  };
+  const binding = run.imageDigest === null ? undefined : await boundObject(env, run.imageDigest);
+  const resolved = await resolveRunCheckpointMap(env, run, binding);
+  if (resolved.kind === "refused") {
+    if (stamp.image_digest !== null) refusedDigests.add(stamp.image_digest);
+    console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=${resolved.word}`);
+    return "later";
+  }
+  const lookup = await runRecipe(env, run, binding);
+  if (lookup.kind === "later") {
+    console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=${lookup.word}`);
+    return "later";
+  }
+  if (lookup.kind === "unknown") return outcomeOnly(env, stamp, "recipe_unknown", binding);
+  if (resolved.kind !== "map") return outcomeOnly(env, stamp, "no_checkpoint_map", binding);
+  const { recipe } = lookup;
+  const checkpoints = resolved.map;
   const results = env.COMPUTE_RESULTS;
   if (!results) {
     console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=results_unbound`);
@@ -888,9 +956,9 @@ async function reconcileRun(
     console.log(`${LOG} reconcile_later stamp=${stamp.id} reason=read_failed`);
     return "later";
   }
-  if (table.kind === "absent") return outcomeOnly(env, stamp, "table_missing");
+  if (table.kind === "absent") return outcomeOnly(env, stamp, "table_missing", binding);
   const parsed = table.kind === "ok" ? parseRecordingsTable(textOf(table.bytes)) : null;
-  if (!parsed || !parsed.ok) return outcomeOnly(env, stamp, "table_unreadable");
+  if (!parsed || !parsed.ok) return outcomeOnly(env, stamp, "table_unreadable", binding);
   const rows = parsed.rows;
 
   // The last live counts, kept beside the reconciled ones.
@@ -962,7 +1030,7 @@ async function reconcileRun(
     if (read === "later") return "later";
     record = read;
   }
-  const link = await runLink(env, stamp, record);
+  const link = await runLink(env, stamp, binding, record);
   if (link === "later") return "later";
   if (record !== undefined) {
     const quality = await qualityDocumentStatement(

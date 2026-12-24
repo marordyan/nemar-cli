@@ -10,6 +10,7 @@
 
 import { verifyPrescreenCallbackToken } from "../../services/github.js";
 import { getDatasetS3Stats } from "../../services/s3.js";
+import { loadStorageRoot } from "../../services/storage-root.js";
 import type { WebhookRouter } from "../webhooks/shared.js";
 
 // ============================================================================
@@ -235,7 +236,7 @@ export function registerPrescreenRoutes(webhooks: WebhookRouter): void {
           accessKeyId: c.env.AWS_ACCESS_KEY_ID,
           secretAccessKey: c.env.AWS_SECRET_ACCESS_KEY,
         },
-        body.dataset_id,
+        await loadStorageRoot(c.env.DB, body.dataset_id),
         1,
       );
     } catch (err) {

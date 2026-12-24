@@ -45,6 +45,7 @@ import {
 import { MAX_BOUND_PARAMS } from "../src/services/dataset-filters";
 import { hashCookieId } from "../src/services/web-session";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import {
   COMPUTE_KEYS,
   type ComputeWho,
@@ -54,7 +55,6 @@ import {
 import { freshDb, realD1, wrapD1 } from "./helpers/d1";
 import { authorize, redeem, registerClient, rotateKeys, sessionCookie } from "./helpers/oidc-flow";
 import { ADMIN_KEY, type OidcHarness, startOidcHarness } from "./helpers/oidc-harness";
-import { withFakeResend } from "./helpers/resend";
 
 const handle = makeComputeApp();
 const RECORDED_REASON = "REASON-MARKER-5120 the export review notes";
@@ -66,7 +66,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     APP_BASE_URL: "https://app.example.test",
@@ -142,7 +142,7 @@ async function get(who: ComputeWho | null, path: string, e: Bindings = env()): P
 }
 
 async function decide(decision: string, id: number, body: unknown): Promise<Called> {
-  const res = await withFakeResend(() =>
+  const res = await withMailCapture(() =>
     handle(
       new Request(`http://api.test/admin/compute/access/${decision}/by-id/${id}`, {
         method: "POST",

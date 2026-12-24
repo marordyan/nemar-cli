@@ -9,10 +9,13 @@
  * audit-log INSERTs routed through auditLogStatement().
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { toVersionTag } from "../../../../shared/contract/version.js";
+import { zValidator } from "../../middleware/validator";
+import { type StorageLocationRow, storageRootOf } from "../../services/storage-root.js";
 
 import { cliUpdateCommand } from "../../../../shared/cli-update.js";
+import { RESETTABLE_TEST_DATASET_ID } from "../../constants";
 import { auditLogStatement } from "../../db/audit-log";
 import { SYSTEM_USER_ID } from "../../lib/constants";
 import {
@@ -28,6 +31,7 @@ import {
   runAvailabilitySummaryPasses,
   writeAvailabilityReport,
 } from "../../services/availability-report";
+import { forgetRunStatements } from "../../services/copy-lanes-record";
 import { stampDatasetIntegrity, writeVersionHed } from "../../services/dataset-metadata-columns";
 import {
   DatasetReindexError,
@@ -58,11 +62,13 @@ import { verifyDatasetVersionS3 } from "../../services/import-integrity";
 import type { LlmUsageTotals } from "../../services/llm-enrich";
 import { generateManifest } from "../../services/manifest";
 import { buildCoverageReport } from "../../services/manifest-coverage";
+import { refuseWhilePromoting } from "../../services/prepublish";
 import {
   type GatePurgeOutcome,
   deferFromContext,
   purgePublicGate,
 } from "../../services/public-gate";
+import { entriesThatMustStay } from "../../services/public-root-entry";
 import {
   RECORDING_STATS_SWEEP_RESET_SQL,
   runRecordingStatsSweep,
@@ -212,13 +218,16 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     // concern and the data-plane download is public-only (loadPublicGate).
     // A bare throw here (e.g. migration 0036 not yet applied) would surface a
     // contextless 500, so handle it explicitly.
-    let candidates: { dataset_id: string; file_size: number | null; total_files: number | null }[];
+    let candidates: (StorageLocationRow & {
+      file_size: number | null;
+      total_files: number | null;
+    })[];
     try {
       const candidateRows = await db
         .prepare(
           // file_size/total_files (migration 0020) let us mark an oversized dataset
           // with no archive as 'skipped' (#752) instead of just 'absent'.
-          `SELECT dataset_id, file_size, total_files FROM datasets
+          `SELECT dataset_id, storage_location, file_size, total_files FROM datasets
          WHERE owner_user_id != ${SYSTEM_USER_ID}
            AND (is_sandbox = 0 OR is_sandbox IS NULL OR ${exemplarOrFragment("")})
            AND visibility = 'public'
@@ -227,7 +236,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
          LIMIT ?`,
         )
         .bind(limit)
-        .all<{ dataset_id: string; file_size: number | null; total_files: number | null }>();
+        .all<(typeof candidates)[number]>();
       candidates = candidateRows.results ?? [];
     } catch (err) {
       console.error("[archive-sweep] candidate query failed:", err);
@@ -243,12 +252,13 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     let skipped = 0;
     const errors: { dataset_id: string; error: string }[] = [];
 
-    for (const { dataset_id, file_size, total_files } of candidates) {
+    for (const candidate of candidates) {
+      const { dataset_id, file_size, total_files } = candidate;
       // Separate try/catch per phase so an error is attributed to the operation
       // that failed (S3 LIST vs D1 write), not lumped together.
       let size: number;
       try {
-        size = await getArchiveSize(s3, dataset_id);
+        size = await getArchiveSize(s3, storageRootOf(candidate));
       } catch (err) {
         errors.push({
           dataset_id,
@@ -359,11 +369,11 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     // state is still unknown — neither the webhook (zarr_status) nor a prior sweep
     // (zarr_checked_at) has touched them. Public-only because zarr.nemar.org only
     // serves public datasets (zarr-data.ts). Mirrors archive-sweep's candidacy.
-    let candidates: { dataset_id: string }[];
+    let candidates: StorageLocationRow[];
     try {
       const candidateRows = await db
         .prepare(
-          `SELECT dataset_id FROM datasets
+          `SELECT dataset_id, storage_location FROM datasets
          WHERE owner_user_id != ${SYSTEM_USER_ID}
            AND (is_sandbox = 0 OR is_sandbox IS NULL OR ${exemplarOrFragment("")})
            AND visibility = 'public'
@@ -373,7 +383,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
          LIMIT ?`,
         )
         .bind(limit)
-        .all<{ dataset_id: string }>();
+        .all<StorageLocationRow>();
       candidates = candidateRows.results ?? [];
     } catch (err) {
       console.error("[zarr-sweep] candidate query failed:", err);
@@ -388,12 +398,13 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     let absent = 0;
     const errors: { dataset_id: string; error: string }[] = [];
 
-    for (const { dataset_id } of candidates) {
+    for (const candidate of candidates) {
+      const { dataset_id } = candidate;
       // Only a confirmed absence is stamped checked. A refused read is
       // recorded as an error and stays a candidate for the next pass.
       let index: Awaited<ReturnType<typeof getZarrIndex>>;
       try {
-        index = await getZarrIndex(s3, dataset_id);
+        index = await getZarrIndex(s3, storageRootOf(candidate));
       } catch (err) {
         errors.push({
           dataset_id,
@@ -1181,10 +1192,13 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     const body = await c.req.json<{ doi?: string }>().catch(() => ({}));
 
     const dataset = await db
-      .prepare("SELECT dataset_id, github_repo, concept_doi FROM datasets WHERE dataset_id = ?")
+      .prepare(
+        "SELECT dataset_id, storage_location, github_repo, concept_doi FROM datasets WHERE dataset_id = ?",
+      )
       .bind(datasetId)
       .first<{
         dataset_id: string;
+        storage_location: string;
         github_repo: string | null;
         concept_doi: string | null;
       }>();
@@ -1192,6 +1206,10 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
     }
+
+    // Regenerating writes the manifest to the dataset's storage.
+    const promoting = refuseWhilePromoting(dataset);
+    if (promoting) return c.json(promoting, 409);
 
     if (!dataset.github_repo) {
       return c.json({ error: "Dataset has no GitHub repository" }, 400);
@@ -1210,7 +1228,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
       const s3Options = getS3Config(c.env);
       let existing: string | null;
       try {
-        existing = await getManifest(s3Options, datasetId, version);
+        existing = await getManifest(s3Options, storageRootOf(dataset), version);
       } catch (err) {
         if (isS3ReadRefusal(err)) return manifestUnavailable();
         throw err;
@@ -1233,8 +1251,8 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
 
       await uploadManifest(
         getS3Config(c.env),
-        datasetId,
-        version,
+        storageRootOf(dataset),
+        toVersionTag(version),
         JSON.stringify(manifest, null, 2),
       );
 
@@ -1497,7 +1515,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
   admin.post("/datasets/:id/reset", async (c) => {
     const datasetId = c.req.param("id");
 
-    if (datasetId !== "nm099999") {
+    if (datasetId !== RESETTABLE_TEST_DATASET_ID) {
       return c.json({ error: "Reset is only allowed for test dataset nm099999" }, 400);
     }
 
@@ -1508,7 +1526,12 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     const dataset = await db
       .prepare("SELECT * FROM datasets WHERE dataset_id = ?")
       .bind(datasetId)
-      .first<{ id: number; dataset_id: string; name: string; github_repo: string | null }>();
+      .first<{
+        id: number;
+        dataset_id: string;
+        name: string;
+        github_repo: string | null;
+      }>();
 
     if (!dataset) {
       await db
@@ -1521,15 +1544,26 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
 
     const steps: {
       s3_deleted: number;
+      /** Objects left behind; a prefix that could not be listed counts as one. */
+      s3_failed: number;
       github_recreated: boolean;
       d1_cleaned: boolean;
       /** The purge of the data plane's cached public answer once the row is private (ADR 0173). */
       gate_purge?: GatePurgeOutcome;
     } = {
       s3_deleted: 0,
+      s3_failed: 0,
       github_recreated: false,
       d1_cleaned: false,
     };
+
+    // Its files may be on their way to `prepublish/` or back, and old ones at the public root wait for a check.
+    if ((await entriesThatMustStay(db, [datasetId])).length > 0) {
+      return c.json(
+        { error: `The storage of ${datasetId} is being moved; finish or roll that back first` },
+        409,
+      );
+    }
 
     // 1. Delete S3 objects
     try {
@@ -1543,7 +1577,14 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
       const keep = await publishedDerivativeFolders(db, datasetId);
       const s3Result = await deleteDatasetObjects(s3Options, datasetId, true, keep);
       steps.s3_deleted = s3Result.deleted;
+      steps.s3_failed = s3Result.failed.length;
+      for (const { key, error } of s3Result.failed.slice(0, 5)) {
+        console.error(
+          `[reset] S3 cleanup left ${key} (1 of ${s3Result.failed.length} failures): ${error}`,
+        );
+      }
     } catch (err) {
+      steps.s3_failed = Math.max(1, steps.s3_failed);
       console.error(
         `[reset] S3 cleanup failed for ${datasetId}:`,
         err instanceof Error ? err.message : err,
@@ -1570,6 +1611,8 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
       await db.batch([
         db.prepare("DELETE FROM dataset_versions WHERE dataset_id = ?").bind(datasetId),
         db.prepare("DELETE FROM publication_requests WHERE dataset_id = ?").bind(datasetId),
+        db.prepare("DELETE FROM dataset_promotions WHERE dataset_id = ?").bind(datasetId),
+        ...forgetRunStatements(db, datasetId),
         db
           .prepare(
             "DELETE FROM dataset_collaborators WHERE dataset_id IN (SELECT id FROM datasets WHERE dataset_id = ?)",
@@ -1605,7 +1648,7 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
 
     const githubRepo = `nemarDatasets/${datasetId}`;
     const allOk =
-      steps.s3_deleted >= 0 &&
+      steps.s3_failed === 0 &&
       steps.github_recreated &&
       steps.d1_cleaned &&
       steps.gate_purge?.status !== "failed";
@@ -2305,18 +2348,26 @@ export function registerDatasetLifecycleRoutes(admin: AdminRouter): void {
     const { dataset_id, version, skip_canary } = c.req.valid("json");
 
     const row = await c.env.DB.prepare(
-      `SELECT v.doi, d.concept_doi
+      `SELECT v.doi, d.concept_doi, d.dataset_id, d.storage_location
          FROM dataset_versions v
          JOIN datasets d ON d.dataset_id = v.dataset_id
          WHERE v.dataset_id = ? AND v.version = ?
          LIMIT 1`,
     )
       .bind(dataset_id, version)
-      .first<{ doi: string; concept_doi: string | null }>();
+      .first<{
+        doi: string;
+        concept_doi: string | null;
+        dataset_id: string;
+        storage_location: string;
+      }>();
 
     if (!row) {
       return c.json({ error: `No published version row for ${dataset_id}@${version}` }, 404);
     }
+    // The workflow would refuse it too, when it asks where to write.
+    const promoting = refuseWhilePromoting(row);
+    if (promoting) return c.json(promoting, 409);
 
     // Token fetch is intentionally OUTSIDE the try/catch below so a programming
     // error here (e.g. renamed env var, App-auth failure) surfaces as 500 with

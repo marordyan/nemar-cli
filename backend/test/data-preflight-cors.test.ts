@@ -1,8 +1,8 @@
 /** CI TIER: unit-pure. Miniflare runs locally without external services. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Miniflare, type WorkerOptions } from "miniflare";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile } from "./helpers/miniflare-lifecycle";
 import { startS3ManifestStandin } from "./helpers/s3-manifest-standin";
 import { wranglerCompatibility } from "./helpers/worker-bundle";
 
@@ -117,9 +117,11 @@ const kept = keepMiniflareForFile({
         })) as never;
       },
     } satisfies WorkerOptions;
-    return startMiniflare(
-      () =>
+    return startMiniflareWithD1Template(
+      ["data-cors"],
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           workers: [
             {
               name: "caller",
@@ -161,7 +163,6 @@ const kept = keepMiniflareForFile({
         }),
       async (mf) => {
         const d1 = await mf.getD1Database("DB", "api");
-        await applyMigrations(d1, migrationFiles());
         await d1.batch([
           d1
             .prepare(`INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility, is_sandbox)

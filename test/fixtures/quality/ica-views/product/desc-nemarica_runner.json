@@ -34,7 +34,7 @@
   ],
   "recipe": {
     "id": "nemar-ica",
-    "version": "1.0.0-b6"
+    "version": "1.0.0-b7"
   },
   "recordings": {
     "sub-CUCOV076/eeg/sub-CUCOV076_task-COVID_eeg.edf": {

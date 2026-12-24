@@ -20,6 +20,7 @@ import { request } from "../lib/api/client.js";
 import { errorDetail } from "../lib/api/errors.js";
 import { requireAuth } from "../lib/cli-output.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 
 /** A number that may be unknown: `== null` also catches a field a backend dropped. */
 function n(v: number | null | undefined): string {
@@ -109,7 +110,7 @@ export const importMetricsCommand = new Command("metrics")
       return;
     }
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
     console.log();

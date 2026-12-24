@@ -27,11 +27,11 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
-  COMPUTE_RECIPES,
   RECIPE_INPUTS,
   RECIPE_INPUT_EXECUTOR,
   RECIPE_SERVING_INDEX_FLAG,
   RECIPE_SOURCE_COMMIT_FLAG,
+  RECIPE_TRAITS,
   type RecipeExecutor,
   findRecipe,
   recipeRequiredOutputs,
@@ -64,6 +64,7 @@ import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
 import { type LifecycleFixture, startLifecycleFixture } from "./helpers/compute-lifecycle-fixture";
 import {
   FLOOR_TUPLE,
+  fixtureRecipe,
   floorOutputs,
   fundPipelines,
   recipeRecord,
@@ -85,7 +86,7 @@ import { sizedServingIndex } from "./helpers/serving-index-fixture";
  * about how the queue reads the input reads it for the same name and version without them.
  */
 const queuedFloor = () => ({
-  ...(findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>),
+  ...(fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>),
   signals: false,
 });
 
@@ -470,9 +471,9 @@ describe("an input the executor does not run is refused before anything is writt
   /** Every registry recipe paired with each word of `words` it does not list in `listed`. */
   const unlisted = <W extends string>(
     words: readonly W[],
-    listed: (r: (typeof COMPUTE_RECIPES)[number]) => readonly string[],
+    listed: (r: (typeof RECIPE_TRAITS)[number]) => readonly string[],
   ) =>
-    COMPUTE_RECIPES.flatMap((r) =>
+    RECIPE_TRAITS.flatMap((r) =>
       words.filter((w) => !listed(r).includes(w)).map((w) => [r.name, w] as const),
     );
 
@@ -821,7 +822,7 @@ describe("the queue and the dry run read the input", () => {
   // 1.0.0-b6 on, and a signal recipe is never queued over the Zarr input (card SIG1c, the case below), so the Zarr
   // side of the rule is held with the same name and version and no signals.
   const candidates = async (env: Bindings, input?: "bids" | "zarr") =>
-    (await pipelineCandidates(env, queuedFloor() as never, 50, "", input)).map((c) => c.dataset_id);
+    (await pipelineCandidates(env, queuedFloor(), 50, "", input)).map((c) => c.dataset_id);
 
   test("a dataset a Zarr run has stamped is still a BIDS candidate, and the other way round (MUTATION: drop input from the candidate statement)", async () => {
     const [w] = worlds() as [World];
@@ -1049,7 +1050,7 @@ describe("a succeeded stamp records what the run read", () => {
       refusal_code: null,
     });
     // The record named the tuple that was claimed and the input that was claimed: nothing is held.
-    const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+    const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
     for (const input of RECIPE_INPUTS) expect(await tupleHeld(w.d1, floor, input)).toBe(false);
   });
 
@@ -1275,7 +1276,7 @@ describe("a succeeded stamp records what the run read", () => {
 // --- (e) Drift -------------------------------------------------------------------------------------------------
 
 describe("a record whose input kind disagrees ends the stamp failed and holds the tuple of the input that was claimed", () => {
-  const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+  const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
 
   test("a Zarr stamp whose record says bids ends failed tuple_mismatch, which holds the Zarr tuple, stores nothing it read and leaves BIDS free (MUTATION: remove the input-kind comparison)", async () => {
     const [w] = worlds() as [World];
@@ -1383,7 +1384,7 @@ describe("a record whose input kind disagrees ends the stamp failed and holds th
 // --- (f) The retired name fails closed -----------------------------------------------------------------------
 
 describe("a stamp of the retired recipe name fails closed", () => {
-  const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+  const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
 
   test("a dispatched old-name stamp whose job finished ends failed recipe_unknown, holds nothing and leaves nemar-floor free for the dataset (MUTATION: look the recipe up with a fallback)", async () => {
     const [w] = worlds() as [World];

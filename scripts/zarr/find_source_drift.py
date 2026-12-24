@@ -305,11 +305,20 @@ def check(rows: dict[str, dict], wanted: list[str] | None, git_base: str, sleep:
                 }
             )
         else:
-            results.append(
-                classify_dataset(
+            try:
+                result = classify_dataset(
                     dataset_id, row["zarr_source_commit"], str(row["zarr_status"]), git_base
                 )
-            )
+            except Exception as exc:  # noqa: BLE001 -- any classifier failure is no verdict, as in zarr_queue's drift pass
+                result = {
+                    "dataset_id": dataset_id,
+                    "zarr_status": str(row["zarr_status"]),
+                    "source_commit": row["zarr_source_commit"],
+                    "head_commit": None,
+                    "class": "unchecked",
+                    "reason": f"the check failed: {type(exc).__name__}",
+                }
+            results.append(result)
         print(f"{dataset_id}: {results[-1]['class']}", file=sys.stderr, flush=True)
     return results
 

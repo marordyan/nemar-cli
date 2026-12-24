@@ -103,6 +103,33 @@ describe("POST /admin/imports/:id/verify (real route, no import job -> zero S3 c
     expect(body.error).toContain("No import job");
   });
 
+  test("404 when the import job has no dataset row: the job is left alone, the attempt audited", async () => {
+    const id = "on000779";
+    db.run(
+      "INSERT INTO import_jobs (dataset_id, source, source_id, status) VALUES (?, 'openneuro', 'ds000779', 'rolled_back')",
+      [id],
+    );
+    const res = await post(`/admin/imports/${id}/verify`);
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({
+      error: `The import job for ${id} has no dataset row, so there is nothing to verify. Import the dataset again to create it.`,
+    });
+    expect(
+      db.query("SELECT status, integrity_checked_at FROM import_jobs WHERE dataset_id = ?").get(id),
+    ).toEqual({ status: "rolled_back", integrity_checked_at: null });
+    expect(
+      db.query("SELECT user_id, action, details FROM audit_log WHERE resource_id = ?").all(id),
+    ).toEqual([
+      {
+        user_id: (
+          db.query("SELECT id FROM users WHERE username = 'verifyadmin'").get() as { id: number }
+        ).id,
+        action: "import_verify_forced",
+        details: '{"outcome":"no_dataset_row"}',
+      },
+    ]);
+  });
+
   test("non-admin cannot force a verify", async () => {
     db.run(
       `INSERT INTO users (username, email, password_hash, status, role, email_verified)

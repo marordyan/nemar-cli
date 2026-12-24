@@ -353,9 +353,9 @@ describe("one README list (shared/readme-candidates.ts)", () => {
       "backend/src/services/anonymity-sweep.ts":
         'import { README_CANDIDATES } from "../../../shared/readme-candidates.js";',
       "backend/src/services/enrich-dataset.ts":
-        'import { findReadmePath } from "../../../shared/readme-candidates.js";',
+        'import { LEGACY_README_NAME, README_CANDIDATES } from "../../../shared/readme-candidates.js";',
       "backend/src/services/dataset-reindex.ts":
-        'import { findReadmePath } from "../../../shared/readme-candidates.js";',
+        'import { LEGACY_README_NAME, README_CANDIDATES } from "../../../shared/readme-candidates.js";',
       "backend/src/routes/webhooks/github.ts":
         'import { isReadmePath } from "../../../../shared/readme-candidates.js";',
     };
@@ -365,6 +365,10 @@ describe("one README list (shared/readme-candidates.ts)", () => {
       expect(text, file).not.toMatch(/"README(\.[a-z]+)?"/);
       expect(text, file).not.toMatch(/"readme\.md"/);
     }
+    const enrichFile = "backend/src/services/enrich-dataset.ts";
+    expect(readFileSync(join(root, enrichFile), "utf8"), enrichFile).not.toMatch(
+      /["'`]readme(?:\.[\w.-]+)?["'`]/i,
+    );
   });
 });
 

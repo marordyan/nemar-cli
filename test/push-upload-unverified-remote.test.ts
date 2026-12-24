@@ -508,12 +508,11 @@ describe.skipIf(!GATED)(
       const stored = objectsAt("elsewhere", `${id}/objects/`).length;
       const r = await nemar(out, ["dataset", "push"]);
       expect(r.code).toBe(1);
-      // `automatic`: the clone autoenabled it, and enabling it again by name keeps that state.
-      expect(r.log).toContain(
-        "git-annex has not verified the special remote nemar-s3 (automatic), and NEMAR did not vouch for it",
-      );
+      // The place is compared before anything is vouched for, on every git-annex version.
+      expect(r.log).toContain("nothing shows that the listing of");
       expect(r.log).toContain("bucket is elsewhere, expected nemar");
-      expect(r.log).toContain("git remote remove nemar-s3");
+      expect(r.log).toContain("write to support@nemar.org");
+      // `automatic`: the clone autoenabled it, and enabling it again by name keeps that state.
       expect(await config(out, "remote.nemar-s3.annex-verified")).toBe("automatic");
       expect(await mainOf(bare)).toBe(before);
       expect(objectsAt("elsewhere", `${id}/objects/`).length).toBe(stored);

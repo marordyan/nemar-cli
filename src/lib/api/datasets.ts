@@ -7,6 +7,9 @@
  */
 
 import type {
+  CollaboratorAccess,
+  CollaboratorGithubRoleUpdate,
+  CollaboratorGrantDecision,
   CollaboratorInviteResponse,
   CollaboratorListItem,
 } from "../../../shared/contract/collaborators.js";
@@ -743,6 +746,7 @@ export async function listAccessRequests(
 }
 
 export interface DecideAccessRequestResponse {
+  access?: CollaboratorAccess;
   message: string;
   dataset_id: string;
   username: string;
@@ -754,10 +758,11 @@ export interface DecideAccessRequestResponse {
 export async function approveAccessRequest(
   datasetId: string,
   username: string,
+  decision: CollaboratorGrantDecision,
 ): Promise<DecideAccessRequestResponse> {
   return request<DecideAccessRequestResponse>(
     `/datasets/${datasetId}/access-requests/${usernamePathStep(username)}/approve`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify(decision) },
     true,
   );
 }
@@ -788,13 +793,31 @@ export type InviteCollaboratorResponse = CollaboratorInviteResponse & { invitee?
 export async function inviteCollaborator(
   datasetId: string,
   username: string,
+  decision: CollaboratorGrantDecision,
 ): Promise<InviteCollaboratorResponse> {
   return request<InviteCollaboratorResponse>(
     `/datasets/${datasetId}/invite`,
     {
       method: "POST",
-      body: JSON.stringify({ username }),
+      body: JSON.stringify({ username, ...decision }),
     },
+    true,
+  );
+}
+
+export async function changeCollaboratorAccess(
+  datasetId: string,
+  username: string,
+  decision: CollaboratorGrantDecision,
+): Promise<{
+  dataset_id: string;
+  user_id: number;
+  access?: CollaboratorAccess;
+  github?: CollaboratorGithubRoleUpdate;
+}> {
+  return request(
+    `/datasets/${datasetId}/collaborators/${usernamePathStep(username)}/access`,
+    { method: "PUT", body: JSON.stringify(decision) },
     true,
   );
 }

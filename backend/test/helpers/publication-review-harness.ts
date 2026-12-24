@@ -1,3 +1,4 @@
+import { CAPTURE_EMAIL } from "./cloudflare-email";
 // The publication review's write path, driven through the real routes (ADR 0102).
 //
 // What a review test needs and none of it replaces a rule: a real bun:sqlite database with every
@@ -5,7 +6,7 @@
 // routers behind their real auth middleware, real WebCrypto tokens, and a `Bun.serve()` stand-in
 // for api.github.com (`NEMAR_GITHUB_API_URL`) that records each call and answers the few reads the
 // admin approval and the publication request make. The stand-in is the only fake, and it sits at
-// the GitHub boundary. Resend is the shared real-boundary capture (`helpers/resend.ts`) in the
+// the GitHub boundary. The EMAIL binding is the shared real-boundary capture (`helpers/cloudflare-email.ts`) in the
 // tests that read mail.
 //
 // `createHarness()` registers its hooks where it is called, so call it once at the top of a test
@@ -183,7 +184,7 @@ export function createHarness(): Harness {
         PRESCREEN_CALLBACK_SECRET: CALLBACK_SECRET,
         PUBLICATION_REVIEW_ENABLED: "1",
         API_BASE_URL: "https://api.test.nemar.org",
-        RESEND_API_KEY: "re_test",
+        EMAIL: CAPTURE_EMAIL,
         FROM_EMAIL: "NEMAR <noreply@nemar.org>",
         ...h.envOverrides,
         ...over,

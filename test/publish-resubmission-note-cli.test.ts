@@ -2,7 +2,7 @@
  * `nemar dataset publish request --note | --note-file`, the question asked after a denial, and how
  * an administrator reads the note (ADR 0139, decision 5, card B3), through the real command against
  * the real backend app (`helpers/admin-publish-cli.ts`): the CLI is a spawned child, the NEMAR API is
- * the backend's own routes over bun:sqlite with every migration applied, and only GitHub and Resend
+ * the backend's own routes over bun:sqlite with every migration applied, and only GitHub and the EMAIL binding
  * are stand-ins. A test reads the database the command wrote.
  *
  * The question is asked only after a DENIAL that was not a withdrawal (ADR 0104 stores a withdrawal
@@ -10,7 +10,7 @@
  * true), and never in a session with no terminal, which is told a note can be added and goes on.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 

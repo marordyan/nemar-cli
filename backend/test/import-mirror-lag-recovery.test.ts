@@ -3,8 +3,8 @@
  * the retry engine parks it (epic #1046 Phase 3, ADR 0111 decision 10; lead ruling 2026-10-23).
  *
  * Driven through the real `runImportRecovery` on the production schema, the real candidate query
- * and the real issue-filing orchestration; only the GitHub transport is injected, and Resend is the
- * shared local capture (helpers/resend.ts), so nothing leaves the machine.
+ * and the real issue-filing orchestration; only the GitHub transport is injected, and the EMAIL binding is the
+ * shared local capture (helpers/cloudflare-email.ts), so nothing leaves the machine.
  *
  * Why the recovery half matters: prepare refuses a lagging tag BEFORE Step 2 creates the dataset,
  * so the row has no `datasets` row behind it. The leftover-state rule answers `not_found_dataset`
@@ -36,8 +36,8 @@ import {
   runRetryTick,
 } from "../src/services/import-retry";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { withFakeResend } from "./helpers/resend";
 
 /** The CLI's refusal line as the prepare reporter posts it (the wording test/import-tag-pin.test.ts raises). */
 const MIRROR_LAG = `${OPENNEURO_MIRROR_LAG_MARKER} ds004362: upstream tag 1.0.2 is not on github.com/OpenNeuroDatasets/ds004362 yet. Nothing was created; the retry engine retries it.`;
@@ -78,7 +78,7 @@ function prodEnv(db: Database): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "production",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as unknown as Bindings;
 }
@@ -149,12 +149,12 @@ describe("a mirror lag mails no one", () => {
     // The control: same path, a reason that is not exempt.
     seedFailedRow(db, "on004364", "Failed to clone: fatal: repository not found");
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await runImportRecovery(realD1(db), prodEnv(db), "on004362");
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(0);
+      expect(calls).toHaveLength(0);
 
       await runImportRecovery(realD1(db), prodEnv(db), "on004364");
-      expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+      expect(calls).toHaveLength(1);
     });
   });
 });

@@ -182,7 +182,7 @@ export function isZarrRepresentation(
 }
 
 /** A neuroschema `record` document, passed through unchanged, or null. */
-export const neuroschemaRecordSchema = z.record(z.unknown()).nullable();
+export const neuroschemaRecordSchema = z.record(z.string(), z.unknown()).nullable();
 
 export const openedSchema = z
   .object({

@@ -26,6 +26,7 @@
  */
 
 import { z } from "zod";
+import { isoDateTime } from "../../../../shared/contract/iso-datetime.js";
 import { timingSafeEqual } from "../../lib/constant-time.js";
 import {
   PUSH_SOURCES,
@@ -84,7 +85,7 @@ export const SELECT_LAST_CHECK_SQL = "SELECT last_ok_at FROM job_heartbeats WHER
 /** `<kind>:<name>.<64 lowercase hex>`; the source's kind and name as the registry spells them. */
 const TOKEN_SHAPE = /^([a-z]+:[a-z0-9-]{1,64})\.([0-9a-f]{64})$/;
 
-const isoTime = z.string().datetime({ offset: true });
+const isoTime = isoDateTime({ offset: true });
 
 /** A report, as the module comment says. Strict: an unknown field is refused, not dropped. */
 export const PUSH_BODY = z

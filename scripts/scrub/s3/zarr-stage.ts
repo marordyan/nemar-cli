@@ -32,6 +32,7 @@
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { canonical } from "../../../shared/identifier-scan";
+import { publicStorageRoot, zarrPrefix } from "../../../shared/storage-location";
 import { type ZarrPlanFile, type ZarrVerifiedFile, parsePlan } from "../contract";
 import {
   AwsCliError,
@@ -253,7 +254,7 @@ export async function zarrStage(o: ZarrOptions): Promise<number> {
   for (const f of ["zarr-unknown-members.json"]) await rm(path.join(o.dir, f), { force: true });
 
   return withCtx(o, plan.bucket, async (ctx) => {
-    const prefix = `${plan.dataset}/zarr/`;
+    const prefix = zarrPrefix(publicStorageRoot(plan.dataset));
     const layout = zarrLayout(prefix, await listCurrentKeys(ctx, prefix));
     const docs = [...layout.roots, ...layout.nested];
     if (docs.length > o.maxDocs) {

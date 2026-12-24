@@ -11,7 +11,7 @@
  * Real engine: bun:sqlite behind realD1 with every migration applied, the real
  * admin router (authMiddleware + adminMiddleware, real hashed tokens), real zod
  * validation. ORCID's public API is orcid-mock (helpers/orcid-mock.ts) and
- * Resend a local `Bun.serve()` (helpers/resend.ts), so `fetchOrcidName`'s own
+ * mail a recording EMAIL binding, so `fetchOrcidName`'s own
  * parse runs on ORCID's response shapes, a failing record is a real HTTP
  * failure rather than a thrown stub, and any message the route tried to send
  * would land in the capture.
@@ -19,7 +19,7 @@
  * The load-bearing assertions are about restraint: a dry run writes nothing, a
  * one-part name is never guessed at, and no run, apply or not, writes a
  * verification code or mails anybody (AGENTS.md -- the dev D1 holds roughly
- * 609 real addresses behind a live Resend key).
+ * 609 real addresses behind a live EMAIL binding).
  */
 
 import type { Database } from "bun:sqlite";
@@ -29,9 +29,9 @@ import { adminRoutes } from "../src/routes/admin";
 import { hashApiKey } from "../src/services/token";
 import { USERNAME_SUFFIX_LIMIT } from "../src/services/username";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { useOrcidMock, useOrcidOutage } from "./helpers/orcid-mock";
-import { withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "backfill-usernames-admin-key-0123456789abcd";
 
@@ -53,7 +53,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "test",
     ORCID_PUB_API_BASE: pubBase,
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     // What the fence lets through in a non-production environment: the
     // synthetic domain only. An @domain entry admits nothing outside the
     // reserved test domains, so a real domain could be listed only address
@@ -119,8 +119,7 @@ function seedCandidate(email: string, options: CandidateOptions = {}): number {
  * Needed by the no-mail tests: outside production the mail fence echoes a code
  * for a synthetic `@nemar.test` target instead of sending it, so a send the
  * route attempted would never reach the capture. Declaring production takes
- * that fence out of the way, with `api.resend.com` still redirected to the
- * local server by helpers/resend.ts, so nothing leaves the machine.
+ * that fence out of the way, with the EMAIL binding recording all mail.
  */
 function prodEnv(): Bindings {
   return { ...env(), ENVIRONMENT: "production" } as Bindings;
@@ -171,7 +170,7 @@ describe("backfill-usernames: dry run", () => {
   test("reports the exact usernames apply would assign, and writes nothing", async () => {
     const id = seedCandidate("ada@nemar.test");
 
-    const body = await (await withFakeResend(() => run())).json();
+    const body = await (await withMailCapture(() => run())).json();
     expect(body.apply).toBe(false);
     expect(body.would_assign).toBe(1);
     expect(body.assigned).toBe(0);
@@ -190,7 +189,7 @@ describe("backfill-usernames: dry run", () => {
   test("a dry run sends nothing at all", async () => {
     seedCandidate("ada@nemar.test");
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await run();
       return captured;
     });
@@ -202,7 +201,7 @@ describe("backfill-usernames: apply", () => {
   test("assigns the suggested username and audits the batch", async () => {
     const id = seedCandidate("ada@nemar.test", { email_verified: 1 });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.assigned).toBe(1);
     expect(usernameOf(id)).toBe("alovelace");
     expect(body.remaining).toBe(0);
@@ -257,7 +256,7 @@ describe("backfill-usernames: apply", () => {
       email_verified: 1,
     });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.assigned).toBe(2);
     expect(usernameOf(first)).toBe("alovelace");
     expect(usernameOf(second)).toBe("alovelace-2");
@@ -267,7 +266,7 @@ describe("backfill-usernames: apply", () => {
     seedCandidate("ada@nemar.test");
     seedCandidate("alan@nemar.test", { given_name: "Alan", family_name: "Lovelace" });
 
-    const body = await (await withFakeResend(() => run())).json();
+    const body = await (await withMailCapture(() => run())).json();
     expect(body.results.map((r: { username: string }) => r.username)).toEqual([
       "alovelace",
       "alovelace-2",
@@ -280,7 +279,7 @@ describe("backfill-usernames: apply", () => {
     ).run();
     const id = seedCandidate("ada@nemar.test", { email_verified: 1 });
 
-    await withFakeResend(() => run({ apply: true }));
+    await withMailCapture(() => run({ apply: true }));
     // COLLATE NOCASE: `ALovelace` takes `alovelace`.
     expect(usernameOf(id)).toBe("alovelace-2");
   });
@@ -288,8 +287,8 @@ describe("backfill-usernames: apply", () => {
   test("a re-run walks forward instead of re-doing the batch", async () => {
     const id = seedCandidate("ada@nemar.test", { email_verified: 1 });
 
-    await withFakeResend(() => run({ apply: true }));
-    const second = await (await withFakeResend(() => run({ apply: true }))).json();
+    await withMailCapture(() => run({ apply: true }));
+    const second = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(second.scanned).toBe(0);
     expect(second.remaining).toBe(0);
     expect(usernameOf(id)).toBe("alovelace");
@@ -308,7 +307,7 @@ describe("backfill-usernames: rows it will not guess at", () => {
     for (let n = 2; n <= USERNAME_SUFFIX_LIMIT; n++) seedTaken(`alovelace-${n}`);
     const id = seedCandidate("ada@nemar.test", { email_verified: 1 });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
 
     expect(body.exhausted).toBe(1);
     expect(body.conflict).toBe(0);
@@ -328,7 +327,7 @@ describe("backfill-usernames: rows it will not guess at", () => {
     // make a perfectly plausible handle and is not this person's name.
     const id = seedCandidate("pemberly@nemar.test", { given_name: "Prince", family_name: null });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.single_name).toBe(1);
     expect(body.assigned).toBe(0);
     expect(body.results[0]).toMatchObject({ outcome: "single_name", given_name: "Prince" });
@@ -338,7 +337,7 @@ describe("backfill-usernames: rows it will not guess at", () => {
   test("no name at all is a different outcome from one name", async () => {
     seedCandidate("blank@nemar.test", { given_name: null, family_name: null });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.no_name).toBe(1);
     expect(body.single_name).toBe(0);
   });
@@ -352,7 +351,7 @@ describe("backfill-usernames: rows it will not guess at", () => {
       email_verified: 1,
     });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.assigned).toBe(1);
     expect(usernameOf(id)).toBe("alovelace");
   });
@@ -366,7 +365,7 @@ describe("backfill-usernames: rows it will not guess at", () => {
       orcid: "0000-0002-1825-0097",
     });
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(outage.calls).toBe(1);
     expect(body.lookup_failed).toBe(1);
     expect(body.no_name).toBe(0);
@@ -402,7 +401,7 @@ describe("backfill-usernames: sends no mail", () => {
       seedNamedButUnverified("named@nemar.test", "alovelace");
       const before = allCodes();
 
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const res = await run({ apply: true }, bindings());
         expect(res.status).toBe(200);
         return captured;
@@ -415,7 +414,7 @@ describe("backfill-usernames: sends no mail", () => {
     test(`${label}: a candidate it gives a username is not mailed`, async () => {
       const id = seedCandidate("ada@nemar.test");
 
-      const { body, calls } = await withFakeResend(async (captured) => {
+      const { body, calls } = await withMailCapture(async (captured) => {
         const b = await (await run({ apply: true }, bindings())).json();
         return { body: b, calls: captured };
       });
@@ -439,7 +438,7 @@ describe("backfill-usernames: sends no mail", () => {
       const id = seedCandidate("ada@nemar.test");
       const before = allCodes();
 
-      const { body, calls } = await withFakeResend(async (captured) => {
+      const { body, calls } = await withMailCapture(async (captured) => {
         const b = await (await run({}, bindings())).json();
         return { body: b, calls: captured };
       });
@@ -473,7 +472,7 @@ describe("backfill-usernames: sends no mail", () => {
     seedNamedButUnverified("named@nemar.test", "someone");
     seedCandidate("ada@nemar.test");
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(Object.keys(body).filter((k) => k.startsWith("verify"))).toEqual([]);
   });
 });
@@ -484,7 +483,7 @@ describe("backfill-usernames: batching", () => {
     seedCandidate("b@nemar.test", { given_name: "Ben", family_name: "Bishop" });
     seedCandidate("c@nemar.test", { given_name: "Cleo", family_name: "Carver" });
 
-    const body = await (await withFakeResend(() => run({ apply: true, limit: 2 }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true, limit: 2 }))).json();
     expect(body.scanned).toBe(2);
     expect(body.assigned).toBe(2);
     expect(body.remaining).toBe(1);
@@ -494,7 +493,7 @@ describe("backfill-usernames: batching", () => {
     const id = seedCandidate("gone@nemar.test");
     db.query("UPDATE users SET deleted_at = datetime('now') WHERE id = ?").run(id);
 
-    const body = await (await withFakeResend(() => run({ apply: true }))).json();
+    const body = await (await withMailCapture(() => run({ apply: true }))).json();
     expect(body.scanned).toBe(0);
     expect(body.remaining).toBe(0);
   });
@@ -519,7 +518,7 @@ describe("backfill-usernames: batching", () => {
        BEGIN SELECT RAISE(ABORT, 'claim blocked for this row'); END`,
     );
 
-    const res = await withFakeResend(() => run({ apply: true }));
+    const res = await withMailCapture(() => run({ apply: true }));
     // NOT a 500: the batch completed, one row did not.
     expect(res.status).toBe(200);
     const body = await res.json();

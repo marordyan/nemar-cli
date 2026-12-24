@@ -154,6 +154,38 @@ describe("nemar admin users keys create", () => {
 });
 
 describe("nemar admin users keys list", () => {
+  test("marks each shared-name row in the target account's list", async () => {
+    seedAuthenticatedConfig();
+    const key = {
+      prefix: "nm_abcd...",
+      created_at: "2026-09-01T00:00:00Z",
+      last_used_at: null,
+      current: false,
+    };
+    const server = startServer({
+      keys: [
+        { ...key, id: 1, name: "svc-job", name_live_count: 2 },
+        { ...key, id: 2, name: "svc-job", name_live_count: 2 },
+        { ...key, id: 3, name: "other-job", name_live_count: 1 },
+        { ...key, id: 4, name: null },
+      ],
+    });
+    try {
+      const result = await runCli(["admin", "users", "keys", "list", "svc-account"], server.url);
+      expect(result.exitCode).toBe(0);
+      const lines = result.stdout.split("\n");
+      expect(lines.filter((line) => /^ {2}#\d+ /.test(line))).toEqual([
+        "  #1 svc-job (2 live keys share this name)",
+        "  #2 svc-job (2 live keys share this name)",
+        "  #3 other-job",
+        "  #4 (unnamed)",
+      ]);
+      expect(result.stdout).not.toContain("Signing in again on a machine");
+    } finally {
+      server.stop();
+    }
+  });
+
   test("lists the target account's keys", async () => {
     seedAuthenticatedConfig();
     const server = startServer({

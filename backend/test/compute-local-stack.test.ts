@@ -6,8 +6,8 @@
  * record does (for `--seed-from-catalog`, so no case needs the network).
  *
  * What is pinned, each with a test of its own:
- *  - the stack binds loopback only (its API and its S3 stand-in are unreachable on the machine's other
- *    address), refuses any other host, a tag instead of a digest, and a live or reserved dataset id
+ *  - the stack binds its API and S3 stand-in to loopback only, refuses any other host,
+ *    a tag instead of a digest, and a live or reserved dataset id
  *    before it creates anything;
  *  - the state is private: every file is mode 0600 and every directory 0700, `s3.json` holds two random
  *    values and not the test stand-in's public defaults, and the banner prints no key;
@@ -39,7 +39,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { connect } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
 import { resultsOutputKey } from "../../shared/contract/compute-launch";
@@ -86,16 +86,6 @@ afterAll(() => {
   for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
 });
 
-/** An address of this machine that is not loopback, or null when it has none. */
-function otherAddress(): string | null {
-  for (const list of Object.values(networkInterfaces())) {
-    for (const { family, internal, address } of list ?? []) {
-      if (family === "IPv4" && !internal) return address;
-    }
-  }
-  return null;
-}
-
 /**
  * The addresses something in this process listens on at `port`, read from the operating system
  * (`lsof`), as `127.0.0.1` or `*` (every interface); empty when `lsof` is not available.
@@ -118,10 +108,12 @@ async function listeningOn(port: number): Promise<string[]> {
   }
 }
 
-/** Whether something answers a TCP connection at `host:port` within a second. */
-async function reachable(host: string, port: number): Promise<boolean> {
+/** Whether something answers on loopback within a second. */
+async function reachable(port: number): Promise<boolean> {
   try {
-    const res = await fetch(`http://${host}:${port}/health`, { signal: AbortSignal.timeout(1000) });
+    const res = await fetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(1000),
+    });
     await res.arrayBuffer();
     return true;
   } catch {
@@ -288,7 +280,7 @@ describe("the S3 stand-in", () => {
       expect(standin.url).toBe(`http://127.0.0.1:${port}`);
       expect(standin.accessKeyId).toBe("given-access-key");
       expect(standin.secretAccessKey).toBe("given-secret-key");
-      expect(await reachable("127.0.0.1", port)).toBe(true);
+      expect(await reachable(port)).toBe(true);
     } finally {
       standin.stop();
     }
@@ -1354,6 +1346,7 @@ describe("the command line", () => {
   }
 
   test("serve prints the banner, answers /health on the printed port, and binds loopback", async () => {
+    if (process.env.CI) expect(Bun.which("lsof")).not.toBeNull();
     const state = join(fresh("serve"), "state");
     const s = await serve(state, ["--seed-fixture"]);
     try {
@@ -1364,8 +1357,6 @@ describe("the command line", () => {
         const bound = await listeningOn(port);
         if (Bun.which("lsof")) expect(bound.length).toBeGreaterThan(0);
         for (const address of bound) expect(address).toBe("127.0.0.1");
-        const lan = otherAddress();
-        if (lan !== null) expect(await reachable(lan, port)).toBe(false);
       }
       const health = await call(`http://127.0.0.1:${s.port}`, "GET", "/health");
       expect(health.status).toBe(200);
@@ -1413,8 +1404,8 @@ describe("the command line", () => {
       expect(await first.finish("SIGHUP")).toBe(0);
     }
     // Closed: nothing answers on the old ports.
-    expect(await reachable("127.0.0.1", first.port)).toBe(false);
-    expect(await reachable("127.0.0.1", first.s3Port)).toBe(false);
+    expect(await reachable(first.port)).toBe(false);
+    expect(await reachable(first.s3Port)).toBe(false);
 
     const second = await serve(state);
     try {

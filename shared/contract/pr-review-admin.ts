@@ -156,7 +156,7 @@ export interface QueueEntry {
   review_current: boolean | null;
   /** What the review of ANOTHER commit concluded, when `review_current` is false. Null if it gave no verdict. */
   stale_verdict: ReadVerdict | null;
-  /** The BIDS validation check (`Run BIDS Validation`, pinned to the NEMAR App; `bids-validation` on a legacy repo). */
+  /** The BIDS validation check (`Run BIDS Validation`, pinned to the NEMAR App). */
   bids: CheckState;
   /** The `version-check` check. */
   version: CheckState;

@@ -132,9 +132,12 @@ async function warm(): Promise<string> {
   const key = publicGateKey(env(), ID);
   await cache.put(
     new Request(key),
-    new Response(JSON.stringify({ dataset_id: ID, visibility: "public" }), {
-      headers: { "Cache-Control": "public, max-age=604800" },
-    }),
+    new Response(
+      JSON.stringify({ dataset_id: ID, visibility: "public", storage_location: "public" }),
+      {
+        headers: { "Cache-Control": "public, max-age=604800" },
+      },
+    ),
   );
   return key;
 }

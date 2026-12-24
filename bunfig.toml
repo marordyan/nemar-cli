@@ -10,4 +10,4 @@ pathIgnorePatterns = ["test/scrub/**"]
 # can be answered by another process's listener on the same port (the file says how).
 # And every test process gets a temporary NEMAR_CONFIG_DIR unless it set one, so no test touches
 # the real ~/.config/nemar (test/helpers/config-dir-preload.ts, #1349).
-preload = ["./test/helpers/loopback-serve-preload.ts", "./test/helpers/config-dir-preload.ts"]
+preload = ["./test/helpers/loopback-serve-preload.ts", "./test/helpers/config-dir-preload.ts", "./test/helpers/network-guard-preload.ts"]

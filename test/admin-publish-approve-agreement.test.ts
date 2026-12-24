@@ -25,7 +25,7 @@
  * rejects.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout. It needs the Worker's review gate
  * (`backend/src/services/publication-review-gate.ts`), which refuses with the shared words.
  */

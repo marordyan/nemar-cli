@@ -31,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn, which } from "bun";
+import { isAnnexObjectName } from "../shared/annex-key";
 import { configureS3RemoteArgs } from "../src/lib/git-annex/s3-remote";
 import { makeScratch } from "./helpers/annex-repo";
 import { toolOrFail } from "./scrub/helpers/require-tools";
@@ -190,6 +191,14 @@ async function sh(cmd: string[], cwd: string): Promise<Observed> {
     proc.exited,
   ]);
   return { requests: [], exitCode, stderr };
+}
+
+/** What a command that has to succeed prints. */
+async function printed(cmd: string[], cwd: string): Promise<string> {
+  const proc = spawn({ cmd, cwd, env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const [out, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  if (exitCode !== 0) throw new Error(`${cmd.join(" ")} ended with ${exitCode}`);
+  return out;
 }
 
 async function must(cmd: string[], cwd: string): Promise<void> {
@@ -597,5 +606,112 @@ describe.skipIf(!annexInstalled)("what git-annex sends to S3", () => {
     expect(lines[0]).toContain(" bucket=real ");
     expect(lines[0]).not.toContain("bucket=empty");
     expect(statSync(join(repo, "e.bin")).size).toBe(4096);
+  });
+
+  // What a promotion takes for a data file's name, and what the job that deletes staged copies does (ADR 0194).
+  describe("the name of every object it stores is one isAnnexObjectName knows", () => {
+    const web = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: () => new Response("from the web"),
+    });
+    afterAll(() => web.stop(true));
+    const host = `http://127.0.0.1:${web.port}`;
+    /** The keys of a repository's files, and the names its remote stored in the meantime. */
+    const keyOf = async (repo: string, file: string) =>
+      (await printed(annex("find", "--include=*", "--format=${key}", file), repo)).trim();
+    const stored = (bucket: string) =>
+      s3
+        .keys(bucket, "")
+        .map((key) => key.slice(PREFIX.length + 1))
+        .filter((name) => name !== "annex-uuid");
+
+    test("a WORM key's folders, and the chunks of a file", async () => {
+      const repo = await newRepo("names");
+      mkdirSync(join(repo, "sub", "deep dir"), { recursive: true });
+      writeFileSync(join(repo, "sub", "deep dir", "a%b.edf"), "in a folder");
+      writeFileSync(join(repo, "chunked.edf"), "0123456789".repeat(3));
+      await must(annex("add", "-q", "--backend=WORM", "sub"), repo);
+      await must(annex("add", "-q", "--backend=SHA256E", "chunked.edf"), repo);
+      await must(annex("initremote", REMOTE, ...remoteArgs("names"), "chunk=10B"), repo);
+      await must(annex("copy", "--to", REMOTE, "."), repo);
+      const names = stored("names");
+      expect(names.filter((name) => !isAnnexObjectName(name))).toEqual([]);
+      expect(
+        names.filter((name) => /^SHA256E-s30-S10-C[1-9]\d*--/.test(name)).length,
+      ).toBeGreaterThan(2);
+      expect(names).toContainEqual(
+        expect.stringMatching(/^WORM-s11-m\d+-S10-C1--sub\/deep,32dir\/a%b\.edf$/),
+      );
+    });
+
+    test("an address, slashes and all: what addurl makes, a VURL key and a URL key", async () => {
+      const repo = await newRepo("addresses");
+      await must(annex("initremote", REMOTE, ...remoteArgs("addresses"), "chunk=10B"), repo);
+      // `addurl` alone makes a URL key in some versions and a VURL key in others.
+      await must(annex("addurl", "-q", "--fast", "--file=plain", `${host}/d/a.edf`), repo);
+      await must(
+        annex("addurl", "-q", "--relaxed", "--verifiable", "--file=vurl", `${host}/d//b.edf`),
+        repo,
+      );
+      const url = `URL-s12--${host}/e/c.edf`;
+      await must(annex("fromkey", "-q", "--force", url, "url"), repo);
+      await must(annex("registerurl", "-q", url, `${host}/e/c.edf`), repo);
+      const files = ["plain", "vurl", "url"];
+      await must(annex("get", "-q", ...files), repo);
+      await must(annex("copy", "--to", REMOTE, ...files), repo);
+
+      const keys = await Promise.all(files.map((file) => keyOf(repo, file)));
+      expect(keys[0]).toMatch(/^V?URL-s12--http:\/\/127\.0\.0\.1:\d+\/d\/a\.edf$/);
+      expect(keys[1]).toBe(`VURL--${host}/d//b.edf`);
+      expect(keys[2]).toBe(url);
+      // Stored under the key as it is, and whole.
+      expect(stored("addresses").sort()).toEqual([...keys].sort());
+      expect(keys.filter((key) => !isAnnexObjectName(key))).toEqual([]);
+    });
+
+    test("no backend that names a file by a digest writes a slash; an external one may", async () => {
+      const bin = join(scratch.root, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "git-annex-backend-XTEST"),
+        `#!/bin/sh
+while read cmd rest; do
+  case "$cmd" in
+    GETVERSION) echo VERSION 1 ;;
+    CANVERIFY) echo CANVERIFY-NO ;;
+    ISSTABLE) echo ISSTABLE-YES ;;
+    ISCRYPTOGRAPHICALLYSECURE) echo ISCRYPTOGRAPHICALLYSECURE-NO ;;
+    GENKEY) echo "GENKEY-SUCCESS XTEST-s5--a/b" ;;
+  esac
+done
+`,
+        { mode: 0o755 },
+      );
+      const before = env.PATH;
+      env.PATH = `${bin}:${before}`;
+      try {
+        const repo = await newRepo("backends");
+        await must(annex("initremote", REMOTE, ...remoteArgs("backends")), repo);
+        mkdirSync(join(repo, "sub"));
+        const about = await printed(annex("version"), repo);
+        const all = /^key\/value backends: (.*)$/m.exec(about)?.[1]?.split(" ") ?? [];
+        // These need another command, or no file: the test above, and git-remote-annex.
+        const digests = all.filter((b) => !/^(?:WORM|URL|VURL|GITBUNDLE|GITMANIFEST|X.*)$/.test(b));
+        expect(digests.length).toBeGreaterThan(20);
+        for (const backend of [...digests, "XTEST"]) {
+          const file = join("sub", `a ${backend}.ed f`);
+          writeFileSync(join(repo, file), backend === "XTEST" ? "XTEST" : `bytes of ${backend}`);
+          await must(annex("add", "-q", `--backend=${backend}`, file), repo);
+        }
+        await must(annex("copy", "--to", REMOTE, "."), repo);
+        const names = stored("backends");
+        expect(names).toHaveLength(digests.length + 1);
+        expect(names.filter((name) => !isAnnexObjectName(name))).toEqual([]);
+        expect(names.filter((name) => name.includes("/"))).toEqual(["XTEST-s5--a/b"]);
+      } finally {
+        env.PATH = before as string;
+      }
+    });
   });
 });

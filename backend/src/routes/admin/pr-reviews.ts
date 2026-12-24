@@ -35,13 +35,13 @@
  * runs every matching handler in registration order would let `authors` be read as a dataset id.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { z } from "zod";
 import type {
   SetOverrideRequest,
   WaiveNamingRequest,
 } from "../../../../shared/contract/pr-review-admin";
+import { zValidator } from "../../middleware/validator";
 import { isValidDatasetId } from "../../services/datasetId";
 import {
   QueueError,

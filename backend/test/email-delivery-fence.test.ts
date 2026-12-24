@@ -1,7 +1,7 @@
 /**
  * Tests for the non-production email delivery fence (issue #957): dev D1 is
  * not purged of the `users` table (roughly 609 real addresses, see
- * AGENTS.md) and the dev worker holds a live RESEND_API_KEY, so a manual
+ * AGENTS.md) and the dev worker holds a live EMAIL binding, so a manual
  * send (a per-user transactional email, or `nemar admin notify`'s group
  * broadcast) must not be able to reach a real address outside production.
  *
@@ -14,10 +14,7 @@
  *     sendRevocationEmail -- not a hand-copied re-implementation): a
  *     suppressed send never reaches the network and rejects with
  *     DevEmailFenceError; an allowed send passes the fence and reaches the
- *     real fetch boundary. The Resend host is redirected to a local
- *     Bun.serve() instance rather than mocked, mirroring
- *     zarr-index-v3.test.ts's `getZarrIndex` boundary-redirect pattern --
- *     fetch itself stays real, only its target moves off the live internet.
+ *     EMAIL binding, captured in memory.
  *   - sendBroadcast's fence (services/broadcast.ts): the SAME predicate,
  *     applied per-recipient to a batch before any chunk is built, so
  *     `nemar admin notify` -- the highest-blast-radius manual flow -- gets
@@ -46,8 +43,8 @@ import {
   redactRecipient,
   sendRevocationEmail,
 } from "../src/services/email";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { withFakeResend } from "./helpers/resend";
 
 /** The ignored-entry note, spelled out here so a test fails if the wording drifts. */
 const IGNORED_ENTRY_NOTE =
@@ -256,15 +253,14 @@ describe("redactRecipient", () => {
 
 // ---------------------------------------------------------------------------
 // sendEmail's fence, driven through the real sendRevocationEmail wrapper.
-// withFakeResend (helpers/resend.ts) redirects api.resend.com to a local
-// Bun.serve() instance so an ALLOWED send's fetch is real, not mocked -- only
-// its target moves off the live internet.
+// withMailCapture records what reaches the EMAIL binding after the real delivery fence.
 // ---------------------------------------------------------------------------
 
 describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
-  test("SUPPRESSED: non-production + non-allowlisted recipient rejects with DevEmailFenceError and never reaches the network", async () => {
-    await withFakeResend(async (calls) => {
+  test("SUPPRESSED: non-production + non-allowlisted recipient rejects with DevEmailFenceError and never reaches the binding", async () => {
+    await withMailCapture(async (calls) => {
       const env: EmailDeliveryEnv = {
+        EMAIL: CAPTURE_EMAIL,
         ENVIRONMENT: "development",
         DEV_EMAIL_ALLOWLIST: "@nemar.test,testAdmin@nemar.org",
       };
@@ -272,7 +268,6 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
         sendRevocationEmail(
           "real-user@gmail.com",
           "realuser",
-          "fake-resend-key",
           "NEMAR <noreply@nemar.org>",
           undefined,
           false,
@@ -284,14 +279,9 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
   });
 
   test("SUPPRESSED: an unset deliveryEnv also refuses (fails closed, not open)", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await expect(
-        sendRevocationEmail(
-          "real-user@gmail.com",
-          "realuser",
-          "fake-resend-key",
-          "NEMAR <noreply@nemar.org>",
-        ),
+        sendRevocationEmail("real-user@gmail.com", "realuser", "NEMAR <noreply@nemar.org>"),
       ).rejects.toBeInstanceOf(DevEmailFenceError);
       expect(calls.length).toBe(0);
     });
@@ -312,15 +302,15 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
     for (const { allowlist, to, redacted } of ignoredEntryCases) {
       test(`SUPPRESSED: ENVIRONMENT=${environment} with ${allowlist} refuses ${to}, and the warning says the entry is ignored`, async () => {
         const warnings = await captureWarnings(async () => {
-          await withFakeResend(async (calls) => {
+          await withMailCapture(async (calls) => {
             const env: EmailDeliveryEnv = {
+              EMAIL: CAPTURE_EMAIL,
               ENVIRONMENT: environment,
               DEV_EMAIL_ALLOWLIST: allowlist,
             };
             const sent = sendRevocationEmail(
               to,
               "someone",
-              "fake-resend-key",
               "NEMAR <noreply@nemar.org>",
               undefined,
               false,
@@ -344,8 +334,9 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
     test(`SUPPRESSED: ENVIRONMENT=${environment} refuses a smuggled second address with zero provider calls`, async () => {
       for (const recipient of SMUGGLED_RECIPIENTS) {
         await captureWarnings(async () => {
-          await withFakeResend(async (calls) => {
+          await withMailCapture(async (calls) => {
             const env: EmailDeliveryEnv = {
+              EMAIL: CAPTURE_EMAIL,
               ENVIRONMENT: environment,
               DEV_EMAIL_ALLOWLIST: "@nemar.test",
             };
@@ -353,7 +344,6 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
               sendRevocationEmail(
                 recipient,
                 "someone",
-                "fake-resend-key",
                 "NEMAR <noreply@nemar.org>",
                 undefined,
                 false,
@@ -370,8 +360,9 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
   for (const allowlist of ["@nemar.test,person@nemar.org,@NEMAR.EXAMPLE"]) {
     test(`SUPPRESSED: ${allowlist} holds no ignored entry, so the warning carries no note`, async () => {
       const warnings = await captureWarnings(async () => {
-        await withFakeResend(async () => {
+        await withMailCapture(async () => {
           const env: EmailDeliveryEnv = {
+            EMAIL: CAPTURE_EMAIL,
             ENVIRONMENT: "development",
             DEV_EMAIL_ALLOWLIST: allowlist,
           };
@@ -379,7 +370,6 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
             sendRevocationEmail(
               "real-user@gmail.com",
               "realuser",
-              "fake-resend-key",
               "NEMAR <noreply@nemar.org>",
               undefined,
               false,
@@ -393,43 +383,42 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
     });
   }
 
-  test("ALLOWED: an allow-listed recipient on a non-production env passes the fence and reaches the network", async () => {
-    await withFakeResend(async (calls) => {
+  test("ALLOWED: an allow-listed recipient on a non-production env passes the fence and reaches the binding", async () => {
+    await withMailCapture(async (calls) => {
       const env: EmailDeliveryEnv = {
+        EMAIL: CAPTURE_EMAIL,
         ENVIRONMENT: "development",
         DEV_EMAIL_ALLOWLIST: "testAdmin@nemar.org",
       };
       await sendRevocationEmail(
         "testAdmin@nemar.org",
         "testAdmin",
-        "fake-resend-key",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
         env,
       );
       expect(calls.length).toBe(1);
-      expect(calls[0].path).toBe("/emails");
-      const sent = calls[0].body as { to: string[] };
-      expect(sent.to).toEqual(["testAdmin@nemar.org"]);
+      expect(typeof calls[0].to).toBe("string");
+      const sent = calls[0];
+      expect(sent.to).toBe("testAdmin@nemar.org");
     });
   });
 
   test("ALLOWED: production bypasses the allow-list entirely", async () => {
-    await withFakeResend(async (calls) => {
-      const env: EmailDeliveryEnv = { ENVIRONMENT: "production" };
+    await withMailCapture(async (calls) => {
+      const env: EmailDeliveryEnv = { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL };
       await sendRevocationEmail(
         "real-user@gmail.com",
         "realuser",
-        "fake-resend-key",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
         env,
       );
       expect(calls.length).toBe(1);
-      const sent = calls[0].body as { to: string[] };
-      expect(sent.to).toEqual(["real-user@gmail.com"]);
+      const sent = calls[0];
+      expect(sent.to).toBe("real-user@gmail.com");
     });
   });
 });
@@ -438,8 +427,7 @@ describe("sendEmail delivery fence (via sendRevocationEmail)", () => {
 // sendBroadcast's fence (services/broadcast.ts) -- the highest-blast-radius
 // manual flow (`nemar admin notify`, up to a whole recipient group in one
 // call). Real D1 (bun:sqlite behind realD1, every migration applied) for
-// the broadcast_emails audit write; the Resend batch endpoint is redirected
-// exactly like the sendEmail tests above.
+// the broadcast_emails audit write and the same binding recorder as above.
 // ---------------------------------------------------------------------------
 
 function seedSender(db: Database): number {
@@ -455,18 +443,18 @@ function seedSender(db: Database): number {
 }
 
 describe("sendBroadcast delivery fence", () => {
-  test("a mixed batch sends only to allow-listed recipients; suppressed ones are counted, not attempted", async () => {
+  test("a mixed broadcast sends only to allow-listed recipients; suppressed ones are counted, not attempted", async () => {
     const db = freshDb();
     const sentById = seedSender(db);
     const env: EmailDeliveryEnv = {
+      EMAIL: CAPTURE_EMAIL,
       ENVIRONMENT: "development",
       DEV_EMAIL_ALLOWLIST: "testAdmin@nemar.org,testOwner@nemar.org",
     };
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const result = await sendBroadcast(
         realD1(db),
-        "fake-resend-key",
         "NEMAR <noreply@nemar.org>",
         {
           sentById,
@@ -490,24 +478,27 @@ describe("sendBroadcast delivery fence", () => {
       expect(result.failure_count).toBe(0);
       expect(result.failed_recipients).toEqual([]);
 
-      // Exactly one batch call, to only the two allow-listed recipients.
-      expect(calls.length).toBe(1);
-      expect(calls[0].path).toBe("/emails/batch");
-      const sentTo = (calls[0].body as Array<{ to: string[] }>).map((item) => item.to[0]);
+      // Each binding call sends to one address.
+      expect(calls.length).toBe(2);
+      expect(calls.every((message) => typeof message.to === "string")).toBe(true);
+      const sentTo = calls.map((message) => message.to);
       expect(sentTo.sort()).toEqual(["testAdmin@nemar.org", "testOwner@nemar.org"]);
     });
   });
 
-  test("an all-suppressed batch makes zero network calls and reports the full count as suppressed", async () => {
+  test("an all-suppressed broadcast makes zero binding calls and reports the full count as suppressed", async () => {
     const db = freshDb();
     const sentById = seedSender(db);
-    const env: EmailDeliveryEnv = { ENVIRONMENT: "development", DEV_EMAIL_ALLOWLIST: "@nemar.org" };
+    const env: EmailDeliveryEnv = {
+      ENVIRONMENT: "development",
+      DEV_EMAIL_ALLOWLIST: "@nemar.org",
+      EMAIL: CAPTURE_EMAIL,
+    };
 
     const warnings = await captureWarnings(() =>
-      withFakeResend(async (calls) => {
+      withMailCapture(async (calls) => {
         const result = await sendBroadcast(
           realD1(db),
-          "fake-resend-key",
           "NEMAR <noreply@nemar.org>",
           {
             sentById,
@@ -536,12 +527,11 @@ describe("sendBroadcast delivery fence", () => {
   test("production sends a broadcast to every recipient, suppressed_count 0", async () => {
     const db = freshDb();
     const sentById = seedSender(db);
-    const env: EmailDeliveryEnv = { ENVIRONMENT: "production" };
+    const env: EmailDeliveryEnv = { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL };
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const result = await sendBroadcast(
         realD1(db),
-        "fake-resend-key",
         "NEMAR <noreply@nemar.org>",
         {
           sentById,
@@ -557,7 +547,7 @@ describe("sendBroadcast delivery fence", () => {
 
       expect(result.suppressed_count).toBe(0);
       expect(result.recipient_count).toBe(2);
-      expect(calls.length).toBe(1);
+      expect(calls.length).toBe(2);
     });
   });
 });

@@ -3,7 +3,7 @@
  *
  * Real engine only: bun:sqlite behind realD1 with every migration applied (0151 among them), the
  * real auth middleware, and the real dataset, admin and webhook routes through Hono. GitHub is a
- * `Bun.serve()` stand-in for api.github.com (NEMAR_GITHUB_API_URL); Resend is `withFakeResend`,
+ * `Bun.serve()` stand-in for api.github.com (NEMAR_GITHUB_API_URL); mail is recorded by `withMailCapture`,
  * which moves only the destination of the real `services/email.ts` fetch, so a mail a test reads
  * is the mail the Worker built and nothing leaves the machine.
  *
@@ -23,6 +23,7 @@ import { AUTO_DENY_AUDIT_ACTION, resubmissionNoteUnreadable } from "../../shared
 import { mailPublicationRequest } from "../src/services/identifier-screen";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { SCREENED_HEAD, mainRefAnswer } from "./helpers/identifier-screen";
 import {
@@ -30,7 +31,6 @@ import {
   makePublicationReviewApp,
 } from "./helpers/publication-review-app";
 import { hookedD1 } from "./helpers/publication-review-harness";
-import { asSend, sendsTo, withFakeResend } from "./helpers/resend";
 
 const OWNER_KEY = "note-owner-key-0123456789abcdef0123456789abcdef0123";
 const ADMIN_KEY = "note-admin-key-0123456789abcdef0123456789abcdef0123";
@@ -97,7 +97,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_note_test",
     PRESCREEN_CALLBACK_SECRET: "note-callback-secret",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_note_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -265,7 +265,7 @@ describe("the request route keeps a note by one rule", () => {
   });
 
   test("a refused note sends no mail and starts no screen", async () => {
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       await requestWith("a".repeat(2001));
       await app.settled();
       return calls.length;
@@ -368,7 +368,7 @@ describe("the status answer says who denied, for the question the CLI asks", () 
 describe("administrators see the note where they see the request", () => {
   const NOTE = "I fixed the README.\nThe <b>license</b> is CC0 & stated.";
 
-  test("the list row and the review detail carry the note and the denial it answers", async () => {
+  test("the list row carries the note, and the review detail names the denial it answers", async () => {
     const denied = seedEnded("denied");
     await requestWith(NOTE);
 
@@ -377,12 +377,48 @@ describe("administrators see the note where they see the request", () => {
       (r) => r.status === "requested",
     );
     expect(mine?.resubmission_note).toBe(NOTE);
-    expect(mine?.previous_request_id).toBe(denied);
+    expect(mine && "previous_request_id" in mine).toBe(false);
 
     const detail = await call("GET", `/admin/publish/${DATASET}/review`, { key: ADMIN_KEY });
     expect(detail.status).toBe(200);
     expect(detail.body.resubmission_note).toBe(NOTE);
     expect(detail.body.previous_request_id).toBe(denied);
+  });
+
+  test("a stored link to another dataset's denial is absent from the list and unresolved in detail", async () => {
+    seedEnded("denied");
+    await requestWith(NOTE);
+    const otherDataset = "nm000471";
+    db.run(
+      `INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility, is_sandbox, github_repo)
+       VALUES (?, 'Another dataset', ?, 'active', 'private', 0, ?)`,
+      [otherDataset, ownerId, `nemarDatasets/${otherDataset}`],
+    );
+    const otherDenial = db
+      .query<{ id: number }, [string, number, number]>(
+        `INSERT INTO publication_requests (dataset_id, requested_by, status, denied_at, denied_by, denied_reason)
+         VALUES (?, ?, 'denied', datetime('now'), ?, 'README missing') RETURNING id`,
+      )
+      .get(otherDataset, ownerId, adminId);
+    if (!otherDenial) throw new Error("Failed to seed the other dataset's denial");
+    const requestId = lastRow().id;
+    db.run("UPDATE publication_requests SET previous_request_id = ? WHERE id = ?", [
+      otherDenial.id,
+      requestId,
+    ]);
+
+    const list = await call("GET", "/admin/publish/requests", { key: ADMIN_KEY });
+    expect(list.status).toBe(200);
+    const mine = (list.body.requests as Array<Record<string, unknown>>).find(
+      (r) => r.id === requestId,
+    );
+    expect(mine?.resubmission_note).toBe(NOTE);
+    expect(mine && "previous_request_id" in mine).toBe(false);
+
+    const detail = await call("GET", `/admin/publish/${DATASET}/review`, { key: ADMIN_KEY });
+    expect(detail.status).toBe(200);
+    expect(detail.body.previous_request_id).toBeNull();
+    expect(detail.body.previous_denial).toMatchObject({ state: "link_missing" });
   });
 
   test("control: a request with no note reads null in both, not missing", async () => {
@@ -401,7 +437,7 @@ describe("administrators see the note where they see the request", () => {
 
 describe("the administrators' mail", () => {
   async function mailFor(note: string | undefined): Promise<{ html: string; text?: string }> {
-    const mail = await withFakeResend(async (calls) => {
+    const mail = await withMailCapture(async (calls) => {
       await requestWith(note);
       // The mail of a screened request goes when the screen reports; a request made for a
       // dataset the screen could not start is mailed at once. Either way it is the real mail
@@ -437,8 +473,12 @@ describe("the administrators' mail", () => {
     const { html, text } = await mailFor(undefined);
     expect(html).not.toContain("Depositor");
     expect(html).not.toContain("<blockquote");
-    // No note, no text part of our own: the mail is what it was before the note existed.
-    expect(text).toBeUndefined();
+    expect(typeof text).toBe("string");
+    expect(text?.trim()).not.toBe("");
+    expect(text).not.toContain("Depositor's note");
+    expect(text).not.toContain("Written by the depositor");
+    expect(text).not.toMatch(/^>/m);
+    expect(text).not.toContain("NEMAR-RESUBMISSION-NOTE-HERE");
   });
 
   test("the plain-text part quotes the note line by line, between a label line and a blank line", async () => {
@@ -465,7 +505,7 @@ describe("the administrators' mail", () => {
         },
       }),
     };
-    const mail = await withFakeResend(async (calls) => {
+    const mail = await withMailCapture(async (calls) => {
       await mailPublicationRequest(failing, {
         requestId: id,
         datasetId: DATASET,
@@ -483,7 +523,7 @@ describe("the administrators' mail", () => {
   test("mailPublicationRequest reads the note from the row whichever caller sends the mail", async () => {
     await requestWith("Read from the row");
     const id = lastRow().id;
-    const html = await withFakeResend(async (calls) => {
+    const html = await withMailCapture(async (calls) => {
       await mailPublicationRequest(env(), {
         requestId: id,
         datasetId: DATASET,
@@ -494,7 +534,7 @@ describe("the administrators' mail", () => {
       return sendsTo(calls, ADMIN_EMAIL)[0].html;
     });
     expect(html).toContain("Read from the row");
-    const without = await withFakeResend(async (calls) => {
+    const without = await withMailCapture(async (calls) => {
       await mailPublicationRequest(env(), {
         requestId: null,
         datasetId: DATASET,
@@ -509,16 +549,16 @@ describe("the administrators' mail", () => {
 
   test("a denial mail to the depositor never carries the note", async () => {
     await requestWith("Private words for the reviewer");
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       const denied = await call("POST", `/admin/publish/${DATASET}/deny`, {
         key: ADMIN_KEY,
         body: { reason: "README is missing" },
       });
       expect(denied.status).toBe(200);
       await app.settled();
-      return calls.filter((c) => c.path === "/emails").map(asSend);
+      return calls;
     });
-    const toOwner = sent.filter((m) => m.to.includes(OWNER_EMAIL));
+    const toOwner = sent.filter((m) => m.to === OWNER_EMAIL);
     expect(toOwner.length).toBeGreaterThan(0);
     for (const mail of sent) {
       expect(mail.subject).not.toContain("Private words");

@@ -13,10 +13,13 @@ import { join } from "node:path";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "../../src/db/migrations");
 
-function migrate(db: Database): Database {
-  for (const file of readdirSync(MIGRATIONS_DIR)
+function migrate(
+  db: Database,
+  files = readdirSync(MIGRATIONS_DIR)
     .filter((f) => f.endsWith(".sql"))
-    .sort()) {
+    .sort(),
+): Database {
+  for (const file of files) {
     db.exec(readFileSync(join(MIGRATIONS_DIR, file), "utf-8"));
   }
   return db;
@@ -29,7 +32,8 @@ function migrate(db: Database): Database {
 let template: Uint8Array | undefined;
 let templateWithForeignKeys: Uint8Array | undefined;
 
-export function freshDb(): Database {
+export function freshDb(files?: string[]): Database {
+  if (files !== undefined) return migrate(new Database(":memory:"), files);
   template ??= migrate(new Database(":memory:")).serialize();
   return Database.deserialize(template);
 }
@@ -87,7 +91,7 @@ export function openMigratedDb(
       );
     }
     db.exec(
-      `CREATE TABLE ${APPLIED_MIGRATIONS_TABLE} (file TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+      "CREATE TABLE _applied_migrations (file TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT (datetime('now')))",
     );
   }
   const recorded = new Set(
@@ -289,4 +293,41 @@ export function interceptingD1(
   batchHook?: (statements: readonly BatchedStatement[]) => void | Promise<void>,
 ): D1Database {
   return wrapD1(d1, hook, batchHook);
+}
+
+/**
+ * A D1 on which a statement, or a batch, fails when `hit` says yes to its SQL: before it took effect, or after, as
+ * when only the answer was lost.
+ */
+export function failingD1(
+  d1: D1Database,
+  when: "before" | "after",
+  hit: (sql: string) => boolean,
+): D1Database {
+  const once = async <T>(sql: string, run: () => Promise<T>): Promise<T> => {
+    const fails = hit(sql);
+    if (fails && when === "before") throw new Error("D1 did not answer (test)");
+    const result = await run();
+    if (fails) throw new Error("D1's answer was lost (test)");
+    return result;
+  };
+  return {
+    prepare(sql: string) {
+      const inner = d1.prepare(sql) as D1PreparedStatement & { __execForBatch(): unknown };
+      const api = {
+        bind(...values: unknown[]) {
+          inner.bind(...values);
+          return api;
+        },
+        run: () => once(sql, () => inner.run()),
+        first: () => once(sql, () => inner.first()),
+        all: () => once(sql, () => inner.all()),
+        __execForBatch: () => inner.__execForBatch(),
+        __batched: () => ({ sql }),
+      };
+      return api;
+    },
+    batch: (statements: Array<D1PreparedStatement & { __batched(): { sql: string } }>) =>
+      once(statements.map((s) => s.__batched().sql).join(";\n"), () => d1.batch(statements)),
+  } as unknown as D1Database;
 }

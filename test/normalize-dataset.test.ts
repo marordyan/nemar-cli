@@ -26,6 +26,7 @@ import {
   resolveSpecialRemoteUuid,
 } from "../src/lib/normalize-dataset";
 import { chmodTreeWritable } from "./helpers/annex-repo";
+import { startIsolatedCli } from "./helpers/isolated-cli";
 
 const UPSTREAM_GITATTRIBUTES = `* annex.backend=SHA256E
 **/.git* annex.largefiles=nothing
@@ -466,6 +467,59 @@ describe("the upload leg is swappable", () => {
     expect(uuid).toBe(fromGitAnnex.trim());
     expect(await resolveSpecialRemoteUuid(clone, "no-such-remote")).toBeNull();
   }, 180_000);
+
+  test.each([
+    ["staged", { prefix: "prepublish/on999999/objects" }],
+    ["in another bucket", { bucket: "nemar-dev" }],
+    ["in another region", { region: "us-west-2" }],
+  ])(
+    "--via-aws-cli refuses a dataset the server stores elsewhere: %s",
+    async (_name, elsewhere) => {
+      await addDirectoryRemote(clone, "nemar-s3");
+      // An `aws` that says it ran: it must not, because that is what writes.
+      const bin = mkdtempSync(join(tmpdir(), "nemar-ds-bin-"));
+      scratch.push(bin);
+      writeFileSync(join(bin, "aws"), `#!/bin/sh\necho "$*" >> '${bin}/aws.log'\nexit 1\n`);
+      chmodSync(join(bin, "aws"), 0o755);
+      const cli = startIsolatedCli(() =>
+        Response.json({
+          credentials: { access_key_id: "x", secret_access_key: "x", session_token: "x" },
+          s3: { bucket: "nemar", region: "us-east-2", prefix: "on999999/objects", ...elsewhere },
+        }),
+      );
+      try {
+        const plan = {
+          datasetId: "on999999",
+          datasetPath: clone,
+          files: await findUnannexedData(clone),
+          bytes: 300_000,
+          attributeFiles: [".gitattributes"],
+          pendingKeys: [],
+        };
+        const module = join(import.meta.dir, "../src/lib/normalize-dataset.ts");
+        const proc = Bun.spawn({
+          cmd: [
+            process.execPath,
+            "-e",
+            `const { normalizeDatasetRepo } = await import(${JSON.stringify(module)});
+           await normalizeDatasetRepo(${JSON.stringify(plan)}, { push: true, credentials: "ambient" });`,
+          ],
+          env: cli.env({ PATH: `${bin}:${process.env.PATH}` }),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const stderr = await new Response(proc.stderr).text();
+        expect(await proc.exited).not.toBe(0);
+        expect(stderr).toContain("--via-aws-cli writes only to s3://nemar/on999999/objects/");
+        expect(stderr).toContain("Nothing was uploaded.");
+      } finally {
+        cli.stop();
+      }
+      expect(existsSync(join(bin, "aws.log"))).toBe(false);
+      expect(await headMode(clone, SMALL_MOTION)).toBe("100644");
+    },
+    180_000,
+  );
 
   test("a strategy that cannot prove the upload stops the migration before the commit", async () => {
     // The contract every strategy owes: throw rather than return when it cannot

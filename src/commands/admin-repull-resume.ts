@@ -23,6 +23,7 @@ import { ApiError, errorDetail } from "../lib/api/errors.js";
 import { listRepullScreens, listRepulls } from "../lib/api/repull.js";
 import { confirm } from "../lib/confirm.js";
 import { markReportedExit, markUsageExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import { ExecuteRefused } from "../lib/repull/execute/verify-plan.js";
 import { type ResumeResult, resumeRepull } from "../lib/repull/resume.js";
 import { olderLine, statusLines } from "../lib/repull/status.js";
@@ -83,7 +84,7 @@ export const statusCommand = new Command("status")
       const newest = repulls[0];
       const screens = newest ? await listRepullScreens(newest.id) : null;
       if (json) {
-        console.log(JSON.stringify({ repulls, screens }, null, 2));
+        await writeJson({ repulls, screens }, 2);
         return;
       }
       if (!newest) {
@@ -275,18 +276,15 @@ export const resumeCommand = new Command("resume")
       }
       const { row } = result;
       if (json) {
-        console.log(
-          JSON.stringify(
-            {
-              repull: row,
-              outcome: result.outcome,
-              waiting_for: result.waitingFor ?? null,
-              // `ready` over a failed BIDS validation: the merge needs --bids-failure-reason.
-              bids_failure: result.bidsFailure === true,
-            },
-            null,
-            2,
-          ),
+        await writeJson(
+          {
+            repull: row,
+            outcome: result.outcome,
+            waiting_for: result.waitingFor ?? null,
+            // `ready` over a failed BIDS validation: the merge needs --bids-failure-reason.
+            bids_failure: result.bidsFailure === true,
+          },
+          2,
         );
       }
       switch (result.outcome) {

@@ -42,6 +42,7 @@ import type { Bindings } from "../types/bindings.js";
 import { MODALITY_TOKENS_SQL, parseTokenList } from "./dataset-filters.js";
 import { RESERVED_FIXTURE_FLOOR, formatDatasetId } from "./datasetId.js";
 import { isNonProductionEnv } from "./environment.js";
+import type { StorageLocationRow } from "./storage-root.js";
 
 /** The first reserved `nm` id: real datasets are strictly below it (ADR 0068). */
 export const PIPELINE_REAL_NM_CEILING = formatDatasetId("nm", RESERVED_FIXTURE_FLOOR);
@@ -222,8 +223,14 @@ export const PIPELINE_ROW_COLUMNS = `d.dataset_id, d.status, d.visibility, d.ano
     d.first_published_at, d.withdrawn_at, d.ezid_status, d.is_sandbox, d.is_exemplar, d.modalities,
     EXISTS (SELECT 1 FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id) AS has_version`;
 
-/** One dataset's row regardless of eligibility, for the re-check. */
-export const PIPELINE_ROW_BY_ID_SQL = `SELECT ${PIPELINE_ROW_COLUMNS} FROM datasets d WHERE d.dataset_id = ?`;
+/**
+ * One dataset's row regardless of eligibility, for the re-check, with where its objects are kept: a run
+ * goes on to read its serving index, and takes the location from here instead of a read of its own.
+ */
+export const PIPELINE_ROW_BY_ID_SQL = `SELECT ${PIPELINE_ROW_COLUMNS}, d.storage_location FROM datasets d WHERE d.dataset_id = ?`;
+
+/** A {@link PIPELINE_ROW_BY_ID_SQL} row. */
+export type LoadedPipelineRow = PipelineRow & StorageLocationRow;
 
 /**
  * The terms a PERSON's job does not need: the modality is a property of NEMAR's own recipes (they are
@@ -272,9 +279,9 @@ export async function loadPipelineRow(
   datasetId: string,
   env: PipelineEnv,
   except: readonly PipelineTermId[] = [],
-): Promise<{ row: PipelineRow | null; eligible: boolean; blockedBy: PipelineTermId[] }> {
+): Promise<{ row: LoadedPipelineRow | null; eligible: boolean; blockedBy: PipelineTermId[] }> {
   const row =
-    (await db.prepare(PIPELINE_ROW_BY_ID_SQL).bind(datasetId).first<PipelineRow>()) ?? null;
+    (await db.prepare(PIPELINE_ROW_BY_ID_SQL).bind(datasetId).first<LoadedPipelineRow>()) ?? null;
   return {
     row,
     eligible: isPipelineEligible(row, env, except),

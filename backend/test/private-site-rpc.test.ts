@@ -47,6 +47,7 @@ import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
 
 const APP = "https://app.nemar.org";
+const ENCRYPTION_KEY = "private-site-rpc-test-secret";
 
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
@@ -56,6 +57,7 @@ function env(extra: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "test",
     APP_BASE_URL: APP,
+    ENCRYPTION_KEY,
     WEB_SESSION_COOKIE_DOMAIN: "",
     ...extra,
   } as unknown as Bindings;
@@ -239,8 +241,9 @@ describe("exchangePrivateGrant", () => {
     // Carried from the app session through the grant.
     expect(row?.auth_method).toBe("orcid");
     expect(row?.user_agent).toBe("private-site-visitor");
-    // Hashed with the API's own helper, never stored as sent.
-    expect(row?.ip_hash).toBe(await hashIp("198.51.100.23"));
+    // The forwarded address is hashed with the session IP key.
+    expect(row?.ip_hash).not.toBeNull();
+    expect(row?.ip_hash).toBe(await hashIp(ENCRYPTION_KEY, "198.51.100.23"));
     // SQL-side TTL, on the database's clock.
     expect(row?.ttl).toBeGreaterThan(PRIVATE_SESSION_TTL_SECONDS - 5);
     expect(row?.ttl).toBeLessThanOrEqual(PRIVATE_SESSION_TTL_SECONDS);
@@ -420,7 +423,9 @@ describe("exchangePrivateGrant", () => {
       userAgent: null,
       clientIp: "2".repeat(64),
     });
-    expect(privateRows(userId)[0]?.ip_hash).toBe(await hashIp("2".repeat(64)));
+    const [row] = privateRows(userId);
+    expect(row?.ip_hash).not.toBeNull();
+    expect(row?.ip_hash).toBe(await hashIp(ENCRYPTION_KEY, "2".repeat(64)));
   });
 
   test("a 257-character code is refused before it is looked up", async () => {

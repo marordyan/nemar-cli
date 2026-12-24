@@ -90,6 +90,23 @@ const relativeLocation = text(P.relativeLocation, 1, 1024);
 const unit = text(null, 1, 32);
 const description = text(null, 1, 500);
 const inputKind = z.enum(["bids", "zarr"]);
+
+/**
+ * A record keyed by a neuroschema name, refusing an own member named `__proto__`. zod 4 skips that
+ * member of a record without running the key schema on it, where zod 3 ran it; every key schema
+ * here refuses the name (a letter first), so the refusal is stated here rather than left to it.
+ */
+function namedRecord<V extends z.ZodType>(key: z.ZodType<string>, value: V) {
+  return z.preprocess(
+    (input, ctx) => {
+      if (input !== null && typeof input === "object" && Object.hasOwn(input, "__proto__")) {
+        ctx.addIssue({ code: "custom", message: "a key is not a name", path: ["__proto__"] });
+      }
+      return input;
+    },
+    z.record(key, value),
+  );
+}
 const profile = z.enum(["archive", "serving"]);
 
 /** neuroschema `inputProfilePairing`: a `zarr` input describes the serving copy and a `bids` input the archive. */
@@ -144,8 +161,8 @@ export const DatasetRecipeSummarySchema = z
     profile,
     record_sha256: sha256,
     counts: CheckpointCountsSchema,
-    distributions: z.record(metricName, DistributionSchema),
-    observed_range: z.record(metricName, RangeSchema),
+    distributions: namedRecord(metricName, DistributionSchema),
+    observed_range: namedRecord(metricName, RangeSchema),
     not_processed: z.array(NotProcessedSchema).max(NOT_PROCESSED_MAX),
     not_processed_truncated: int53,
   })
@@ -158,7 +175,7 @@ export type DatasetRecipeSummary = z.infer<typeof DatasetRecipeSummarySchema>;
 export const DatasetQualityDocumentSchema = z
   .object({
     level: z.literal("dataset"),
-    recipes: z.record(recipeId, DatasetRecipeSummarySchema),
+    recipes: namedRecord(recipeId, DatasetRecipeSummarySchema),
   })
   .strict();
 
@@ -484,7 +501,7 @@ export const RecordRecipeResultsSchema = z
     input_kind: inputKind,
     profile,
     record_sha256: sha256,
-    metrics: z.record(metricName, QualityMetricSchema).refine((metrics) =>
+    metrics: namedRecord(metricName, QualityMetricSchema).refine((metrics) =>
       // A bare name is a recipe's metric and needs the producer `recipe`; `<plugin>:<name>` needs `plugin`.
       Object.entries(metrics).every(([name, m]) =>
         metricPlugin(name) === null ? m.recipe !== undefined : m.plugin !== undefined,

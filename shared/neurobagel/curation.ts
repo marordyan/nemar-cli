@@ -133,7 +133,7 @@ function issueMessage(issue: z.ZodIssue): string {
   if (issue.code === "unrecognized_keys") {
     return `unknown key ${issue.keys.map((k) => JSON.stringify(k)).join(", ")}`;
   }
-  if (issue.code === "invalid_union_discriminator") {
+  if (issue.code === "invalid_union" && issue.discriminator !== undefined) {
     return "VariableType must be Categorical, Continuous or Collection";
   }
   return issue.message;

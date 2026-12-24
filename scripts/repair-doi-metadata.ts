@@ -169,7 +169,7 @@ export async function repair(
   const onMain = (await readJson(datasetId, "dataset_description.json", pat, BRANCH)) ?? {};
   const applied = applyConceptDoiToDescription(onMain, conceptDoi);
   if (applied.changed) {
-    const message = `Update DatasetDOI with concept DOI: ${conceptDoi} [skip ci]`;
+    const message = `Update DatasetDOI with concept DOI: ${conceptDoi}`;
     commits.push(
       `dataset_description.json: ${verdict.mainDoi ?? "(none)"} -> ${conceptDoi}${
         applied.preservedSourceDoi ? ` (preserving ${applied.preservedSourceDoi})` : ""

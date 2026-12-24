@@ -4,8 +4,8 @@
  * recording, built on request from a derivative a route has decided may be read, and never stored.
  *
  *  1. The checkpoint map of the derivative's recipe version: the one its row recorded when it was made
- *     (`compute_derivatives.checkpoint_map`, migration 0160), else the registry's while the registry holds
- *     that very version (the derivative sync writes that map into the row); with neither, the outcomes
+ *     (`compute_derivatives.checkpoint_map`, migration 0160), else the map resolved from the run's version
+ *     and image digest. When that map is unavailable, the outcomes
  *     cannot be read (`record_unreadable`, `checkpoint_map_unknown`).
  *  2. The recording's row of the run's recordings table (`<key>/desc-<label>_recordings.tsv`), found by a
  *     scan of ranged reads that holds one part and a line, at most `QUALITY_TABLE_MAX_BYTES` and lines of at
@@ -43,7 +43,6 @@ import {
   STANDARD_CHECKPOINTS,
   STORED_CHECKPOINT,
   findRecipe,
-  recipeCheckpointMap,
   recipeRequiredOutputs,
 } from "../../../shared/compute-recipes.js";
 import { isPrivate } from "../../../shared/contract/derivative-public-view.js";
@@ -56,6 +55,7 @@ import {
 } from "../../../shared/contract/quality-route.js";
 import { SchemaSet, schemasReachableFrom } from "../../../shared/contract/schema-check.js";
 import { readIJson, sha256HexOfBytes } from "../../../shared/contract/view-digest.js";
+import type { Bindings } from "../types/bindings.js";
 import {
   type StoreEnv,
   type StoreRef,
@@ -63,11 +63,13 @@ import {
   headStoreObject,
   readStoreObject,
 } from "./compute-product-location.js";
+import { resolveRunCheckpointMap } from "./pipeline-release-resolve.js";
 import { type Served, type ServedDerivative, readBounded } from "./quality-serve.js";
 
 /** The derivative row the processing endpoint reads: the served fields and the map the row recorded. */
 export interface ProcessingDerivative extends ServedDerivative {
   checkpoint_map: string | null;
+  image_digest: string | null;
 }
 
 /** The vendored neuroschema extensions both levels of a run's entries are checked against. */
@@ -281,7 +283,7 @@ export type ProcessingServed = Served | { ok: false; word: "quality_not_found"; 
  * `log` is the log line's tag and the context it leads with.
  */
 export async function serveRecordingProcessing(
-  env: StoreEnv,
+  env: StoreEnv & Pick<Bindings, "DB" | "COMPUTE_RECORDS">,
   row: ProcessingDerivative,
   recording: string,
   log: { tag: string; context?: string },
@@ -302,8 +304,16 @@ export async function serveRecordingProcessing(
     map = checkpointMapOfRow(row.checkpoint_map);
     if (map === null) return refused("record_unreadable", "checkpoint_map_invalid");
   } else {
-    map = recipeCheckpointMap(recipe.name, row.recipe_version);
-    if (map === null) return refused("record_unreadable", "checkpoint_map_unknown");
+    const resolved = await resolveRunCheckpointMap(env, {
+      recipe: recipe.name,
+      version: row.recipe_version,
+      imageDigest: row.image_digest,
+    });
+    if (resolved.kind === "refused") return refused("record_unreadable", resolved.word);
+    if (resolved.kind === "release_recipe_mismatch")
+      return refused("record_unreadable", resolved.kind);
+    if (resolved.kind === "none") return refused("record_unreadable", "checkpoint_map_unknown");
+    map = resolved.map;
   }
 
   // 2. The recording's row.

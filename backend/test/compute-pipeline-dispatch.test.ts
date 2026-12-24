@@ -15,7 +15,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { COMPUTE_RECIPES, findRecipe } from "../../shared/compute-recipes";
+import { RECIPE_TRAITS } from "../../shared/compute-recipes";
 import { DEFAULT_COMPUTE_POLICY } from "../../shared/contract/compute";
 import { COMPUTE_PIPELINE_RUN_PER_INVOCATION } from "../../shared/contract/compute-admin";
 import {
@@ -35,6 +35,7 @@ import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
 import { type LifecycleFixture, startLifecycleFixture } from "./helpers/compute-lifecycle-fixture";
 import {
   finishAtTapis,
+  fixtureRecipe,
   floorOutputs,
   fundPipelines,
   seedEegDataset,
@@ -58,7 +59,7 @@ beforeEach(async () => {
 }, COMPUTE_RESET_BUDGET_MS);
 
 const ON = { COMPUTE_ENABLED: "1", COMPUTE_PIPELINES_DISPATCH_ENABLED: "1" } as const;
-const floor = findRecipe("nemar-floor");
+const floor = fixtureRecipe("nemar-floor");
 if (!floor) throw new Error("no nemar-floor");
 
 const ids = (n: number, from = 104) =>
@@ -177,7 +178,7 @@ describe("what it dispatches", () => {
     const result = await runComputePipelineDispatchCron(env);
     expect(result).toMatchObject({ outcome: "ran", dispatched: 2, errors: [] });
     expect(result?.recipes.map((r) => r.recipe)).toEqual(
-      COMPUTE_RECIPES.filter((r) => r.autoDispatch).map((r) => r.name),
+      RECIPE_TRAITS.filter((r) => r.autoDispatch).map((r) => r.name),
     );
     const recipes = (
       await env.DB.prepare("SELECT DISTINCT recipe FROM compute_pipeline_stamps").all<{

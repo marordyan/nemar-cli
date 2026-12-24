@@ -62,6 +62,7 @@ describe.skipIf(!CAN_RUN)("dataset clone and dataset get around a data host", ()
   let signedIn: string;
   let signedOut: string;
   let apiDown: string;
+  let dead: { port: number; stop(closeActiveConnections?: boolean): void };
   let tools: string;
   const SYSTEM_PATH = "/usr/bin:/bin";
 
@@ -95,10 +96,13 @@ describe.skipIf(!CAN_RUN)("dataset clone and dataset get around a data host", ()
     const apiUrl = `http://127.0.0.1:${api.port}`;
     signedIn = makeConfigDir(API_KEY, apiUrl);
     signedOut = makeConfigDir(null, apiUrl);
-    const closed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("x") });
-    const closedUrl = `http://127.0.0.1:${closed.port}`;
-    closed.stop(true);
-    apiDown = makeConfigDir(API_KEY, closedUrl);
+    // Held for the whole suite: a port that was given back may be another test file's server by then.
+    dead = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: { open: (socket) => void socket.terminate(), data: () => {} },
+    });
+    apiDown = makeConfigDir(API_KEY, `http://127.0.0.1:${dead.port}`);
 
     host = new DataHostStandin({ apiKey: API_KEY, datasetId: DATASET });
 
@@ -138,6 +142,7 @@ describe.skipIf(!CAN_RUN)("dataset clone and dataset get around a data host", ()
     host?.stop();
     served?.stop();
     api?.stop(true);
+    dead?.stop(true);
     for (const dir of [signedIn, signedOut, apiDown]) {
       if (dir) rmSync(dir, { recursive: true, force: true });
     }

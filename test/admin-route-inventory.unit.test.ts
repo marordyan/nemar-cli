@@ -56,6 +56,16 @@ const EXPECTED_ENTRIES: Record<string, number> = {
   // ones are two handlers (the owner check, then the handler); an admin's are one.
   "GET /compute/policy": 2,
   "PUT /compute/policy": 2,
+  // Release changes have an owner check and handler. Reads and canary dispatch use the admin gate.
+  "POST /compute/releases": 2,
+  "GET /compute/releases": 1,
+  "GET /compute/releases/:digest": 1,
+  "POST /compute/releases/promote": 2,
+  "POST /compute/releases/rollback": 2,
+  "POST /compute/releases/clear": 2,
+  "POST /compute/releases/:digest/candidate": 2,
+  "POST /compute/releases/:digest/canary": 1,
+  "POST /compute/releases/:digest/revoke": 2,
   "GET /compute/pools": 1,
   "GET /compute/pools/by-id/:accountId": 1,
   "POST /compute/pools/by-id/:accountId/grant": 1,
@@ -114,6 +124,9 @@ const EXPECTED_ENTRIES: Record<string, number> = {
   "POST /compute/derivatives/sync": 1,
   // ADR 0145, amendment of 2026-12-10: the derivative carve-outs rewritten on demand.
   "POST /storage/policy/rewrite": 1,
+  // ADR 0194, #3323: a private dataset's move to `prepublish/`. Admin-only through the router's middleware.
+  "GET /storage/migrations": 1,
+  "POST /storage/migrations/:id": 1,
   "POST /compute/derivatives/:key/retention": 1,
   // Plan derivative-store-direct card K2: the owner's takedown, whose owner check is the service's
   // (`takedownDerivative`, the rule of `published`), so no route carries an owner middleware.
@@ -217,6 +230,7 @@ const EXPECTED_ENTRIES: Record<string, number> = {
   "PATCH /datasets/:id/visibility": 1,
   // ADR 0125: the one way a published dataset goes back to private. zValidator + handler.
   "POST /datasets/:id/unpublish": 2,
+  "POST /datasets/:id/version-tag/delete": 2,
   // ADR 0173: the operator's re-purge of one dataset's cached public gate answer. One handler.
   "POST /datasets/:id/purge-gate": 1,
   "GET /fleet/drift": 1,
@@ -484,7 +498,7 @@ describe("admin route inventory", () => {
   });
 
   test("entry total is pinned", () => {
-    expect(adminRoutes.routes.length).toBe(308);
+    expect(adminRoutes.routes.length).toBe(327);
   });
 
   // The count pin above can't see a SWAP of the router-level middleware

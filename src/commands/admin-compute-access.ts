@@ -37,6 +37,7 @@ import {
 import { formatSu } from "../../shared/contract/compute.js";
 import { failMessage, failWith, refuseNonPathStep, requireSignedIn } from "../lib/admin-command.js";
 import { decideComputeAccess, listComputeAccess } from "../lib/api/compute-access-admin.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 const say = (line: string): void => console.log(line);
@@ -110,7 +111,7 @@ const listCommand = new Command("list")
     try {
       const res = await listComputeAccess({ state: o.state, limit, after });
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (res.accounts.length === 0) {
@@ -286,7 +287,7 @@ function decisionCommand(decision: ComputeAccessDecision): Command {
         }
         try {
           const res = await decideComputeAccess(decision, target, o.reason, o.notice);
-          if (json) console.log(JSON.stringify(res, null, 2));
+          if (json) await writeJson(res, 2);
           else printDecision(res);
         } catch (err) {
           failWith(err, null, `Could not ${decision} compute access.`, undefined, { json });

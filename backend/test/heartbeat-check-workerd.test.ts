@@ -23,8 +23,8 @@ import { Miniflare } from "miniflare";
 import ts from "typescript";
 import type { JobHeartbeatRow } from "../src/services/heartbeat";
 import { HEARTBEAT_REGISTRY } from "../src/services/heartbeat-registry";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 import { wranglerCompatibility } from "./helpers/worker-bundle";
 
 const PAT = "loopback-fixture-token";
@@ -126,14 +126,16 @@ beforeAll(async () => {
 const kept = keepMiniflareForFile({
   start: () => {
     const { date, flags } = wranglerCompatibility();
-    return startMiniflare(
-      () =>
+    return startMiniflareWithD1Template(
+      ["DB"],
+      (d1Persist) =>
         new Miniflare({
           modules: true,
           script: bundled,
           compatibilityDate: date,
           compatibilityFlags: flags,
           d1Databases: ["DB"],
+          d1Persist,
           // What the Bun tests of the check hand the Worker: the database, production, the token.
           bindings: {
             ENVIRONMENT: "production",
@@ -162,11 +164,6 @@ const kept = keepMiniflareForFile({
             }
           },
         }),
-      async (mf) => {
-        // A first-run ledger: every table exists and none of the ledger's has a row.
-        await applyMigrations(await mf.getD1Database("DB"), migrationFiles());
-        return {};
-      },
     );
   },
   probe: async ({ mf }) => selectOne(await mf.getD1Database("DB")),

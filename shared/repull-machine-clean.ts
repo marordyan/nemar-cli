@@ -31,9 +31,10 @@
  *  8. BIDS validation and `version-check`, each the App's own check run by name at that head,
  *     completed with `success`. `neutral` and `skipped`, which GitHub counts as passing, are not
  *     green here, and a check another App or a person posted is not read at all.
- *  9. The identifier screen bound to the record says `clear` for that head: never `acknowledge`,
- *     which needs a person and is never machine clean even once a person gave it, never
- *     `unchecked` and never "run it again".
+ *  9. The identifier screen bound to the record says `clear` for that head, or the plan carried
+ *     the attestation into N.0.0 and the server acknowledged the attested key set ("The server
+ *     acknowledges a mirror's unchecked FIF recordings only by their attested annex keys").
+ *     An administrator's acknowledgment never passes.
  * 10. The ADR 0107 review is waived for that head (ADR 0117): the pull request and the head are the
  *     record's, which `shared/repull-review-waiver.ts` decides, so the review does not apply and no
  *     model is asked. Where that rule does not hold, a stored review of that head whose verdict is
@@ -74,13 +75,14 @@ export interface CheckFact {
 
 /**
  * The identifier screen of the head, as read from the record (`upstream_repull_screens`):
- * `clear`, `acknowledge`, `blocks` and `unchecked` are verdicts, `pending` a run still out,
+ * `clear`, `attested`, `acknowledge`, `blocks` and `unchecked` are verdicts, `pending` a run still out,
  * `unreported` one past its deadline, `error` a run with no verdict, `absent` no screen of that
  * head (so it has to be screened), `exempt` an `xx` dataset, and `unreadable` a record that could
  * not be read or whose stored verdict does not name the head.
  */
 export type ScreenFact =
   | "clear"
+  | "attested"
   | "acknowledge"
   | "blocks"
   | "unchecked"
@@ -213,6 +215,7 @@ export const MACHINE_CLEAN_HOLDS = [
  */
 const SCREEN_HOLDS: Readonly<Record<ScreenFact, HoldReason | null>> = {
   clear: null,
+  attested: null,
   pending: "screen-pending",
   unreported: "screen-unreported",
   acknowledge: "screen-acknowledge",
@@ -340,6 +343,8 @@ export function machineClean(f: MachineCleanFacts): MachineCleanVerdict {
   if (checks !== null) return hold(checks);
 
   // 9. The screen bound to the record.
+  if (f.screen === "attested" && row.counts.fif_attestation_carried !== 1)
+    return hold("screen-unchecked");
   const screen = lookup(SCREEN_HOLDS, f.screen, "screen-unreadable");
   if (screen !== null) return hold(screen);
 

@@ -1,5 +1,5 @@
 {
-  "provenance": "The owner posted this CPU image's nemar-recipe version output verbatim at https://github.com/nemarOrg/nemar-cli/issues/3146#issuecomment-7753991865. The nemar-process v0.1.12 image was built by workflow run 49640786505 from the tagged version commit after release merge 26b1398. image is the digest-only form of the reference from the comment, source_commit is the workflow's checkout, and version is the printed object, unedited.",
+  "provenance": "The owner posted this CPU image's nemar-recipe version output verbatim at https://github.com/nemarOrg/nemar-cli/issues/3146#issuecomment-7753991865. The nemar-process v0.1.12 image was built by workflow run 49640786505 from the tagged version commit after release merge 26b1398. image is the digest-only form of the reference from the comment, source_commit is the workflow's checkout, and version is the printed object, unedited. This is the v0.1.12 print, whose b6 tuples are the frozen table's retired entries. Frozen with the recipe registry's fallback values; never regenerated.",
   "image": "ghcr.io/nemarorg/nemar-python@sha256:8fd1328b6454dbb6d3d9fc334808a5f9617165c92c82db91a03bad6ba19217ef",
   "source_commit": "daea39a5d4e2f3d255084077cc288bad0243572d",
   "version": {

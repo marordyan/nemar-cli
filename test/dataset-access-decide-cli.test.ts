@@ -47,8 +47,9 @@ beforeEach(() => cli.reset());
 
 for (const verb of ["approve", "deny"] as const) {
   describe(`dataset access ${verb}`, () => {
+    const flags = verb === "approve" ? ["--attest"] : [];
     test("control: a plain username is sent as is and the server's sentence is printed", async () => {
-      const r = await cli.run(["dataset", "access", verb, "alice", DATASET]);
+      const r = await cli.run(["dataset", "access", verb, "alice", DATASET, ...flags]);
       expect(r.exitCode).toBe(0);
       expect(r.stdout + r.stderr).toContain(`stand-in: ${verb} recorded for alice`);
       expect(cli.requests.map((q) => `${q.method} ${q.path}`)).toEqual([
@@ -57,7 +58,7 @@ for (const verb of ["approve", "deny"] as const) {
     });
 
     test("a name with a slash is sent percent-encoded, as one path step", async () => {
-      const r = await cli.run(["dataset", "access", verb, "a/b", DATASET]);
+      const r = await cli.run(["dataset", "access", verb, "a/b", DATASET, ...flags]);
       expect(r.exitCode).toBe(0);
       expect(cli.requests.map((q) => `${q.method} ${q.path}`)).toEqual([
         `POST /datasets/${DATASET}/access-requests/a%2Fb/${verb}`,

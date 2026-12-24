@@ -12,6 +12,8 @@
  * - nemar dataset update          - Update dataset via PR
  * - nemar dataset request-access  - Request access to a dataset
  * - nemar dataset invite          - Invite user as collaborator
+ * - nemar dataset approve         - Approve an access request (also dataset access approve)
+ * - nemar dataset collaborator-access - Change a collaborator's tier
  * - nemar dataset collaborators   - List dataset collaborators
  * - nemar dataset uninvite        - Remove a collaborator
  * - nemar dataset invitations     - List and accept your GitHub invitations
@@ -23,17 +25,26 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { spawn } from "bun";
 import chalk from "chalk";
-import { Command, Option } from "commander";
+import { Argument, Command, Option } from "commander";
 import inquirer from "inquirer";
 import ora from "ora";
+import { upstreamSourceDerivedLine } from "../../shared/attestation-upstream.js";
 import { formatBytesCli } from "../../shared/bytes.js";
 import { accountCopy, fillCopy } from "../../shared/contract/account-copy.js";
+import {
+  COLLABORATOR_ACCESS,
+  COLLABORATOR_ATTESTATION_VERSION,
+  type CollaboratorAccess,
+  type CollaboratorGrantDecision,
+} from "../../shared/contract/collaborators.js";
 import {
   describeSandboxGap,
   describeUncheckedSandboxGap,
 } from "../../shared/contract/profile-gaps.js";
+import { toBareVersion } from "../../shared/contract/version.js";
 import { datasetLandingUrl } from "../../shared/datacite-constants.js";
 import {
   PREFLIGHT_ACKNOWLEDGEABLE,
@@ -66,6 +77,8 @@ import {
   MODALITY_FILTER_CLI_HELP,
   MODALITY_VOCABULARY_NOTE,
 } from "../../shared/modality-filter.js";
+import { isOneOf } from "../../shared/pr-review.js";
+import { REASONS, REASON_CODES } from "../../shared/publication-review.js";
 import { stepsForRelease } from "../../shared/publication-steps.js";
 import { RangeParseError } from "../../shared/range.js";
 import { README_CANDIDATES } from "../../shared/readme-candidates.js";
@@ -81,6 +94,7 @@ import {
   resubmissionNoteFileUnreadable,
   resubmissionPrompt,
 } from "../../shared/resubmission-note.js";
+import { StorageLocationError } from "../../shared/storage-location.js";
 import {
   failMessage,
   isAnswered,
@@ -89,7 +103,12 @@ import {
 } from "../lib/admin-command.js";
 import { addCi } from "../lib/api/admin.js";
 import { getCurrentUser } from "../lib/api/auth.js";
-import { requestDownloadCredentials, requestUploadCredentials } from "../lib/api/data.js";
+import {
+  type ObjectsPlace,
+  askObjectsPlace,
+  requestDownloadCredentials,
+  requestUploadCredentials,
+} from "../lib/api/data.js";
 import {
   type Collaborator,
   type Dataset,
@@ -98,6 +117,7 @@ import {
   type NemarMetadataPayload,
   ORCID_REGEX,
   approveAccessRequest,
+  changeCollaboratorAccess,
   createDataset,
   denyAccessRequest,
   getDataset,
@@ -123,6 +143,7 @@ import {
 } from "../lib/api/publish.js";
 import { type DepositAttestation, resolveAttestation } from "../lib/attestation.js";
 import { isAwsCliAvailable } from "../lib/aws-cli.js";
+import { isCiEnvironment } from "../lib/aws-credential-source.js";
 import { type BidsFilterResult, buildBidsFilterArgs, chooseGetFilter } from "../lib/bids-filter.js";
 import {
   type BidsValidationResult,
@@ -188,6 +209,7 @@ import {
   formatExcludedUnknownNote,
 } from "../lib/facet-options.js";
 import {
+  PROTECTED_BRANCH_REJECTION,
   cloneDataset,
   pushAnnexBranchToGitHub,
   pushBranch,
@@ -212,6 +234,7 @@ import {
   type ExpectedRemotes,
   expectedFromS3Config,
   listedPlaceProblem,
+  placeProblemAfterFetch,
   verifyExpectedRemotes,
 } from "../lib/git-annex/remote-verify.js";
 import {
@@ -228,6 +251,7 @@ import {
   resolveUpstreamRef,
 } from "../lib/git-annex/repo-state.js";
 import {
+  type S3Credentials,
   awsCredentialEnv,
   clearAnnexCredentials,
   configureS3Remote,
@@ -260,6 +284,7 @@ import {
   writeSnapshotStamp,
 } from "../lib/http-download.js";
 import { identifierScreenLines } from "../lib/identifier-screen-display.js";
+import { writeJson, writeJsonText } from "../lib/json-output.js";
 import {
   detectLicense,
   ensureLicenseFile,
@@ -296,6 +321,7 @@ import {
 } from "../lib/pr-text.js";
 import { checkPrerequisitesForCommand } from "../lib/prerequisites.js";
 import { DownloadProgressTracker } from "../lib/progress.js";
+import { promotionAmounts } from "../lib/promotion-progress.js";
 import { promptForProvenance } from "../lib/provenance.js";
 import {
   ciPendingHeadline,
@@ -351,11 +377,13 @@ import {
   validateBidsStep,
   verifyGhCli,
 } from "../lib/upload/preflight.js";
-import { datasetObjectsPrefix, s3Inventory } from "../lib/upload/remote-inventory.js";
+import { s3Inventory } from "../lib/upload/remote-inventory.js";
 import {
   credentialsReceivedLine,
+  isTransientRenewError,
   leaseFromResponse,
   renewRetryLine,
+  renewedLeaseFor,
 } from "../lib/upload/s3-copy-session.js";
 import {
   DEFAULT_UPLOAD_ANNEX_JOBS,
@@ -366,6 +394,7 @@ import {
   createOrResumeDataset,
   formatReconcile,
   initializeAnnexDataset,
+  listUnsentHere,
 } from "../lib/upload/transfer.js";
 import { requireUserDatasetArgs } from "../lib/user-dataset-args.js";
 import { isMirror, refuseMirrorMajor } from "../lib/version-policy.js";
@@ -629,10 +658,10 @@ datasetCommand
 
       if (options.json) {
         if (!reportFile) {
-          console.log(withValidatorVersion(stdout));
+          await writeJsonText(`${withValidatorVersion(stdout)}\n`);
         } else if (stdout.trim()) {
           // The report is in the file, so stdout is empty by design; pass on anything else as it is.
-          console.log(stdout);
+          await writeJsonText(`${stdout}\n`);
         }
       } else {
         if (stdout.trim()) {
@@ -997,16 +1026,21 @@ Examples:
       }
 
       // Steps 9 to 11: copy the data to S3, write the NEMAR metadata, save
-      const dataSteps = await runDataSteps({
-        absolutePath,
-        options,
-        dataFiles,
-        filesToUpload,
-        uploadProgress,
-        datasetInfo,
-        coAuthorEnrichment,
-        author,
-      });
+      // A local S3 stand-in, only when a test names one on this machine; unset in every real run.
+      const testEndpoint = loopbackTestEndpoint();
+      const dataSteps = await runDataSteps(
+        {
+          absolutePath,
+          options,
+          dataFiles,
+          filesToUpload,
+          uploadProgress,
+          datasetInfo,
+          coAuthorEnrichment,
+          author,
+        },
+        testEndpoint ? { testEndpoint } : {},
+      );
       if (dataSteps.status === "fail") process.exit(1);
       uploadProgress = dataSteps.value.progress;
 
@@ -1102,38 +1136,41 @@ function formatProgressBar(
 }
 
 /**
- * Handle download of an OpenNeuro dataset (ds######).
- * Downloads directly from OpenNeuro's public S3 bucket.
- * Primary: AWS CLI (fast). Fallback: direct HTTPS (slower, no extra deps).
- */
-/**
  * Fetch read-only S3 download credentials for a private dataset, or undefined
- * for a public one (which needs none). Shared by the download and clone
- * commands (#190). On failure it prints the auth-guidance and exits — neither
- * command can proceed without credentials. Spinner text/messages match the
+ * for a public one (which needs none), with the place the backend says its
+ * objects are. Shared by the download and clone commands (#190). On failure it
+ * prints what to do and exits, since neither command can proceed without
+ * credentials. Spinner text/messages match the
  * prior inline blocks exactly. (The `get` command keeps its own flow: it does
  * an auth check before fetching.)
  */
 async function fetchPrivateDatasetCreds(
   datasetId: string,
   visibility: string,
-): Promise<ReturnType<typeof toS3Credentials> | undefined> {
+): Promise<{ credentials: S3Credentials; place: ObjectsPlace["place"] } | undefined> {
   if (visibility === "public") return undefined;
   const spinner = ora("Requesting download credentials...").start();
   try {
     const creds = await requestDownloadCredentials(datasetId);
     spinner.succeed(credentialsReceivedLine("Download", creds.credentials.expiration));
-    return toS3Credentials(creds.credentials);
+    return { credentials: toS3Credentials(creds.credentials), place: creds.s3 };
   } catch (error) {
     spinner.fail("Failed to get download credentials");
     console.error(chalk.red(`  ${(error as Error).message}`));
-    console.error(
-      chalk.dim("Private datasets require authentication. Run 'nemar auth login' first."),
-    );
+    if (!(error instanceof StorageLocationError)) {
+      console.error(
+        chalk.dim("Private datasets require authentication. Run 'nemar auth login' first."),
+      );
+    }
     process.exit(1);
   }
 }
 
+/**
+ * Handle download of an OpenNeuro dataset (ds######).
+ * Downloads directly from OpenNeuro's public S3 bucket.
+ * Primary: AWS CLI (fast). Fallback: direct HTTPS (slower, no extra deps).
+ */
 async function handleOpenNeuroDownload(
   datasetId: string,
   // `verify?: boolean` mirrors runHttpDownload's option: `--no-verify` is a
@@ -2026,10 +2063,16 @@ Examples:
       }
 
       // For private datasets, fetch temporary S3 download credentials.
-      const s3Creds = await fetchPrivateDatasetCreds(effectiveId, datasetInfo.visibility);
+      const privateAccess = await fetchPrivateDatasetCreds(effectiveId, datasetInfo.visibility);
+      const s3Creds = privateAccess?.credentials;
 
       // Enable S3 remote if available (new datasets have it; old ones use web URLs)
-      const s3Enable = await enableS3Remote(absoluteOutput, "nemar-s3", s3Creds);
+      const s3Enable = await enableS3Remote(
+        absoluteOutput,
+        "nemar-s3",
+        s3Creds,
+        privateAccess?.place,
+      );
       if (s3Enable.enabled) {
         console.log(chalk.dim("  S3 remote enabled for data downloads"));
       } else if (!s3Enable.success) {
@@ -2061,6 +2104,7 @@ Examples:
         const getResult = await getDatasetData(absoluteOutput, {
           jobs: Number.parseInt(options.jobs, 10),
           credentials: s3Creds,
+          objectsPrefix: privateAccess?.place.prefix,
           paths: updatePaths,
           extraArgs: matchArgs,
           requireComplete: Boolean(options.requireComplete),
@@ -2196,7 +2240,7 @@ Examples:
 
     // JSON output
     if (options.json) {
-      console.log(JSON.stringify(datasetInfo, null, 2));
+      await writeJson(datasetInfo, 2);
       return;
     }
 
@@ -2829,21 +2873,18 @@ Examples:
     const totalCount = response.total_count ?? response.count;
 
     if (options.json) {
-      console.log(
-        JSON.stringify(
-          {
-            datasets,
-            total_count: totalCount,
-            limit,
-            offset,
-            fallback: response.fallback,
-            warning: response.warning,
-            excluded_unknown: response.excluded_unknown,
-            excluded_unknown_by_facet: response.excluded_unknown_by_facet,
-          },
-          null,
-          2,
-        ),
+      await writeJson(
+        {
+          datasets,
+          total_count: totalCount,
+          limit,
+          offset,
+          fallback: response.fallback,
+          warning: response.warning,
+          excluded_unknown: response.excluded_unknown,
+          excluded_unknown_by_facet: response.excluded_unknown_by_facet,
+        },
+        2,
       );
       // Epic #1144 phase 5b (#1149), D3: fire-and-forget, after output is
       // rendered, never awaited -- this list call just proved the API is
@@ -3011,7 +3052,7 @@ Examples:
       spinner.stop();
 
       if (options.json) {
-        console.log(JSON.stringify(response, null, 2));
+        await writeJson(response, 2);
         triggerOpportunisticRefresh();
         return;
       }
@@ -3137,8 +3178,9 @@ datasetCommand
 Description:
   Create a pull request that bumps the dataset version in
   dataset_description.json. The PR triggers CI checks (BIDS validation,
-  version check). On merge, GitHub Actions tags the release and
-  publishes a version DOI (if a concept DOI exists).
+  version check). Once the dataset has been published, a merge tags the
+  release and publishes a version DOI (if a concept DOI exists). Before
+  first publication, publication itself tags the version it publishes.
 
 Examples:
   $ nemar dataset release nm000104 --type patch
@@ -3187,7 +3229,7 @@ Examples:
         // Backend returns the canonical vX.Y.Z tag; strip the leading v so the
         // printed version and the PR body read as bare semvers (the release tag
         // line re-adds it). Downstream bump logic strips the v regardless.
-        currentVersion = history.current_version.replace(/^v/, "");
+        currentVersion = toBareVersion(history.current_version);
         console.log(`  Current version: ${chalk.cyan(currentVersion)}`);
         if (history.versions.length > 0) {
           console.log(`  Version DOIs: ${history.versions.length}`);
@@ -3215,7 +3257,7 @@ Examples:
           console.log("  Expected format: X.Y.Z (e.g., 2.0.0)");
           process.exit(1);
         }
-        newVersion = options.version.replace(/^v/, "");
+        newVersion = toBareVersion(options.version);
       } else if (options.type) {
         const bumpType = options.type as "patch" | "minor" | "major";
         if (!["patch", "minor", "major"].includes(bumpType)) {
@@ -3271,7 +3313,7 @@ Examples:
                 isValidStableVersion(v) || "Invalid format. Use X.Y.Z (e.g., 2.0.0)",
             },
           ]);
-          newVersion = customVersion.replace(/^v/, "");
+          newVersion = toBareVersion(customVersion);
         } else {
           newVersion = bumpVersion(currentVersion, bumpType);
         }
@@ -3413,7 +3455,7 @@ Examples:
       const prSpinner = ora("Creating pull request...").start();
       try {
         const prTitle = buildReleaseTitle(newVersion);
-        const prBody = `## Version Bump\n\nBumps ${datasetId} from ${currentVersion} to ${newVersion}.\n\nOn merge, CI will:\n- Tag the release (v${newVersion})\n- Publish a version DOI (if concept DOI exists)`;
+        const prBody = `## Version Bump\n\nBumps ${datasetId} from ${currentVersion} to ${newVersion}.\n\nOn merge, CI will:\n- Tag the release (v${newVersion}) if the dataset has been published; before the first publication, the publication tags it\n- Publish a version DOI (if a concept DOI exists)`;
 
         const prProc = spawn({
           cmd: [
@@ -3744,6 +3786,25 @@ async function settlePushPrText(options: {
  */
 const isTrunkBranch = (name: string): boolean => name === "main" || name === "master";
 
+/** Whether the server refused because the storage of unpublished data is not private. It says what to do. */
+const isPrepublishNotPrivate = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  (error.rawBody as { code?: unknown } | null | undefined)?.code === "prepublish_not_private";
+
+/** The codes of a refusal that is about the dataset's own storage, whatever its HTTP status. */
+const UPLOAD_REFUSED_CODES: readonly unknown[] = [
+  "dataset_storage_not_private",
+  "dataset_being_published",
+];
+
+/**
+ * Whether the server refused an upload because the dataset's own storage is not shown to be private, or is
+ * being made public. It says what to do. A 5xx with such a code is an answer, not the lack of one.
+ */
+const isUploadRefused = (error: unknown): boolean =>
+  error instanceof ApiError &&
+  UPLOAD_REFUSED_CODES.includes((error.rawBody as { code?: unknown } | null | undefined)?.code);
+
 /**
  * The data copy of `nemar dataset push` and `nemar dataset update` when NEMAR issued upload
  * credentials: the renewing, location-log-driven copy, renewed through the same credentials
@@ -3766,8 +3827,7 @@ async function copyDataWithLease(args: {
     jobs: args.jobs,
     lease: leaseFromResponse(toS3Credentials(creds.credentials), creds.credentials.expiration),
     renewLease: async () => {
-      const fresh = await requestUploadCredentials(datasetId);
-      return leaseFromResponse(toS3Credentials(fresh.credentials), fresh.credentials.expiration);
+      return renewedLeaseFor(creds.s3, await requestUploadCredentials(datasetId));
     },
     onCredentialsRenewed: (count, reason) => {
       spinner.info(`Renewed upload credentials (${reason}; renewal ${count})`);
@@ -3789,16 +3849,10 @@ async function copyDataWithLease(args: {
       bucket: creds.s3.bucket,
       region: creds.s3.region,
       prefix: creds.s3.prefix,
-      expectedPrefix: datasetObjectsPrefix(datasetId),
     }),
     // The remote the copy selected must store to the place that is listed, or its location log
     // would be reconciled with a listing of somewhere else.
-    checkPlace: () =>
-      listedPlaceProblem(cwd, remoteName, {
-        bucket: creds.s3.bucket,
-        prefix: creds.s3.prefix,
-        region: creds.s3.region,
-      }),
+    checkPlace: () => listedPlaceProblem(cwd, remoteName, creds.s3),
     datasetId,
   });
   if (!copied.success) {
@@ -4169,7 +4223,7 @@ Examples:
                 {
                   name: "nemar-s3",
                   bucket: updateCreds.s3.bucket,
-                  prefix: `${datasetId}/objects`,
+                  prefix: updateCreds.s3.prefix,
                   region: updateCreds.s3.region,
                   publicUrl: `https://${updateCreds.s3.bucket}.s3.${updateCreds.s3.region}.amazonaws.com`,
                   // A local S3 stand-in, only when a test names one on this machine; unset in
@@ -4203,26 +4257,21 @@ Examples:
               );
               stopBeforeChange("  The data files have no remote to go to.");
             }
-            // A remote NEMAR will not vouch for would refuse the copy and the push alike.
-            const vouched = await verifyExpectedRemotes(workDir, updateExpected);
-            if (!vouched.ok) {
-              console.log(chalk.red(`Error: ${vouched.error}`));
-              stopBeforeChange("  NEMAR did not vouch for the data remote.");
-            }
-            // The copy's size check lists where the backend says this dataset's objects are, and
-            // refuses a remote that stores anywhere else; asked here too, on every git-annex
-            // version and for a remote git-annex already verified, so that refusal comes before
-            // the commit.
-            const misplaced = await listedPlaceProblem(workDir, dataRemote, {
-              bucket: updateCreds.s3.bucket,
-              prefix: updateCreds.s3.prefix,
-              region: updateCreds.s3.region,
-            });
+            // Where the backend lists this dataset's objects, asked on every git-annex version and for a
+            // remote git-annex already verified, so a refusal comes before the commit. First, because
+            // a dataset that moved has its new place on origin's git-annex branch, which this takes.
+            const misplaced = await placeProblemAfterFetch(workDir, dataRemote, updateCreds.s3);
             if (misplaced) {
               console.log(chalk.red(`Error: ${misplaced}`));
               stopBeforeChange(
                 "  The data remote does not store where NEMAR lists this dataset's objects.",
               );
+            }
+            // A remote NEMAR will not vouch for would refuse the copy and the push alike.
+            const vouched = await verifyExpectedRemotes(workDir, updateExpected);
+            if (!vouched.ok) {
+              console.log(chalk.red(`Error: ${vouched.error}`));
+              stopBeforeChange("  NEMAR did not vouch for the data remote.");
             }
           }
         } else {
@@ -4588,12 +4637,53 @@ Examples:
     }
   });
 
+const COLLABORATOR_ATTEST_OPTION = "Confirm the collaborator attestation without a prompt";
+const COLLABORATOR_ATTEST_HELP = `\n${accountCopy("collaborator.attestation.text")}\n`;
+
+function collaboratorAccessOption(): Option {
+  return new Option("--access <tier>", "Collaborator access tier")
+    .choices([...COLLABORATOR_ACCESS])
+    .default("read");
+}
+
+async function attestToCollaboratorGrant(
+  access: CollaboratorAccess,
+  attest?: boolean,
+): Promise<CollaboratorGrantDecision | undefined> {
+  console.log(accountCopy("collaborator.attestation.text"));
+  if (!attest && !process.stdin.isTTY) {
+    console.error(accountCopy("cli.collaborator.attest_required"));
+    process.exitCode = 1;
+    return;
+  }
+  if (!attest) {
+    const { attested } = await inquirer
+      .prompt<{ attested: boolean }>([
+        { type: "confirm", name: "attested", message: "Do you attest to this?", default: false },
+      ])
+      .catch(() => ({ attested: false }));
+    if (!attested) {
+      console.error(accountCopy("cli.collaborator.attest_declined"));
+      process.exitCode = 1;
+      return;
+    }
+  }
+  return { access, attestation: { version: COLLABORATOR_ATTESTATION_VERSION } };
+}
+
+function warnIfAccessUnconfirmed(access: CollaboratorAccess | undefined): void {
+  if (!access) console.warn(accountCopy("cli.collaborator.access_unconfirmed"));
+}
+
 // Invite collaborator command
 datasetCommand
   .command("invite")
   .description("Invite a user as collaborator to your dataset")
   .argument("<username>", "Username to invite")
   .argument("<dataset-id>", "Dataset ID (e.g., nm000104)")
+  .addOption(collaboratorAccessOption())
+  .option("--attest", COLLABORATOR_ATTEST_OPTION)
+  .addHelpText("before", COLLABORATOR_ATTEST_HELP)
   .addHelpText(
     "after",
     `
@@ -4611,18 +4701,20 @@ Requirements:
 Examples:
   $ nemar dataset invite johndoe nm000104`,
   )
-  .action(async (first, second) => {
-    requireAuth();
-
+  .action(async (first, second, options: { access: CollaboratorAccess; attest?: boolean }) => {
     const args = requireUserDatasetArgs(first, second);
     if (!args) return;
     const { username, datasetId } = args;
+    requireAuth();
+    const decision = await attestToCollaboratorGrant(options.access, options.attest);
+    if (!decision) return;
 
     const spinner = ora(`Inviting ${username} to ${datasetId}...`).start();
 
     try {
-      const result = await inviteCollaborator(datasetId, username);
+      const result = await inviteCollaborator(datasetId, username, decision);
       spinner.succeed(result.message);
+      warnIfAccessUnconfirmed(result.access);
       // Only when GitHub was actually asked to send one: the accepting is the other person's.
       if (result.code === "sent" || result.code === "resent") {
         console.log(chalk.dim(`  ${accountCopy("cli.collaborator.invitee_hint")}`));
@@ -4637,6 +4729,55 @@ Examples:
       process.exit(1);
     }
   });
+
+datasetCommand
+  .command("collaborator-access")
+  .description("Change a collaborator's dataset access")
+  .argument("<dataset-id>", "Dataset ID (e.g., nm000104)")
+  .argument("<username>", "NEMAR username")
+  .addArgument(
+    new Argument("<access>", "Collaborator access tier").choices([...COLLABORATOR_ACCESS]),
+  )
+  .option("--attest", COLLABORATOR_ATTEST_OPTION)
+  .addHelpText("before", COLLABORATOR_ATTEST_HELP)
+  .addHelpText(
+    "after",
+    `
+When a change to read takes effect:
+  NEMAR gives no new upload access from that moment. Storage credentials the
+  person already holds keep working until they expire, at most two hours
+  after they were issued, because Amazon cannot end a single session early.
+  In that time they can still upload to this dataset, and to no other.
+  Removing a collaborator works the same way.`,
+  )
+  .action(
+    async (rawDatasetId, username, access: CollaboratorAccess, options: { attest?: boolean }) => {
+      const datasetId = String(rawDatasetId).toLowerCase();
+      if (!isBoundedDatasetId(datasetId)) {
+        failMessage(`Invalid dataset ID: ${rawDatasetId}`, { answered: true });
+        return;
+      }
+      if (!refuseNonPathStep(username)) return;
+      requireAuth();
+      const decision = await attestToCollaboratorGrant(access, options.attest);
+      if (!decision) return;
+      try {
+        const result = await changeCollaboratorAccess(datasetId, username, decision);
+        if (result.access) {
+          console.log(
+            `Collaborator access for ${username} on ${datasetId} is now ${result.access}.`,
+          );
+        }
+        warnIfAccessUnconfirmed(result.access);
+        if (result.github) console.log(`GitHub role: ${result.github}`);
+        if (result.github === "owed") console.warn(accountCopy("collaborator.access.github_owed"));
+      } catch (error) {
+        failMessage(error instanceof Error ? error.message : String(error), {
+          answered: isAnswered(error),
+        });
+      }
+    },
+  );
 
 /**
  * The GitHub handle cell of a collaborator row: the handle on the profile, and beside it the login
@@ -4724,7 +4865,7 @@ Examples:
       spinner.stop();
 
       if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
+        await writeJson(result, 2);
         return;
       }
 
@@ -4755,7 +4896,8 @@ Examples:
       const header = [
         "Username".padEnd(userWidth),
         "GitHub".padEnd(handleWidth),
-        "Access".padEnd(10),
+        "Grant".padEnd(10),
+        "Access".padEnd(6),
         "Granted".padEnd(12),
         "On GitHub",
       ].join("  ");
@@ -4769,6 +4911,7 @@ Examples:
           fitColumn(collab.username, userWidth),
           fitColumn(collaboratorHandleCell(collab), handleWidth),
           accessType.padEnd(10),
+          (collab.access ?? "—").padEnd(6),
           grantedDate.padEnd(12),
           collaboratorGithubLabel(collab),
         ].join("  ");
@@ -5014,7 +5157,7 @@ Examples:
       spinner.stop();
 
       if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
+        await writeJson(result, 2);
         return;
       }
 
@@ -5060,44 +5203,55 @@ Examples:
     }
   });
 
-accessCommand
-  .command("approve")
-  .description("Approve a pending access request")
-  .argument("<username>", "Username to approve")
-  .argument("<dataset-id>", "Dataset ID (e.g., nm000104)")
-  .addHelpText(
-    "after",
-    `
+function collaboratorApproveCommand(): Command {
+  return new Command("approve")
+    .description("Approve a pending access request")
+    .argument("<username>", "Username to approve")
+    .argument("<dataset-id>", "Dataset ID (e.g., nm000104)")
+    .addOption(collaboratorAccessOption())
+    .option("--attest", COLLABORATOR_ATTEST_OPTION)
+    .addHelpText("before", COLLABORATOR_ATTEST_HELP)
+    .addHelpText("before", "Run as nemar dataset approve or nemar dataset access approve.\n")
+    .addHelpText(
+      "after",
+      `
 Description:
-  Grant a user collaborator (write) access after they requested it.
+  Grant a user collaborator access after they requested it.
   Only the dataset owner or an admin can approve.
   The username and dataset id may be given in either order.
 
 Examples:
-  $ nemar dataset access approve johndoe nm000104`,
-  )
-  .action(async (first, second) => {
-    requireAuth();
+  $ nemar dataset approve johndoe nm000104 --attest
+  $ nemar dataset access approve johndoe nm000104 --attest`,
+    )
+    .action(async (first, second, options: { access: CollaboratorAccess; attest?: boolean }) => {
+      const args = requireUserDatasetArgs(first, second);
+      if (!args) return;
+      const { username, datasetId } = args;
+      if (!refuseNonPathStep(username)) return;
+      requireAuth();
+      const decision = await attestToCollaboratorGrant(options.access, options.attest);
+      if (!decision) return;
 
-    const args = requireUserDatasetArgs(first, second);
-    if (!args) return;
-    const { username, datasetId } = args;
-    if (!refuseNonPathStep(username)) return;
-
-    const spinner = ora(`Approving ${username} for ${datasetId}...`).start();
-    try {
-      const result = await approveAccessRequest(datasetId, username);
-      spinner.succeed(result.message);
-    } catch (error) {
-      if (error instanceof ApiError) {
-        spinner.fail(error.message);
-      } else {
-        spinner.fail("Failed to approve access request");
-        console.log(chalk.red(`  ${(error as Error).message}`));
+      const spinner = ora(`Approving ${username} for ${datasetId}...`).start();
+      try {
+        const result = await approveAccessRequest(datasetId, username, decision);
+        spinner.succeed(result.message);
+        warnIfAccessUnconfirmed(result.access);
+      } catch (error) {
+        if (error instanceof ApiError) {
+          spinner.fail(error.message);
+        } else {
+          spinner.fail("Failed to approve access request");
+          console.log(chalk.red(`  ${(error as Error).message}`));
+        }
+        process.exit(1);
       }
-      process.exit(1);
-    }
-  });
+    });
+}
+
+accessCommand.addCommand(collaboratorApproveCommand());
+datasetCommand.addCommand(collaboratorApproveCommand());
 
 accessCommand
   .command("deny")
@@ -5265,6 +5419,12 @@ Description:
   - Have tag protection enabled (prevents version manipulation)
   - Have S3 Object Lock enabled (prevents data deletion)
 
+  While it is being published, its files may move to public storage. That can take
+  hours for a large dataset: downloads work meanwhile, and uploads are refused
+  until it is done. 'nemar dataset publish status <dataset-id>' says where it is.
+  A clone you made before needs nothing: 'nemar dataset get', 'push' and 'update'
+  take the new place by themselves.
+
   You can only have one active publication request per dataset.
 
   After a denial, add a note for the reviewer (--note <text>, or --note-file
@@ -5283,6 +5443,12 @@ Description:
   the command says what evidence to send, from whom, to support@nemar.org.
   Once an administrator has recorded it (you will get a reply on the ticket),
   request publication again.
+
+  For a redistribution deposit, the upstream source in your deposit attestation
+  is set from dataset_description.json SourceDatasets when it names a source
+  SourceDatasets does not; the command says when it does, and NEMAR keeps the
+  value you attested at upload beside it, for the reviewers. To correct it,
+  correct SourceDatasets and request publication again.
 
 Exit status:
   0  the request was recorded (or is waiting on BIDS validation)
@@ -5339,6 +5505,15 @@ Examples:
         // The server did not confirm it (an older backend, or a note lost on the way): said, so
         // the depositor does not rely on a reviewer having read what was never stored.
         console.log(chalk.yellow(`  ${RESUBMISSION_NOTE_NOT_CONFIRMED}`));
+      }
+      const derived = result.upstream_source_derived;
+      if (typeof derived?.current === "string") {
+        const previous =
+          typeof derived.previous === "string"
+            ? plain(stripVTControlCharacters(derived.previous))
+            : "";
+        const current = plain(stripVTControlCharacters(derived.current));
+        console.log(chalk.dim(`  ${upstreamSourceDerivedLine(previous || null, current)}`));
       }
       // Printed from the server's ECHO, not from the flag that was typed. A
       // request whose body never arrived would otherwise succeed with a
@@ -5540,7 +5715,20 @@ Examples:
         // what to send is printed under "License evidence" below, in the server's words.
         console.log(`\n  ${chalk.yellow(`The request is ${LICENSE_EVIDENCE_CLOSED_LINE}.`)}`);
       } else if (result.status === "denied" && result.denied_reason) {
-        console.log(`\n  ${chalk.red("Reason:")} ${result.denied_reason}`);
+        // An agent denial writes its reason codes comma-joined; expand each known code with its
+        // sentence and keep unknown parts as they are. Any other denial (an administrator's) is
+        // free text, so print it exactly as stored rather than splitting it at its commas.
+        const reason =
+          result.denied_by_kind === "agent"
+            ? result.denied_reason
+                .split(",")
+                .map((part) => {
+                  const code = part.trim();
+                  return isOneOf(REASON_CODES, code) ? `${code} (${REASONS[code].sentence})` : code;
+                })
+                .join("; ")
+            : result.denied_reason;
+        console.log(`\n  ${chalk.red("Reason:")} ${reason}`);
       }
 
       // A request waiting on validation has had no screen yet, because the
@@ -5631,7 +5819,7 @@ Examples:
         // still running -- exactly the visibility gap #284 calls out.
         //
         // And showing MORE than it runs is the mirror of that bug (#1447): an
-        // anonymous release skips several steps, so rendering all sixteen left
+        // anonymous release skips several steps, so rendering every one left
         // this display permanently short of its own total on a release that had
         // finished. Stated without a count on purpose -- the count changed
         // inside this very PR, from 11 to 12, when `version_doi` came off the
@@ -5642,7 +5830,11 @@ Examples:
         const total = steps.length;
         console.log("\n  Steps:");
         steps.forEach((step, idx) => {
-          const done = completed.includes(step);
+          // A run that a server without this step began, or a dataset that had nothing to move, records
+          // it late or never; what comes after it cannot run before it is settled.
+          const done =
+            completed.includes(step) ||
+            (step === "s3_promote" && completed.includes("s3_public_read"));
           const isCurrent = result.current_step === step;
           const icon = done
             ? chalk.green("[x]")
@@ -5655,6 +5847,33 @@ Examples:
             `    ${icon} ${chalk.dim(stepNum)} ${label}${isCurrent && result.last_error ? chalk.red(` (error: ${result.last_error})`) : ""}`,
           );
         });
+      }
+
+      if (result.promotion) {
+        console.log(
+          `\n  ${chalk.cyan("Moving to public storage:")} ${plain(result.promotion.state)}`,
+        );
+        const { pass, done, total } = result.promotion;
+        if (pass && done) {
+          console.log(`    Pass ${plain(String(pass))}: ${promotionAmounts(done, total ?? null)}`);
+        }
+        if (result.promotion.quiet) {
+          console.log(
+            `    Nobody has worked on it for some minutes. An administrator goes on with it: nemar admin dataset publish approve ${datasetId} --resume`,
+          );
+        }
+        if (result.promotion.reason) {
+          console.log(
+            `    Stopped at ${plain(result.promotion.phase ?? "an unknown step")}: ${plain(result.promotion.reason)}`,
+          );
+        }
+        // Not in a workflow's log: the dataset is not published yet.
+        if (result.promotion.key && !isCiEnvironment(process.env)) {
+          console.log(`    File: ${plain(result.promotion.key)}`);
+        }
+        console.log(
+          chalk.dim("    Downloads work meanwhile; uploads are refused until it is published."),
+        );
       }
 
       if (result.status === "published" && result.approved_at) {
@@ -6062,7 +6281,8 @@ Examples:
     }
 
     // For private datasets, fetch temporary S3 download credentials.
-    const cloneS3Creds = await fetchPrivateDatasetCreds(datasetId, datasetVisibility);
+    const cloneAccess = await fetchPrivateDatasetCreds(datasetId, datasetVisibility);
+    const cloneS3Creds = cloneAccess?.credentials;
 
     spinner = ora("Cloning dataset...").start();
     const result = await cloneDataset(repoUrl, outputPath);
@@ -6075,7 +6295,7 @@ Examples:
     spinner.succeed("Dataset cloned");
 
     // Enable S3 remote if available (new datasets have it; old ones use web URLs)
-    const s3Enable = await enableS3Remote(outputPath, "nemar-s3", cloneS3Creds);
+    const s3Enable = await enableS3Remote(outputPath, "nemar-s3", cloneS3Creds, cloneAccess?.place);
     if (s3Enable.enabled) {
       console.log(chalk.dim("  S3 remote enabled for data downloads"));
     } else if (!s3Enable.success) {
@@ -6103,6 +6323,7 @@ datasetCommand
   .option("-j, --jobs <number>", "Parallel download streams", "4")
   .option("--stimuli", "Include stimuli/ content (skipped by default; can be large)")
   .option("--derivatives", "Include derivatives/ content (skipped by default; can be large)")
+  .option("--all", "Fetch all annexed keys across all commits (including historical versions)")
   .option(
     "--skip-port-check",
     "Skip the porting-in-progress check (use if falsely blocked on an OpenNeuro-sourced dataset)",
@@ -6143,6 +6364,7 @@ Examples:
   $ nemar dataset get                       # Get all files (skips stimuli/derivatives)
   $ nemar dataset get --stimuli             # Get all files including stimuli/
   $ nemar dataset get --stimuli --derivatives  # Get everything
+  $ nemar dataset get --all                 # Every version's content (for screen --committed)
   $ nemar dataset get sub-01/eeg/           # Get specific directory
   $ nemar dataset get stimuli/              # Explicit path: fetches stimuli/
   $ nemar dataset get *.edf -j 8            # Get EDF files with 8 streams
@@ -6150,6 +6372,26 @@ Examples:
   )
   .action(async (files, options) => {
     const cwd = process.cwd();
+
+    const paths = files.length > 0 ? files : undefined;
+
+    // `--all` takes only options, so its invalid combinations are refused on the
+    // arguments alone, before any git, git-annex, dataset lookup or credential
+    // work. This keeps the refusal cheap and lets the CLI test exercise it
+    // without a git or git-annex repository on disk.
+    if (options.all) {
+      if (paths) {
+        console.error(chalk.red("Error: --all cannot be combined with specific file paths"));
+        process.exit(1);
+      }
+      // With --all git-annex reports keys, not files: --no-verify's size re-check
+      // has no path to re-stat, and the partial summary can name no file. Refuse
+      // the combination rather than silently run a get that drops the guarantee.
+      if (options.verify === false) {
+        console.error(chalk.red("Error: --all cannot be combined with --no-verify"));
+        process.exit(1);
+      }
+    }
 
     if (!(await isGitAnnexDataset(cwd))) {
       console.log(chalk.red("Error: Not inside a git-annex dataset directory"));
@@ -6272,9 +6514,11 @@ Examples:
         } catch (error) {
           credSpinner.fail("Failed to get download credentials");
           console.error(chalk.red(`  ${(error as Error).message}`));
-          console.error(
-            chalk.dim("Private datasets require authentication. Run 'nemar auth login' first."),
-          );
+          if (!(error instanceof StorageLocationError)) {
+            console.error(
+              chalk.dim("Private datasets require authentication. Run 'nemar auth login' first."),
+            );
+          }
           process.exit(1);
         }
       }
@@ -6284,13 +6528,11 @@ Examples:
 
     // Enable the main service's remote if available (idempotent); a data host clone has none.
     if (!dataHostClone) {
-      const s3Enable = await enableS3Remote(cwd, "nemar-s3", getS3Creds);
+      const s3Enable = await enableS3Remote(cwd, "nemar-s3", getS3Creds, getCreds?.s3);
       if (!s3Enable.success && !s3Enable.enabled) {
         console.log(chalk.yellow(`  Warning: Could not enable S3 remote: ${s3Enable.error}`));
       }
     }
-
-    const paths = files.length > 0 ? files : undefined;
 
     const filter = chooseGetFilter(paths, {
       stimuli: options.stimuli,
@@ -6300,13 +6542,24 @@ Examples:
 
     // Print skip/summary lines first so the user sees them even when the
     // filtered precount is empty (e.g., a dataset whose only annex content
-    // lives under stimuli/).
-    for (const line of filter.summary) {
-      console.log(chalk.dim(`  ${line}`));
+    // lives under stimuli/). --all applies no stimuli/derivatives filter, so in
+    // place of the filter summary it says so.
+    if (options.all) {
+      console.log(
+        chalk.dim(
+          "  --all gets every annexed key of every commit, stimuli/ and derivatives/ included.",
+        ),
+      );
+    } else {
+      for (const line of filter.summary) {
+        console.log(chalk.dim(`  ${line}`));
+      }
     }
 
     // Pre-count pending files+bytes scoped to the same paths the get will use.
-    const pending = await countPendingDownload(cwd, paths, matchArgs);
+    // `--all` fetches historical keys across all commits, which HEAD-scoped
+    // pre-counting cannot see; skip pre-count and early-return when `--all` is set.
+    const pending = options.all ? null : await countPendingDownload(cwd, paths, matchArgs);
 
     if (pending && pending.fileCount === 0) {
       console.log(chalk.green("All data files already present"));
@@ -6316,9 +6569,11 @@ Examples:
       return;
     }
 
-    const desc = paths
-      ? `Getting ${paths.length} path(s)${pending ? ` (${pending.fileCount} files, ${formatBytesCli(pending.totalBytes)})` : ""}...`
-      : `Getting all data files${pending ? ` (${pending.fileCount} files, ${formatBytesCli(pending.totalBytes)})` : ""}...`;
+    const desc = options.all
+      ? "Getting all annexed keys (including historical commits)..."
+      : paths
+        ? `Getting ${paths.length} path(s)${pending ? ` (${pending.fileCount} files, ${formatBytesCli(pending.totalBytes)})` : ""}...`
+        : `Getting all data files${pending ? ` (${pending.fileCount} files, ${formatBytesCli(pending.totalBytes)})` : ""}...`;
     console.log(chalk.bold(desc));
 
     const tracker = new DownloadProgressTracker(pending?.fileCount ?? 0, pending?.totalBytes ?? 0);
@@ -6331,8 +6586,10 @@ Examples:
       jobs,
       paths,
       credentials: getS3Creds,
+      objectsPrefix: getCreds?.s3.prefix,
       extraArgs: matchArgs,
       requireComplete: Boolean(options.requireComplete),
+      all: Boolean(options.all),
       noVerify,
       onProgress: (line) => tracker.processLine(line),
     });
@@ -6471,8 +6728,11 @@ Description:
   anywhere in it, are refused. At a terminal the command asks for what you
   leave out; without one it refuses, before anything is pushed.
 
-  S3 push uses temporary credentials from the NEMAR API. Falls back to
-  environment AWS credentials if not logged in.
+  S3 push uses temporary credentials from the NEMAR API, so sending data
+  needs a sign-in. When the API does not answer, the push uses the AWS
+  credentials in the environment, but only if NEMAR still says where the
+  dataset is stored and this clone's remote stores there. Otherwise it stops
+  before it copies anything. With no data to send, only git is pushed.
 
 Note:
   Direct push to main works for private datasets only. For public
@@ -6560,13 +6820,64 @@ Examples:
         // Get STS credentials for S3 upload
         const pushDatasetId = await getDatasetIdFromRemote(cwd);
         let pushCreds: Awaited<ReturnType<typeof requestUploadCredentials>> | null = null;
-        let credPermissionDenied = false;
+        let credError: unknown = null;
         if (pushDatasetId && isAuthenticated()) {
           spinner = ora("Requesting upload credentials...").start();
           try {
             pushCreds = await requestUploadCredentials(pushDatasetId);
             spinner.succeed(credentialsReceivedLine("Upload", pushCreds.credentials.expiration));
-          } catch (credError) {
+          } catch (error) {
+            credError = error;
+            spinner.warn(`Could not get upload credentials: ${errorDetail(error)}`);
+          }
+        }
+
+        // Without NEMAR's credentials the location log says whether there is anything to send. When there
+        // is not, nothing needs a place to go to, and git is pushed as it would be after a copy.
+        let nothingToSend = false;
+        if (!pushCreds) {
+          const explain = (reason: string, advice: string): void => {
+            console.log(chalk.red(`Error: ${reason}`));
+            console.log(
+              `  Nothing was copied or pushed. ${advice ? `${advice} ` : ""}To push the git changes without the data, run 'nemar dataset push --no-s3'.`,
+            );
+          };
+          const stop = (reason: string, advice: string): never => {
+            explain(reason, advice);
+            process.exit(1);
+          };
+          let held: Awaited<ReturnType<typeof listUnsentHere>>;
+          try {
+            held = await listUnsentHere(cwd, remoteName);
+          } catch (error) {
+            return stop(`Could not read what ${remoteName} already has: ${errorDetail(error)}`, "");
+          }
+          nothingToSend = held.unsent.length === 0;
+          if (nothingToSend) {
+            console.log(chalk.dim(`  No data to send to ${remoteName}; pushing git only.`));
+            if (held.nowhere > 0) {
+              console.log(
+                chalk.yellow(
+                  `  ${held.nowhere} data file(s) are recorded neither here nor at ${remoteName}, so this clone cannot send them.`,
+                ),
+              );
+            }
+          } else if (!pushDatasetId) {
+            stop(
+              "no NEMAR dataset id could be read from the origin remote, so NEMAR cannot say where its data goes.",
+              `If this is not a NEMAR dataset, copy the data with 'git annex copy --to ${remoteName}'.`,
+            );
+          } else if (!isAuthenticated()) {
+            explain(
+              `${held.unsent.length} data file(s) are not at ${remoteName} yet, and you are not signed in.`,
+              "Sign in with 'nemar auth login' and run the push again.",
+            );
+            process.exit(1);
+          } else if (
+            credError instanceof ApiError &&
+            credError.statusCode === 403 &&
+            /collaborator/i.test(credError.message)
+          ) {
             // The backend returns 403 when the user is authenticated but is not
             // a NEMAR collaborator on this dataset. Detect that and call
             // request-access once. Under the publish-gated model (epic #713)
@@ -6574,62 +6885,112 @@ Examples:
             // PR), and a private dataset queues a request for the owner to
             // approve — so the push cannot complete in this run; we report the
             // next step instead of retrying credentials that will still 403.
-            const isCollaboratorError =
-              credError instanceof ApiError &&
-              credError.statusCode === 403 &&
-              /collaborator/i.test(credError.message);
-            if (isCollaboratorError) {
-              spinner.text = "Requesting collaborator access...";
-              try {
-                const accessResult = await requestDatasetAccess(pushDatasetId);
-                if (accessResult.action === "requested") {
-                  spinner.fail("Upload requires collaborator access");
-                  console.log(
-                    chalk.yellow(
-                      `  Access request submitted for ${pushDatasetId}; the owner must approve it before you can push. Retry once approved.`,
-                    ),
-                  );
-                } else {
-                  spinner.fail("Upload requires write access");
-                  console.log(
-                    chalk.yellow(
-                      `  ${pushDatasetId} is public; ask the owner to invite you ('nemar dataset invite') for write access, or fork and open a PR.`,
-                    ),
-                  );
-                }
-              } catch (retryError) {
-                spinner.fail(`Could not request access: ${errorDetail(retryError)}`);
+            spinner = ora("Requesting collaborator access...").start();
+            try {
+              const accessResult = await requestDatasetAccess(pushDatasetId);
+              if (accessResult.action === "requested") {
+                spinner.fail("Upload requires collaborator access");
+                console.log(
+                  chalk.yellow(
+                    `  Access request submitted for ${pushDatasetId}; the owner must approve it before you can push. Retry once approved.`,
+                  ),
+                );
+              } else {
+                spinner.fail("Upload requires write access");
+                console.log(
+                  chalk.yellow(
+                    `  ${pushDatasetId} is public; ask the owner to invite you ('nemar dataset invite') for write access, or fork and open a PR.`,
+                  ),
+                );
               }
-              credPermissionDenied = true;
-            } else {
-              spinner.warn(
-                `Could not get upload credentials: ${errorDetail(credError)}. Falling back to environment credentials.`,
+            } catch (retryError) {
+              spinner.fail(`Could not request access: ${errorDetail(retryError)}`);
+            }
+            s3PushFailed = true;
+          } else if (!isTransientRenewError(credError) || isUploadRefused(credError)) {
+            // The server answered, and the answer is no: other credentials do not change it.
+            stop(
+              `NEMAR refused upload credentials for ${pushDatasetId}: ${errorDetail(credError)}`,
+              "",
+            );
+          } else {
+            // The server did not answer about the upload, so the environment's AWS keys may be used, but
+            // only where it says the dataset is stored, and only when it says that this place takes uploads
+            // now. Those keys are confined to no prefix, a clone can be older than the server's record
+            // (ADR 0194), and the place of a private dataset can be open to anyone.
+            const named = await askObjectsPlace(pushDatasetId, { forUpload: true });
+            if ("unknown" in named && isUploadRefused(named.unknown)) {
+              stop(`NEMAR refused uploads to ${pushDatasetId}: ${errorDetail(named.unknown)}`, "");
+            } else if ("unknown" in named) {
+              stop(
+                `NEMAR did not confirm where ${pushDatasetId} is stored: ${errorDetail(named.unknown)}`,
+                isTransientRenewError(named.unknown) && !isPrepublishNotPrivate(named.unknown)
+                  ? "Try again later."
+                  : "",
               );
+            } else if (named.storageLocation === "promoting") {
+              stop(
+                `NEMAR is moving ${pushDatasetId} to public storage, and nothing may be added to it meanwhile.`,
+                "Run the push again when its publication is finished.",
+              );
+            } else if (
+              named.storageLocation === "migrating" ||
+              named.storageLocation === "returning"
+            ) {
+              stop(
+                `NEMAR is moving ${pushDatasetId} to the storage for unpublished data, and nothing may be added to it meanwhile.`,
+                "Run the push again in some hours.",
+              );
+            } else if (
+              named.storageLocation !== "public" &&
+              named.storageLocation !== "prepublish"
+            ) {
+              stop(
+                `NEMAR did not say whether ${pushDatasetId} takes new data at the moment.`,
+                "Try again later.",
+              );
+            } else if (!named.acceptsUploads) {
+              stop(
+                `NEMAR did not confirm that ${pushDatasetId}, which is not public, takes uploads now, so AWS keys from the environment are not used.`,
+                "Try again later; if this comes back, write to support@nemar.org.",
+              );
+            } else {
+              const problem = await placeProblemAfterFetch(cwd, remoteName, named.place);
+              if (problem) {
+                stop(
+                  `NEMAR did not confirm that ${remoteName} is where this dataset is stored: ${problem}.`,
+                  "",
+                );
+              }
+              const missing = ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"].filter(
+                (name) => !process.env[name],
+              );
+              if (missing.length > 0) {
+                stop(
+                  `there are no upload credentials from NEMAR, and none in the environment (${missing.join(" and ")} unset).`,
+                  "Try again later.",
+                );
+              }
+              console.log(chalk.yellow("  Falling back to environment credentials."));
+              pushExpected = expectedFromS3Config(named.place);
             }
           }
         }
 
-        if (credPermissionDenied) {
-          s3PushFailed = true;
-        } else {
+        if (!s3PushFailed && !nothingToSend) {
           const s3Creds = pushCreds ? toS3Credentials(pushCreds.credentials) : undefined;
-
-          if (!pushCreds) {
-            const hasAwsId = Boolean(process.env.AWS_ACCESS_KEY_ID);
-            const hasAwsSecret = Boolean(process.env.AWS_SECRET_ACCESS_KEY);
-            if (!hasAwsId || !hasAwsSecret) {
-              console.log(
-                chalk.yellow(
-                  `  No NEMAR credentials and AWS env vars are missing (AWS_ACCESS_KEY_ID=${
-                    hasAwsId ? "set" : "unset"
-                  }, AWS_SECRET_ACCESS_KEY=${hasAwsSecret ? "set" : "unset"}).`,
-                ),
-              );
-            }
-          }
-
           if (pushCreds) {
             pushExpected = expectedFromS3Config(pushCreds.s3, awsCredentialEnv(s3Creds));
+            // Before anything is vouched for, because a dataset that moved since this clone was made
+            // has its new place on origin's git-annex branch, which this takes.
+            const misplaced = await placeProblemAfterFetch(cwd, remoteName, pushCreds.s3);
+            if (misplaced) {
+              console.log(chalk.red(`Error: ${misplaced}`));
+              console.log(
+                chalk.yellow(sizeCheckStopLine("unverifiable", "'nemar dataset push'", false)),
+              );
+              process.exit(1);
+            }
           }
           // Before the first transfer, so a remote NEMAR will not vouch for stops the push
           // here rather than after hours of copying; a no-op on a git-annex without the gate.
@@ -6681,16 +7042,10 @@ Examples:
               spinner.warn(
                 `git-annex reported ${s3Result.filesCopied} file(s) copied to S3 (${remoteName}); object sizes at the remote were NOT checked`,
               );
-              // Say what happened, not a remedy that may not apply: a signed-in user whose
-              // credentials request failed does not need to sign in.
-              const why = !pushDatasetId
-                ? "no NEMAR dataset id could be read from the origin remote"
-                : isAuthenticated()
-                  ? "NEMAR's upload credentials could not be obtained (see above)"
-                  : "this shell has no NEMAR sign-in (run 'nemar auth login')";
+              // Only a signed-in person gets here: the server named this dataset's place above.
               console.log(
                 chalk.yellow(
-                  `  The size check lists the remote only with upload credentials from NEMAR, and this push used AWS credentials from the environment because ${why}. Run 'nemar dataset push' again once that is resolved to have the sizes checked.`,
+                  "  The size check lists the remote only with upload credentials from NEMAR, and this push used AWS credentials from the environment because NEMAR's upload credentials could not be obtained (see above). Run 'nemar dataset push' again once that is resolved to have the sizes checked.",
                 ),
               );
             }
@@ -6723,7 +7078,7 @@ Examples:
 
     if (!gitResult.success) {
       const err = gitResult.error || "";
-      if (err.includes("protected branch") || err.includes("GH006")) {
+      if (PROTECTED_BRANCH_REJECTION.test(err)) {
         spinner.fail("Push rejected: branch protection is enabled");
         console.log();
         console.log("  Public datasets require changes via pull request.");
@@ -7005,7 +7360,7 @@ Examples:
         spinner.stop();
 
         if (options.json) {
-          console.log(JSON.stringify(manifest, null, 2));
+          await writeJson(manifest, 2);
         } else {
           console.log(chalk.bold(`Manifest: ${datasetId} ${manifest.version}`));
           if (manifest.doi) {
@@ -7261,7 +7616,7 @@ Examples:
     }
     const result = await resolveLicenseLineage(inputs, { bases: licenseCheckBases() });
     const matcher = licenseMatcherOf(root);
-    if (options.json) console.log(JSON.stringify({ ...result, license_matcher: matcher }, null, 2));
+    if (options.json) await writeJson({ ...result, license_matcher: matcher }, 2);
     else
       for (const line of [...lineageLines(result), ...licenseMatcherLines(matcher)])
         console.log(line);

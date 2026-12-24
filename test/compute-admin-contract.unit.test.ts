@@ -16,9 +16,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { PIPELINE_CELL_MARKS, PIPELINE_RUN_STATUSES } from "../shared/compute-checkpoints";
-import { COMPUTE_RECIPES, PIPELINE_STAMP_STATES } from "../shared/compute-recipes";
+import { PIPELINE_STAMP_STATES } from "../shared/compute-recipes";
 import { COMPUTE_REFUSAL_CODES, COMPUTE_REFUSAL_STATUS } from "../shared/compute-state";
 import * as admin from "../shared/contract/compute-admin";
+import { frozenRecipes } from "./helpers/frozen-recipes";
 
 const pool = {
   id: 7,
@@ -179,7 +180,94 @@ const pipelineSummary = {
   by_status: pipelineByStatus,
 };
 
+const releaseDigest = `sha256:${"c".repeat(64)}`;
+const releasePointer = {
+  provider: "nemar",
+  release: "0.1.12",
+  images: { cuda: { digest: releaseDigest, manifest_sha256: "b".repeat(64) } },
+};
+const releaseObject = {
+  release: "0.1.12",
+  flavor: "cuda",
+  image: { ref: `ghcr.io/nemarorg/nemar-python@${releaseDigest}`, digest: releaseDigest },
+  manifest_text: "{}",
+};
+const releaseDiff = {
+  changes: [{ recipe: "nemar-floor", fields: ["version"] }],
+  refusals: [],
+};
+
+test("canary responses reject unknown verdicts, unknown outcomes and null image files", () => {
+  expect(
+    admin.ComputeCanaryVerdictSchema.safeParse({ verdict: "unknown", pairs: [] }).success,
+  ).toBe(false);
+  const response = { dry_run: true, image_file: "image.sif", pairs: [] };
+  expect(
+    admin.ComputeReleaseCanaryResponseSchema.safeParse({ ...response, image_file: null }).success,
+  ).toBe(false);
+  expect(
+    admin.ComputeReleaseCanaryResponseSchema.safeParse({
+      ...response,
+      pairs: [{ dataset_id: "nm000901", recipe: "nemar-floor", result: "unknown" }],
+    }).success,
+  ).toBe(false);
+});
+
 const VALID: Record<string, unknown> = {
+  ComputeCanaryVerdictSchema: {
+    verdict: "pending",
+    pairs: [
+      {
+        dataset_id: "nm000901",
+        recipe: "nemar-floor",
+        stamp_id: null,
+        state: null,
+        refusal_code: null,
+      },
+    ],
+  },
+  ComputeReleaseCanaryResponseSchema: {
+    dry_run: true,
+    image_file: "image.sif",
+    pairs: [{ dataset_id: "nm000901", recipe: "nemar-floor", result: "would_dispatch" }],
+  },
+  ComputeReleaseCandidateResponseSchema: {
+    dry_run: false,
+    version: 2,
+    pointer: releasePointer,
+    candidate: releasePointer.images.cuda,
+  },
+  ComputeReleaseAdmitResponseSchema: { object: releaseObject, dry_run: false, created: true },
+  ComputeReleaseShowResponseSchema: {
+    object: releaseObject,
+    verification: "verified",
+    diff: releaseDiff,
+  },
+  ComputeReleaseListResponseSchema: {
+    current: releasePointer,
+    releases: [
+      {
+        digest: releaseDigest,
+        release: "0.1.12",
+        flavor: "cuda",
+        admitted_at: "2026-12-16T00:00:00Z",
+      },
+    ],
+    history: [{ version: 1, created_at: "2026-12-16 00:00:00", pointer: releasePointer }],
+    truncated: false,
+  },
+  ComputeReleaseChangeResponseSchema: { pointer: null, dry_run: true, policy: { pipelines: {} } },
+  ComputeReleasePromoteResponseSchema: {
+    pointer: releasePointer,
+    dry_run: true,
+    diff: releaseDiff,
+    objects: [releaseObject],
+    recompute: {
+      chosen: "new",
+      upper_bound: true,
+      counts: [{ recipe: "nemar-floor", input: "bids", new: 1, all: 2 }],
+    },
+  },
   ComputeJobsListResponseSchema: { jobs: [job, job], next_after: 41 },
   ComputeUnmatchedResponseSchema: {
     rows: [
@@ -328,7 +416,10 @@ const VALID: Record<string, unknown> = {
   ComputePipelineCoverageResponseSchema: {
     as_of: "2026-11-23 10:00:00",
     days: 30,
-    recipes: [{ ...pipelineSummary, trend: [{ at: "2026-11-22", value: 1, total: 4 }] }],
+    recipes: [
+      { ...pipelineSummary, offered: true, trend: [{ at: "2026-11-22", value: 1, total: 4 }] },
+      { recipe: "nemar-ica", offered: false },
+    ],
   },
   ComputePipelineRunDetailResponseSchema: {
     status: "finished",
@@ -570,6 +661,30 @@ describe("compute-admin: every exported schema is open", () => {
     ).toBe(false);
   });
 
+  test("pipeline run responses validate the recompute scope", () => {
+    const run = { ok: true, dry_run: true, recipe: "nemar-floor", recompute: "some" };
+    expect(admin.ComputePipelineRunResponseSchema.safeParse(run).success).toBe(false);
+  });
+
+  test("promotion previews validate the chosen scope", () => {
+    const preview = VALID.ComputeReleasePromoteResponseSchema;
+    expect(
+      admin.ComputeReleasePromoteResponseSchema.safeParse({
+        ...preview,
+        recompute: { ...preview.recompute, chosen: "some" },
+      }).success,
+    ).toBe(false);
+  });
+
+  test("release pointer responses validate the scope", () => {
+    expect(
+      admin.ComputeReleaseChangeResponseSchema.safeParse({
+        dry_run: true,
+        pointer: { ...releasePointer, recompute: "some" },
+      }).success,
+    ).toBe(false);
+  });
+
   test("a status answer from a Worker that predates `runtime_image` still parses, and its absence is kept as absence", () => {
     const old = JSON.parse(JSON.stringify(VALID.ComputeStatusResponseSchema)) as Record<
       string,
@@ -731,6 +846,64 @@ describe("compute-admin: the words and constants", () => {
     expect(admin.COMPUTE_ADMIN_ERROR_STATUS.would_exceed_limit).toBe(409);
   });
 
+  test("the release refusal words are declared once, and every other table takes them from it", () => {
+    const release = admin.PIPELINE_RELEASE_REFUSALS;
+    const words = Object.keys(release);
+    // The words a run can be refused with over its release are release words, with the table's status
+    // and sentence: a run-only copy of a status or a sentence is the drift this prevents.
+    expect(Object.keys(admin.PIPELINE_RELEASE_REFUSAL_SENTENCES).sort()).toEqual(
+      [...admin.PIPELINE_RUN_RELEASE_REFUSALS].sort(),
+    );
+    for (const word of admin.PIPELINE_RUN_RELEASE_REFUSALS) {
+      expect([word, admin.PIPELINE_RELEASE_REFUSAL_SENTENCES[word]]).toEqual([
+        word,
+        release[word].sentence,
+      ]);
+      expect([word, admin.COMPUTE_PIPELINE_REFUSAL_STATUS[word]]).toEqual([
+        word,
+        release[word].status,
+      ]);
+    }
+    // A run word that is in the release table, or that is named like a release word (`release_*` or
+    // `*_release`), is in the run list: a word named like one and added to the run's statuses but not to
+    // the release table fails here. A release word named otherwise (`recompute_none`) is caught only by
+    // being in the release table, which is where a new one is declared.
+    for (const word of Object.keys(admin.COMPUTE_PIPELINE_ONLY_REFUSAL_STATUS)) {
+      const isRelease = words.includes(word) || /^release_|_release$/.test(word);
+      expect([word, isRelease && admin.isPipelineReleaseRefusal(word)]).toEqual([word, isRelease]);
+      expect([
+        word,
+        isRelease && (admin.PIPELINE_RUN_RELEASE_REFUSALS as readonly string[]).includes(word),
+      ]).toEqual([word, isRelease]);
+    }
+    // A word both tables answer keeps one status.
+    for (const [word, status] of Object.entries(admin.COMPUTE_ADMIN_ERROR_STATUS)) {
+      if (admin.isPipelineReleaseRefusal(word))
+        expect([word, status]).toEqual([word, release[word].status]);
+    }
+    for (const { status } of Object.values(release)) {
+      expect(status).toBeGreaterThanOrEqual(400);
+      expect(status).toBeLessThan(600);
+    }
+    for (const word of ["", "release", "policy_changed", "__proto__", "toString"])
+      expect([word, admin.isPipelineReleaseRefusal(word)]).toEqual([word, false]);
+    // No compute source file keeps its own copy of a sentence: each one is written once, in shared/.
+    // Only compute, pipeline and release files are read: another subsystem may say "Only an owner can do
+    // that." in its own words (the mail routes do).
+    const sources = ["src", "backend/src", "shared"].flatMap((dir) =>
+      [...new Bun.Glob("**/*.ts").scanSync({ cwd: join(import.meta.dir, "..", dir) })]
+        .filter((file) => /compute|pipeline|release/.test(file))
+        .map((file) => [
+          `${dir}/${file}`,
+          readFileSync(join(import.meta.dir, "..", dir, file), "utf8"),
+        ]),
+    );
+    for (const { sentence } of Object.values(release)) {
+      const holders = sources.filter(([, text]) => text.includes(sentence)).map(([file]) => file);
+      expect([sentence, holders.length]).toEqual([sentence, 1]);
+    }
+  });
+
   test("one request moves at most 2^40 milli-SU, far below the largest exact total", () => {
     expect(admin.COMPUTE_REQUEST_MILLI_MAX).toBe(2 ** 40);
     expect(admin.COMPUTE_REQUEST_MILLI_MAX).toBeLessThan(Number.MAX_SAFE_INTEGER / 1000);
@@ -751,6 +924,7 @@ describe("the pipeline grid's words and bounds", () => {
     expect([...admin.COMPUTE_PIPELINE_GRID_STATUSES]).toEqual([
       "not_started",
       ...PIPELINE_RUN_STATUSES,
+      "held",
     ]);
   });
 
@@ -759,7 +933,7 @@ describe("the pipeline grid's words and bounds", () => {
   });
 
   test("the recipe version pattern takes the registry's versions and refuses others", () => {
-    for (const r of COMPUTE_RECIPES) {
+    for (const r of frozenRecipes) {
       expect(admin.COMPUTE_PIPELINE_RECIPE_VERSION_RE.test(r.version)).toBe(true);
     }
     for (const bad of ["", "1.0 0", "a/b", "x".repeat(65)]) {

@@ -8,7 +8,11 @@ are absent (local dev without the zarr deps); CI installs scripts/zarr/requireme
 
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -205,7 +209,7 @@ class PatchDurationTests(unittest.TestCase):
             records,
             repo_dir=str(self.repo),
             bucket="nemar",
-            dataset_id="nm099999",
+            storage_root="nm099999/",
             version="1.0.0",
         )
 
@@ -289,6 +293,94 @@ class PatchDurationTests(unittest.TestCase):
         self.assertAlmostEqual(
             records[0]["signal_summary"]["recording_duration"], EXPECTED_DURATION, places=3
         )
+
+
+class StorageRootTests(unittest.TestCase):
+    """Where the dataset is stored is an input, and it is the root the objects are read from."""
+
+    ID = "nm099999"
+    KEY = "SHA256E-s2000--" + "ab" * 32 + ".edf"
+
+    def setUp(self):
+        self.pd = import_patch()
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.repo = Path(self.tmp) / "repo"
+        _init_repo(self.repo)
+        edf = self.repo / EDF_REL
+        edf.parent.mkdir(parents=True)
+        edf.symlink_to(f"../../.git/annex/objects/Xx/Yy/{self.KEY}/{self.KEY}")
+        _commit_and_tag(self.repo)
+        # An `aws` that records what it was asked for and holds nothing.
+        self.aws_log = Path(self.tmp) / "aws.log"
+        aws = Path(self.tmp) / "aws"
+        aws.write_text(f'#!/bin/sh\necho "$@" >> "{self.aws_log}"\necho "404 Not Found" >&2\nexit 1\n')
+        aws.chmod(0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{self.tmp}{os.pathsep}{path}"
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+
+    def test_an_annexed_recording_is_fetched_under_the_given_root_only(self):
+        for root in (f"{self.ID}/", f"prepublish/{self.ID}/"):
+            with self.subTest(root):
+                self.aws_log.unlink(missing_ok=True)
+                with contextlib.suppress(Exception):
+                    self.pd.generate_zarr.materialize_recording(
+                        str(self.repo), "nemar", root, EDF_REL, {EDF_REL}, "v1.0.0", self.tmp
+                    )
+                calls = self.aws_log.read_text().splitlines()
+                self.assertTrue(calls)
+                self.assertIn(f"s3://nemar/{root}objects/{self.KEY}", calls[0])
+                for call in calls:
+                    # The listing for a chunked copy names the key's prefix, not its address.
+                    self.assertTrue(
+                        f"s3://nemar/{root}objects/" in call
+                        or f"--prefix {root}objects/" in call,
+                        call,
+                    )
+
+    def test_main_reads_a_staged_dataset_under_its_staged_root_only(self):
+        records = Path(self.tmp) / "records.json"
+        records.write_text(json.dumps([base_record()]))
+        argv = ["--records-path", str(records), "--dataset-id", self.ID, "--version", "1.0.0"]
+        argv += ["--repo-dir", str(self.repo), "--storage-root", f"prepublish/{self.ID}/"]
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual(self.pd.main(argv), 0)
+        self.assertIn("gaps=1 filled=0", out.getvalue())
+        calls = self.aws_log.read_text().splitlines()
+        self.assertTrue(calls)
+        root = f"prepublish/{self.ID}/objects/"
+        for call in calls:
+            self.assertTrue(f"s3://nemar/{root}" in call or f"--prefix {root}" in call, call)
+
+    def test_a_foreign_root_is_a_usage_error(self):
+        base = ["--records-path", "r.json", "--dataset-id", self.ID, "--version", "1.0.0"]
+        base += ["--repo-dir", str(self.repo)]
+        for bad in ("", self.ID, "nm099998/", "prepublish/", "prepublish/nm099998/", "/"):
+            argv = [*base, "--storage-root", bad]
+            with (
+                self.subTest(bad),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as stop,
+            ):
+                self.pd.main(argv)
+            self.assertEqual(stop.exception.code, 2)
+        for good in (f"{self.ID}/", f"prepublish/{self.ID}/"):
+            self.assertEqual(self.pd.parse_args([*base, "--storage-root", good]).storage_root, good)
+
+    def test_without_a_root_nothing_is_read_and_the_records_stay_as_they_are(self):
+        records = Path(self.tmp) / "records.json"
+        before = '[{"entities": {"relative_path": "x.edf"}, "signal_summary": {}}]'
+        records.write_text(before)
+        argv = ["--records-path", str(records), "--dataset-id", self.ID, "--version", "1.0.0"]
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.pd.main([*argv, "--repo-dir", str(self.repo)]), 0)
+        self.assertIn("no --storage-root", err.getvalue())
+        self.assertEqual(records.read_text(), before)
+        self.assertFalse(self.aws_log.exists())
 
 
 if __name__ == "__main__":

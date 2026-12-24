@@ -32,6 +32,7 @@ import {
   COMPUTE_WORD_RE,
   LAUNCHER_FAILURE_CODES,
   RUNNER_BACKENDS,
+  RUNNER_STOPPING_DETAIL,
 } from "../compute-state.js";
 import { LAUNCH_SPEC_ENV_MAX_CHARS } from "./compute-launch.js";
 import { ProgressSchema } from "./compute-progress.js";
@@ -224,7 +225,10 @@ export const RunnerCompleteRequestSchema = z
     lease_id: leaseIdSchema,
     exit_number: safeInt(0, 255),
     launcher_failure_code: z.enum(LAUNCHER_FAILURE_CODES).nullable(),
-    launcher_detail: wordSchema.nullable(),
+    launcher_detail: wordSchema
+      .nullable()
+      .describe("A launcher detail, including runner_stopping."),
+    stopped_for: z.literal(RUNNER_STOPPING_DETAIL).optional(),
     usage: usageSchema,
     usage_partial: z.boolean(),
     scratch_discarded: z.boolean(),

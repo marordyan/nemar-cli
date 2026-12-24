@@ -5,7 +5,7 @@
  * Real engine throughout: bun:sqlite behind realD1 with every migration applied, the REAL `userRoutes`
  * behind the real `authMiddleware` (so both credential paths are the production ones) mounted by
  * `helpers/compute-app.ts`, real hashed API keys, real session issuance, real zod validation. The one
- * external boundary, Resend, is a local `Bun.serve()` (helpers/resend.ts), so services/email.ts builds
+ * external mail boundary uses a recording EMAIL binding, so services/email.ts builds
  * its real HTML and passes its real delivery fence. No mocks of NEMAR logic.
  *
  * What is pinned:
@@ -36,15 +36,15 @@ import { COMPUTE_TERMS_VERSION } from "../../shared/contract/compute-terms";
 import { hashApiKey } from "../src/services/token";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { makeComputeApp } from "./helpers/compute-app";
 import { freshDb, realD1, yieldingD1 } from "./helpers/d1";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const handle = makeComputeApp();
 const USER_KEY = "cmpreq-user-key-0123456789abcdef0123456789abcdef";
 const ENCRYPTION_KEY = "compute-access-test-encryption-key-0123456789";
 /** `@nemar.test` is on DEV_EMAIL_ALLOWLIST below, which is what lets the admin notification reach the
- *  fake Resend so it can be counted at all. */
+ *  recording binding so it can be counted at all. */
 const USER_EMAIL = "cmpreq-person@nemar.test";
 const ADMIN_EMAIL = "cmpreq-admin@nemar.test";
 const PURPOSE =
@@ -59,7 +59,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "test",
     ENCRYPTION_KEY,
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     // Admin notifications are production-only by default (getAdminEmailsForCategory's fence); this
     // suite is about the review card and the retry semantics, so it opts back in deliberately.
@@ -215,14 +215,14 @@ describe("the refusals, in the order the rulebook gives them", () => {
   test("the purpose bounds are inclusive at both ends, and whitespace does not count", async () => {
     await seedRequester();
     expect((await request({ ...GOOD, purpose: `   ${"x".repeat(19)}   ` })).status).toBe(400);
-    const ok = await withFakeResend(() => request({ ...GOOD, purpose: "x".repeat(20) }));
+    const ok = await withMailCapture(() => request({ ...GOOD, purpose: "x".repeat(20) }));
     expect(ok.status).toBe(201);
     db.run(
       "UPDATE users SET compute_access = 'none', compute_access_requested_at = NULL WHERE id = ?",
       [userId],
     );
     expect(
-      (await withFakeResend(() => request({ ...GOOD, purpose: "x".repeat(1000) }))).status,
+      (await withMailCapture(() => request({ ...GOOD, purpose: "x".repeat(1000) }))).status,
     ).toBe(201);
   });
 
@@ -236,7 +236,7 @@ describe("the refusals, in the order the rulebook gives them", () => {
     expect(res.status).toBe(400);
     expect((await asJson(res)).error).toBe("purpose_required");
     const twenty = "\u{1F9E0}".repeat(20);
-    expect((await withFakeResend(() => request({ ...GOOD, purpose: twenty }))).status).toBe(201);
+    expect((await withMailCapture(() => request({ ...GOOD, purpose: twenty }))).status).toBe(201);
     expect(row().compute_purpose).toBe(twenty);
   });
 
@@ -258,7 +258,7 @@ describe("the refusals, in the order the rulebook gives them", () => {
     }
     expect(row().compute_access).toBe("none");
     // Newlines and tabs are text, and are accepted.
-    const ok = await withFakeResend(() =>
+    const ok = await withMailCapture(() =>
       request({
         ...GOOD,
         purpose: "Run ICA on public EEG data.\n\tFirst: nm000104\n\tThen: nm000105",
@@ -323,7 +323,7 @@ describe("the refusals, in the order the rulebook gives them", () => {
 
   test("a username and a GitHub handle are not asked for: they stop upload access, not compute", async () => {
     await seedRequester({ username: null, github_username: null });
-    const res = await withFakeResend(() => request());
+    const res = await withMailCapture(() => request());
     expect(res.status).toBe(201);
   });
 
@@ -352,7 +352,7 @@ describe("the ORCID proof is a sign-in row, not a flag", () => {
 
   test("an identity row with the flag at 0 is accepted: the row is the proof", async () => {
     await seedRequester({ orcid_verified: 0, identity: true });
-    expect((await withFakeResend(() => request())).status).toBe(201);
+    expect((await withMailCapture(() => request())).status).toBe(201);
   });
 
   test("a test-kind or service-kind account is exempt (ADR 0048)", async () => {
@@ -360,7 +360,7 @@ describe("the ORCID proof is a sign-in row, not a flag", () => {
       db = freshDb();
       seedAdmin();
       await seedRequester({ account_kind: kind, orcid_verified: 0, identity: false });
-      const res = await withFakeResend(() => request());
+      const res = await withMailCapture(() => request());
       expect([kind, res.status]).toEqual([kind, 201]);
     }
   });
@@ -374,7 +374,7 @@ describe("the ORCID proof is a sign-in row, not a flag", () => {
 describe("a successful request", () => {
   test("stores the state, the stamps, the purpose and the terms, and audits the shape only", async () => {
     await seedRequester();
-    const res = await withFakeResend(() => request({ ...GOOD, purpose: `  ${PURPOSE}  ` }));
+    const res = await withMailCapture(() => request({ ...GOOD, purpose: `  ${PURPOSE}  ` }));
     expect(res.status).toBe(201);
     expect(await asJson(res)).toEqual({
       ok: true,
@@ -402,7 +402,7 @@ describe("a successful request", () => {
 
   test("mails the admins one review card with every review field and a link to the compute tab", async () => {
     await seedRequester();
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await request(GOOD, { APP_BASE_URL: "https://app.example.test" });
       return captured;
     });
@@ -430,7 +430,7 @@ describe("a successful request", () => {
 
   test("a username-less account is addressed by id in the card", async () => {
     await seedRequester({ username: null });
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await request();
       return captured;
     });
@@ -441,7 +441,7 @@ describe("a successful request", () => {
   test("the web (cookie) path works and the audit row says so", async () => {
     const id = await seedRequester();
     const { cookieIdRaw } = await issueSession(env(), id, false, null, null, "orcid");
-    const res = await withFakeResend(() =>
+    const res = await withMailCapture(() =>
       handle(
         new Request("http://api.test/users/me/compute-access/request", {
           method: "POST",
@@ -476,18 +476,18 @@ describe("a successful request", () => {
         env(),
       );
     for (const origin of ["https://evil.example", "null", null]) {
-      const res = await withFakeResend(() => withOrigin(origin));
+      const res = await withMailCapture(() => withOrigin(origin));
       expect([origin, res.status]).toEqual([origin, 403]);
       expect(await asJson(res)).toMatchObject({ error: "origin_not_allowed" });
     }
     expect(row().compute_access).toBe("none");
     // The same cookie from a NEMAR page works; a bearer key needs no Origin and is unaffected by a foreign one.
-    expect((await withFakeResend(() => withOrigin("https://app.nemar.org"))).status).toBe(201);
+    expect((await withMailCapture(() => withOrigin("https://app.nemar.org"))).status).toBe(201);
     db.run(
       "UPDATE users SET compute_access = 'none', compute_access_requested_at = NULL WHERE id = ?",
       [id],
     );
-    const bearer = await withFakeResend(() =>
+    const bearer = await withMailCapture(() =>
       handle(
         new Request("http://api.test/users/me/compute-access/request", {
           method: "POST",
@@ -510,7 +510,7 @@ describe("a successful request", () => {
       db = freshDb();
       seedAdmin();
       await seedRequester();
-      const res = await withFakeResend(() => request(GOOD, { COMPUTE_ENABLED }));
+      const res = await withMailCapture(() => request(GOOD, { COMPUTE_ENABLED }));
       expect([COMPUTE_ENABLED, res.status]).toEqual([COMPUTE_ENABLED, 201]);
     }
   });
@@ -524,7 +524,7 @@ describe("request-once: idempotency", () => {
     await seedRequester();
     const e = env();
     e.DB = yieldingD1(realD1(db));
-    const { statuses, calls } = await withFakeResend(async (captured) => {
+    const { statuses, calls } = await withMailCapture(async (captured) => {
       const both = await Promise.all([request(GOOD, {}, e), request(GOOD, {}, e)]);
       return { statuses: both.map((r) => r.status).sort(), calls: captured };
     });
@@ -535,7 +535,7 @@ describe("request-once: idempotency", () => {
 
   test("a second request after the first does not mail again", async () => {
     await seedRequester();
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       expect((await request()).status).toBe(201);
       const again = await request();
       expect(again.status).toBe(200);
@@ -552,7 +552,7 @@ describe("request-once: idempotency", () => {
     // The first send fails at the provider, so the request is stored with `compute_access_notified_at`
     // NULL; short-circuiting on that row would turn request-once into request-never.
     await seedRequester();
-    const first = await withFakeResend(() => request(), { status: 500 });
+    const first = await withMailCapture(() => request(), { code: "E_INTERNAL_SERVER_ERROR" });
     expect(first.status).toBe(201);
     expect(await asJson(first)).toEqual({
       ok: true,
@@ -563,7 +563,7 @@ describe("request-once: idempotency", () => {
     expect(row().compute_access).toBe("requested");
     expect(row().compute_access_notified_at).toBeNull();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const retry = await request();
       expect(retry.status).toBe(200);
       expect(await asJson(retry)).toMatchObject({
@@ -634,18 +634,18 @@ describe("the states a request is answered from", () => {
         compute_access: state,
         compute_access_notified_at: state === "requested" ? "2026-11-01 00:00:00" : null,
       });
-      const res = await withFakeResend(() => request());
+      const res = await withMailCapture(() => request());
       expect([state, res.status < 500]).toEqual([state, true]);
     }
   });
 
   test("a request never touches service_access, in either direction", async () => {
     await seedRequester({ service_access: 1 });
-    const res = await withFakeResend(() => request());
+    const res = await withMailCapture(() => request());
     expect(res.status).toBe(201);
     expect(row().service_access).toBe(1);
     db.run("UPDATE users SET service_access = 0, compute_access = 'none' WHERE id = ?", [userId]);
-    await withFakeResend(() => request());
+    await withMailCapture(() => request());
     expect(row().service_access).toBe(0);
   });
 });
@@ -664,7 +664,7 @@ describe("the exact production environment, while the terms are unpublished", ()
   test("it is the exact word: a production look-alike is not production", async () => {
     await seedRequester();
     for (const ENVIRONMENT of ["Production", "production ", "prod", "staging", "development"]) {
-      const res = await withFakeResend(() => request(GOOD, { ENVIRONMENT }));
+      const res = await withMailCapture(() => request(GOOD, { ENVIRONMENT }));
       expect([ENVIRONMENT, res.status]).toEqual([ENVIRONMENT, 201]);
       db.run(
         "UPDATE users SET compute_access = 'none', compute_access_requested_at = NULL WHERE id = ?",

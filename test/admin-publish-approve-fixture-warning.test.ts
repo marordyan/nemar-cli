@@ -14,7 +14,7 @@
  * `anonymous` field as a known named release; skip the fixture question in `publish next`.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network.
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network.
  */
 
 import { afterAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";

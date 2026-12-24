@@ -15,7 +15,7 @@
  *      every misspelling; an exemplar, a neighbor in the band and a sandbox that is not the fixture refused
  *      everywhere; every other term still holds for the fixture;
  *  (c) the SQL form and the TypeScript form agree, in both environments, over generated rows;
- *  (d) the statements: production's three texts are the base commit's texts, character for character; the
+ *  (d) the SQL pins production eligibility and checks revocations inside the runner claim; the
  *      non-production texts differ only by the widened term; and each call picks its text by the environment
  *      it was handed;
  *  (e) the real statements, through a real dispatch, the real candidate listing and a real claim of a runner
@@ -25,7 +25,7 @@
  *      production host for production, an unset binding and a value that is not a bare lower-case host name.
  *
  * The predicate and the statements are imported, never retyped (.rules/testing.md). Only the texts of
- * section (d) are literals, copied from the base commit so a change to production's text cannot pass.
+ * section (d) are literals, copied from the base commit with deliberate changes recorded above each pin.
  */
 
 import type { Database } from "bun:sqlite";
@@ -88,7 +88,11 @@ import {
   RUNTIME_IMAGE_DIGEST,
   startLifecycleFixture,
 } from "./helpers/compute-lifecycle-fixture";
-import { seedEegDataset, seedPipelinesAccount } from "./helpers/compute-pipeline-fixture";
+import {
+  fixtureRecipe,
+  seedEegDataset,
+  seedPipelinesAccount,
+} from "./helpers/compute-pipeline-fixture";
 import { freshDb, realD1 } from "./helpers/d1";
 import {
   type GithubCompareStandin,
@@ -394,11 +398,11 @@ describe("the statements", () => {
     expect(PIPELINE_ELIGIBLE_SQL).toBe(BASE_ELIGIBLE_SQL);
   });
 
-  test("production's claim statement is the base commit's, character for character (MUTATION: touch the claim)", () => {
+  test("production's claim pins eligibility and current-policy revocations on both rows", () => {
     expect(CLAIM_RUNNER_JOB_SQL).toBe(BASE_CLAIM_SQL);
   });
 
-  test("production's candidate statement is the base commit's, character for character (MUTATION: touch the candidates)", () => {
+  test("production's candidate statement matches the pinned text, character for character (MUTATION: touch the candidates)", () => {
     expect(PIPELINE_CANDIDATES_SQL).toBe(BASE_CANDIDATES_SQL);
   });
 
@@ -577,7 +581,7 @@ describe("a real dispatch, listing and claim", () => {
   test("the candidate listing offers the fixture outside production and never in production (MUTATION: use the widened text for every environment)", async () => {
     await dataset(FIXTURE, { sandbox: true });
     await dataset("nm000501");
-    const recipe = findRecipe("nemar-floor");
+    const recipe = fixtureRecipe("nemar-floor");
     if (recipe === null) throw new Error("no recipe");
     expect((await pipelineCandidates(env, recipe, 10)).map((c) => c.dataset_id)).toEqual([
       "nm000501",
@@ -821,7 +825,7 @@ describe("the Zarr base of a recipe job", () => {
 // reading `CLAIM_RUNNER_JOB_SQL` and `PIPELINE_ELIGIBLE_SQL`. They are literals on purpose: a test that
 // rebuilt them from the code under test could not notice a change to production's text. The candidate
 // statement's three stamp subselects each gained one term, `input = ?8` (portable compute card Q0b: the input
-// is part of a stamp's tuple); nothing of the eligibility predicate or the claim changed.
+// is part of a stamp's tuple); the eligibility predicate stayed byte for byte.
 
 const BASE_ELIGIBLE_SQL = `d.status = 'active'
     AND d.visibility = 'public'
@@ -843,6 +847,9 @@ const BASE_ELIGIBLE_SQL = `d.status = 'active'
         AND COALESCE(d.is_sandbox, 0) = 0 AND COALESCE(d.is_exemplar, 0) = 0
       )`;
 
+// Updated for "A pipeline release is a manifest stored under its image digest, and the owner policy names
+// the current one" (canary and revocation). The picked and written rows both exclude revoked digests
+// from the latest owner policy inside the claim statement.
 const BASE_CLAIM_SQL = `UPDATE compute_jobs SET
     runner_claimed_at = datetime('now'),
     runner_id = ?1,
@@ -856,6 +863,8 @@ const BASE_CLAIM_SQL = `UPDATE compute_jobs SET
       AND j.state = 'created' AND j.runner_claimed_at IS NULL
       AND j.records_written_at IS NOT NULL AND j.cancel_requested_at IS NULL
       AND j.claim_attempts < ?5
+      AND (j.image_digest IS NULL OR j.image_digest NOT IN (SELECT value FROM json_each(
+  (SELECT policy_json FROM compute_policy ORDER BY version DESC LIMIT 1), '$.pipelines.revoked')))
       AND j.pool = ?6
       AND (SELECT COALESCE(SUM(l.cores_per_node), 0) FROM compute_jobs l
      WHERE l.runner_id = ?1 AND l.executor = 'runner' AND l.state IN ('created', 'uploading', 'submitted', 'queued', 'running', 'archiving', 'unreported')) + j.cores_per_node <= ?7
@@ -888,6 +897,8 @@ const BASE_CLAIM_SQL = `UPDATE compute_jobs SET
       AND compute_jobs.state = 'created' AND compute_jobs.runner_claimed_at IS NULL
       AND compute_jobs.records_written_at IS NOT NULL AND compute_jobs.cancel_requested_at IS NULL
       AND compute_jobs.claim_attempts < ?5
+      AND (compute_jobs.image_digest IS NULL OR compute_jobs.image_digest NOT IN (SELECT value FROM json_each(
+  (SELECT policy_json FROM compute_policy ORDER BY version DESC LIMIT 1), '$.pipelines.revoked')))
       AND compute_jobs.pool = ?6
       AND (SELECT COALESCE(SUM(l.cores_per_node), 0) FROM compute_jobs l
      WHERE l.runner_id = ?1 AND l.executor = 'runner' AND l.state IN ('created', 'uploading', 'submitted', 'queued', 'running', 'archiving', 'unreported')) + compute_jobs.cores_per_node <= ?7
@@ -920,6 +931,8 @@ const BASE_CLAIM_SQL = `UPDATE compute_jobs SET
 
 // Updated for #2065: the `nothing_to_process` term and its exclusion from the counted failures (ADR 0118,
 // amendment of 2026-12-02). The predicate inside is unchanged.
+// Updated for #3218: `image_missing` and `image_unverified` do not count toward dataset cooldown or attempts.
+// Updated for the platform interruption words, backoff and hold. The eligibility predicate is unchanged.
 const BASE_CANDIDATES_SQL = `SELECT d.dataset_id, d.status, d.visibility, d.anonymous,
     d.first_published_at, d.withdrawn_at, d.ezid_status, d.is_sandbox, d.is_exemplar, d.modalities,
     EXISTS (SELECT 1 FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id) AS has_version,
@@ -970,9 +983,10 @@ const BASE_CANDIDATES_SQL = `SELECT d.dataset_id, d.status, d.visibility, d.anon
                  WHERE f.dataset_id = d.dataset_id AND f.recipe = ?2 AND f.recipe_version = ?3
                    AND f.engine = ?4 AND f.input = ?8 AND f.state = 'failed'
                    AND (f.refusal_code IS NOT 'nothing_to_process'
-    AND (f.refusal_code NOT IN ('code_fetch_failed', 'dataset_fetch_failed', 'tapis_submit_failed', 'submit_timeout', 'staging_failed', 'launch_failed', 'archive_failed', 'tapis_error', 'records_unavailable', 'runner_lost', 'job_cancelled', 'no_job', 'job_missing', 'create_failed', 'recipe_unknown', 'tuple_mismatch', 'tuple_already_stamped', 'tuple_attempt_taken', 'zarr_source_unverifiable')
-      OR EXISTS (SELECT 1 FROM compute_jobs cj
-                  WHERE cj.id = f.job_id AND cj.state = 'failed' AND cj.charged_milli > 0)))
+    AND (f.refusal_code NOT IN ('code_fetch_failed', 'dataset_fetch_failed', 'tapis_submit_failed', 'submit_timeout', 'staging_failed', 'launch_failed', 'archive_failed', 'tapis_error', 'records_unavailable', 'runner_lost', 'runner_interrupted', 'platform_failure', 'job_cancelled', 'no_job', 'job_missing', 'create_failed', 'recipe_unknown', 'tuple_mismatch', 'tuple_already_stamped', 'tuple_attempt_taken', 'zarr_source_unverifiable', 'image_missing', 'image_unverified')
+      OR (f.refusal_code IS NOT 'runner_interrupted'
+        AND EXISTS (SELECT 1 FROM compute_jobs cj
+                    WHERE cj.id = f.job_id AND cj.state = 'failed' AND cj.charged_milli > 0))))
                    AND f.updated_at >= datetime('now', ?6)
                    AND f.version = (CASE WHEN substr((SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = f.dataset_id
      ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1), 1, 1) BETWEEN '0' AND '9' THEN 'v' || (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = f.dataset_id
@@ -983,11 +997,29 @@ const BASE_CANDIDATES_SQL = `SELECT d.dataset_id, d.status, d.visibility, d.anon
                  WHERE c.dataset_id = d.dataset_id AND c.recipe = ?2 AND c.recipe_version = ?3
                    AND c.engine = ?4 AND c.input = ?8 AND c.state = 'failed'
                    AND (c.refusal_code IS NOT 'nothing_to_process'
-    AND (c.refusal_code NOT IN ('code_fetch_failed', 'dataset_fetch_failed', 'tapis_submit_failed', 'submit_timeout', 'staging_failed', 'launch_failed', 'archive_failed', 'tapis_error', 'records_unavailable', 'runner_lost', 'job_cancelled', 'no_job', 'job_missing', 'create_failed', 'recipe_unknown', 'tuple_mismatch', 'tuple_already_stamped', 'tuple_attempt_taken', 'zarr_source_unverifiable')
-      OR EXISTS (SELECT 1 FROM compute_jobs cj
-                  WHERE cj.id = c.job_id AND cj.state = 'failed' AND cj.charged_milli > 0)))
+    AND (c.refusal_code NOT IN ('code_fetch_failed', 'dataset_fetch_failed', 'tapis_submit_failed', 'submit_timeout', 'staging_failed', 'launch_failed', 'archive_failed', 'tapis_error', 'records_unavailable', 'runner_lost', 'runner_interrupted', 'platform_failure', 'job_cancelled', 'no_job', 'job_missing', 'create_failed', 'recipe_unknown', 'tuple_mismatch', 'tuple_already_stamped', 'tuple_attempt_taken', 'zarr_source_unverifiable', 'image_missing', 'image_unverified')
+      OR (c.refusal_code IS NOT 'runner_interrupted'
+        AND EXISTS (SELECT 1 FROM compute_jobs cj
+                    WHERE cj.id = c.job_id AND cj.state = 'failed' AND cj.charged_milli > 0))))
                    AND c.version = (CASE WHEN substr((SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = c.dataset_id
      ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1), 1, 1) BETWEEN '0' AND '9' THEN 'v' || (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = c.dataset_id
      ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) ELSE (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = c.dataset_id
      ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) END)) < ?7
+              AND NOT EXISTS (SELECT 1 FROM compute_pipeline_stamps i
+                 WHERE i.dataset_id = d.dataset_id AND i.recipe = ?2 AND i.recipe_version = ?3
+                   AND i.engine = ?4 AND i.input = ?8
+                   AND i.version = (CASE WHEN substr((SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1), 1, 1) BETWEEN '0' AND '9' THEN 'v' || (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) ELSE (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) END)
+                   AND i.state = 'failed' AND i.refusal_code IN ('runner_interrupted', 'platform_failure', 'runner_lost')
+                   AND i.updated_at >= datetime('now', '-60 minutes'))
+              AND NOT EXISTS (SELECT 1 FROM compute_pipeline_stamps i
+                 WHERE i.dataset_id = d.dataset_id AND i.recipe = ?2 AND i.recipe_version = ?3
+                   AND i.engine = ?4 AND i.input = ?8
+                   AND i.version = (CASE WHEN substr((SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1), 1, 1) BETWEEN '0' AND '9' THEN 'v' || (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) ELSE (SELECT dv.version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
+     ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1) END)
+                   AND i.state = 'failed' AND i.refusal_code IN ('runner_interrupted', 'platform_failure', 'runner_lost') LIMIT 1 OFFSET 4)
             ORDER BY d.dataset_id LIMIT ?5`;

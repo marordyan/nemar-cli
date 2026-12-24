@@ -37,7 +37,6 @@ export async function notifyPreviousEmailAddress(
     await sendEmailChangedNoticeEmail(
       oldEmail,
       maskEmail(newEmail),
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

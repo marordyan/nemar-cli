@@ -58,11 +58,12 @@ const EXPECTED_ENTRIES: Record<string, number> = {
 
   // Collaborators / access requests
   "POST /:id/request-access": 2,
-  "POST /:id/invite": 3,
+  "POST /:id/invite": 4,
   "GET /:id/access-requests": 2,
-  "POST /:id/access-requests/:username/approve": 2,
+  "POST /:id/access-requests/:username/approve": 3,
   "POST /:id/access-requests/:username/deny": 2,
   "GET /:id/collaborators": 2,
+  "PUT /:id/collaborators/:username/access": 4,
   "DELETE /:id/collaborators/:username": 2,
 
   // Draft deletion
@@ -100,11 +101,12 @@ const EXPECTED_CHAINS: Record<string, string[]> = {
   "GET /resolve/:sourceId": ["optionalAuth", "handler"],
   "GET /:id": ["optionalAuth", "handler"],
   "POST /:id/request-access": ["auth", "handler"],
-  "POST /:id/invite": ["auth", "handler", "handler"],
+  "POST /:id/invite": ["auth", "cliVersionGuard", "handler", "handler"],
   "GET /:id/access-requests": ["auth", "handler"],
-  "POST /:id/access-requests/:username/approve": ["auth", "handler"],
+  "POST /:id/access-requests/:username/approve": ["auth", "cliVersionGuard", "handler"],
   "POST /:id/access-requests/:username/deny": ["auth", "handler"],
   "GET /:id/collaborators": ["auth", "handler"],
+  "PUT /:id/collaborators/:username/access": ["auth", "cliVersionGuard", "handler", "handler"],
   "DELETE /:id/collaborators/:username": ["auth", "handler"],
   "DELETE /:id": ["auth", "handler"],
   "POST /:id/publish/request": ["auth", "handler"],
@@ -136,7 +138,7 @@ describe("datasets route inventory", () => {
   });
 
   test("entry total is pinned", () => {
-    expect(datasetRoutes.routes.length).toBe(64);
+    expect(datasetRoutes.routes.length).toBe(70);
   });
 
   test("middleware identity per chain slot is pinned", () => {

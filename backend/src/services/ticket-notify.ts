@@ -35,7 +35,6 @@ import {
 export interface TicketNotifyEnv extends AdminNotificationEnv, EmailDeliveryEnv {
   FROM_EMAIL?: string;
   REPLY_TO?: string;
-  RESEND_API_KEY?: string;
 }
 
 interface TicketRow {
@@ -109,16 +108,7 @@ category is on for your account; change it with <code>nemar admin users email-pr
   let sent = 0;
   for (const person of people) {
     try {
-      await sendEmail(
-        person.email,
-        subject,
-        html,
-        env.RESEND_API_KEY ?? "",
-        fromEmail,
-        replyTo,
-        isDev,
-        env,
-      );
+      await sendEmail(person.email, subject, html, fromEmail, replyTo, isDev, env);
       sent += 1;
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);

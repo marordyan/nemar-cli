@@ -21,6 +21,7 @@ import {
   shouldDispatchVersionDoi,
 } from "../backend/src/routes/webhooks/github";
 import type { Bindings } from "../backend/src/types/bindings";
+import { LEDGER_REPO_PATH } from "../shared/repull-merge-acceptance";
 
 type PushPayload = Parameters<typeof shouldDispatchEnrichment>[0];
 
@@ -116,6 +117,39 @@ describe("shouldDispatchEnrichment", () => {
       if (!decision.dispatch) {
         expect(decision.reason).toBe("no_enrichment_paths_touched");
       }
+    });
+
+    test.each(["refs/heads/main", "refs/heads/release/v2.0.0"])(
+      "an enrichment write on %s cannot dispatch enrichment again",
+      (ref) => {
+        const input = pushEvent({ ref });
+        expect(shouldDispatchEnrichment(input).dispatch).toBe(true);
+
+        const output = { modified: [".nemar/metadata.json", ".bidsignore", "participants.tsv"] };
+        const followup = pushEvent({ ref, commits: [output], head_commit: output });
+        expect(shouldDispatchEnrichment(followup)).toEqual({
+          dispatch: false,
+          reason: "no_enrichment_paths_touched",
+        });
+        expect(shouldDispatchVersionDoi(followup).dispatch).toBe(false);
+      },
+    );
+
+    test("license, ledger, reports and shims cannot dispatch enrichment", () => {
+      const changed = {
+        modified: [
+          "LICENSE",
+          ".nemar/availability-report.json",
+          LEDGER_REPO_PATH,
+          ".github/workflows/bids-validation.yml",
+        ],
+      };
+      expect(
+        shouldDispatchEnrichment(pushEvent({ commits: [changed], head_commit: changed })),
+      ).toEqual({
+        dispatch: false,
+        reason: "no_enrichment_paths_touched",
+      });
     });
 
     test("DOES dispatch when README and .nemar/metadata.json both changed", () => {

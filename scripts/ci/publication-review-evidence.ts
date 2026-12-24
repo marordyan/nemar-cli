@@ -513,10 +513,11 @@ function sidecarNumbers(sidecar: Record<string, unknown>): {
  * Subjects, sessions, recordings, datatypes, formats, the three `has_*` flags, and the sampling
  * rates and channel counts of a bounded sample of data sidecars, from the tree's paths and
  * {@link SIDECAR_SAMPLE} sidecars. Recordings are counted in the raw tree only (outside
- * `derivatives/`, `sourcedata/` and `code/`), by the screen's own rule (`formatCoverage` and the
- * reader registry), a file a registered reader parses counted under the extension it matched (EDF
- * and BDF as their own formats) and every format the Worker's closed list does not name folded into
- * `.other`, so no file name rides in a key. No path, label or sidecar value is in the result.
+ * `derivatives/`, `sourcedata/` and `code/`), by BIDS stem and the reader registry's companion
+ * declarations. FIF parts named `_split-NN` count as one recording. Each recording is counted
+ * under its anchor extension (EDF and BDF as their own formats) and every format the Worker's
+ * closed list does not name folded into `.other`, so no file name rides in a key. No path, label
+ * or sidecar value is in the result.
  */
 export function structuralSummary(dir: string, tree: Tree): StructuralSummary {
   const entries = tree.entries;
@@ -543,11 +544,34 @@ export function structuralSummary(dir: string, tree: Tree): StructuralSummary {
   const add = (key: string, n: number) => {
     if (n > 0) formats[key] = (formats[key] ?? 0) + n;
   };
-  // A file a registered reader parses counts under the extension it matched on (`.edf`, `.bdf`);
-  // the rest by the screen's own coverage rule. Unknown names fold into `.other`.
-  for (const path of rawPaths) {
+  // Prefer each reader's anchor, but keep standalone secondary extensions (BDF,
+  // compressed FIF, orphan markers). Companion declarations group multi-file recordings;
+  // the identifier screen still counts every header it reads in formatCoverage.
+  const siblings = new Set(rawPaths);
+  const counted = new Set<string>();
+  const splits = new Set<string>();
+  const matched = rawPaths.flatMap((path) => {
     const match = readerMatch(path);
-    if (match) add(REVIEW_FORMATS.has(match.extension) ? match.extension : ".other", 1);
+    return match ? [{ path, ...match }] : [];
+  });
+  matched.sort(
+    (a, b) => a.reader.extensions.indexOf(a.extension) - b.reader.extensions.indexOf(b.extension),
+  );
+  for (const { path, reader, extension } of matched) {
+    if (counted.has(path)) continue;
+    counted.add(path);
+    for (const companion of reader.companions?.(path, siblings).claimed ?? []) {
+      counted.add(companion);
+    }
+    // BIDS split entities partition one FIF recording, including gzip-compressed parts. The
+    // split entity is stripped from the file name only (anchored to the last path segment), so a
+    // directory named with `_split-NN_` is never what gets removed.
+    if (reader.id === "fif") {
+      const stem = path.slice(0, -extension.length).replace(/_split-[a-z0-9]+(?=_[^/]*$)/i, "");
+      if (splits.has(stem)) continue;
+      splits.add(stem);
+    }
+    add(REVIEW_FORMATS.has(extension) ? extension : ".other", 1);
   }
   for (const [format, n] of Object.entries(formatCoverage(rawPaths).unscreened)) {
     add(REVIEW_FORMATS.has(format) ? format : ".other", n);

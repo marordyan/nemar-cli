@@ -16,14 +16,14 @@
  * dispatch through authMiddleware and cliVersionGuard, real hashed tokens.
  *
  * "The gate let the request through" is asserted as the SPECIFIC next outcome,
- * never `not 403` (which a 401 or a 400 also satisfies): the bindings carry no
- * AWS credentials, so a request past the gate fails at the next step. On
- * /upload-credentials that is the route's own 502 "Failed to generate upload
- * credentials" (aws4fetch refuses to build a client with no key, so no network
- * call is made); on /upload-urls it is the unhandled presigning error, a 500.
- * Either is only reachable after every gate has said yes. The expected console
- * output from that failure is captured, not printed, and the upload-urls cases
- * assert it (the S3 client refusing to build with no access key).
+ * never `not 403` (which a 401 or a 400 also satisfies). On /upload-credentials
+ * that is the route's own 502 "Failed to generate upload credentials", after the
+ * one request to AWS STS, which has no endpoint override and is refused here by a
+ * canned answer; on /upload-urls it is a signed URL. Either is only reachable
+ * after every gate has said yes. The last gate before them reads the bucket
+ * policy for the private dataset's own entry (prepublish-deposits.test.ts), so
+ * the local S3 stand-in holds a policy with one. Expected console output is
+ * captured, not printed.
  *
  * What these route tests cannot show: that the route passes the REQUESTED
  * dataset to generateUploadPolicy and on to STS, because that call needs AWS and
@@ -34,10 +34,13 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { datasetRoutes } from "../src/routes/datasets";
+import { buildPublicAccessPolicy } from "../src/services/bucket-policy";
 import { hashApiKey } from "../src/services/token";
 import { SERVICE_ACCESS_ERROR } from "../src/services/upload-gate";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
+import { type S3ManifestStandin, startS3ManifestStandin } from "./helpers/s3-manifest-standin";
+import { withStsRefusal } from "./helpers/sts-refusal";
 
 const KEY = "credgate-user-key-0123456789abcdef0123456789ab";
 const CLI_VERSION = "0.9.16";
@@ -48,11 +51,16 @@ const PAST_GATE_CREDENTIALS = { status: 502, error: "Failed to generate upload c
 
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
+let s3: S3ManifestStandin;
+let stsRequests: URL[];
 let originalError: typeof console.error;
 let logged: string[];
 
 beforeEach(() => {
   db = freshDb();
+  s3 = startS3ManifestStandin();
+  s3.setBucketPolicy(buildPublicAccessPolicy("nemar", [REAL_ID, SANDBOX_ID]));
+  stsRequests = [];
   app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
   app.route("/datasets", datasetRoutes);
   originalError = console.error;
@@ -63,6 +71,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  s3.stop();
   console.error = originalError;
 });
 
@@ -103,24 +112,52 @@ async function seed(opts: Seed): Promise<string> {
 }
 
 function post(path: string, body: unknown): Promise<Response> {
-  return app.request(
-    path,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${KEY}`,
-        "content-type": "application/json",
-        "X-CLI-Version": CLI_VERSION,
+  return withStsRefusal(async (asked) => {
+    stsRequests = asked;
+    return app.request(
+      path,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${KEY}`,
+          "content-type": "application/json",
+          "X-CLI-Version": CLI_VERSION,
+        },
+        body: JSON.stringify(body),
       },
-      body: JSON.stringify(body),
-    },
-    { DB: realD1(db), ENVIRONMENT: "test" } as Bindings,
-  );
+      {
+        DB: realD1(db),
+        ENVIRONMENT: "test",
+        S3_BUCKET: "nemar",
+        AWS_REGION: "us-east-2",
+        AWS_ACCESS_KEY_ID: "AKIATEST",
+        AWS_SECRET_ACCESS_KEY: "secret",
+        S3_ENDPOINT_URL: s3.url,
+      } as Bindings,
+    );
+  });
 }
 
 const credentials = (id: string) => post(`/datasets/${id}/upload-credentials`, {});
-const uploadUrls = (id: string) =>
-  post(`/datasets/${id}/upload-urls`, { files: ["dataset_description.json"] });
+const signing = (id: string, files: string[]) => post(`/datasets/${id}/upload-urls`, { files });
+
+/** Past every gate: STS was asked, once, for a session on this dataset, and only its refusal ended it. */
+async function expectPastGate(res: Response, id: string): Promise<void> {
+  expect(res.status).toBe(PAST_GATE_CREDENTIALS.status);
+  expect((await res.json()).error).toBe(PAST_GATE_CREDENTIALS.error);
+  expect(stsRequests.map((url) => url.searchParams.get("Name"))).toEqual([`upload-${id}`]);
+}
+
+/** Past every gate: the URL is signed, under the dataset's own objects/. */
+async function expectSigned(id: string): Promise<void> {
+  const res = await signing(id, ["dataset_description.json"]);
+  expect(res.status).toBe(200);
+  const { upload_urls } = (await res.json()) as { upload_urls: Record<string, string> };
+  const url = new URL(upload_urls["dataset_description.json"] as string);
+  expect(url.pathname).toBe(`/${id}/objects/dataset_description.json`);
+  expect(url.searchParams.get("X-Amz-Signature")).toBeTruthy();
+  expect(logged).toEqual([]);
+}
 
 describe("POST /datasets/:id/upload-credentials, service-access gate", () => {
   test("a member without service access is refused on a real dataset", async () => {
@@ -133,15 +170,13 @@ describe("POST /datasets/:id/upload-credentials, service-access gate", () => {
   test("a member with service access is let through to credential minting", async () => {
     const id = await seed({ role: "member", serviceAccess: 1, sandbox: false });
     const res = await credentials(id);
-    expect(res.status).toBe(PAST_GATE_CREDENTIALS.status);
-    expect((await res.json()).error).toBe(PAST_GATE_CREDENTIALS.error);
+    await expectPastGate(res, id);
   });
 
   test("a sandbox dataset is exempt: no service access needed", async () => {
     const id = await seed({ role: "member", serviceAccess: 0, sandbox: true });
     const res = await credentials(id);
-    expect(res.status).toBe(PAST_GATE_CREDENTIALS.status);
-    expect((await res.json()).error).toBe(PAST_GATE_CREDENTIALS.error);
+    await expectPastGate(res, id);
   });
 
   test("an admin skips the gate, even without service access", async () => {
@@ -150,8 +185,7 @@ describe("POST /datasets/:id/upload-credentials, service-access gate", () => {
     // S3-permission check is behind the same block.
     const id = await seed({ role: "admin", serviceAccess: 0, sandbox: false, s3Permission: false });
     const res = await credentials(id);
-    expect(res.status).toBe(PAST_GATE_CREDENTIALS.status);
-    expect((await res.json()).error).toBe(PAST_GATE_CREDENTIALS.error);
+    await expectPastGate(res, id);
   });
 
   test("the S3-permission check answers before the service-access gate", async () => {
@@ -172,22 +206,52 @@ describe("POST /datasets/:id/upload-credentials, service-access gate", () => {
 describe("POST /datasets/:id/upload-urls, sandbox exemption and admin bypass", () => {
   test("a sandbox dataset is exempt: no service access needed", async () => {
     const id = await seed({ role: "member", serviceAccess: 0, sandbox: true });
-    const res = await uploadUrls(id);
-    // Past the gate the route dies presigning with no S3 credentials: Hono's
-    // plain-text 500, and the logged cause: the S3 client refusing to build with no
-    // access key. Both are reachable only after every gate said yes.
-    expect(res.status).toBe(500);
-    expect(await res.text()).toBe("Internal Server Error");
-    expect(logged).toEqual(["TypeError: accessKeyId is a required option"]);
+    await expectSigned(id);
   });
 
   test("an admin skips the gate, even without service access", async () => {
     const id = await seed({ role: "admin", serviceAccess: 0, sandbox: false, s3Permission: false });
-    const res = await uploadUrls(id);
-    expect(res.status).toBe(500);
-    expect(await res.text()).toBe("Internal Server Error");
-    expect(logged).toEqual(["TypeError: accessKeyId is a required option"]);
+    await expectSigned(id);
   });
+});
+
+describe("POST /datasets/:id/upload-urls, file names", () => {
+  test("every signed address is under the dataset's own objects/", async () => {
+    const id = await seed({ role: "member", serviceAccess: 1, sandbox: false });
+    const files = ["sub-01/eeg/a b.edf", "dataset_description.json"];
+    const res = await signing(id, files);
+    expect(res.status).toBe(200);
+    const { upload_urls } = (await res.json()) as { upload_urls: Record<string, string> };
+    expect(Object.keys(upload_urls)).toEqual(files);
+    for (const url of Object.values(upload_urls)) {
+      expect(new URL(url).pathname.startsWith(`/${id}/objects/`)).toBe(true);
+    }
+  });
+
+  for (const char of ["\t", "\n", "\r"]) {
+    test(`a name with ${JSON.stringify(char)} is refused, and nothing is signed`, async () => {
+      const id = await seed({ role: "member", serviceAccess: 1, sandbox: false });
+      const res = await signing(id, ["dataset_description.json", `sub-01/a${char}b.json`]);
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(String(body.error)).toStartWith("Invalid file path");
+      expect(body.upload_urls).toBeUndefined();
+    });
+  }
+
+  for (const char of ["\t", "\n", "\r"]) {
+    test(`dots around ${JSON.stringify(char)} do not reach another dataset`, async () => {
+      // `new URL` drops these characters, and what is left would climb out of the prefix.
+      const id = await seed({ role: "member", serviceAccess: 1, sandbox: false });
+      const name = `.${char}./.${char}./${SANDBOX_ID}/objects/x.json`;
+      expect(new URL(`https://s3.test/${id}/objects/${name}`).pathname).toBe(
+        `/${SANDBOX_ID}/objects/x.json`,
+      );
+      const res = await signing(id, [name]);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as Record<string, unknown>).upload_urls).toBeUndefined();
+    });
+  }
 });
 
 describe("POST /datasets, a plain member without service access", () => {

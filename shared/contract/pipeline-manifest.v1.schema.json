@@ -1,0 +1,102 @@
+{
+  "type": "object", "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nemar.org/schemas/pipeline-manifest.v1.json",
+  "title": "NEMAR pipeline manifest version 1",
+  "$comment": "The printed manifest is one line with no CR or LF. Conformance also requires unique pipeline IDs, a first hyphen-delimited ID token equal to provider (pipeline_provider_differs), strictly ordered checkpoints, steps confined to one checkpoint per pipeline, and no terminal exits numbered 0 or 10 through 16.",
+  "required": ["format", "provider", "release", "source", "contract", "flavor", "pipelines"],
+  "properties": {
+    "format": {"const": "nemar.pipeline-manifest.v1"},
+    "provider": {"type": "string", "pattern": "^[a-z0-9]{1,32}$"},
+    "release": {"$ref": "#/$defs/version"},
+    "source": {"$ref": "#/$defs/source"},
+    "contract": {"$ref": "#/$defs/contract"},
+    "flavor": {"enum": ["cpu", "cuda"]},
+    "pipelines": {"type": "array", "items": {"$ref": "#/$defs/pipeline"}, "minItems": 1, "maxItems": 32}
+  },
+  "$defs": {
+    "version": {"type": "string", "pattern": "^[0-9A-Za-z._+-]{1,64}$"},
+    "step": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["repository", "commit"],
+      "properties": {
+        "repository": {"type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}
+      }
+    },
+    "contract": {
+      "type": "object", "additionalProperties": false,
+      "required": ["launch_spec", "progress"],
+      "properties": {"launch_spec": {"type": "integer"}, "progress": {"type": "integer"}}
+    },
+    "checkpoint": {
+      "type": "object", "additionalProperties": false,
+      "required": ["checkpoint", "steps"],
+      "properties": {
+        "checkpoint": {"enum": ["import", "preprocess", "ica", "iclabel", "quality"]},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}, "minItems": 1, "maxItems": 64}
+      }
+    },
+    "terminalExits": {
+      "type": "object", "additionalProperties": false,
+      "maxProperties": 16,
+      "patternProperties": {"^(?:[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])$": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}}
+    },
+    "plugin": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {"name": {"$ref": "#/$defs/step"}, "version": {"$ref": "#/$defs/version"}}
+    },
+    "outputs": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "signals": {"type": "boolean"},
+        "files_per_recording": {"type": "integer", "minimum": 1, "maximum": 1000},
+        "private_suffixes": {"type": "array", "items": {"type": "string", "pattern": "^_[a-z0-9]+\\.[a-z]{2,5}$"}, "maxItems": 16},
+        "runner_facts": {"enum": ["separated", "inline"]}
+      }
+    },
+    "memory": {
+      "type": "object", "additionalProperties": false,
+      "required": ["rule", "base_mib", "bytes_per_channel_sample", "margin", "max_width", "cpu_percent"],
+      "properties": {
+        "rule": {"const": "nemar.width-memory.v1"},
+        "base_mib": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "bytes_per_channel_sample": {"type": "integer", "minimum": 1, "maximum": 65536},
+        "margin": {"type": "number", "minimum": 1, "maximum": 16},
+        "max_width": {"type": "integer", "minimum": 1, "maximum": 1024},
+        "cpu_percent": {"type": "integer", "minimum": 1, "maximum": 100}
+      }
+    },
+    "resources": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"memory": {"$ref": "#/$defs/memory"}}
+    },
+    "presentation": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 80},
+        "order": {"type": "integer", "minimum": 0, "maximum": 1000},
+        "show": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]{1,32}$"}, "maxItems": 16}
+      }
+    },
+    "pipeline": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "version", "engine", "inputs", "checkpoints", "terminal_exits"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9]{1,32}-[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 64},
+        "version": {"$ref": "#/$defs/version"},
+        "engine": {"type": "string", "pattern": "^[a-z0-9_.-]+@[0-9A-Za-z._+-]+$", "maxLength": 64},
+        "inputs": {"type": "array", "items": {"enum": ["bids", "zarr"]}, "minItems": 1, "maxItems": 4, "uniqueItems": true},
+        "checkpoints": {"type": "array", "items": {"$ref": "#/$defs/checkpoint"}, "minItems": 1, "maxItems": 5},
+        "terminal_exits": {"$ref": "#/$defs/terminalExits"},
+        "pre_checks": {"type": "array", "items": {"$ref": "#/$defs/step"}},
+        "plugins": {"type": "array", "items": {"$ref": "#/$defs/plugin"}, "maxItems": 16},
+        "outputs": {"$ref": "#/$defs/outputs"},
+        "resources": {"$ref": "#/$defs/resources"},
+        "presentation": {"$ref": "#/$defs/presentation"}
+      }
+    }
+  }
+}

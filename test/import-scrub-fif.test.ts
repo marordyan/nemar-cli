@@ -628,6 +628,27 @@ describe("the import attests only eligible unchecked FIFs", () => {
     ).rejects.toThrow(/scrub-unverified.*fif-corrupt x1/);
   }, 120_000);
 
+  test("attests a FIF with an overlong numeric last name and keeps the upstream key", async () => {
+    const bytes = builtFif([tagOf(403, 10, latin("1".repeat(4097)))]);
+    const upstream = await buildUpstream([DESCRIPTION, { path: ANNEXED, bytes }]);
+    const { clone } = await cloneForImport(upstream);
+    const key = (await listAnnexedKeys(clone)).get(ANNEXED);
+    if (!key) throw new Error("the text-bound fixture has no upstream annex key");
+
+    const result = await prepare(clone);
+    expect(result.scrub.unchecked).toEqual([
+      { path: ANNEXED, key, word: "fif-person-field-unread" },
+    ]);
+    expect(result.manifest.items.map((item) => item.key)).toEqual([key]);
+  }, 120_000);
+
+  test("refuses a FIF with an identifier in an overlong last name", async () => {
+    const bytes = builtFif([tagOf(403, 10, latin(`Marlow${" ".repeat(4091)}`))]);
+    const err = await refusal([{ path: ANNEXED, bytes }]);
+    expect(err.code).toBe("scrub-unverified");
+    expect(err.message).toContain("fif-person-field-unread x1");
+  }, 120_000);
+
   test("a released re-import refuses an unread FIF and an unreleased retry attests it", async () => {
     const upstream = await buildUpstream([
       DESCRIPTION,

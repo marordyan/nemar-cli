@@ -230,7 +230,7 @@ export function awsCliCredentialProvider(
 }
 
 /** True when `env` says it is a CI run (`CI` or `GITHUB_ACTIONS` set, and not "false" or "0"). */
-function isCiEnvironment(env: Record<string, string | undefined>): boolean {
+export function isCiEnvironment(env: Record<string, string | undefined>): boolean {
   return [env.CI, env.GITHUB_ACTIONS].some(
     (v) => v !== undefined && v !== "" && v !== "false" && v !== "0",
   );

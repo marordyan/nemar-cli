@@ -99,7 +99,7 @@ describe("hasStartedPublishing", () => {
   test("is true once a step outside the validation-only ones has completed", () => {
     // The two steps before the first mutation, written out here.
     expect([...steps.PRE_PUBLICATION_STEPS]).toEqual(["ci_check", "enrichment_check"]);
-    expect(steps.PUBLICATION_STEPS.indexOf("s3_public_read")).toBe(2);
+    expect(steps.PUBLICATION_STEPS.slice(2, 4)).toEqual(["s3_promote", "s3_public_read"]);
     for (const step of steps.PUBLICATION_STEPS) {
       expect({ step, started: steps.hasStartedPublishing(JSON.stringify([step])) }).toEqual({
         step,

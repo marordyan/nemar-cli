@@ -13,7 +13,7 @@
  *      account claimed between the route's check and the write.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { AUDIT_LOG_INSERT_SQL, auditLogParams } from "../backend/src/db/audit-log";
 import {
@@ -22,37 +22,7 @@ import {
   RELINK_UPDATE_USER_SQL,
   relinkParams,
 } from "../backend/src/services/orcid-auth";
-
-// Verbatim from backend/src/db/migrations/0050_orcid_sso.sql.
-const OAUTH_IDENTITIES_DDL = `CREATE TABLE IF NOT EXISTS oauth_identities (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  provider TEXT NOT NULL CHECK (provider IN ('orcid')),
-  provider_subject TEXT NOT NULL,
-  provider_email TEXT,
-  display_name TEXT,
-  connected_at TEXT NOT NULL DEFAULT (datetime('now')),
-  last_login_at TEXT,
-  UNIQUE (provider, provider_subject)
-)`;
-
-// Only the columns the relink statements touch; the real users table (0001 +
-// migrations) is a superset and the SQL names its columns explicitly.
-const USERS_DDL = `CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  orcid TEXT,
-  orcid_verified INTEGER NOT NULL DEFAULT 0
-)`;
-
-const AUDIT_LOG_DDL = `CREATE TABLE audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  timestamp TEXT NOT NULL DEFAULT (datetime('now')),
-  user_id INTEGER,
-  action TEXT NOT NULL,
-  resource_type TEXT,
-  resource_id TEXT,
-  details TEXT
-)`;
+import { freshDbWithForeignKeys } from "../backend/test/helpers/d1";
 
 const OLD_ID = "0000-0002-1825-0097";
 const NEW_ID = "0000-0001-5109-353X";
@@ -81,11 +51,11 @@ function runRelink(userId: number, newOrcid: string, name: string | null): void 
 }
 
 beforeEach(() => {
-  db = new Database(":memory:");
-  db.run(USERS_DDL);
-  db.run(OAUTH_IDENTITIES_DDL);
-  db.run(AUDIT_LOG_DDL);
-  db.run("INSERT INTO users (id, orcid, orcid_verified) VALUES (1, ?, 1)", [OLD_ID]);
+  db = freshDbWithForeignKeys();
+  db.run(
+    "INSERT INTO users (id, email, orcid, orcid_verified) VALUES (1, 'old@example.test', ?, 1)",
+    [OLD_ID],
+  );
   db.run(
     "INSERT INTO oauth_identities (user_id, provider, provider_subject, display_name) VALUES (1, 'orcid', ?, 'Old Name')",
     [OLD_ID],
@@ -138,7 +108,7 @@ describe("relink statement set (#913)", () => {
   });
 
   test("UNIQUE(provider, provider_subject) refuses an iD claimed by another account", () => {
-    db.run("INSERT INTO users (id) VALUES (2)");
+    db.run("INSERT INTO users (id, email) VALUES (2, 'other@example.test')");
     db.run(
       "INSERT INTO oauth_identities (user_id, provider, provider_subject) VALUES (2, 'orcid', ?)",
       [NEW_ID],

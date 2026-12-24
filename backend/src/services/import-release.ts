@@ -929,6 +929,7 @@ export async function sweepHeldImports(env: Bindings): Promise<HeldImportSweepRe
     // outcome cannot change soon (an acknowledgment nobody gave, a check of another commit) goes to
     // the back once tried, so it never holds the window against the requests behind it. Never tried
     // comes first. `updated_at` is not touched: it is the approval's heartbeat.
+    // `+h.status` keeps SQLite on the dataset's index: by status it reads every denied request each time.
     const held = await env.DB.prepare(
       `SELECT pr.id, pr.dataset_id FROM publication_requests pr
          JOIN import_jobs j ON j.dataset_id = pr.dataset_id
@@ -936,7 +937,7 @@ export async function sweepHeldImports(env: Bindings): Promise<HeldImportSweepRe
           AND j.status = 'complete' AND j.data_verified_commit IS NOT NULL
           AND NOT EXISTS (
             SELECT 1 FROM publication_requests h
-             WHERE h.dataset_id = pr.dataset_id AND h.status = 'denied'
+             WHERE h.dataset_id = pr.dataset_id AND +h.status = 'denied'
                AND substr(h.denied_reason, 1, ${IMPORTER_HOLD_PREFIX.length}) = '${IMPORTER_HOLD_PREFIX}'
                AND j.attempt_started_at IS NOT NULL AND h.requested_at >= j.attempt_started_at)
           AND (pr.identifier_screen_status IN ('clean', 'dates-only', 'no-recordings')

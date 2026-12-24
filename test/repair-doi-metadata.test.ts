@@ -51,6 +51,7 @@ function key(ref: string, path: string): string {
 }
 
 let inspect: typeof import("../scripts/repair-doi-metadata").inspect;
+let repair: typeof import("../scripts/repair-doi-metadata").repair;
 
 beforeAll(async () => {
   api = Bun.serve({
@@ -104,7 +105,7 @@ beforeAll(async () => {
   process.env.GH_TOKEN = "test-token";
   (globalThis as { NEMAR_GITHUB_API_URL?: string }).NEMAR_GITHUB_API_URL =
     `http://127.0.0.1:${github.port}`;
-  ({ inspect } = await import("../scripts/repair-doi-metadata"));
+  ({ inspect, repair } = await import("../scripts/repair-doi-metadata"));
 });
 
 afterAll(() => {
@@ -219,6 +220,22 @@ describe("inspect", () => {
 
     expect(verdict.badgeOnMain).toBe(true);
     expect(verdict.action).toBe("ok");
+  });
+
+  test("repair writes a checkable DOI commit on main, then a retry writes nothing", async () => {
+    seedStranded();
+    await repair("on002720", "pat", true);
+    const doiPut = seen.find(
+      ({ method, path }) => method === "PUT" && path.endsWith("/dataset_description.json"),
+    );
+    expect(doiPut?.body).toMatchObject({
+      branch: "main",
+      message: `Update DatasetDOI with concept DOI: ${CONCEPT}`,
+    });
+
+    seen.length = 0;
+    expect((await repair("on002720", "pat", true)).action).toBe("ok");
+    expect(seen.some(({ method }) => method === "PUT")).toBe(false);
   });
 
   test("a repository with nothing on git-annex still inspects, with no second witness", async () => {

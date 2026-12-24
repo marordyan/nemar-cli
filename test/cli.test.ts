@@ -1045,12 +1045,30 @@ describe("CLI Dataset Collaborator Commands", () => {
       expect(stdout).toContain("--status");
     });
 
-    test("approve --help shows username and dataset-id args", async () => {
-      const { stdout, exitCode } = await runCli(["dataset", "access", "approve", "--help"]);
+    test("both approve spellings show the arguments and attestation options", async () => {
+      for (const command of [
+        ["dataset", "access", "approve"],
+        ["dataset", "approve"],
+      ]) {
+        const { stdout, exitCode } = await runCli([...command, "--help"]);
+        expect(exitCode).toBe(0);
+        expect(stdout).toContain("username");
+        expect(stdout).toContain("dataset-id");
+        expect(stdout).toContain("--attest");
+        expect(stdout).toContain("nemar dataset access approve");
+        expect(stdout).toContain("nemar dataset approve");
+      }
+    });
 
-      expect(exitCode).toBe(0);
-      expect(stdout).toContain("username");
-      expect(stdout).toContain("dataset-id");
+    test("requires authentication to approve before asking for attestation", async () => {
+      const ctx = createTestContext();
+      const { stdout, stderr, exitCode } = await runCli(
+        ["dataset", "access", "approve", "someuser", "nm000001"],
+        ctx,
+      );
+      expect(exitCode).toBe(1);
+      expect(stderr).toContain("Not authenticated");
+      expect(stdout).toBe("");
     });
 
     test("list requires authentication", async () => {
@@ -1113,7 +1131,7 @@ describe("CLI Dataset Collaborator Commands", () => {
 
       // Try to invite to a dataset test-user doesn't own
       const { stdout, stderr, exitCode } = await runCli(
-        ["dataset", "invite", "someuser", "nm000001"],
+        ["dataset", "invite", "someuser", "nm000001", "--attest"],
         ctx,
       );
 

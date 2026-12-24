@@ -48,6 +48,8 @@ const INDEX = join(ROOT, "backend/src/index.ts");
 const BRANCH_TICKS: Readonly<Record<string, WorkerTick>> = {
   MESH_SYNC_CRON: "mesh",
   HELD_IMPORT_SWEEP_CRON: "import-release",
+  RUNNER_FEED_CRON: "runner-feed",
+  AVAILABILITY_REPORT_SWEEP_CRON: "availability-report",
   AUTO_IMPORT_CRON: "30m",
 };
 /** The tick of everything outside a branch. */
@@ -178,6 +180,52 @@ function scan(source: string): Scan {
   const sf = ts.createSourceFile("index.ts", source, ts.ScriptTarget.Latest, true);
   const lineOf = (node: ts.Node) => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
   const result: Scan = { sites: [], exempt: [], branches: [], problems: [] };
+  const recordBeatChain = (expr: ts.Expression, line: number, tick: WorkerTick, opener: string) => {
+    const links: ts.CallExpression[] = [];
+    let root = expr;
+    while (
+      ts.isCallExpression(root) &&
+      ts.isPropertyAccessExpression(root.expression) &&
+      CHAINED.has(root.expression.name.text)
+    ) {
+      links.push(root);
+      root = root.expression.expression;
+    }
+    const [idArg, work] = isBeatCall(root) ? root.arguments : [];
+    if (!isBeatCall(root) || root.arguments.length !== 2 || !idArg || !work) {
+      result.problems.push(`line ${line}: ${opener} does not take beat("<id>", () => job)`);
+      return;
+    }
+    if (!ts.isStringLiteral(idArg)) {
+      result.problems.push(`line ${line}: beat's id is not a string literal`);
+    } else {
+      const id = idArg.text;
+      result.sites.push({ line, tick, id });
+      const body = ts.isArrowFunction(work) ? work.body : null;
+      if (
+        !body ||
+        !ts.isCallExpression(body) ||
+        (ts.isPropertyAccessExpression(body.expression) && CHAINED.has(body.expression.name.text))
+      ) {
+        result.problems.push(
+          `line ${line}: beat("${id}")'s work is not the raw job call (\`() => job(...)\`, nothing chained inside)`,
+        );
+      }
+    }
+    for (const link of links.reverse()) {
+      for (const cb of link.arguments) {
+        if (
+          ts.isArrowFunction(cb) &&
+          cb.parameters.length === 0 &&
+          !ts.isBlock(cb.body) &&
+          isBeatCall(chainRoot(cb.body))
+        ) {
+          recordBeatChain(cb.body, lineOf(cb.body), tick, "chained step");
+        }
+      }
+    }
+  };
+
   const conditions = new Set<ts.Node>();
 
   const visit = (node: ts.Node, tick: WorkerTick) => {
@@ -220,26 +268,10 @@ function scan(source: string): Scan {
         result.exempt.push(line);
       } else {
         const [arg] = call.arguments;
-        const root = arg && call.arguments.length === 1 ? chainRoot(arg) : null;
-        const [idArg, work] = root && isBeatCall(root) ? root.arguments : [];
-        if (!root || !isBeatCall(root) || root.arguments.length !== 2 || !idArg || !work) {
+        if (!arg || call.arguments.length !== 1) {
           result.problems.push(`line ${line}: ctx.waitUntil does not take beat("<id>", () => job)`);
-        } else if (!ts.isStringLiteral(idArg)) {
-          result.problems.push(`line ${line}: beat's id is not a string literal`);
         } else {
-          const id = idArg.text;
-          result.sites.push({ line, tick, id });
-          const body = ts.isArrowFunction(work) ? work.body : null;
-          if (
-            !body ||
-            !ts.isCallExpression(body) ||
-            (ts.isPropertyAccessExpression(body.expression) &&
-              CHAINED.has(body.expression.name.text))
-          ) {
-            result.problems.push(
-              `line ${line}: beat("${id}")'s work is not the raw job call (\`() => job(...)\`, nothing chained inside)`,
-            );
-          }
+          recordBeatChain(arg, line, tick, "ctx.waitUntil");
         }
       }
     }
@@ -334,6 +366,20 @@ describe("every job of scheduled() passes through beat", () => {
     expect(exempt).toEqual([lineAt(SOURCE, "(work) => ctx.waitUntil(work)")]);
   });
 
+  test("the runner feed's trigger has only the runner feed job", () => {
+    const { sites } = scan(SOURCE);
+    expect(sites.filter((site) => site.tick === "runner-feed").map((site) => site.id)).toEqual([
+      "compute-runner-feed",
+    ]);
+  });
+
+  test("the availability report's trigger has only the availability report sweep", () => {
+    const { sites } = scan(SOURCE);
+    expect(
+      sites.filter((site) => site.tick === "availability-report").map((site) => site.id),
+    ).toEqual(["availability-report-sweep"]);
+  });
+
   test("each branch's constant is a cron of its tick's trigger entry", () => {
     for (const [constant, tick] of Object.entries(BRANCH_TICKS)) {
       const cron = importedCron(SOURCE, constant);
@@ -408,8 +454,8 @@ describe("the guard refuses (in-memory copies of index.ts)", () => {
 
   test("a branch that does not end in return, so the daily jobs would also run on its tick", () => {
     const text = mutated(
-      "      }\n      return;\n    }\n    // Four production cron",
-      "      }\n    }\n    // Four production cron",
+      "      }\n      return;\n    }\n    // The runner feed uses",
+      "      }\n    }\n    // The runner feed uses",
     );
     expect(problemsOf(text)).toEqual([
       `line ${lineAt(text, "if (event.cron === HELD_IMPORT_SWEEP_CRON)")}: the branch on event.cron === HELD_IMPORT_SWEEP_CRON must end in return and have no else`,
@@ -450,6 +496,32 @@ describe("the guard refuses (in-memory copies of index.ts)", () => {
     );
     expect(problemsOf(text)).toEqual([
       `line ${lineAt(text, "archiveRetrySweep(env, (work)")}: ctx.waitUntil does not take beat("<id>", () => job)`,
+    ]);
+  });
+
+  test("a chained step without beat or with .catch inside its work is refused", () => {
+    const target = `              beat("publication-pending-sweep", () =>
+                sweepBlockedBidsValidationRequests(env, undefined, undefined, undefined, {
+                  ciPendingOnly: true,
+                }),
+              )`;
+    const dropped = mutated(
+      target,
+      "              sweepBlockedBidsValidationRequests(env, undefined, undefined, undefined, { ciPendingOnly: true })",
+    );
+    expect(problemsOf(dropped)).toEqual([
+      `the import-release tick's entry "publication-pending-sweep" has no beat in scheduled()`,
+    ]);
+    const caughtInside = mutated(
+      target,
+      `              beat("publication-pending-sweep", () =>
+                sweepBlockedBidsValidationRequests(env, undefined, undefined, undefined, {
+                  ciPendingOnly: true,
+                }).catch(() => {}),
+              )`,
+    );
+    expect(problemsOf(caughtInside)).toEqual([
+      `line ${lineAt(caughtInside, '"publication-pending-sweep"')}: beat("publication-pending-sweep")'s work is not the raw job call (\`() => job(...)\`, nothing chained inside)`,
     ]);
   });
 });

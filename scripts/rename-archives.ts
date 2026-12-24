@@ -117,6 +117,7 @@
  */
 
 import { spawnSync } from "bun";
+import { archivesPrefix, publicStorageRoot } from "../shared/storage-location";
 
 // ---------------------------------------------------------------------------
 // Pure planning logic (unit-tested in test/rename-archives.test.ts against
@@ -157,7 +158,7 @@ const DATASET_ID_RE = /^(nm|on|xx)\d{6}$/;
 
 /** True for a key already in the #1491 shape: `<id>/archives/<id>_...`. */
 export function isNewFormatArchiveKey(datasetId: string, key: string): boolean {
-  const prefix = `${datasetId}/archives/`;
+  const prefix = archivesPrefix(publicStorageRoot(datasetId));
   if (!key.startsWith(prefix)) return false;
   const filename = key.slice(prefix.length);
   return filename.startsWith(`${datasetId}_`);
@@ -173,7 +174,7 @@ export function isNewFormatArchiveKey(datasetId: string, key: string): boolean {
  * exception here is exactly the "don't touch it" signal.
  */
 export function planRenameKey(datasetId: string, key: string): string {
-  const prefix = `${datasetId}/archives/`;
+  const prefix = archivesPrefix(publicStorageRoot(datasetId));
   if (!key.startsWith(prefix)) {
     throw new Error(`refusing to plan a rename for "${key}": not under "${prefix}"`);
   }
@@ -197,7 +198,7 @@ export function planRenameKey(datasetId: string, key: string): string {
 export function planDatasetRename(datasetId: string, objects: ArchiveObjectInfo[]): RenamePlan {
   const toRename: RenamePlanItem[] = [];
   const skipped: RenameSkip[] = [];
-  const prefix = `${datasetId}/archives/`;
+  const prefix = archivesPrefix(publicStorageRoot(datasetId));
   for (const obj of objects) {
     if (!obj.key.startsWith(prefix)) {
       skipped.push({ datasetId, key: obj.key, reason: `out of scope (not under "${prefix}")` });
@@ -637,7 +638,7 @@ function listDatasetIds(bucket: string): string[] {
 
 /** Current (non-versioned) listing of a dataset's archives/ prefix. */
 function listCurrentArchiveObjects(bucket: string, datasetId: string): ArchiveObjectInfo[] {
-  const prefix = `${datasetId}/archives/`;
+  const prefix = archivesPrefix(publicStorageRoot(datasetId));
   const objects: ArchiveObjectInfo[] = [];
   let token: string | undefined;
   do {

@@ -262,7 +262,7 @@ const FACETS_BY_KEY = new Map(FACETS.map((f) => [f.key, f]));
  * How a facet's accepted values should be described to a human or a model.
  *
  * ONE definition, because there are now three consumers: the CLI's `--help`,
- * the MCP wire contract, and the MCP zod 4 mirror the model actually reads.
+ * the MCP wire contract, and the MCP registration mirror the model actually reads.
  * It lives here rather than in `src/lib/facet-options.ts` because `shared/` is
  * the zero-dependency module both the CLI and `backend/` already import; the
  * CLI copy pulled in Commander and could not be reached from the worker.

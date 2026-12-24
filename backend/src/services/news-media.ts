@@ -107,7 +107,10 @@ export function sniffImageType(bytes: Uint8Array): NewsImageType | null {
  * refused without buffering all of it (a missing or false Content-Length
  * cannot get around the cap).
  */
-export async function readBodyCapped(req: Request, max: number): Promise<Uint8Array | null> {
+export async function readBodyCapped(
+  req: Request,
+  max: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
   if (!req.body) return new Uint8Array(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -131,7 +134,7 @@ export async function readBodyCapped(req: Request, max: number): Promise<Uint8Ar
   return out;
 }
 
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -160,7 +163,7 @@ export interface StoredNewsImage {
  */
 export async function storeNewsImage(
   bucket: R2Bucket,
-  bytes: Uint8Array,
+  bytes: Uint8Array<ArrayBuffer>,
   type: NewsImageType,
   record: (image: StoredNewsImage, alreadyStored: boolean) => Promise<unknown>,
 ): Promise<StoredNewsImage> {

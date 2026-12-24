@@ -53,6 +53,36 @@ With the switch on, reconciliation disables Actions in all four repositories.
 The published ruleset requirements and the four repositories' classic protection are unchanged by this decision.
 Reconciliation stops installing shims and disables Actions on repositories under the central policy.
 
+## Amendment 2026-12-14 (#3139): stuck checks on pull-request heads
+
+The same redispatch rules cover the two checks on every open pull request into `main`.
+A production-only daily job (`pr-check-sweep`) runs only while `CENTRAL_CHECK_DISPATCH` is `"1"`: it lists the open pull requests with the review queue's search and reads both checks at each head whose checks are not both green, at most 40 heads a run.
+For `Run BIDS Validation` and `version-check` alike, it redispatches that check's event for the head, with the pull request's head branch and number, when the newest NEMAR App check is absent, cancelled, timed out or stale, or has not completed six hours after it started (or after its first sighting when GitHub gives no start).
+It redispatches at most once an hour and three times per check and head commit, and at most ten times a run; a failed dispatch counts as an attempt.
+The attempts are rows of `pr_check_redispatches`, one per dataset, head and check, claimed before each dispatch and deleted 30 days after the job last looked at them.
+After the third attempt it stops for that check and commit, writes one `pr_check_redispatch_capped` audit row and mails the admins once.
+A new push to the pull request starts a new count; closing and reopening it dispatches both checks once more through the webhook, but the sweep does not retry that commit again.
+Publication's readers and the published ruleset are unchanged.
+
+## Amendment 2026-12-14 (#3105): the four early repositories are held to the same checks
+
+`LEGACY_INLINE_BIDS_REPOS` is removed: `nm000103`, `nm000105`, `nm000106` and `nm000107` are held to the App-pinned `Run BIDS Validation` and `version-check` like every other dataset repository, in the published ruleset, the review queue, the re-pull readers and the pull-request check job.
+No code reads `bids-validation` as a check name any more; this replaces the sentences on the four repositories in ADR 0093 (the queue's BIDS column) and ADR 0111 (Phase 7's reader).
+Their classic branch protection, which requires `bids-validation` that nothing posts, is removed by the owner after the release, one repository at a time: revalidate `main`, apply the published ruleset with `nemar admin fleet enforce <id> --apply --force` once `Run BIDS Validation` is green, confirm the ruleset is active, and only then delete the classic protection, so `main` is never unprotected.
+A repository whose check stays red keeps its classic protection until the owner decides.
+
+## Amendment 2026-12-16 (#3228): dataset commit messages
+
+Commits to dataset repositories written by the central workflows and the Worker never carry a CI skip marker.
+Writers compare content before committing, and the enrichment webhook listens only for changes to its inputs, the root README and `dataset_description.json`.
+Central and Worker enrichment write `.nemar/metadata.json` and any needed `.bidsignore` entries or generated `participants.tsv`, so the Worker's push webhook cannot dispatch central enrichment again for those changes.
+BIDS and version checks report on the new commit through the Checks API, and release creation requires a merged pull request or an explicit publication path.
+
+Where the legacy per-repository `.github/workflows/llm-enrichment.yml` is still installed, a central enrichment push that changes `.nemar/metadata.json` can trigger it.
+On `release/*` it forces another model run and can leave a commit with a CI skip marker on the pull request head.
+The Worker's input filter also excludes that metadata-only push from central dispatch.
+Removing the legacy workflow with `scripts/strip-per-repo-workflow.ts` is the remaining fleet step for the owner.
+
 ## Rollout and rollback
 
 1. Merge the Worker and central workflow changes, then ship the release with the switch off.

@@ -21,7 +21,7 @@
  *  - attention follows ADR 0053 exactly: each reason alone, none for a switch that is off, a hold
  *    other than the two bounds or a run's refusal, and the thresholds exactly where they are stated;
  *  - the headline, the log line and `nemar admin import weekly`'s rule are one function.
- * Mail is pinned by `repull-no-mail-scan.test.ts`; the Resend capture below stays empty.
+ * Mail is pinned by `repull-no-mail-scan.test.ts`; the binding capture below stays empty.
  */
 
 import type { Database } from "bun:sqlite";
@@ -55,6 +55,7 @@ import {
   repullAttention,
 } from "../src/services/upstream-repull-weekly";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { startOpenNeuroStandin } from "./helpers/openneuro-standin";
 import { startRawHost } from "./helpers/raw-mirror-standin";
@@ -70,7 +71,6 @@ import {
   seedDispatch as seedDispatchRow,
 } from "./helpers/repull-rows";
 import { repullWeekFacts, zeroStatuses } from "./helpers/repull-week";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 import { lastWeeklyCronFiring } from "./helpers/weekly-cron-firing";
 
 const HOUR = 3_600_000;
@@ -81,7 +81,7 @@ const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const openneuro = startOpenNeuroStandin();
 const rawMirror = startRawHost();
 let gh: RepullGitHub;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -107,7 +107,7 @@ beforeEach(async () => {
   rawMirror.reset();
   gh.reset();
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;
@@ -143,7 +143,7 @@ function envFor(
     OPENNEURO_GRAPHQL_URL: openneuro.url,
     GITHUB_RAW_BASE: rawMirror.base,
     GITHUB_ADMIN_PAT: "weekly-repull-test-pat",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   };
   for (const [k, v] of Object.entries(over)) {

@@ -20,6 +20,11 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { adminRoutes } from "../src/routes/admin";
+import {
+  type BucketPolicy,
+  buildPublicAccessPolicy,
+  isDatasetPrivate,
+} from "../src/services/bucket-policy";
 import { PURGE_TIMEOUT_MS } from "../src/services/cloudflare";
 import { deleteDatasetCascade } from "../src/services/deletion";
 import {
@@ -53,6 +58,11 @@ let cloudflare: ReturnType<typeof Bun.serve>;
 let s3: ReturnType<typeof Bun.serve>;
 /** When true, an `*.amazonaws.com` request goes to the S3 stand-in instead of being refused. */
 let s3Reachable = false;
+/** Set: the bucket's policy document, read and written. Null: the bucket has none, and a write is dropped. */
+let s3Policy: string | null = null;
+let policyWrites = 0;
+/** What a listing answers under a prefix: an HTTP status, or the keys there. */
+let s3List: (prefix: string) => number | string[] = () => [];
 const purgeBodies: Array<{ files?: string[]; tags?: string[] }> = [];
 const tagPurges: Array<{ tags: string[]; rowPresent: boolean }> = [];
 let purgeStatus = 200;
@@ -109,21 +119,44 @@ beforeAll(() => {
       return Response.json({ success: status === 200 }, { status });
     },
   });
-  // Just enough of S3 for a deletion: an empty listing of the dataset's prefix, and the bucket
-  // policy (none set, then whatever is written).
+  // Just enough of S3 for a deletion: a listing (`s3List`), a bulk delete that refuses every key, as
+  // a locked object is refused, and the bucket policy (`s3Policy`).
   s3 = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url);
+      const xml = { headers: { "Content-Type": "application/xml" } };
       if (req.method === "GET" && url.searchParams.get("list-type") === "2") {
+        const listed = s3List(url.searchParams.get("prefix") ?? "");
+        if (typeof listed === "number") {
+          return new Response("<Error><Code>AccessDenied</Code></Error>", { status: listed });
+        }
+        const contents = listed.map(
+          (key) => `<Contents><Key>${key}</Key><Size>1</Size></Contents>`,
+        );
         return new Response(
-          "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
-          { headers: { "Content-Type": "application/xml" } },
+          `<ListBucketResult>${contents.join("")}<IsTruncated>false</IsTruncated></ListBucketResult>`,
+          xml,
         );
       }
-      if (url.search === "?policy" && req.method === "PUT")
+      if (req.method === "POST" && url.searchParams.has("delete")) {
+        const keys = [...(await req.text()).matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
+        const errors = keys.map(
+          (key) =>
+            `<Error><Key>${key}</Key><Code>AccessDenied</Code><Message>locked</Message></Error>`,
+        );
+        return new Response(`<DeleteResult>${errors.join("")}</DeleteResult>`, xml);
+      }
+      if (url.search === "?policy" && req.method === "PUT") {
+        policyWrites += 1;
+        const written = await req.text();
+        if (s3Policy !== null) s3Policy = written;
         return new Response(null, { status: 204 });
+      }
+      if (url.search === "?policy" && req.method === "GET" && s3Policy !== null) {
+        return new Response(s3Policy, { headers: { "Content-Type": "application/json" } });
+      }
       return new Response("<Error><Code>NoSuchBucketPolicy</Code></Error>", { status: 404 });
     },
   });
@@ -180,6 +213,9 @@ beforeEach(async () => {
   onRepoDelete = null;
   refused.length = 0;
   s3Reachable = false;
+  s3Policy = null;
+  policyWrites = 0;
+  s3List = () => [];
 });
 
 afterEach(() => {
@@ -206,9 +242,12 @@ async function warm(id: string): Promise<string> {
   const key = publicGateKey(env(), id);
   await cache.put(
     new Request(key),
-    new Response(JSON.stringify({ dataset_id: id, visibility: "public" }), {
-      headers: { "Cache-Control": "public, max-age=604800" },
-    }),
+    new Response(
+      JSON.stringify({ dataset_id: id, visibility: "public", storage_location: "public" }),
+      {
+        headers: { "Cache-Control": "public, max-age=604800" },
+      },
+    ),
   );
   return key;
 }
@@ -390,7 +429,59 @@ describe("the admin delete route answers 200 only when the purge landed", () => 
   });
 });
 
+describe("a private dataset's carve-out outlives a deletion that left objects", () => {
+  const BUCKET = "nemar-gate-paths-test";
+  const remove = async () => {
+    let result: Awaited<ReturnType<typeof deleteDatasetCascade>> | undefined;
+    await logged(async () => {
+      result = await deleteDatasetCascade(realD1(db), env(), PRIVATE_ID);
+    });
+    if (!result) throw new Error("the deletion returned nothing");
+    return result;
+  };
+  const stillPrivate = () =>
+    isDatasetPrivate(JSON.parse(s3Policy ?? "null") as BucketPolicy, BUCKET, PRIVATE_ID);
+
+  beforeEach(() => {
+    s3Reachable = true;
+    s3Policy = JSON.stringify(buildPublicAccessPolicy(BUCKET, [PRIVATE_ID]));
+  });
+
+  test("everything deleted: the carve-out is dropped", async () => {
+    expect(stillPrivate()).toBe(true);
+    const result = await remove();
+    expect(result.steps.s3.failed).toEqual([]);
+    expect(policyWrites).toBe(1);
+    expect(stillPrivate()).toBe(false);
+  });
+
+  test.each<[string, (prefix: string) => number | string[]]>([
+    ["its prefix cannot be listed", (prefix) => (prefix === `${PRIVATE_ID}/` ? 403 : [])],
+    [
+      "an object's delete is refused",
+      (prefix) => (prefix === `${PRIVATE_ID}/` ? [`${PRIVATE_ID}/objects/SHA256E-s1--aa.edf`] : []),
+    ],
+  ])(
+    "%s: it is kept, and the warning says so (MUTATION: drop it whatever failed)",
+    async (_name, list) => {
+      s3List = list;
+      const result = await remove();
+      expect(result.deleted).toBe(false);
+      expect(result.steps.s3.failed).toHaveLength(1);
+      expect(policyWrites).toBe(0);
+      expect(stillPrivate()).toBe(true);
+      expect(result.warnings.join(" ")).toContain(
+        "carve-out kept: some S3 objects were not deleted",
+      );
+    },
+  );
+});
+
 describe("the E2E fixture reset purges the gate", () => {
+  beforeEach(() => {
+    s3Reachable = true;
+  });
+
   const reset = async (): Promise<{ status: number; body: Json }> => {
     const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
     app.route("/admin", adminRoutes);
@@ -414,8 +505,32 @@ describe("the E2E fixture reset purges the gate", () => {
     expect(r.status).toBe(200);
     expect(r.body.steps.gate_purge).toEqual({ status: "purged", attempts: 1 });
     expect(gatePurges()).toEqual([{ files: [key] }]);
-    // The S3 cleanup was refused here, as it must be in a test, and decides nothing.
-    expect(refused.every((host) => host.endsWith(".amazonaws.com"))).toBe(true);
+    expect(r.body.steps.s3_failed).toBe(0);
+    expect(refused).toEqual([]);
+  });
+
+  test.each<[string, () => void]>([
+    [
+      "a prefix that cannot be listed",
+      () => {
+        s3List = (prefix) => (prefix === `${FIXTURE}/` ? 403 : []);
+      },
+    ],
+    [
+      "an S3 that cannot be reached",
+      () => {
+        s3Reachable = false;
+      },
+    ],
+  ])("%s makes it a 207 partial reset (MUTATION: ignore s3_failed)", async (_name, breakS3) => {
+    breakS3();
+    let r = { status: 0, body: {} as Json };
+    await logged(async () => {
+      r = await reset();
+    });
+    expect(r.status).toBe(207);
+    expect(r.body.success).toBe(false);
+    expect(r.body.steps.s3_failed).toBeGreaterThan(0);
   });
 
   test("a failed purge makes it a 207 partial reset", async () => {

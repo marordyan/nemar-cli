@@ -41,7 +41,7 @@ import {
   derivativeStoreForApi,
   parseDerivativeStore,
 } from "../src/lib/derivative-store.js";
-import { cliBaseEnv, fakeApiKey, makeConfigDir } from "./helpers/nemar-account.js";
+import { fakeApiKey, makeConfigDir } from "./helpers/nemar-account.js";
 
 // CLI children: a slow runner needs more than the default 5 seconds.
 setDefaultTimeout(30_000);
@@ -65,6 +65,14 @@ const STALL = folderNamed("14");
 const CASES = folderNamed("15");
 const PARENT = folderNamed("16");
 const EMPTY_ENCODING = folderNamed("17");
+const RELEASE = { provider: "nemar", release: "0.1.12", manifest_sha256: "b".repeat(64) };
+const GENERATED = {
+  recipe: "nemar-floor",
+  recipe_version: "1.0.0-b6",
+  engine: "\u001b[31meegprep@0.6.0\u202e",
+  image_digest: `sha256:${"07024ff88265".padEnd(64, "a")}`,
+};
+const MALFORMED_GENERATED = { ...GENERATED, release: { ...RELEASE, manifest_sha256: "short" } };
 /** A `store` the stand-in puts in every listing, which must never replace the CLI's own. */
 const FORGED_STORE = "https://forged.example";
 const TRAVERSAL: Record<string, string> = {
@@ -157,6 +165,9 @@ function folderRow(folder: string, retention: "canary" | "catalog"): DerivativeH
     bytes: files.reduce((n, p) => n + listed(folder, p).size, 0),
     license: "CC0-1.0",
     attribution: null,
+    ...(folder === GOOD || folder === CANARY
+      ? { generated_by: { ...GENERATED, release: folder === GOOD ? RELEASE : null } }
+      : {}),
     href: derivativeHostFolderPath(DATASET, folder),
   };
 }
@@ -204,7 +215,10 @@ beforeAll(() => {
           format: DERIVATIVE_HOST_DATASET_FORMAT,
           store: FORGED_STORE,
           dataset_id: DATASET,
-          folders: [folderRow(GOOD, "catalog"), folderRow(CANARY, "canary")],
+          folders: [
+            folderRow(GOOD, "catalog"),
+            { ...folderRow(CANARY, "canary"), generated_by: MALFORMED_GENERATED },
+          ],
         });
       }
       // The public object, where a file read is redirected: /s3/<folder>/<path>.
@@ -226,7 +240,10 @@ beforeAll(() => {
           format: DERIVATIVE_HOST_FOLDER_FORMAT,
           store: FORGED_STORE,
           dataset_id: DATASET,
-          folder: folderRow(folder, folder === CANARY ? "canary" : "catalog"),
+          folder:
+            folder === EMPTY_ENCODING
+              ? { ...folderRow(folder, "catalog"), generated_by: MALFORMED_GENERATED }
+              : folderRow(folder, folder === CANARY ? "canary" : "catalog"),
           description: derivativeHostFilePath(DATASET, folder, "derivative.json"),
           files: Object.keys(files).map((p) => ({
             path: p,
@@ -268,7 +285,8 @@ async function nemar(
 ): Promise<Run> {
   const proc = spawn(["bun", "run", CLI, ...args, ...(withStore ? ["--store", store] : [])], {
     env: {
-      ...cliBaseEnv(),
+      PATH: process.env.PATH ?? "",
+      TMPDIR: root,
       NEMAR_CONFIG_DIR: configDir,
       NEMAR_API_KEY: API_KEY,
       NEMAR_NO_UPDATE_CHECK: "1",
@@ -362,6 +380,36 @@ describe("nemar derivatives list", () => {
 });
 
 describe("nemar derivatives files", () => {
+  test("prints Made by with optional release and strips terminal escapes", async () => {
+    for (const [folder, label] of [
+      [GOOD, " in nemar 0.1.12"],
+      [CANARY, ""],
+    ] as const) {
+      const run = await nemar(["derivatives", "files", DATASET, folder]);
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout.split("\n")[1]).toBe(
+        `  Made by nemar-floor 1.0.0-b6 (eegprep@0.6.0)${label}, image 07024ff88265`,
+      );
+    }
+    const older = await nemar(["derivatives", "files", DATASET, BAD]);
+    expect(older.exitCode).toBe(0);
+    expect(older.stdout).not.toContain("Made by");
+  });
+
+  test("malformed generated_by leaves files and the dataset listing readable", async () => {
+    const files = await nemar(["derivatives", "files", DATASET, EMPTY_ENCODING]);
+    expect(files.exitCode).toBe(0);
+    expect(files.stdout).toContain("data.tsv");
+    expect(files.stdout).not.toContain("Made by");
+
+    const list = await nemar(["derivatives", "list", DATASET]);
+    expect(list.exitCode).toBe(0);
+    expect(list.stdout).toContain(CANARY);
+
+    const json = await nemar(["derivatives", "files", DATASET, EMPTY_ENCODING, "--json"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).folder.generated_by).toEqual(MALFORMED_GENERATED);
+  });
   test("prints every file with its size and SHA-256", async () => {
     const run = await nemar(["derivatives", "files", DATASET, GOOD]);
     expect(run.exitCode).toBe(0);
@@ -378,6 +426,7 @@ describe("nemar derivatives files", () => {
     expect(body.format).toBe(DERIVATIVE_HOST_FOLDER_FORMAT);
     expect(body.store).toBe(store);
     expect(body.folder.reviewed).toBe(false);
+    expect(body.folder.generated_by).toEqual({ ...GENERATED, release: null });
     expect(body.files).toHaveLength(1);
   });
 

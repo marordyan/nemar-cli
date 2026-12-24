@@ -1,0 +1,103 @@
+{
+  "provenance": "The owner posted the nemar-recipe version output from the v0.1.14 SIF verbatim at https://github.com/nemarOrg/nemar-cli/issues/3203#issuecomment-7789908114. The SIF was built from the nemar-process v0.1.14 CPU image, which workflow run 49890449988 built and signed from image-nemar-python-v0.1.14. image is the digest-only reference from the comment, source_commit is the workflow checkout, and version is the printed object, unedited.",
+  "image": "ghcr.io/nemarorg/nemar-python@sha256:a83873071da18cc494a35f95808ebe9b242726a2a311779b74c719d42f843f93",
+  "source_commit": "dd639cd5a82bdb21819ea4df07677ca7e39ec399",
+  "version": {
+    "amica15_sha256": "ada316d3cd8819a5e506b51b48eb464eccba133b81d4efbf63f977e680bb6b1a",
+    "checkpoints": {
+      "nemar-floor": [
+        {
+          "checkpoint": "import",
+          "steps": [
+            "load",
+            "signal_channels"
+          ]
+        },
+        {
+          "checkpoint": "preprocess",
+          "steps": [
+            "flatline",
+            "drift",
+            "line_noise_measure",
+            "line_noise",
+            "qc_amplitude",
+            "bad_channels",
+            "bad_windows"
+          ]
+        },
+        {
+          "checkpoint": "quality",
+          "steps": [
+            "qc",
+            "signal"
+          ]
+        }
+      ],
+      "nemar-ica": [
+        {
+          "checkpoint": "import",
+          "steps": [
+            "load",
+            "signal_channels"
+          ]
+        },
+        {
+          "checkpoint": "preprocess",
+          "steps": [
+            "floor_decisions",
+            "flatline",
+            "drift",
+            "line_noise_measure",
+            "line_noise",
+            "qc_amplitude",
+            "bad_channels",
+            "bad_windows",
+            "qc",
+            "ica_eligibility",
+            "iclabel_locations",
+            "asr",
+            "reref"
+          ]
+        },
+        {
+          "checkpoint": "ica",
+          "steps": [
+            "ica"
+          ]
+        },
+        {
+          "checkpoint": "iclabel",
+          "steps": [
+            "iclabel"
+          ]
+        },
+        {
+          "checkpoint": "quality",
+          "steps": [
+            "nemar-quality",
+            "nemar-spectrum"
+          ]
+        }
+      ]
+    },
+    "common": "1.0.0-b4",
+    "eegprep": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51",
+    "flavor": "cpu",
+    "inputs": {
+      "nemar-floor": [
+        "bids",
+        "zarr"
+      ],
+      "nemar-ica": [
+        "bids",
+        "zarr"
+      ]
+    },
+    "numpy": "2.5.4",
+    "python": "3.12.16",
+    "recipes": {
+      "nemar-floor": "1.0.0-b7",
+      "nemar-ica": "1.0.0-b7"
+    }
+  }
+}

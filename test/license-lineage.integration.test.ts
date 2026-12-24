@@ -9,6 +9,12 @@
 
 import { describe, expect, test } from "bun:test";
 import { resolveLicenseLineage } from "../shared/license-lineage";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(
+  ["api.datacite.org", "openneuro.org"],
+  "Resolve rights for a public OpenNeuro snapshot.",
+);
 
 describe("license lineage, live", () => {
   test("an OpenNeuro snapshot DOI resolves to CC0 through DataCite and OpenNeuro", async () => {

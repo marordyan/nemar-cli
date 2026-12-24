@@ -8,10 +8,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import {
-  LEGACY_INLINE_BIDS_REPOS,
-  NEMAR_APP_ID,
-} from "../../src/services/github/branch-protection";
+import { NEMAR_APP_ID } from "../../src/services/github/branch-protection";
 
 /** GitHub Actions, the app that posts a workflow job's check run (and `version-check`). */
 export const GITHUB_ACTIONS_APP_ID = 15368;
@@ -56,15 +53,13 @@ export interface PrSpec {
   extra?: Record<string, unknown>;
 }
 
-export function bidsOk(ds: string): CheckSpec {
-  // Every dataset in these tests except the four legacy ones runs the central BIDS shim.
+export function bidsOk(_ds: string): CheckSpec {
   return {
     type: "run",
-    name: LEGACY_INLINE_BIDS_REPOS.has(ds) ? "bids-validation" : "Run BIDS Validation",
+    name: "Run BIDS Validation",
     status: "COMPLETED",
     conclusion: "SUCCESS",
-    // The ruleset pins the central BIDS check to the NEMAR App; the legacy one is a plain job.
-    appId: LEGACY_INLINE_BIDS_REPOS.has(ds) ? GITHUB_ACTIONS_APP_ID : NEMAR_APP_ID,
+    appId: NEMAR_APP_ID,
   };
 }
 export const versionOk: CheckSpec = {

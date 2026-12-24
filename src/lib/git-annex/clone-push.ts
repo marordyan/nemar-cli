@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { statSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { toVersionTag } from "../../../shared/contract/version.js";
 import { displayName, displayNames, isPrintableInCommand } from "../display-name.js";
 import { vlog } from "../verbose.js";
 import { getGitHubToken, resolveGitHubCloneAuth } from "./github.js";
@@ -1375,6 +1376,14 @@ export function describeIntegrationFailure(result: {
 }
 
 /**
+ * GitHub's wording when origin's own rule refuses a ref: a protected branch (`GH006`) or a
+ * repository ruleset (`GH013`, "Repository rule violations"). Declared once here and reused by
+ * `dataset push` and the re-pull push so both recognize every form.
+ */
+export const PROTECTED_BRANCH_REJECTION =
+  /protected branch|GH006|GH013|repository rule violations/i;
+
+/**
  * Push the current branch, then the git-annex branch, to `remoteName`.
  *
  * First, each special remote git-annex has not verified (git-annex 10.20261113 and later refuses
@@ -1773,7 +1782,7 @@ export async function createRevertBranch(
     }
 
     // Get the tag name
-    const tag = targetVersion.startsWith("v") ? targetVersion : `v${targetVersion}`;
+    const tag = toVersionTag(targetVersion);
 
     // Checkout all files from the target version (except .git)
     const { stderr: checkoutErr, exitCode: checkoutCode } = await runCommand(

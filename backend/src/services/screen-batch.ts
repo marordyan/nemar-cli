@@ -371,7 +371,6 @@ export async function sendDigestIfDue(env: Bindings, batchId: number): Promise<D
       const outcome = await sendScreenBatchDigestEmail(
         emails,
         digest,
-        env.RESEND_API_KEY,
         fromEmail,
         replyTo,
         isDev,

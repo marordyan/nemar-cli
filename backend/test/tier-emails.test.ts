@@ -11,10 +11,7 @@
  * weeks, or nothing at all to a user who could already be working.
  *
  * Real engine: bun:sqlite behind realD1 with every migration applied, real
- * Hono dispatch, the real services/email.ts building real HTML and issuing a
- * real fetch. Only the DESTINATION moves — helpers/resend.ts redirects
- * api.resend.com to a local server — so these assert on what would genuinely
- * have been mailed. No mocks.
+ * Hono dispatch and the real mail builder, with the EMAIL binding recording each message.
  */
 
 import type { Database } from "bun:sqlite";
@@ -25,8 +22,8 @@ import { authRoutes } from "../src/routes/auth";
 import { sendVerificationEmail } from "../src/services/email";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "tiermail-admin-key-0123456789abcdef0123456789";
 const ADMIN_EMAIL = "mailadmin@nemar.test";
@@ -44,7 +41,7 @@ function env(): Bindings {
     // The delivery fence admits these recipients, so the sends reach the
     // local stand-in rather than being refused before the fetch.
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     API_BASE_URL: "https://api.test",
   } as unknown as Bindings;
@@ -117,7 +114,7 @@ describe("GET /auth/verify (the CLI verification link)", () => {
   test("mails the key-ready instructions to the user, at the moment the key becomes retrievable", async () => {
     seedUnverifiedCliUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(`/auth/verify?token=${VERIFY_TOKEN}`, {}, env());
       expect(res.status).toBe(200);
       return calls;
@@ -151,7 +148,7 @@ describe("GET /auth/verify (the CLI verification link)", () => {
     // needed for ADMIN_EMAIL here.
     seedUnverifiedCliUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       await app.request(
         `/auth/verify?token=${VERIFY_TOKEN}`,
         {},
@@ -177,7 +174,7 @@ describe("GET /auth/verify (the CLI verification link)", () => {
     // recipient list is even built.
     seedUnverifiedCliUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(`/auth/verify?token=${VERIFY_TOKEN}`, {}, env());
       expect(res.status).toBe(200);
       return calls;
@@ -192,7 +189,7 @@ describe("GET /auth/verify (the CLI verification link)", () => {
   test("outside production, DEV_ADMIN_NOTIFICATIONS=1 opts back in for a deliberate staging test", async () => {
     seedUnverifiedCliUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       await app.request(
         `/auth/verify?token=${VERIFY_TOKEN}`,
         {},
@@ -212,16 +209,15 @@ describe("the signup verification email (the first one anyone gets)", () => {
     // what sets a new user's expectations before any other copy reaches them:
     // it used to promise "an administrator will review your account. Once
     // approved, you'll receive your API key", which is now two wrong claims.
-    const captured = await withFakeResend(async (calls) => {
+    const captured = await withMailCapture(async (calls) => {
       await sendVerificationEmail(
         USER_EMAIL,
         "newcli",
         "https://api.test/auth/verify?token=x",
-        "fake-resend-key",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
-        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test" },
+        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test", EMAIL: CAPTURE_EMAIL },
       );
       return sendsTo(calls, USER_EMAIL);
     });
@@ -245,14 +241,14 @@ describe("the signup verification email (the first one anyone gets)", () => {
 
 describe("GET /auth/verify when the mail does not go", () => {
   test("the page tells the user to run `nemar auth login`, and promises no email", async () => {
-    // RESEND_API_KEY unset is the dev/test shape, and the delivery fence and
-    // a Resend outage land in the same place: the page is then the ONLY
+    // no EMAIL binding is the dev/test shape, and the delivery fence and
+    // an EMAIL binding outage land in the same place: the page is then the ONLY
     // remaining channel telling this user how to get their key, so it must
     // not point at an inbox nothing was sent to.
     seedUnverifiedCliUser();
-    const noMailEnv = { ...env(), RESEND_API_KEY: undefined } as unknown as Bindings;
+    const noMailEnv = { ...env(), EMAIL: undefined } as unknown as Bindings;
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(`/auth/verify?token=${VERIFY_TOKEN}`, {}, noMailEnv);
       expect(res.status).toBe(200);
       const html = await res.text();
@@ -264,7 +260,7 @@ describe("GET /auth/verify when the mail does not go", () => {
 
     // Nothing was mailed to the USER, so the page's claim and the behaviour
     // agree. (The admin notification is a separate, pre-existing path that
-    // does not gate on RESEND_API_KEY; it is not what this page promises.)
+    // does not gate on EMAIL configuration; it is not what this page promises.)
     expect(sendsTo(calls, USER_EMAIL).length).toBe(0);
     // The verification itself still committed; only the mail is missing.
     expect(
@@ -276,7 +272,7 @@ describe("GET /auth/verify when the mail does not go", () => {
 
   test("the page promises the email only when one was actually sent", async () => {
     seedUnverifiedCliUser();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const res = await app.request(`/auth/verify?token=${VERIFY_TOKEN}`, {}, env());
       expect(await res.text()).toContain("we've emailed you");
     });
@@ -287,7 +283,7 @@ describe("POST /admin/approve/:username", () => {
   test("mails upload-access-granted, not the key-ready instructions", async () => {
     seedVerifiedCliUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(
         "/admin/approve/waiting",
         { method: "POST", headers: { Authorization: `Bearer ${ADMIN_KEY}` } },
@@ -311,7 +307,7 @@ describe("POST /admin/approve/:username", () => {
   test("a web account gets the dashboard-flavoured variant", async () => {
     const id = seedVerifiedWebUser();
 
-    const calls = await withFakeResend(async (calls) => {
+    const calls = await withMailCapture(async (calls) => {
       const res = await app.request(
         `/admin/approve/by-id/${id}`,
         { method: "POST", headers: { Authorization: `Bearer ${ADMIN_KEY}` } },

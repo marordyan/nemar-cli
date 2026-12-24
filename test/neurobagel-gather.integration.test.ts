@@ -26,8 +26,13 @@ import {
   artifactFileNames,
   buildNeurobagelArtifacts,
 } from "../shared/neurobagel";
+import { allowLiveHosts, allowPublicReadHosts } from "./helpers/network-guard";
 
 const live = process.env.NEUROBAGEL_LIVE === "1";
+if (live) {
+  allowLiveHosts(["data-test.nemar.org"], "Read the staging anonymous control.");
+  allowPublicReadHosts(["data.nemar.org"], "Read public datasets and the catalog anonymously.");
+}
 if (!live) {
   console.warn(
     "neurobagel-gather.integration: skipped (set NEUROBAGEL_LIVE=1 to read the live data plane)",

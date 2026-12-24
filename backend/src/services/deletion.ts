@@ -11,6 +11,7 @@ import type { Bindings } from "../types/bindings.js";
 import { purgeQualityCache } from "./cloudflare.js";
 import { PURGE_OWE_SQL, PURGE_PREFLIGHT_SQL } from "./compute-derivatives.js";
 import { type LocatedDerivative, derivativePublicPrefixOf } from "./compute-product-location.js";
+import { forgetRunStatements } from "./copy-lanes-record.js";
 import { isDevOwnedDatasetId, isValidDatasetId } from "./datasetId.js";
 import { isNonProductionEnv } from "./environment.js";
 import { getDatasetsToken } from "./github-auth.js";
@@ -239,7 +240,13 @@ export async function deleteDatasetCascade(
       steps.s3.deleted = s3Result.deleted;
       steps.s3.failed = s3Result.failed;
       if (s3Result.failed.length > 0) {
-        warnings.push(`${s3Result.failed.length} S3 objects failed to delete`);
+        // A root that could not be listed is one entry, `<root>*`, that stands for unknown objects.
+        const unlisted = s3Result.failed.filter((f) => f.key.endsWith("/*"));
+        for (const { key, error } of unlisted) {
+          warnings.push(`S3 deletion failed under ${key}: ${error}`);
+        }
+        const objects = s3Result.failed.length - unlisted.length;
+        if (objects > 0) warnings.push(`${objects} S3 objects failed to delete`);
       }
     } catch (err) {
       if (published !== null) {
@@ -254,6 +261,8 @@ export async function deleteDatasetCascade(
     // harmless (it keeps a now-empty prefix private), so a failure here must
     // not fail the deletion. KEPT while a published derivative remains (or
     // the published rows could not be read): its folder must not turn public.
+    // KEPT too when any object may be left: dropping it would publish what a
+    // failed delete left of a private dataset.
     try {
       if (published === null) {
         warnings.push(
@@ -262,6 +271,10 @@ export async function deleteDatasetCascade(
       } else if (published.length > 0) {
         warnings.push(
           "Bucket-policy carve-out kept: a published derivative of the dataset remains",
+        );
+      } else if (steps.s3.failed.length > 0) {
+        warnings.push(
+          "Bucket-policy carve-out kept: some S3 objects were not deleted, and without it they would be public",
         );
       } else {
         await markDatasetPublic(s3Options, datasetId, policyWriteContext(env));
@@ -303,6 +316,23 @@ export async function deleteDatasetCascade(
       db
         .prepare("DELETE FROM ethics_recommendations WHERE dataset_id = ?")
         .bind(datasetId),
+      // The record of its promotion (migration 0213) has no foreign key either: a dataset id that comes
+      // back is not one whose staged copy is waiting to be deleted.
+      db
+        .prepare("DELETE FROM dataset_promotions WHERE dataset_id = ?")
+        .bind(datasetId),
+      // And the lanes its files are worked through in (migration 0215): a message still on the queue then finds
+      // nothing to do.
+      ...forgetRunStatements(db, datasetId),
+      // So with the record of a move to `prepublish/` (migration 0214). Its policy entry, if it still had one,
+      // stays in the policy, which only keeps an empty prefix private. The copies go first, by the run the
+      // record still names: by `dataset_id` the delete reads the whole table.
+      db
+        .prepare(
+          "DELETE FROM dataset_migration_copies WHERE run_id = (SELECT run_id FROM dataset_migrations WHERE dataset_id = ?)",
+        )
+        .bind(datasetId),
+      db.prepare("DELETE FROM dataset_migrations WHERE dataset_id = ?").bind(datasetId),
       // The record of an upstream re-pull has no foreign key to `datasets` (migration 0105), so it
       // is deleted here, its screens first (migration 0106): their foreign key cascades on D1, but
       // the delete does not rely on the pragma. Placed after the indexed results above so their

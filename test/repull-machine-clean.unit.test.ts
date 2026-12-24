@@ -333,7 +333,33 @@ describe("unknown is never clean", () => {
     ).toBe("review-exempt");
   });
 
-  test("every screen fact but `clear` holds, `absent` as one to screen", () => {
+  test("a server-acknowledged screen is clean only when the plan carried the attestation", () => {
+    expect(
+      holdOf((f) => {
+        f.screen = "attested";
+        f.row.counts.fif_attestation_carried = 1;
+      }),
+    ).toBe("clean");
+    expect(
+      holdOf((f) => {
+        f.screen = "attested";
+      }),
+    ).toBe("screen-unchecked");
+    expect(
+      holdOf((f) => {
+        f.screen = "attested";
+        f.row.counts.fif_attestation_carried = 0;
+      }),
+    ).toBe("screen-unchecked");
+    expect(
+      holdOf((f) => {
+        f.screen = "acknowledge";
+        f.row.counts.fif_attestation_carried = 1;
+      }),
+    ).toBe("screen-acknowledge");
+  });
+
+  test("the remaining screen facts hold, `absent` as one to screen", () => {
     const facts: ScreenFact[] = [
       "acknowledge",
       "blocks",

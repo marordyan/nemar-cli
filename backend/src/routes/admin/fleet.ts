@@ -7,8 +7,8 @@
  * audit-log INSERTs routed through auditLogStatement().
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { zValidator } from "../../middleware/validator";
 
 import { LIVE_DATASETS, isLiveDataset } from "../../constants";
 import { auditLogStatement } from "../../db/audit-log";
@@ -505,6 +505,21 @@ export function registerFleetRoutes(admin: AdminRouter): void {
       );
     }
 
+    if (!dryRun && isLiveDataset(datasetId)) {
+      const { id: userId, username: by } = c.get("user");
+      try {
+        await auditLogStatement(db, {
+          userId,
+          action: "fleet_enforce_forced",
+          resourceType: "dataset",
+          resourceId: datasetId,
+          details: JSON.stringify({ by, steps: result.steps }),
+        }).run();
+      } catch (auditError) {
+        console.error("Audit log write failed for enforce:", auditError);
+      }
+    }
+
     if (!dryRun) await mirrorReconcileRemovals(db, datasetId, result.reconcile);
     return c.json({ dataset_id: datasetId, dry_run: dryRun, result });
   });
@@ -512,8 +527,8 @@ export function registerFleetRoutes(admin: AdminRouter): void {
   /**
    * POST /admin/datasets/:id/revalidate - Re-run central BIDS validation on the
    * dataset's `main` HEAD so a fresh `Run BIDS Validation` check-run lands there
-   * (the enforce green-gate only reads HEAD; a `[skip ci]` metadata commit leaves
-   * it uncovered). Unifies the two cases the manual #713 rollout handled by hand:
+   * (the enforce green-gate only reads HEAD). Unifies the two cases the manual
+   * #713 rollout handled by hand:
    *   - inline workflow still present -> `syncWorkflowTemplates` commits the shim,
    *     and that push auto-triggers validation;
    *   - shim already deployed -> `triggerBidsValidation` dispatches it directly.

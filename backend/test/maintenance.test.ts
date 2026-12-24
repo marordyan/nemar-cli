@@ -45,7 +45,7 @@ const BASE_ENV = {
   GITHUB_ADMIN_PAT: "",
   AWS_ACCESS_KEY_ID: "",
   AWS_SECRET_ACCESS_KEY: "",
-  RESEND_API_KEY: "",
+  EMAIL: undefined,
   ZENODO_API_KEY: "",
   EZID_USERNAME: "",
   EZID_PASSWORD: "",

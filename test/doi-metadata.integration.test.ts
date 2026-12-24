@@ -8,6 +8,9 @@ import {
 } from "../backend/src/services/doi-metadata.js";
 import { discoverOrcidsFromReferencedDois } from "../backend/src/services/doi-orcid-discovery.js";
 import type { RegistryCache } from "../backend/src/services/doi-registry.js";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(["api.crossref.org", "api.datacite.org"], "Resolve published works and datasets.");
 
 const recordOf = (lookup: DoiLookup) => (lookup.status === "resolved" ? lookup.record : null);
 

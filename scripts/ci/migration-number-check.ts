@@ -26,7 +26,9 @@
  *    inside a string literal, and a line that starts with a single `-` (`  -1,`): those lines are
  *    SQL text, not comment lines, and telling the two apart would need a SQL tokenizer. The one
  *    case the line rule gets wrong is a multi-line string literal whose continuation line starts
- *    with `--`: it is treated as a comment, by design, since no migration here has one;
+ *    with `--`: it is treated as a comment, by design, since no migration here has one. The one
+ *    exception is {@link NEVER_APPLIED_MIGRATIONS}: an edit away from the exact text it names
+ *    passes with a notice;
  * 3. a new file whose four-digit prefix is at or below the base's highest, or at or below the
  *    `--tip` tree's highest (then the message says the base moved). A head file is new when it is
  *    not at the base and its name and exact text are not in the `--tip` tree or a `--known` tree;
@@ -53,12 +55,47 @@
  * bad arguments.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { PREFIX } from "../migration-prefixes";
 
 /** The migrations directory, relative to the repository root. */
 export const MIGRATIONS_PATH = "backend/src/db/migrations";
+
+/** A migration that no database recorded, pinned to the exact text it had when that was checked. */
+export interface NeverAppliedMigration {
+  /** SHA-256 (hex) of the base text that no database applied. */
+  baseSha256: string;
+  /** Why the file qualifies: the deploy that failed and the `d1_migrations` reads. */
+  reason: string;
+}
+
+/**
+ * Migrations on `dev` and `main` that no database ever recorded, by file name: refusal 2 (an
+ * edited migration) becomes a notice for these names only, and only while the base still holds
+ * the exact text `baseSha256` names. The fix is therefore a one-time transition: once the edited
+ * text is on the base, it may have been applied, and any further edit fails as for every other
+ * migration. Refusal 1 still holds for these names. An entry is a statement about every D1
+ * database, checked against `d1_migrations` before it was added (`.rules/ci_cd.md`, "Migration
+ * numbers"), and nothing else qualifies a file.
+ */
+export const NEVER_APPLIED_MIGRATIONS: ReadonlyMap<string, NeverAppliedMigration> = new Map([
+  [
+    "0209_auth_expiry_format.sql",
+    {
+      baseSha256: "371ecbf573355a046ccc00cab6a0514e1d65460a16d6181f7462398523a4d572",
+      reason:
+        "its 77-byte GLOB failed the 0.10.79 production deploy (D1 refuses a pattern over 50 bytes) " +
+        "before anything was applied; production and staging d1_migrations both ended at 0208 " +
+        "(read 2026-12-18), so the pattern was fixed in place",
+    },
+  ],
+]);
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
 
 /** What {@link checkMigrationNumbers} found: refusals, notices, and the success line. */
 export interface MigrationNumberCheck {
@@ -132,6 +169,10 @@ export function checkMigrationNumbers(
     if (headText === baseText) continue;
     if (migrationSql(headText) === migrationSql(baseText)) {
       notices.push(`comment-only edit of applied ${name}`);
+    } else if (NEVER_APPLIED_MIGRATIONS.get(name)?.baseSha256 === sha256(baseText)) {
+      notices.push(
+        `edit of ${name}, which no database applied: ${NEVER_APPLIED_MIGRATIONS.get(name)?.reason}`,
+      );
     } else {
       problems.push(
         `applied migration ${name} was edited; an applied migration is never changed, add a new one`,

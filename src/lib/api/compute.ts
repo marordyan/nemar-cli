@@ -58,6 +58,13 @@ import {
   ComputeRecordReadResponseSchema,
   type ComputeRecordResponse,
   ComputeRecordResponseSchema,
+  ComputeReleaseAdmitResponseSchema,
+  ComputeReleaseCanaryResponseSchema,
+  ComputeReleaseCandidateResponseSchema,
+  ComputeReleaseChangeResponseSchema,
+  ComputeReleaseListResponseSchema,
+  ComputeReleasePromoteResponseSchema,
+  ComputeReleaseShowResponseSchema,
   type ComputeRequeueResponse,
   ComputeRequeueResponseSchema,
   type ComputeRunQualityResponse,
@@ -104,6 +111,10 @@ import {
   type ComputeUserJobsResponse,
   ComputeUserJobsResponseSchema,
 } from "../../../shared/contract/compute-user.js";
+import type {
+  PipelineCanarySettings,
+  PipelineRecompute,
+} from "../../../shared/contract/compute.js";
 import { type RequestOptions, request } from "./client.js";
 import { ApiError } from "./errors.js";
 
@@ -132,6 +143,76 @@ export async function putComputePolicy(
     ComputePolicyResponseSchema,
   );
 }
+
+const RELEASE_PATH = "/admin/compute/releases";
+const releasePost = (body: object) => ({ method: "POST", body: JSON.stringify(body) });
+
+export const admitComputeRelease = (input: {
+  image: string;
+  manifest: string;
+  release?: string;
+  flavor?: "cpu" | "cuda";
+  sif_digest?: string;
+  admitted_by?: "workflow";
+  run_id?: number;
+  apply?: boolean;
+}) => request(RELEASE_PATH, releasePost(input), true, ComputeReleaseAdmitResponseSchema);
+
+export const showComputeRelease = (digest: string) =>
+  request(
+    `${RELEASE_PATH}/${encodeURIComponent(digest)}`,
+    {},
+    true,
+    ComputeReleaseShowResponseSchema,
+  );
+
+export const listComputeReleases = () =>
+  request(RELEASE_PATH, {}, true, ComputeReleaseListResponseSchema);
+
+type ReleaseChange = { note?: string; apply?: boolean };
+export const revokeComputeRelease = (digest: string, input: ReleaseChange) =>
+  request(
+    `${RELEASE_PATH}/${encodeURIComponent(digest)}/revoke`,
+    releasePost(input),
+    true,
+    ComputeReleaseChangeResponseSchema,
+  );
+
+export const setComputeReleaseCandidate = (
+  digest: string,
+  input: ReleaseChange & { canary?: PipelineCanarySettings; accept?: boolean },
+) =>
+  request(
+    `${RELEASE_PATH}/${encodeURIComponent(digest)}/candidate`,
+    releasePost(input),
+    true,
+    ComputeReleaseCandidateResponseSchema,
+  );
+
+export const runComputeReleaseCanary = (digest: string, apply?: boolean) =>
+  request(
+    `${RELEASE_PATH}/${encodeURIComponent(digest)}/canary`,
+    releasePost({ apply }),
+    true,
+    ComputeReleaseCanaryResponseSchema,
+  );
+export const promoteComputeRelease = (
+  input: ReleaseChange & {
+    cuda: string;
+    cpu?: string;
+    accept?: boolean;
+    recompute?: PipelineRecompute;
+  },
+) =>
+  request(`${RELEASE_PATH}/promote`, releasePost(input), true, ComputeReleasePromoteResponseSchema);
+
+export const changeComputeRelease = (action: "rollback" | "clear", input: ReleaseChange) =>
+  request(
+    `${RELEASE_PATH}/${action}`,
+    releasePost(input),
+    true,
+    ComputeReleaseChangeResponseSchema,
+  );
 
 /** `GET /admin/compute/pools` (admin): a keyset page, at most 200; `next_after` continues it. */
 export async function listComputePools(
@@ -633,20 +714,30 @@ const RELOCATE_REQUEST_TIMEOUT_MS = 180_000;
 
 /**
  * The fixed word of a compute route's refusal (`rawBody.code`) and, for a refused dataset, the terms of
- * the eligibility predicate that block it (`rawBody.blocked_by`); undefined for anything else.
+ * the eligibility predicate that block it (`rawBody.blocked_by`), its reason and required MiB when present.
  */
 export function computeRefusalCode(
   err: unknown,
-): { code: string; blockedBy: string[]; reason?: string } | undefined {
+): { code: string; blockedBy: string[]; reason?: string; memoryMb?: number } | undefined {
   if (!(err instanceof ApiError)) return undefined;
   const body = err.rawBody;
   if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const { code, blocked_by: blocked, reason } = body as Record<string, unknown>;
+  const {
+    code,
+    blocked_by: blocked,
+    reason,
+    memory_mb: memoryMb,
+  } = body as Record<string, unknown>;
   if (typeof code !== "string") return undefined;
   const blockedBy = Array.isArray(blocked)
     ? blocked.filter((t): t is string => typeof t === "string")
     : [];
-  return { code, blockedBy, ...(typeof reason === "string" ? { reason } : {}) };
+  return {
+    code,
+    blockedBy,
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(typeof memoryMb === "number" ? { memoryMb } : {}),
+  };
 }
 
 /**

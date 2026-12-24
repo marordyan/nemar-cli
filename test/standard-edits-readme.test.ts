@@ -285,7 +285,7 @@ describe("the publish step calls the shared rule", () => {
 
   test("selects from main's tree, reads the chosen source, and badges it under its own path", () => {
     expect(step).toBeDefined();
-    expect(initializerOf("tree")).toEqual(['awaitgetTreeAtRef(repoName,"main",pat)']);
+    expect(initializerOf("root")).toEqual(['awaitgetRootEntries(repoName,"main",pat)']);
     expect(initializerOf("readmes")).toEqual(["selectPublishReadmes(tree)"]);
     expect(initializerOf("contentSource")).toEqual(["readmes.contentSource"]);
     const reads = inStep

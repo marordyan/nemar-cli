@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { nextTestDatasetId } from "../backend/test/helpers/fixture-ids";
 import { accountCopy, fillCopy } from "../shared/contract/account-copy";
 import {
+  COLLABORATOR_ATTESTATION_VERSION,
   COLLABORATOR_INVITE_COPY,
   COLLABORATOR_INVITE_REFUSAL_STATUS,
   type CollaboratorInviteCode,
@@ -65,8 +66,13 @@ function row(username: string, over: Partial<CollaboratorListItem>): Collaborato
 const LONG_USERNAME = `long-${"n".repeat(60)}`;
 
 const ROWS: CollaboratorListItem[] = [
-  row("accepted-one", { github_state: "accepted", github_login: "accepted-one-gh-" }),
+  row("accepted-one", {
+    access: "write",
+    github_state: "accepted",
+    github_login: "accepted-one-gh-",
+  }),
   row("pending-one", {
+    access: "read",
     github_state: "pending",
     github_invitation_id: 7001,
     github_invited_at: "2026-11-28 09:30:00",
@@ -85,6 +91,7 @@ const ROWS: CollaboratorListItem[] = [
 /** What the stand-in answers next; each test sets what it needs. */
 let listBody: Record<string, unknown>;
 let inviteAnswer: () => Response;
+let githubRoleUpdate: "updated" | "unchanged" | "owed";
 let deleteAnswer: () => Response;
 
 function inviteBody(code: CollaboratorInviteCode, values: Record<string, string> = {}) {
@@ -97,6 +104,23 @@ function answer(req: RecordedRequest): Response {
     return Response.json(listBody);
   }
   if (req.method === "POST" && req.path === `/datasets/${DATASET}/invite`) return inviteAnswer();
+  if (
+    req.method === "POST" &&
+    req.path === `/datasets/${DATASET}/access-requests/invitee-one/approve`
+  ) {
+    return Response.json({ message: "Request approved", access: "write" });
+  }
+  if (
+    req.method === "PUT" &&
+    req.path === `/datasets/${DATASET}/collaborators/invitee-one/access`
+  ) {
+    return Response.json({
+      dataset_id: DATASET,
+      user_id: 42,
+      access: "write",
+      github: githubRoleUpdate,
+    });
+  }
   if (req.method === "DELETE" && req.path.startsWith(`/datasets/${DATASET}/collaborators/`)) {
     return deleteAnswer();
   }
@@ -150,6 +174,7 @@ function configDir(name: string, account: { apiUrl: string; apiKey?: string }): 
 beforeEach(() => {
   cli.reset();
   listBody = { dataset_id: DATASET, collaborators: ROWS, count: ROWS.length };
+  githubRoleUpdate = "updated";
   inviteAnswer = () => Response.json({ error: "not stood in" }, { status: 500 });
   deleteAnswer = () => Response.json({ error: "not stood in" }, { status: 500 });
 });
@@ -162,6 +187,13 @@ function lineOf(stdout: string, username: string): string {
 }
 
 describe("dataset collaborators", () => {
+  test("shows the stored read and write tiers", async () => {
+    const r = await run(["dataset", "collaborators", DATASET]);
+    expect(r.exitCode).toBe(0);
+    expect(lineOf(r.stdout, "accepted-one")).toMatch(/\binvited\s+write\s/);
+    expect(lineOf(r.stdout, "pending-one")).toMatch(/\binvited\s+read\s/);
+  });
+
   test("prints the declared label for each GitHub state, NULL and no handle", async () => {
     const r = await run(["dataset", "collaborators", DATASET]);
     expect(r.exitCode).toBe(0);
@@ -247,19 +279,27 @@ describe("dataset collaborators", () => {
 describe("dataset invite", () => {
   test("resent: exit 0, the server's sentence and the hint for the owner", async () => {
     inviteAnswer = () => Response.json(inviteBody("resent"));
-    const r = await run(["dataset", "invite", "invitee-one", DATASET]);
+    const r = await run(["dataset", "invite", "invitee-one", DATASET, "--attest"]);
     expect(r.exitCode).toBe(0);
     const out = r.stdout + r.stderr;
     expect(out).toContain(accountCopy("collaborator.invite.resent"));
     expect(out).toContain(accountCopy("cli.collaborator.invitee_hint"));
     expect(cli.requests).toEqual([
-      { method: "POST", path: `/datasets/${DATASET}/invite`, body: { username: "invitee-one" } },
+      {
+        method: "POST",
+        path: `/datasets/${DATASET}/invite`,
+        body: {
+          username: "invitee-one",
+          access: "read",
+          attestation: { version: COLLABORATOR_ATTESTATION_VERSION },
+        },
+      },
     ]);
   });
 
   test("still_pending: exit 0, the server's sentence, and no hint because nothing was sent", async () => {
     inviteAnswer = () => Response.json(inviteBody("still_pending", { date: "2026-11-28" }));
-    const r = await run(["dataset", "invite", "invitee-one", DATASET]);
+    const r = await run(["dataset", "invite", "invitee-one", DATASET, "--attest"]);
     expect(r.exitCode).toBe(0);
     const out = r.stdout + r.stderr;
     expect(out).toContain(
@@ -275,13 +315,132 @@ describe("dataset invite", () => {
         { ...body, error: body.message },
         { status: COLLABORATOR_INVITE_REFUSAL_STATUS.github_unavailable },
       );
-    const r = await run(["dataset", "invite", "invitee-one", DATASET]);
+    const r = await run(["dataset", "invite", "invitee-one", DATASET, "--attest"]);
     expect(r.exitCode).toBe(1);
     const out = r.stdout + r.stderr;
     expect(out).toContain(accountCopy("collaborator.invite.github_unavailable"));
     expect(out).not.toContain(accountCopy("cli.collaborator.invitee_hint"));
     expect(out).not.toContain(accountCopy("collaborator.invite.sent"));
   });
+});
+
+describe("collaborator grant attestation", () => {
+  const inviteArgs = ["invite", "invitee-one", DATASET];
+  const approveArgs = ["approve", "invitee-one", DATASET];
+  const changeArgs = ["collaborator-access", DATASET, "invitee-one", "write"];
+  const attestation = { version: COLLABORATOR_ATTESTATION_VERSION };
+  const text = accountCopy("collaborator.attestation.text");
+
+  test("the CLI warns when an older API omits a grant's tier", async () => {
+    inviteAnswer = () => Response.json(inviteBody("sent"));
+    const r = await run(["dataset", ...inviteArgs, "--attest"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stderr).toContain(accountCopy("cli.collaborator.access_unconfirmed"));
+  });
+
+  test("invite --access write --attest sends the tier and attestation", async () => {
+    inviteAnswer = () => Response.json({ ...inviteBody("sent"), access: "write" });
+    const r = await run(["dataset", ...inviteArgs, "--access", "write", "--attest"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain(text);
+    expect(cli.requests).toEqual([
+      {
+        method: "POST",
+        path: `/datasets/${DATASET}/invite`,
+        body: { username: "invitee-one", access: "write", attestation },
+      },
+    ]);
+  });
+
+  test.each([[], ["access"]])(
+    "approve --attest sends the tier and attestation with prefix %j",
+    async (...prefix) => {
+      const r = await run(["dataset", ...prefix, ...approveArgs, "--access", "write", "--attest"]);
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain(text);
+      expect(cli.requests).toEqual([
+        {
+          method: "POST",
+          path: `/datasets/${DATASET}/access-requests/invitee-one/approve`,
+          body: { access: "write", attestation },
+        },
+      ]);
+    },
+  );
+
+  test("collaborator-access --attest sends the tier and attestation", async () => {
+    const r = await run(["dataset", ...changeArgs, "--attest"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain(text);
+    expect(r.stdout).toContain("GitHub role: updated");
+    expect(cli.requests).toEqual([
+      {
+        method: "PUT",
+        path: `/datasets/${DATASET}/collaborators/invitee-one/access`,
+        body: { access: "write", attestation },
+      },
+    ]);
+  });
+
+  test("collaborator-access prints the owed role and the account-copy warning", async () => {
+    githubRoleUpdate = "owed";
+    const r = await run(["dataset", ...changeArgs, "--attest"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("GitHub role: owed");
+    expect(r.stderr).toContain(accountCopy("collaborator.access.github_owed"));
+  });
+
+  test("declining attestation at the terminal exits without sending a grant", async () => {
+    const decoder = new TextDecoder();
+    let transcript = "";
+    let answered = false;
+    const { promise: closed, resolve: closeTerminal } = Promise.withResolvers<void>();
+    const proc = Bun.spawn({
+      cmd: [process.execPath, "--no-env-file", "run", cli.entry, "dataset", ...inviteArgs],
+      env: cli.env({ TERM: "xterm-256color" }),
+      terminal: {
+        cols: 160,
+        data(terminal, data) {
+          transcript += decoder.decode(data, { stream: true });
+          if (!answered && transcript.includes("Do you attest to this?")) {
+            answered = true;
+            terminal.write("n\r");
+          }
+        },
+        exit: () => closeTerminal(),
+      },
+    });
+    const timeout = setTimeout(() => proc.kill(), 10_000);
+    try {
+      expect(await proc.exited).toBe(1);
+      await Promise.race([closed, Bun.sleep(500)]);
+      const output = stripAnsi(transcript);
+      expect(answered).toBe(true);
+      expect(output).toContain(text);
+      expect(output).toContain(accountCopy("cli.collaborator.attest_declined"));
+      expect(output).not.toContain("--yes");
+      expect(output).not.toContain("--no");
+      expect(cli.requests).toEqual([]);
+    } finally {
+      clearTimeout(timeout);
+      proc.terminal?.close();
+    }
+  });
+
+  for (const args of [inviteArgs, approveArgs, changeArgs]) {
+    test(`${args[0]} refuses non-interactive use without --attest`, async () => {
+      const r = await run(["dataset", ...args]);
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain(accountCopy("cli.collaborator.attest_required"));
+      expect(cli.requests).toEqual([]);
+    });
+
+    test(`${args[0]} --help shows the attestation`, async () => {
+      const r = await run(["dataset", args[0], "--help"]);
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain(text);
+    });
+  }
 });
 
 describe("dataset uninvite", () => {

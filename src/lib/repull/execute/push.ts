@@ -12,6 +12,7 @@
  *    network, or `unknown`), taken from git's output but never repeating it, since it names paths.
  */
 
+import { PROTECTED_BRANCH_REJECTION } from "../../git-annex/clone-push.js";
 import { type PushContext, assertRepullPush } from "../write-guard.js";
 import { git } from "./workdir.js";
 
@@ -96,7 +97,7 @@ export async function guardedPush(
     if (/\[remote rejected\]/i.test(summary) && !raced.test(summary)) {
       // GitHub names a protected branch in the summary and in its `remote:` lines on stderr.
       const said = `${summary} ${r.stderr}`;
-      const cause: PushCause = /protected branch|GH006|GH013|repository rule violations/i.test(said)
+      const cause: PushCause = PROTECTED_BRANCH_REJECTION.test(said)
         ? "protected-branch"
         : /hook declined/i.test(summary)
           ? "hook-declined"

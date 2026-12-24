@@ -32,6 +32,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { Command } from "commander";
+import { formatBytesCli } from "../../shared/bytes.js";
 import { COMPUTE_WORD_RE } from "../../shared/compute-state.js";
 import {
   COMPUTE_ADJUST_TARGETS,
@@ -55,6 +56,7 @@ import { failMessage, failWith, requireSignedIn } from "../lib/admin-command.js"
 import {
   adjustAccountComputePool,
   adjustPlatformComputePool,
+  computeRefusalCode,
   getAccountComputePools,
   getComputePolicy,
   getComputeStatus,
@@ -63,11 +65,13 @@ import {
   listComputePools,
   putComputePolicy,
 } from "../lib/api/compute.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 import { accessCommand } from "./admin-compute-access.js";
 import { derivativesCommand } from "./admin-compute-derivatives.js";
 import { jobsCommand, moveChargeCommand, observerCommand } from "./admin-compute-jobs.js";
 import { pipelineCommand } from "./admin-compute-pipeline.js";
+import { releaseCommand } from "./admin-compute-release.js";
 import { runnersCommand } from "./admin-compute-runners.js";
 
 const ACCOUNT_RE = /^[1-9][0-9]{0,14}$/;
@@ -183,9 +187,13 @@ function reasonArg(word: string | undefined, json: boolean): string | undefined 
 
 const holderName = (h: Holder) => (h.kind === "account" ? `account ${h.id}` : `platform ${h.key}`);
 
-function printWrite(headline: string, res: ComputePoolWriteResponse, json: boolean): void {
+async function printWrite(
+  headline: string,
+  res: ComputePoolWriteResponse,
+  json: boolean,
+): Promise<void> {
   if (json) {
-    console.log(JSON.stringify(res, null, 2));
+    await writeJson(res, 2);
     return;
   }
   say(res.replayed ? `${headline} (an earlier request with this key; nothing changed)` : headline);
@@ -270,7 +278,7 @@ policyCommand
     if (!requireSignedIn()) return;
     try {
       const res = await getComputePolicy();
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else showPolicy(res);
     } catch (err) {
       failWith(err, null, "Could not read the compute policy.", undefined, { json });
@@ -343,7 +351,7 @@ policyCommand
       }
       try {
         const res = await putComputePolicy(checked.data, o.note, o.forcePartnerOff === true);
-        if (json) console.log(JSON.stringify(res, null, 2));
+        if (json) await writeJson(res, 2);
         else {
           say(`Compute policy version ${res.version} set.`);
           const frozen = (res as { partner_reservations_frozen?: unknown })
@@ -355,7 +363,12 @@ policyCommand
           }
         }
       } catch (err) {
-        failWith(err, null, "Could not write the compute policy.", undefined, { json });
+        if (computeRefusalCode(err)?.code === "release_pointer_changed") {
+          failMessage(
+            "This file changes the pipeline release; move it with nemar admin compute release, and set the policy from a file that carries the current release (nemar admin compute policy show --json).",
+            { json: true, answered: true },
+          );
+        } else failWith(err, null, "Could not write the compute policy.", undefined, { json });
       }
     },
   );
@@ -483,7 +496,7 @@ poolCommand
           }
           const res = await getAccountComputePools(Number(o.account));
           if (json) {
-            console.log(JSON.stringify(res, null, 2));
+            await writeJson(res, 2);
             return;
           }
           if (res.pools.length === 0) say(`Account ${res.account_id} has no pool yet.`);
@@ -496,7 +509,7 @@ poolCommand
           limit,
         });
         if (json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         for (const p of res.pools) say(poolLine(p));
@@ -544,7 +557,11 @@ poolCommand
         holder.kind === "account"
           ? await grantAccountComputePool(holder.id, body, key)
           : await grantPlatformComputePool(holder.key, body, key);
-      printWrite(`Granted ${su(amount)} SU to ${holderName(holder)}'s ${pool} pool.`, res, json);
+      await printWrite(
+        `Granted ${su(amount)} SU to ${holderName(holder)}'s ${pool} pool.`,
+        res,
+        json,
+      );
     } catch (err) {
       failWith(err, null, "Could not grant.", undefined, { json });
     }
@@ -596,7 +613,7 @@ poolCommand
         holder.kind === "account"
           ? await adjustAccountComputePool(holder.id, body, key)
           : await adjustPlatformComputePool(holder.key, body, key);
-      printWrite(
+      await printWrite(
         `Adjusted the ${target} total of ${holderName(holder)}'s ${pool} pool by ${o.decrease ? "-" : "+"}${su(amount)} SU.`,
         res,
         json,
@@ -669,6 +686,12 @@ function printStatus(res: ComputeStatusResponse): void {
   say(`  records binding: ${yesNo(res.storage.records_binding)}`);
   say(`  results binding: ${yesNo(res.storage.results_binding)}`);
   say(`  signing secrets: ${yesNo(res.storage.signing_configured)}`);
+  const stored = res.storage.results_stored;
+  if (stored) {
+    say(
+      `  results stored: first-party ${formatBytesCli(stored.first_party_bytes)} (accounted, not capped); others ${formatBytesCli(stored.others_bytes)} of ${formatBytesCli(stored.total_limit_bytes)}`,
+    );
+  }
   say(`ACCESS key: ${yesNo(res.access.key_configured)}`);
   const resourceName = res.access.resource_name_configured;
   say(
@@ -732,7 +755,7 @@ const statusCommand = new Command("status")
     if (!requireSignedIn()) return;
     try {
       const res = await getComputeStatus();
-      if (json) console.log(JSON.stringify(res, null, 2));
+      if (json) await writeJson(res, 2);
       else printStatus(res);
     } catch (err) {
       failWith(err, null, "Could not read the compute status.", undefined, { json });
@@ -753,3 +776,4 @@ computeCommand.addCommand(pipelineCommand);
 computeCommand.addCommand(accessCommand);
 computeCommand.addCommand(runnersCommand);
 computeCommand.addCommand(derivativesCommand);
+computeCommand.addCommand(releaseCommand);

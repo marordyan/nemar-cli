@@ -1110,7 +1110,6 @@ export async function sendIdentifierSweepWeeklyReport(
     const sent = await sendIdentifierSweepReportEmail(
       admins,
       report,
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

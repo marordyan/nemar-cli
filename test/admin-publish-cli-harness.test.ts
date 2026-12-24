@@ -5,7 +5,7 @@
  * The claims, each against the real command and the real backend app:
  *   - a command returns what the backend really holds, and a write really lands in its database;
  *   - the stand-ins record what the backend sent them, and answer what the test told them to;
- *   - nothing leaves the machine: a mail goes to the Resend stand-in, the command runs under its
+ *   - nothing leaves the machine: a mail goes to the EMAIL binding recorder, the command runs under its
  *     own configuration directory and the signed-in account is the one the test chose;
  *   - the hooks that let a test change the world between a command's read and its write work, and
  *     the ones that slow the GitHub stand-in, change an answer of the real route, or pipe a
@@ -14,7 +14,7 @@
  *     terminal has delivered everything.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 
@@ -291,31 +291,31 @@ describe("the stand-ins record what they were sent", () => {
     expect(requestRow(requestId)?.status).toBe("approving");
   });
 
-  test("a mail the Worker sends reaches the Resend stand-in and nowhere else", async () => {
+  test("a mail the Worker sends reaches the EMAIL binding recorder and nowhere else", async () => {
     seedScreenedRequest(h.db, { datasetId: DATASET });
 
     await h.cli(["admin", "dataset", "publish", "deny", DATASET, "-r", "Needs a README", "-y"]);
 
-    const sends = h.mail.filter((c) => c.path === "/emails");
+    const sends = h.mail;
     expect(sends).toHaveLength(1);
-    const body = sends[0].body as { to: string[]; subject: string; html: string };
-    expect(body.to).toEqual([`depositor_${DATASET}@example.org`]);
+    const body = sends[0];
+    expect(body.to).toBe(`depositor_${DATASET}@example.org`);
     expect(body.subject).toContain(DATASET);
     expect(body.html).toContain("Needs a README");
   });
 
-  test("a refusing Resend still lets the denial stand, and the stand-in saw the attempt", async () => {
+  test("a refusing binding still lets the denial stand, and the stand-in saw the attempt", async () => {
     const { requestId } = seedScreenedRequest(h.db, { datasetId: DATASET });
 
     const r = await h.cli(
       ["admin", "dataset", "publish", "deny", DATASET, "-r", "Needs a README", "-y"],
       {
-        resend: { status: 422 },
+        mail: { code: "E_VALIDATION_ERROR" },
       },
     );
 
     expect(r.exitCode).toBe(0);
-    expect(h.mail.filter((c) => c.path === "/emails")).toHaveLength(1);
+    expect(h.mail).toHaveLength(1);
     expect(requestRow(requestId)?.status).toBe("denied");
   });
 });

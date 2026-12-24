@@ -1,10 +1,6 @@
 /**
- * Email service: Resend API (the default) or the Cloudflare Email Service binding
- *
- * Handles email notifications (verification, approval, publication, revocation)
- * and admin email preference management.
- * Resend is called with fetch directly for Cloudflare Workers compatibility; the
- * Cloudflare path calls the `send_email` binding (epic #1893, ADR 0110).
+ * Outbound notifications and admin email preferences.
+ * Mail uses the Cloudflare `send_email` binding (ADR "Email moves to the Cloudflare Email Service").
  */
 
 import {
@@ -89,7 +85,6 @@ import { STALENESS_LIMIT_DAYS } from "./staleness";
 /** Fallback sender when FROM_EMAIL env var is unset. Mirrors the FROM_EMAIL set
  *  in wrangler-sccn.toml (prod + dev); the retired osc.earth address is gone. */
 export const DEFAULT_FROM_EMAIL = "NEMAR Archive <noreply@nemar.org>";
-const RESEND_API_URL = "https://api.resend.com/emails";
 
 let warnedMissingFromEmail = false;
 
@@ -99,12 +94,9 @@ let warnedMissingFromEmail = false;
  * `replyTo` passes through as-is (undefined when unset or empty/whitespace).
  * Callers pass `c.env` to avoid repeating the fallback at every site.
  *
- * NOTE: The domain in FROM_EMAIL must be verified with the provider the
- * worker sends through (the Resend account tied to RESEND_API_KEY, or the
- * Cloudflare Email Service for EMAIL_PROVIDER=cloudflare), otherwise the
- * provider will reject the send. A deploy that forgets FROM_EMAIL falls back
- * to DEFAULT_FROM_EMAIL (nemar.org); if that domain is not verified, every
- * send fails. We log once per worker instance to surface this in Workers Logs.
+ * FROM_EMAIL must be allowed by the Worker's EMAIL binding and its domain must be verified
+ * by the Cloudflare Email Service. If FROM_EMAIL is missing, we log once per Worker instance
+ * before using DEFAULT_FROM_EMAIL.
  */
 export function resolveEmailConfig(env: {
   FROM_EMAIL?: string;
@@ -184,20 +176,12 @@ export interface CloudflareSendEmail {
 }
 
 /**
- * Env fields the delivery fence below needs (issue #957), plus the two that pick
- * the provider. Structurally typed, not `Bindings`, matching resolveEmailConfig's
- * own loose env parameter -- this module stays decoupled from the full binding
- * surface.
+ * Outbound mail bindings and delivery-fence settings. Structurally typed so
+ * callers can pass their environment without depending on the full Bindings type.
  */
 export interface EmailDeliveryEnv {
   ENVIRONMENT?: string;
   DEV_EMAIL_ALLOWLIST?: string;
-  /** `cloudflare` sends through the `EMAIL` binding; unset or `resend` is Resend; anything else is a
-   *  configuration error. */
-  EMAIL_PROVIDER?: string;
-  /** `resend` lets a Cloudflare send that hit a quota or account refusal go out once through
-   *  Resend instead (see {@link RESEND_FALLBACK_CODES}); unset or anything else never falls back. */
-  EMAIL_FALLBACK?: string;
   /** The Cloudflare Email Service `send_email` binding. */
   EMAIL?: CloudflareSendEmail;
   /**
@@ -207,17 +191,7 @@ export interface EmailDeliveryEnv {
   API_BASE_URL?: string;
 }
 
-/** The provider a send goes through; the Cloudflare case carries its binding. */
-export type ResolvedEmailProvider =
-  | { provider: "cloudflare"; binding: CloudflareSendEmail }
-  | { provider: "resend" };
-
-/**
- * Thrown when EMAIL_PROVIDER names no known provider, or is `cloudflare` with no `EMAIL`
- * binding. Never answered by falling back to Resend: a staging worker that was told to send
- * through Cloudflare, or whose setting has a typo, must not reach a provider whose key it
- * still holds. Nothing was sent.
- */
+/** Thrown before any call when the Worker has no usable EMAIL binding. Nothing was sent. */
 export class EmailProviderConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -225,26 +199,15 @@ export class EmailProviderConfigError extends Error {
   }
 }
 
-/**
- * Which provider a send goes through. EMAIL_PROVIDER is read trimmed and case-insensitively:
- * unset or empty and `resend` are Resend (production sets nothing), `cloudflare` is Cloudflare
- * and needs the binding. Any other value, and `cloudflare` without the binding, throws
- * {@link EmailProviderConfigError}, so a typo cannot silently send through Resend.
- */
-export function resolveEmailProvider(env: EmailDeliveryEnv | undefined): ResolvedEmailProvider {
-  const setting = (env?.EMAIL_PROVIDER ?? "").trim().toLowerCase();
-  if (setting === "" || setting === "resend") return { provider: "resend" };
-  if (setting !== "cloudflare") {
-    throw new EmailProviderConfigError(
-      `EMAIL_PROVIDER is "${setting.slice(0, 40)}", which is not a known provider (resend or cloudflare)`,
-    );
-  }
-  if (!env?.EMAIL) {
-    throw new EmailProviderConfigError(
-      "EMAIL_PROVIDER is cloudflare but the EMAIL send_email binding is not configured",
-    );
-  }
-  return { provider: "cloudflare", binding: env.EMAIL };
+/** Every check for whether this Worker can send mail uses this predicate. */
+export function isMailConfigured(env: { EMAIL?: CloudflareSendEmail } | undefined): boolean {
+  return typeof env?.EMAIL?.send === "function";
+}
+
+export function requireMailBinding(env: EmailDeliveryEnv | undefined): CloudflareSendEmail {
+  const binding = env?.EMAIL;
+  if (binding && isMailConfigured(env)) return binding;
+  throw new EmailProviderConfigError("the EMAIL send_email binding is not configured");
 }
 
 /**
@@ -272,7 +235,8 @@ export function parseMailbox(mailbox: string): string | CloudflareMailbox {
  * rather than a bare throw, so a caller that wants to distinguish "email
  * service down" from "delivery fenced" can. The recipient is deliberately
  * never in the message -- dev D1 holds roughly 609 real addresses and the
- * dev worker holds a live RESEND_API_KEY, so this error must be safe to log
+ * dev worker holds a live EMAIL binding that restricts senders, not recipients.
+ * This error must be safe to log
  * verbatim wherever an existing call site's catch block already does.
  */
 export class DevEmailFenceError extends Error {
@@ -383,14 +347,15 @@ export function ignoredDomainEntrySuffix(allowlist: string | undefined): string 
  * Production always allows; every other (or unset/unrecognized) ENVIRONMENT
  * requires an exact DEV_EMAIL_ALLOWLIST match. This is the ONE predicate
  * both sendEmail below (single recipient) and services/broadcast.ts's
- * sendBroadcast (per-recipient, batched) gate on, so the two delivery paths
+ * sendBroadcast (per recipient) gate on, so the two delivery paths
  * can never drift apart on what "fenced" means.
  *
  * Deliberately the STRICT opposite of services/environment.ts's
  * isNonProductionEnv, which treats an unknown ENVIRONMENT as production so
  * a misconfigured prod-only fence does not accidentally restrict real
  * production traffic. Here the risk is inverted: an unrecognized
- * ENVIRONMENT on a worker with a live RESEND_API_KEY must fail toward
+ * ENVIRONMENT on a worker with a live EMAIL binding that restricts senders,
+ * not recipients, must fail toward
  * REFUSING delivery, not toward allowing it -- so only the literal string
  * "production" bypasses the allow-list.
  */
@@ -425,11 +390,6 @@ export function redactAddressIn(message: string, address: string): string {
   const redacted = redactRecipient(address);
   // A function, so a `$` in the replacement is never read as a pattern.
   return message.replace(new RegExp(literal, "gi"), () => redacted);
-}
-
-/** `text` with every email address in it redacted, for a message whose addresses are not all known. */
-function redactAnyAddress(text: string): string {
-  return text.replace(/[^\s<>"',;]+@[^\s<>"',;]+/g, (match) => redactRecipient(match));
 }
 
 /** A failed send as text for a log line or a stored failure: its message, the recipient redacted. */
@@ -521,12 +481,6 @@ export const DEFAULT_EMAIL_PREFERENCES: EmailPreferences = {
   maintenance: true,
 };
 
-interface ResendResponse {
-  id?: string;
-  error?: string;
-  message?: string;
-}
-
 interface AdminRow {
   email: string;
   email_preferences: string | null;
@@ -580,7 +534,8 @@ export interface AdminNotificationEnv {
  * toward suppressing) rather than services/environment.ts's
  * isNonProductionEnv, which treats an unknown ENVIRONMENT as production.
  * The risk here is the same as isEmailDeliveryAllowed's: the dev worker
- * shares production's `users` table and holds a live RESEND_API_KEY, and
+ * shares production's `users` table and holds a live EMAIL binding that restricts
+ * senders, not recipients, and
  * its own admin account is on DEV_EMAIL_ALLOWLIST (so staging sign-in
  * codes reach them) -- which means the per-recipient delivery fence alone
  * does NOT stop admin notifications from reaching that admin in dev. A
@@ -645,12 +600,8 @@ export async function getAdminEmailsForCategory(
 }
 
 /**
- * The provider ANSWERED a send with a refusal: Resend with a 4xx, or the Cloudflare
- * binding with a definite non-delivery code (a bad key, a bad address, a malformed
- * body, an unverified sender). It refused the message itself and delivered nothing. The
- * message keeps the plain error's words. A thrown fetch, a timeout, a 5xx or a Cloudflare
- * internal error is not this class: the mail may have been accepted and only the answer
- * lost. `code` is the Cloudflare error code, absent for Resend.
+ * The Cloudflare binding refused the message with a definite non-delivery code.
+ * Timeouts and internal errors stay plain errors because the message may have been accepted.
  */
 export class EmailRejectedError extends Error {
   constructor(
@@ -681,21 +632,7 @@ export const CLOUDFLARE_NON_DELIVERY_CODES: ReadonlySet<string> = new Set([
   "E_DAILY_LIMIT_EXCEEDED",
 ]);
 
-/**
- * The refusals a Cloudflare send may be retried through Resend for, when EMAIL_FALLBACK=resend:
- * the quota and account-level ones, where Cloudflare certainly delivered nothing and the message
- * itself is fine (a subset of the non-delivery codes above, which the tests assert). Every
- * other code (a suppressed or rejected recipient, a validation error, a failed delivery) would
- * be refused by Resend too, or would deliver twice.
- */
-export const RESEND_FALLBACK_CODES: ReadonlySet<string> = new Set([
-  "E_RATE_LIMIT_EXCEEDED",
-  "E_DAILY_LIMIT_EXCEEDED",
-  "E_ACCOUNT_SUSPENDED",
-  "E_SENDER_DOMAIN_NOT_AVAILABLE",
-]);
-
-/** The two Cloudflare codes that mean "slow down", mapped to a 429 like a Resend limit. */
+/** The two Cloudflare codes that mean "slow down", mapped to HTTP 429. */
 export const CLOUDFLARE_LIMIT_CODES: ReadonlySet<string> = new Set([
   "E_RATE_LIMIT_EXCEEDED",
   "E_DAILY_LIMIT_EXCEEDED",
@@ -719,8 +656,8 @@ function cloudflareSendFailure(error: unknown, message: string): Error {
 
 /**
  * Whether a failed {@link sendEmail} certainly delivered nothing: the provider ANSWERED with a
- * refusal ({@link EmailRejectedError}: a Resend 4xx or a definite Cloudflare code), the provider
- * setting is unusable ({@link EmailProviderConfigError}, thrown before any call), or the dev
+ * refusal ({@link EmailRejectedError}: a definite Cloudflare code), the EMAIL
+ * binding is missing or unusable ({@link EmailProviderConfigError}, thrown before any call), or the dev
  * fence refused the recipient before any request
  * ({@link DevEmailFenceError}). Anything else (a timeout, a dropped connection, a 5xx) may have
  * been accepted and only the answer lost, so a caller that reports to a person must not say
@@ -736,35 +673,16 @@ export function isCertainNonDelivery(error: unknown): boolean {
 }
 
 /**
- * Send email through the provider `deliveryEnv` selects (Resend unless
- * EMAIL_PROVIDER=cloudflare, see {@link resolveEmailProvider}).
+ * Send through the Cloudflare binding. A refusal is final (ADR "Email moves to the Cloudflare
+ * Email Service"). The delivery fence denies recipients outside the allowlist unless the
+ * environment is production. An omitted environment fails closed.
  *
- * Fallback: a Cloudflare send refused with a code in {@link RESEND_FALLBACK_CODES} is sent once
- * through Resend when EMAIL_FALLBACK=resend and `resendApiKey` is non-blank; if that send fails
- * its error propagates, with no further retry. Each attempt is bounded separately by `timeoutMs`,
- * so a fallback can take up to twice that in wall time. Every other failure rethrows unchanged, and
- * {@link EmailProviderConfigError} never falls back.
- *
- * `deliveryEnv` (issue #957) is the delivery-level fence: when set and not
- * production, a recipient not on DEV_EMAIL_ALLOWLIST is refused BEFORE any
- * provider is called -- see isEmailDeliveryAllowed's doc comment for
- * why an unset/unrecognized ENVIRONMENT fails toward refusing, not
- * allowing. `deliveryEnv` is optional only so this function's own type
- * signature doesn't force every caller to thread it through in one commit;
- * every exported wrapper below does pass it, and an OMITTED deliveryEnv
- * still fails closed (isEmailDeliveryAllowed treats undefined ENVIRONMENT
- * as non-production with an empty allow-list, i.e. refuses).
- *
- * `timeoutMs`, when given, bounds the provider call (the identifier sweep's weekly
- * report passes one). A refusal throws {@link EmailRejectedError}: the provider
- * refused the message, so nothing was delivered. `resendApiKey` is used on the
- * Cloudflare path only for the gated fallback above.
+ * `timeoutMs`, when given, bounds the binding call. A refusal throws {@link EmailRejectedError}.
  */
 export async function sendEmail(
   to: string,
   subject: string,
   html: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -785,55 +703,11 @@ export async function sendEmail(
   }
 
   const wrapped = applyDevWrap(subject, html, isDev);
-  const resolved = resolveEmailProvider(deliveryEnv);
-  if (resolved.provider === "cloudflare") {
-    try {
-      return await sendViaCloudflare(
-        resolved.binding,
-        to,
-        wrapped.subject,
-        wrapped.html,
-        fromEmail,
-        replyTo,
-        timeoutMs,
-        extraHeaders,
-        text,
-      );
-    } catch (error) {
-      const fallbackOn = (deliveryEnv?.EMAIL_FALLBACK ?? "").trim().toLowerCase() === "resend";
-      const code = error instanceof EmailRejectedError ? error.code : undefined;
-      if (!fallbackOn || !resendApiKey.trim() || !code || !RESEND_FALLBACK_CODES.has(code)) {
-        throw error;
-      }
-      const reason = redactAnyAddress(redactAddressIn((error as Error).message, to));
-      console.warn(
-        `[email][cloudflare-fallback] ${code} for ${redactRecipient(to)}, falling back to Resend: ${reason}`,
-      );
-      try {
-        return await sendViaResend(
-          to,
-          wrapped.subject,
-          wrapped.html,
-          resendApiKey,
-          fromEmail,
-          replyTo,
-          timeoutMs,
-          extraHeaders,
-          text,
-        );
-      } catch (resendError) {
-        console.error(
-          `[email][cloudflare-fallback] Resend also failed for ${redactRecipient(to)} after Cloudflare ${code}`,
-        );
-        throw resendError;
-      }
-    }
-  }
-  return sendViaResend(
+  return sendViaCloudflare(
+    requireMailBinding(deliveryEnv),
     to,
     wrapped.subject,
     wrapped.html,
-    resendApiKey,
     fromEmail,
     replyTo,
     timeoutMs,
@@ -845,8 +719,7 @@ export async function sendEmail(
 /**
  * What a send reports back. `messageId` is the provider's id for the message ONLY when it is a
  * valid RFC 5322 msg-id (`<local@domain>`, normalized to carry its brackets); otherwise null. The
- * Cloudflare binding returns an id; Resend returns an opaque uuid, which is not a Message-ID and so
- * is null here. Never assume it is set: a caller that stores it for threading must accept null.
+ * binding returns a message ID. Callers that store it for threading must accept null.
  */
 export interface SendResult {
   messageId: string | null;
@@ -1022,50 +895,6 @@ export function validateMailHeaders(
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-async function sendViaResend(
-  to: string,
-  subject: string,
-  html: string,
-  resendApiKey: string,
-  fromEmail: string,
-  replyTo?: string,
-  timeoutMs?: number,
-  headers?: Record<string, string>,
-  text?: string,
-): Promise<SendResult> {
-  const body: Record<string, unknown> = {
-    from: fromEmail,
-    to: [to],
-    subject,
-    html,
-  };
-  // A caller's own text part; without one Resend gets the HTML alone.
-  if (text !== undefined) body.text = text;
-  if (replyTo) body.reply_to = replyTo;
-  if (headers) body.headers = headers;
-  const response = await fetch(RESEND_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${resendApiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
-  });
-
-  if (!response.ok) {
-    const error = (await response.json().catch(() => ({}))) as ResendResponse;
-    const message = `Failed to send email from ${fromEmail} to ${to}: ${error.message || response.statusText}`;
-    if (response.status >= 400 && response.status < 500) {
-      throw new EmailRejectedError(response.status, message);
-    }
-    throw new Error(message);
-  }
-  // Resend answers `{ id }`, its own uuid and not a Message-ID: normalizing it gives null.
-  const answer = (await response.json().catch(() => ({}))) as { id?: unknown };
-  return { messageId: normalizeMessageId(answer?.id) };
-}
-
 async function sendViaCloudflare(
   binding: CloudflareSendEmail,
   to: string,
@@ -1086,8 +915,7 @@ async function sendViaCloudflare(
       to,
       subject,
       html,
-      // Resend gets the HTML alone; this provider is sent a text part too, for clients and
-      // spam filters that prefer one.
+      // Include a text part for clients and spam filters that prefer one.
       text: textPart ?? htmlToText(html),
       ...(replyTo ? { replyTo: parseMailbox(replyTo) } : {}),
       ...(headers ? { headers } : {}),
@@ -1096,7 +924,7 @@ async function sendViaCloudflare(
       return { messageId: normalizeMessageId((await sent)?.messageId) };
     }
     // The binding takes no AbortSignal, so the bound is a race. A timeout is a plain Error
-    // (the message may have been accepted), like Resend's aborted fetch; the loser's own
+    // (the message may have been accepted). The losing promise's
     // rejection is swallowed so it cannot surface as an unhandled one.
     sent.catch(() => {});
     const timeout = new Promise<never>((_, reject) => {
@@ -1122,7 +950,6 @@ export async function sendVerificationEmail(
   to: string,
   username: string,
   verificationUrl: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1179,16 +1006,7 @@ export async function sendVerificationEmail(
 </html>
   `;
 
-  await sendEmail(
-    to,
-    "Verify your NEMAR account",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "Verify your NEMAR account", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -1207,7 +1025,6 @@ export async function sendVerificationEmail(
 export async function sendKeyReadyEmail(
   to: string,
   username: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1259,16 +1076,7 @@ nemar auth login
 </html>
   `;
 
-  await sendEmail(
-    to,
-    "Your NEMAR API key is ready",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "Your NEMAR API key is ready", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -1283,7 +1091,6 @@ nemar auth login
 export async function sendUploadAccessGrantedEmail(
   to: string,
   username: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1333,7 +1140,6 @@ nemar dataset upload &lt;path&gt;
     to,
     "Upload access granted on NEMAR",
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -1351,7 +1157,6 @@ nemar dataset upload &lt;path&gt;
  */
 export async function sendWebUploadAccessGrantedEmail(
   to: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1392,7 +1197,6 @@ export async function sendWebUploadAccessGrantedEmail(
     to,
     "Upload access granted on NEMAR",
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -1407,7 +1211,6 @@ export async function sendKeyRegenerationVerificationEmail(
   to: string,
   username: string,
   confirmUrl: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1454,16 +1257,7 @@ export async function sendKeyRegenerationVerificationEmail(
 </html>
   `;
 
-  await sendEmail(
-    to,
-    "NEMAR API Key Regeneration",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "NEMAR API Key Regeneration", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -1489,7 +1283,6 @@ export async function sendAdminNotificationEmail(
     github_username: string | null;
     description: string;
   },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1566,7 +1359,6 @@ export async function sendAdminNotificationEmail(
         adminEmail,
         `[NEMAR] New verified account: ${label}`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -1634,7 +1426,6 @@ export async function sendUploadAccessRequestEmail(
     affiliation: string | null;
     why: string;
   },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1715,7 +1506,6 @@ export async function sendUploadAccessRequestEmail(
         adminEmail,
         `[NEMAR] Upload access requested: ${request.username}`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -1763,7 +1553,6 @@ export async function sendComputeAccessRequestEmail(
     /** The administrator's compute tab, built by the caller from the app base address. */
     adminUrl: string;
   },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1848,7 +1637,6 @@ export async function sendComputeAccessRequestEmail(
         adminEmail,
         `[NEMAR] Compute access requested: ${who}`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -1941,7 +1729,6 @@ export async function sendComputeAccessDecisionEmail(
   givenName: string | null,
   computeUrl: string,
   notice: string | null,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -1986,7 +1773,7 @@ export async function sendComputeAccessDecisionEmail(
 </body>
 </html>
   `;
-  await sendEmail(to, m.subject, html, resendApiKey, fromEmail, replyTo, isDev, deliveryEnv);
+  await sendEmail(to, m.subject, html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -2005,7 +1792,6 @@ export async function sendImportQuarantineEmail(
     reason: string;
     workflowRunUrl: string | null;
   },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2036,7 +1822,6 @@ export async function sendImportQuarantineEmail(
         adminEmail,
         `NEMAR import quarantined: ${details.datasetId}`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -2067,7 +1852,6 @@ export async function sendOpenNeuroMaintainerReport(
     firstIncompleteAt: string | null;
     recoveryAttempts: number;
   }>,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2097,7 +1881,6 @@ export async function sendOpenNeuroMaintainerReport(
     to,
     `NEMAR: ${datasets.length} OpenNeuro dataset(s) appear inaccessible`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -2115,7 +1898,6 @@ export async function sendOpenNeuroMaintainerReport(
 export async function sendRevocationEmail(
   to: string,
   username: string | null,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2146,16 +1928,7 @@ export async function sendRevocationEmail(
 </html>
   `;
 
-  await sendEmail(
-    to,
-    "NEMAR account access revoked",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "NEMAR account access revoked", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -2268,7 +2041,6 @@ export async function sendPublicationRequestEmail(
   adminEmails: string[],
   datasetId: string,
   username: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2372,7 +2144,6 @@ ${screenSection}${reviewSection}${noteSection}
         adminEmail,
         subject,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -2407,7 +2178,6 @@ export async function sendIdentifierScreenBlockedEmail(
   username: string,
   datasetId: string,
   screen: PublicationScreenSection,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2463,7 +2233,6 @@ export async function sendIdentifierScreenBlockedEmail(
       to,
       `Publication on hold: ${datasetId} - identifying information found`,
       html,
-      resendApiKey,
       fromEmail,
       replyTo,
       isDev,
@@ -2596,7 +2365,6 @@ function digestIds(ids: string[]): string {
 export async function sendScreenBatchDigestEmail(
   adminEmails: string[],
   digest: ScreenBatchDigest,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2681,16 +2449,7 @@ export async function sendScreenBatchDigestEmail(
   };
   for (const adminEmail of adminEmails) {
     try {
-      await sendEmail(
-        adminEmail,
-        subject,
-        html,
-        resendApiKey,
-        fromEmail,
-        replyTo,
-        isDev,
-        deliveryEnv,
-      );
+      await sendEmail(adminEmail, subject, html, fromEmail, replyTo, isDev, deliveryEnv);
       outcome.delivered++;
     } catch (error) {
       const detail = sendFailureText(error, adminEmail);
@@ -2710,7 +2469,6 @@ export async function sendAccessRequestEmail(
   datasetId: string,
   datasetName: string,
   requesterUsername: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2753,7 +2511,6 @@ export async function sendAccessRequestEmail(
     ownerEmail,
     `[NEMAR] Access request: ${datasetId} by ${requesterUsername}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -2776,7 +2533,6 @@ export async function sendLicenseNoticeEmail(
   lines: readonly string[],
   /** `closed` (the switch on): the request was closed; `open`: its review continues, as before. */
   variant: "closed" | "open",
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2812,7 +2568,6 @@ export async function sendLicenseNoticeEmail(
     to,
     variant === "closed" ? licenseNoticeSubject(datasetId) : licenseNoticeOpenSubject(datasetId),
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -2830,7 +2585,6 @@ export async function sendLicenseRecordedEmail(
   username: string,
   datasetId: string,
   sentence: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2861,7 +2615,6 @@ export async function sendLicenseRecordedEmail(
     to,
     licenseRecordedSubject(datasetId),
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -2877,7 +2630,6 @@ export async function sendPublicationDeniedEmail(
   username: string,
   datasetId: string,
   reason: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -2919,7 +2671,6 @@ export async function sendPublicationDeniedEmail(
     to,
     `Publication request denied: ${datasetId}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -2949,7 +2700,6 @@ export async function sendAutoDeniedEmail(
   datasetId: string,
   codes: readonly AutoDenyCode[],
   records: readonly AutoDenyMailRecord[],
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3014,16 +2764,7 @@ export async function sendAutoDeniedEmail(
 </body>
 </html>
   `;
-  await sendEmail(
-    to,
-    autoDenyMailSubject(datasetId),
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, autoDenyMailSubject(datasetId), html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -3036,7 +2777,6 @@ export async function sendAutoDeniedEmail(
 export async function sendEthicsRecommendationEmail(
   to: string,
   datasetId: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3076,7 +2816,6 @@ export async function sendEthicsRecommendationEmail(
     to,
     ethicsRecommendationSubject(datasetId),
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3108,7 +2847,6 @@ export async function sendAutoDenyDigestEmail(
   extra: { more: number; undelivered: readonly { datasetId: string; requestId: number }[] },
   mode: AutoDenyMode,
   cap: number,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3194,7 +2932,6 @@ ${sections}${notResumedSection}${
         adminEmail,
         AUTO_DENY_DIGEST_SUBJECT,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -3231,7 +2968,6 @@ export async function sendPublicationCommentEmail(
   username: string,
   datasetId: string,
   message: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3269,7 +3005,6 @@ export async function sendPublicationCommentEmail(
     to,
     `About your publication request: ${datasetId}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3289,7 +3024,6 @@ export async function sendPublicationBlockedEmail(
   datasetId: string,
   reasons: string[],
   issueUrl: string | null,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3345,7 +3079,6 @@ export async function sendPublicationBlockedEmail(
     to,
     `Publication on hold: ${datasetId}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3361,7 +3094,6 @@ export async function sendPublicationApprovedEmail(
   username: string,
   datasetId: string,
   doi: string | null,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3437,7 +3169,6 @@ ${
     to,
     anonymous ? `Anonymous release is live: ${datasetId}` : `Dataset published: ${datasetId}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3455,7 +3186,6 @@ ${
 export async function sendPasswordlessCodeEmail(
   to: string,
   code: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3494,16 +3224,7 @@ export async function sendPasswordlessCodeEmail(
   // Generic subject — keeping the code out of the subject line means
   // it doesn't get echoed into provider-side / client-side mail logs
   // that often retain subjects long after the body is purged.
-  await sendEmail(
-    to,
-    "Your NEMAR sign-in code",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "Your NEMAR sign-in code", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -3521,7 +3242,6 @@ export async function sendPasswordlessCodeEmail(
 export async function sendEmailVerificationCodeEmail(
   to: string,
   code: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3559,16 +3279,7 @@ export async function sendEmailVerificationCodeEmail(
 </html>
   `;
 
-  await sendEmail(
-    to,
-    "Verify your email for NEMAR",
-    html,
-    resendApiKey,
-    fromEmail,
-    replyTo,
-    isDev,
-    deliveryEnv,
-  );
+  await sendEmail(to, "Verify your email for NEMAR", html, fromEmail, replyTo, isDev, deliveryEnv);
 }
 
 /**
@@ -3579,7 +3290,6 @@ export async function sendEmailVerificationCodeEmail(
 export async function sendEmailChangeCodeEmail(
   to: string,
   code: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3619,7 +3329,6 @@ export async function sendEmailChangeCodeEmail(
     to,
     "Confirm your new NEMAR email address",
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3637,7 +3346,6 @@ export async function sendEmailChangeCodeEmail(
 export async function sendAccountClaimCodeEmail(
   to: string,
   code: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3677,7 +3385,6 @@ export async function sendAccountClaimCodeEmail(
     to,
     "Link your ORCID iD to your NEMAR account",
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3704,7 +3411,6 @@ export async function sendAccountClaimCodeEmail(
 export async function sendEmailChangedNoticeEmail(
   to: string,
   maskedNewEmail: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3743,7 +3449,6 @@ export async function sendEmailChangedNoticeEmail(
     to,
     "Your NEMAR account email was changed",
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3763,7 +3468,6 @@ export async function sendStalenessWarningEmail(
   datasetName: string,
   daysLeft: number,
   deletionDate: string,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3813,7 +3517,6 @@ export async function sendStalenessWarningEmail(
     to,
     `${isFinal ? "[NEMAR] Final notice: " : "[NEMAR] Action needed: "}${datasetId} will be removed in ${dayLabel}`,
     html,
-    resendApiKey,
     fromEmail,
     replyTo,
     isDev,
@@ -3836,7 +3539,6 @@ export async function sendStalenessAdminReviewEmail(
   datasetName: string,
   ownerEmail: string | null,
   warnStageReached: number | null,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3888,7 +3590,6 @@ export async function sendStalenessAdminReviewEmail(
         adminEmail,
         `[NEMAR] Stale dataset past deadline: ${datasetId} (awaiting manual deletion)`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -3915,7 +3616,6 @@ export async function sendStalenessAdminReviewEmail(
 export async function sendExemplarInvariantAlertEmail(
   adminEmails: string[],
   count: number,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -3950,7 +3650,6 @@ export async function sendExemplarInvariantAlertEmail(
         adminEmail,
         `[NEMAR] ALERT: ${count} exemplar row(s) leaked into production`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -3976,7 +3675,6 @@ export async function sendBidsRedispatchCappedEmail(
     reason: string;
     checkUrl: string | null;
   }>,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -4010,20 +3708,56 @@ export async function sendBidsRedispatchCappedEmail(
   let delivered = 0;
   for (const adminEmail of adminEmails) {
     try {
-      await sendEmail(
-        adminEmail,
-        subject,
-        html,
-        resendApiKey,
-        fromEmail,
-        replyTo,
-        isDev,
-        deliveryEnv,
-      );
+      await sendEmail(adminEmail, subject, html, fromEmail, replyTo, isDev, deliveryEnv);
       delivered++;
     } catch (error) {
       console.error(
         `Failed to send BIDS redispatch cap alert to ${redactRecipient(adminEmail)}: ${sendFailureText(error, adminEmail)}`,
+      );
+    }
+  }
+  return delivered;
+}
+
+export async function sendPrCheckRedispatchCappedEmail(
+  adminEmails: string[],
+  rows: ReadonlyArray<{
+    datasetId: string;
+    prNumber: number;
+    check: string;
+    headSha: string;
+    reason: string;
+    checkUrl: string | null;
+  }>,
+  fromEmail: string,
+  replyTo?: string,
+  isDev?: boolean,
+  deliveryEnv?: EmailDeliveryEnv,
+): Promise<number> {
+  const subject = `[NEMAR] Pull-request checks stopped retrying for ${rows.length} check(s)`;
+  const items = rows
+    .map(({ datasetId, prNumber, check, headSha, reason, checkUrl }) => {
+      const pullUrl = escapeHtml(`https://github.com/nemarDatasets/${datasetId}/pull/${prNumber}`);
+      const url = checkUrl ? escapeHtml(checkUrl) : null;
+      const checkLink = url && checkUrl?.startsWith("https:") ? `<a href="${url}">${url}</a>` : url;
+      return `<li><a href="${pullUrl}">${escapeHtml(datasetId)} #${escapeHtml(String(prNumber))}</a>,
+      ${escapeHtml(check)}, head <code>${escapeHtml(headSha)}</code>, last reason: ${escapeHtml(reason)},
+      ${checkLink ?? "no check posted"}</li>`;
+    })
+    .join("\n    ");
+  const html = `
+  <h1>Pull-request checks stopped retrying</h1>
+  <p>The daily sweep redispatched this check three times at the pull request's head commit and it still has no verdict; it will not try again at this commit. Check the central run and fix the cause. A new push to the pull request starts a new count; closing and reopening it dispatches both checks once more through the webhook, but the sweep does not retry that commit again.</p>
+  <ul>${items}</ul>
+  `;
+  let delivered = 0;
+  for (const adminEmail of adminEmails) {
+    try {
+      await sendEmail(adminEmail, subject, html, fromEmail, replyTo, isDev, deliveryEnv);
+      delivered++;
+    } catch (error) {
+      console.error(
+        `Failed to send pull-request check cap alert to ${redactRecipient(adminEmail)}: ${sendFailureText(error, adminEmail)}`,
       );
     }
   }
@@ -4040,7 +3774,6 @@ export async function sendBidsRedispatchCappedEmail(
 export async function sendStoragePolicyAlertEmail(
   adminEmails: string[],
   alert: { subject: string; headline: string; lines: string[] },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -4065,16 +3798,7 @@ export async function sendStoragePolicyAlertEmail(
   let delivered = 0;
   for (const adminEmail of adminEmails) {
     try {
-      await sendEmail(
-        adminEmail,
-        alert.subject,
-        html,
-        resendApiKey,
-        fromEmail,
-        replyTo,
-        isDev,
-        deliveryEnv,
-      );
+      await sendEmail(adminEmail, alert.subject, html, fromEmail, replyTo, isDev, deliveryEnv);
       delivered++;
     } catch (error) {
       console.error(
@@ -4092,7 +3816,6 @@ export async function sendStoragePolicyAlertEmail(
 export async function sendMeshMirrorAlertEmail(
   adminEmails: string[],
   alert: { subject: string; headline: string; lines: string[] },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -4118,16 +3841,7 @@ export async function sendMeshMirrorAlertEmail(
   let delivered = 0;
   for (const adminEmail of adminEmails) {
     try {
-      await sendEmail(
-        adminEmail,
-        alert.subject,
-        html,
-        resendApiKey,
-        fromEmail,
-        replyTo,
-        isDev,
-        deliveryEnv,
-      );
+      await sendEmail(adminEmail, alert.subject, html, fromEmail, replyTo, isDev, deliveryEnv);
       delivered++;
     } catch (error) {
       console.error(
@@ -4173,7 +3887,6 @@ export async function sendAnonymityFindingsEmail(
   findings: readonly AnonymityFindingForEmail[],
   unchecked: readonly string[],
   opts: { audience: "depositor" | "admin" },
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -4268,7 +3981,6 @@ export async function sendAnonymityFindingsEmail(
         recipient,
         `[NEMAR] Anonymity check found ${findings.length} item(s): ${datasetId}`,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -4320,7 +4032,6 @@ export interface IdentifierSweepReportForEmail {
 export async function sendIdentifierSweepReportEmail(
   adminEmails: readonly string[],
   report: IdentifierSweepReportForEmail,
-  resendApiKey: string,
   fromEmail: string,
   replyTo?: string,
   isDev?: boolean,
@@ -4350,7 +4061,6 @@ export async function sendIdentifierSweepReportEmail(
         adminEmail,
         report.subject,
         html,
-        resendApiKey,
         fromEmail,
         replyTo,
         isDev,
@@ -4359,7 +4069,7 @@ export async function sendIdentifierSweepReportEmail(
       );
       delivered++;
     } catch (error) {
-      // Refused for certain (`isCertainNonDelivery`): a provider refusal (a Resend 4xx or a definite Cloudflare code), or the dev
+      // Refused for certain (`isCertainNonDelivery`): a definite Cloudflare refusal, or the dev
       // fence before any request. Anything else (a timeout, a dropped connection,
       // a 5xx) may have been accepted, and the caller must not treat it as "reached nobody".
       if (!isCertainNonDelivery(error)) ambiguous++;

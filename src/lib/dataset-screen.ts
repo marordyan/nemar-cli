@@ -85,6 +85,7 @@ import {
 } from "../../shared/identifier-screen-report.js";
 import { markReportedExit } from "./debug-log.js";
 import { identifierScreenLines } from "./identifier-screen-display.js";
+import { writeJson } from "./json-output.js";
 import { createLocalReader, walkDatasetTree } from "./upload/identifier-preflight.js";
 import { version } from "./version.js";
 
@@ -202,6 +203,8 @@ async function gitText(root: string, args: readonly string[]): Promise<string | 
 }
 
 interface Repository {
+  /** Whether git marks this as a partial clone (`remote.*.promisor` or `extensions.partialClone`). */
+  partialClone: boolean;
   /** The shared git directory, where `annex/objects` lives (a linked worktree shares it). */
   commonDir: string;
   /** The commit `HEAD` names, or null in a repository with none yet. */
@@ -235,7 +238,17 @@ async function repositoryAt(root: string): Promise<Repository | null> {
   // is git failing.
   const head = await gitRun(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
   if (!head.ok && head.code !== 1) throw new LocalScreenError("git-failed", head.cause);
+  const promisor = await gitRun(root, [
+    "config",
+    "--type=bool",
+    "--get-regexp",
+    "^remote\\..*\\.promisor$",
+  ]);
+  const extension = await gitRun(root, ["config", "--get", "extensions.partialClone"]);
   return {
+    partialClone:
+      (promisor.ok && promisor.text.split("\n").some((line) => /\s+true$/.test(line))) ||
+      (extension.ok && extension.text.trim() !== ""),
     commonDir: resolve(root, common.text),
     head: head.ok && /^[0-9a-f]{40}$/.test(head.text) ? head.text : null,
   };
@@ -480,6 +493,8 @@ export async function localScannerId(
 }
 
 export interface LocalScreen {
+  /** Local clone configuration only; never sent as a screen report fact. */
+  partialClone: boolean;
   report: ScreenReport;
   /** Local display only. These details never enter the report. */
   constantNames: (ConstantNameDetails & { field: string })[];
@@ -658,6 +673,7 @@ export async function screenLocalDataset(
     if (!scan || report.scanner === null) throw new LocalScreenError("report-refused");
     return {
       report,
+      partialClone: repository?.partialClone ?? false,
       constantNames,
       status: scan.status,
       scannerId: report.scanner,
@@ -683,6 +699,9 @@ export function localNotRead(result: LocalScreen): { banner: string; copies: Cop
     copies.unshift(result.source === "committed" ? LOCAL_COPY.committed : LOCAL_COPY.workingTree);
   } else {
     copies.push(LOCAL_COPY.noHistory);
+  }
+  if (result.partialClone && result.report.scan?.incomplete_reasons.includes("history-unread")) {
+    copies.push(LOCAL_COPY.partialCloneHistory);
   }
   if (result.supersededNotRead > 0)
     copies.push(LOCAL_COPY.supersededAbsent(result.supersededNotRead));
@@ -741,7 +760,7 @@ export async function runDatasetScreen(
   const { head, body } = renderLocalScreen(result);
   if (options.json) {
     // The report alone on stdout, for a script; what this run could not see goes to stderr.
-    console.log(JSON.stringify(result.report, null, 2));
+    await writeJson(result.report, 2);
     for (const line of [...head, ...body]) console.error(line);
   } else {
     for (const line of [...head, ...body]) console.log(line);

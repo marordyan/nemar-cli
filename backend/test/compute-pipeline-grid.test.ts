@@ -16,7 +16,7 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { pipelineRunStatus } from "../../shared/compute-checkpoints";
-import { PIPELINE_STAMP_STATES, findRecipe } from "../../shared/compute-recipes";
+import { PIPELINE_STAMP_STATES } from "../../shared/compute-recipes";
 import { COMPUTE_STATES, type ComputeState } from "../../shared/compute-state";
 import {
   COMPUTE_PIPELINE_RUN_OUTCOMES,
@@ -44,6 +44,7 @@ import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
 import { type LifecycleFixture, startLifecycleFixture } from "./helpers/compute-lifecycle-fixture";
 import {
   finishAtTapis,
+  fixtureRecipe,
   floorOutputs,
   floorTable,
   fundPipelines,
@@ -76,7 +77,7 @@ afterAll(async () => {
   await fx?.dispose();
 }, 30_000);
 
-const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
 const ENGINE_VERSION = floor.engine.split("@")[1];
 
 async function get(path: string, who: ComputeWho | null = "admin") {
@@ -162,7 +163,7 @@ async function reporting(datasetId: string) {
   await env.DB.prepare("UPDATE compute_jobs SET state = 'running' WHERE id = ?1")
     .bind(d.jobId)
     .run();
-  const lookup = await stampForJob(env.DB, d.jobId);
+  const lookup = await stampForJob(env, d.jobId);
   if (!lookup.ok) throw new Error(lookup.reason);
   expect(
     await recordProgress(env.DB, {
@@ -292,6 +293,97 @@ describe("what a row and its cells show", () => {
     expect(after.cells.import.mark).toBe("no_counts");
   });
 
+  test("platform interruptions have their own status, marks, and coverage counts", async () => {
+    for (const [dataset, detail] of [
+      ["nm000104", "runner_stopping"],
+      ["nm000105", "scratch_unavailable"],
+      ["nm000106", "terminated"],
+    ]) {
+      await seedEegDataset(env, dataset);
+      const d = await dispatch(dataset);
+      await env.DB.prepare(
+        "UPDATE compute_jobs SET state = 'failed', failure_code = 'runtime_error', failure_detail = ?2, ended_at = datetime('now') WHERE id = ?1",
+      )
+        .bind(d.jobId, detail)
+        .run();
+    }
+    await syncPipelineStamps(env);
+
+    const page = await grid("recipe=nemar-floor&status=interrupted");
+    expect(page.status).toBe(200);
+    expect(page.body.summary.by_status).toMatchObject({ failed: 1, interrupted: 2 });
+    expect(page.body.matched.total).toBe(2);
+    expect(
+      page.body.rows.map((row: Loose) => [
+        row.dataset_id,
+        row.status,
+        row.run.code,
+        row.cells.import.mark,
+      ]),
+    ).toEqual([
+      ["nm000104", "interrupted", "runner_interrupted", "interrupted"],
+      ["nm000105", "interrupted", "platform_failure", "interrupted"],
+    ]);
+    const detail = await get(`/compute/pipeline/runs/${page.body.rows[0].run.stamp_id}`);
+    expect(detail.body.status).toBe("interrupted");
+    const coverage = await get("/compute/pipeline/coverage?days=1");
+    const card = coverage.body.recipes.find((r: Loose) => r.recipe === "nemar-floor");
+    expect(card.by_status).toMatchObject({ failed: 1, interrupted: 2 });
+    expect(card.trend[0]).toMatchObject({ value: 1, total: 3, interrupted: 2 });
+  });
+
+  test("the grid marks an automatic retry hold for the current dataset version", async () => {
+    await seedEegDataset(env, "nm000104");
+    const insert = env.DB.prepare(
+      `INSERT INTO compute_pipeline_stamps
+         (dataset_id, version, recipe, recipe_version, engine, input, attempt, state, refusal_code)
+       VALUES ('nm000104', 'v1.0.0', 'nemar-floor', ?1, ?2, ?3, ?4, 'failed', ?5)`,
+    );
+    await insert.bind(floor.version, floor.engine, "zarr", 1, "runner_lost").run();
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      await insert.bind(floor.version, floor.engine, "bids", attempt, "platform_failure").run();
+    }
+    expect((await grid("recipe=nemar-floor&status=held")).body.matched.total).toBe(0);
+
+    await insert.bind(floor.version, floor.engine, "bids", 5, "runner_lost").run();
+    const held = await grid("recipe=nemar-floor&status=held");
+    expect(held.body.matched.total).toBe(1);
+    expect(held.body.summary.by_status).toMatchObject({ held: 1, failed: 0 });
+    expect(held.body.rows[0]).toMatchObject({
+      status: "held",
+      run: { code: "runner_lost", current_version: true },
+      cells: { import: { mark: "held" } },
+    });
+    await env.DB.prepare("UPDATE dataset_versions SET version = '2.0.0' WHERE dataset_id = ?1")
+      .bind("nm000104")
+      .run();
+    expect((await grid("recipe=nemar-floor&status=held")).body.matched.total).toBe(0);
+  });
+
+  test("the grid does not show an old recipe version on automatic retry hold", async () => {
+    const dataset = "nm000104";
+    const oldVersion = "0.9.0";
+    await seedEegDataset(env, dataset);
+    const insert = env.DB.prepare(
+      `INSERT INTO compute_pipeline_stamps
+         (dataset_id, version, recipe, recipe_version, engine, input, attempt, state, refusal_code)
+       VALUES (?1, 'v1.0.0', 'nemar-floor', ?2, ?3, 'bids', ?4, 'failed', 'platform_failure')`,
+    );
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      await insert.bind(dataset, oldVersion, floor.engine, attempt).run();
+    }
+
+    for (const query of ["recipe=nemar-floor", `recipe=nemar-floor&recipe_version=${oldVersion}`]) {
+      const page = await grid(query);
+      expect(page.body.summary.by_status).toMatchObject({ held: 0, interrupted: 1 });
+      expect(rowOf(page.body, dataset)).toMatchObject({
+        status: "interrupted",
+        run: { recipe_version: oldVersion, current_version: true },
+        cells: { import: { mark: "interrupted" } },
+      });
+    }
+  });
+
   test("a run that ended with no job is failed and its cells have no counts, not pending forever", async () => {
     await seedEegDataset(env, "nm000104");
     const ins = await env.DB.prepare(
@@ -395,6 +487,8 @@ describe("what a row and its cells show", () => {
       stalled: 0,
       finished: 1,
       failed: 0,
+      interrupted: 0,
+      held: 0,
     });
     expect(r.body.summary.by_status).toEqual(r.body.matched.by_status);
     expect(r.body.summary.eligible).toBe(3);
@@ -516,7 +610,9 @@ describe("the statements", () => {
   test("the page finds a row's run by index, never by scanning the stamps", () => {
     const plan = fx.harness.db
       .query(`EXPLAIN QUERY PLAN ${PIPELINE_GRID_PAGE_SQL}`)
-      .all("nemar-floor", null, null, null, null, 0, null, null, 101) as { detail: string }[];
+      .all("nemar-floor", null, null, null, null, 0, null, floor.version, null, 101) as {
+      detail: string;
+    }[];
     const details = plan.map((p) => p.detail);
     expect(details.some((d) => /SCAN (x|s|compute_pipeline_stamps)\b/.test(d))).toBe(false);
     expect(details.some((d) => d.includes("compute_pipeline_stamps_attempt"))).toBe(true);
@@ -526,14 +622,14 @@ describe("the statements", () => {
     expect([...COMPUTE_PIPELINE_RUN_OUTCOMES]).toEqual([...RECONCILE_OUTCOMES]);
   });
 
-  test("PIPELINE_RUN_STATUS_SQL equals pipelineRunStatus over every stamp state, job state and report age", () => {
+  test("PIPELINE_RUN_STATUS_SQL equals pipelineRunStatus over every stamp state, job state, report age and refusal code", () => {
     const db = new Database(":memory:");
     // The stamp (which carries its run's last report, migration 0197) and its job stand alone: one row each,
     // joined on nothing, so every combination (no stamp, no job, no report) is a row the expression reads, as the
     // grid's LEFT JOINs give it.
     const sql = `SELECT ${PIPELINE_RUN_STATUS_SQL} AS status
       FROM (SELECT 1 AS one) x
-      LEFT JOIN (SELECT ?1 AS id, ?2 AS state, CASE WHEN ?4 IS NULL THEN NULL
+      LEFT JOIN (SELECT ?1 AS id, ?2 AS state, ?5 AS refusal_code, CASE WHEN ?4 IS NULL THEN NULL
                    ELSE datetime('now', '-' || ?4 || ' seconds') END AS reported_at) s ON ?1 IS NOT NULL
       LEFT JOIN (SELECT ?3 AS state) j ON ?3 IS NOT NULL`;
     const stmt = db.prepare(sql);
@@ -542,27 +638,41 @@ describe("the statements", () => {
     for (const stampState of [null, ...PIPELINE_STAMP_STATES]) {
       for (const jobState of jobs) {
         for (const age of [null, 60, 600]) {
-          const got = (
-            stmt.get(stampState === null ? null : 7, stampState, jobState, age) as {
-              status: string;
-            }
-          ).status;
-          const now = Math.floor(Date.now() / 1000);
-          const want =
-            stampState === null
-              ? "not_started"
-              : pipelineRunStatus({
-                  stampState,
-                  jobState,
-                  reportedAt: age === null ? null : now - age,
-                  now,
-                });
-          expect([stampState, jobState, age, got]).toEqual([stampState, jobState, age, want]);
-          checked++;
+          for (const stampCode of [
+            null,
+            "runner_interrupted",
+            "platform_failure",
+            "runtime_error",
+          ]) {
+            const got = (
+              stmt.get(stampState === null ? null : 7, stampState, jobState, age, stampCode) as {
+                status: string;
+              }
+            ).status;
+            const now = Math.floor(Date.now() / 1000);
+            const want =
+              stampState === null
+                ? "not_started"
+                : pipelineRunStatus({
+                    stampState,
+                    stampCode,
+                    jobState,
+                    reportedAt: age === null ? null : now - age,
+                    now,
+                  });
+            expect([stampState, jobState, age, stampCode, got]).toEqual([
+              stampState,
+              jobState,
+              age,
+              stampCode,
+              want,
+            ]);
+            checked++;
+          }
         }
       }
     }
-    expect(checked).toBe((PIPELINE_STAMP_STATES.length + 1) * jobs.length * 3);
+    expect(checked).toBe((PIPELINE_STAMP_STATES.length + 1) * jobs.length * 3 * 4);
     db.close();
   });
 });

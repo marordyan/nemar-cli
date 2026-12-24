@@ -81,6 +81,7 @@ const ADMIN_NOTICE = "admin-only notice for the allowlist test";
  */
 const PARAM_VALUES: Record<string, string> = {
   id: PRIVATE_DATASET,
+  dataset_id: PRIVATE_DATASET,
   datasetId: "nm099900",
   dataset: "nm099900",
   version: "1.0.0",
@@ -104,6 +105,7 @@ const PARAM_VALUES: Record<string, string> = {
   file: "x",
   // ADR 0134 phase 4a: the admin pipeline drill-down, `/admin/compute/pipeline/runs/:stamp`.
   stamp: "1",
+  digest: `sha256:${"0".repeat(64)}`,
 };
 
 /** An API key nobody holds: `nm_` and 43 base64url characters, the shape `generateApiKey` makes. */
@@ -246,6 +248,21 @@ describe("an OIDC access token is refused by every route that is not an OIDC rou
     const all = __workerRouteTable().map((r) => r.path);
     for (const path of ["/oauth/token", "/oauth/userinfo", "/oauth/revoke", "/oauth/introspect"]) {
       expect(all).toContain(path);
+    }
+    // Each admin release route must stay in the table-wide refusal comparison.
+    const walked = list.map(({ method, path }) => `${method} ${path}`);
+    for (const mount of ["", "/nemar"]) {
+      const base = `${mount}/admin/compute/releases`;
+      for (const route of [
+        `GET ${base}`,
+        `GET ${base}/${PARAM_VALUES.digest}`,
+        `POST ${base}`,
+        `POST ${base}/promote`,
+        `POST ${base}/rollback`,
+        `POST ${base}/clear`,
+      ]) {
+        expect(walked).toContain(route);
+      }
     }
   });
 

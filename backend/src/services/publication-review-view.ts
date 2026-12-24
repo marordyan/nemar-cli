@@ -53,6 +53,7 @@
  * `identifier-screen.ts` for it.
  */
 
+import { parseJsonObject } from "../../../shared/attestation-upstream.js";
 import type {
   PublicationReviewDetail,
   PublicationReviewGateState,
@@ -966,10 +967,15 @@ export async function publicationReviewDetail(
   const past = await listReviewsOfRequest(env.DB, ctx.request.id, HISTORY_LIMIT + 1);
   // Show the depositor's note and resolve the denial it answers, even before a review reports.
   const resub = await env.DB.prepare(
-    "SELECT resubmission_note FROM publication_requests WHERE id = ?",
+    `SELECT pr.resubmission_note, d.attestation FROM publication_requests pr
+     LEFT JOIN datasets d ON d.dataset_id = pr.dataset_id WHERE pr.id = ?`,
   )
     .bind(ctx.request.id)
-    .first<{ resubmission_note: string | null }>();
+    .first<{ resubmission_note: string | null; attestation: string | null }>();
+  const attestation = parseJsonObject(resub?.attestation ?? null);
+  const derivedAt = attestation?.upstream_source_derived_at;
+  const current = attestation?.upstream_source;
+  const attested = attestation?.upstream_source_attested;
   const previous = await resolvePreviousDenial(env.DB, {
     id: ctx.request.id,
     dataset_id: ctx.request.dataset_id,
@@ -1000,6 +1006,14 @@ export async function publicationReviewDetail(
     // still be told apart.
     block_reason: shownBlockReason(ctx.request),
     resubmission_note: resub?.resubmission_note ?? null,
+    attestation_upstream:
+      typeof derivedAt === "string" && typeof current === "string"
+        ? {
+            attested: typeof attested === "string" ? attested : null,
+            current,
+            derived_at: derivedAt,
+          }
+        : null,
     previous_request_id: previous.state === "linked" ? previous.requestId : null,
     previous_denial: { state: previous.state, request_id: previous.requestId },
     started_publishing: publishingStanding(ctx.request) === "publishing",

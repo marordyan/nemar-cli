@@ -21,6 +21,9 @@ import {
   listOpenNeuroObjects,
   openNeuroDatasetExists,
 } from "../src/lib/openneuro";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(["s3.amazonaws.com"], "List and download objects in the public OpenNeuro bucket.");
 
 describe("OpenNeuro S3 integration", () => {
   const KNOWN_DATASET = "ds000248";

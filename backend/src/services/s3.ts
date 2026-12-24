@@ -9,6 +9,27 @@
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { DERIVATIVE_FOLDER_RE } from "../../../shared/contract/derivatives.js";
+import { type VersionTag, toVersionTag } from "../../../shared/contract/version.js";
+import {
+  DERIVATIVES_SEGMENT,
+  type StorageRoot,
+  allStorageRoots,
+  archiveObjectKey,
+  archivesPrefix,
+  derivativesPrefix,
+  hasDotSegment,
+  isPrepublishRoot,
+  legacyArchiveObjectKey,
+  objectKey,
+  objectsPrefix,
+  objectsWirePrefix,
+  publicStorageRoot,
+  storageRootDatasetId,
+  versionKey,
+  versionPrefix,
+  zarrKey,
+} from "../../../shared/storage-location.js";
+import { readCappedText } from "../lib/capped-read.js";
 import { escapeXml, unescapeXml } from "../lib/escape.js";
 import type { Bindings } from "../types/bindings.js";
 import {
@@ -19,21 +40,35 @@ import {
   POLICY_DERIVATIVES_CLOSED_TAG,
   POLICY_NEAR_CAP_TAG,
   type PolicyWriteContext,
+  type PolicyWriteSource,
+  type PublicPolicyPreflight,
   addPrivateDataset,
   areDerivativesClosed,
   derivativeStateKey,
+  excludesPrepublish,
   isDatasetPrivate,
   isDerivativesPrivate,
   isPolicyNearCap,
   listDerivativeCarveOuts,
+  listPrivateDatasets,
+  planEntryDrop,
+  planPublicationUndo,
+  planVisibilityTransition,
   policyByteSize,
-  removePrivateDataset,
+  preflightPublicPolicySize,
   withDerivativeCarveOuts,
   withExactDerivativeCarveOuts,
 } from "./bucket-policy.js";
 import { type FloorStoreSize, floorStoreSizes } from "./compute-floor-memory.js";
 import { isValidDatasetId } from "./datasetId.js";
 import { testS3EndpointOverride } from "./environment.js";
+import {
+  APPROVAL_TAKES_ENTRY_SQL,
+  ENTRY_MUST_STAY_SQL,
+  EntryMustStayError,
+  NEEDS_OWN_ENTRY_SQL,
+  entriesThatMustStay,
+} from "./public-root-entry.js";
 
 export interface PresignedUrlOptions {
   bucket: string;
@@ -90,11 +125,21 @@ export function createS3Client(options: PresignedUrlOptions): AwsClient {
   });
 }
 
+/** Whether a key holds a control character or half of a surrogate pair, which no address carries faithfully. */
+function hasUnaddressable(key: string): boolean {
+  for (const char of key) {
+    const code = char.codePointAt(0) as number;
+    if (code < 0x20 || code === 0x7f || (code >= 0xd800 && code <= 0xdfff)) return true;
+  }
+  return false;
+}
+
 /**
- * Reject a traversal, an absolute path, a backslash, a NUL byte, `#` or `?` in
- * an S3 key. Each is checked on the raw string and on its URL-decoded form,
- * decoded once (so `%2e%2e` and `%23` are caught). A twice-encoded `%252e` or
- * `%2523` is accepted: `new URL` does not decode it either, so it stays one
+ * Reject a traversal, a `.` segment, an absolute path, a backslash, a control
+ * character, half of a surrogate pair, `#` or `?` in an S3 key. Each is checked
+ * on the raw string and on its URL-decoded form, decoded once (so `%2e%2e` and
+ * `%23` are caught). A twice-encoded `%252e` or `%2523` is accepted: `new URL`
+ * does not decode it either, so it stays one
  * literal path segment. A malformed escape (a bare `%`, as in `100%.txt`)
  * cannot be decoded and is rejected with the same error.
  *
@@ -117,10 +162,13 @@ export function assertValidS3Key(key: string, label = "S3 key"): void {
     throw new Error(`Invalid ${label}: ${key}`);
   }
   if (
+    hasDotSegment(key) ||
+    hasDotSegment(decoded) ||
     decoded.includes("..") ||
     decoded.startsWith("/") ||
     decoded.includes("\\") ||
-    decoded.includes("\0") ||
+    hasUnaddressable(decoded) ||
+    hasUnaddressable(key) ||
     decoded.includes("#") ||
     decoded.includes("?") ||
     key.includes("..") ||
@@ -145,10 +193,16 @@ export async function generatePresignedPutUrls(
 
   const aws = createS3Client(options);
   const urls: Record<string, string> = {};
+  const origin = `https://${bucket}.s3.${region}.amazonaws.com`;
+  const under = new URL(`${origin}/${prefix}/`).pathname;
 
   for (const file of files) {
     assertValidS3Key(file, "file path");
     const key = `${prefix}/${file}`;
+    // Every address signed here is one under the prefix.
+    if (!new URL(`${origin}/${key}`).pathname.startsWith(under)) {
+      throw new Error(`Invalid file path: ${file}`);
+    }
     // Include X-Amz-Expires in URL BEFORE signing so it's part of the signature
     const url = `https://${bucket}.s3.${region}.amazonaws.com/${key}?X-Amz-Expires=${expiresIn}`;
 
@@ -271,11 +325,11 @@ export async function generateStagingUrls(
  */
 export async function generateDatasetUploadUrls(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   files: string[],
 ): Promise<Record<string, string>> {
   return generatePresignedPutUrls(options, {
-    prefix: `${datasetId}/objects`,
+    prefix: objectsWirePrefix(root),
     files,
     expiresIn: 3600,
   });
@@ -288,6 +342,8 @@ export async function generateDatasetUploadUrls(
 async function* listObjectPages(
   options: PresignedUrlOptions,
   prefix: string,
+  /** When set, each page's request and body read is aborted after this many ms (#3300). */
+  pageTimeoutMs?: number,
 ): AsyncGenerator<string> {
   const { bucket, region, endpointUrl } = options;
   const aws = createS3Client(options);
@@ -311,7 +367,11 @@ async function* listObjectPages(
     );
     const url = `${origin}/?${params.toString()}`;
     const response = await aws.sign(url, { method: "GET" });
-    const res = await fetch(response);
+    // One signal per page, for the request and its body read.
+    const res = await fetch(
+      response,
+      pageTimeoutMs === undefined ? undefined : { signal: AbortSignal.timeout(pageTimeoutMs) },
+    );
 
     if (!res.ok) {
       throw new Error(`Failed to list objects: HTTP ${res.status}`);
@@ -356,14 +416,14 @@ async function* listObjectPages(
  */
 export async function getDatasetS3Stats(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   maxPages?: number,
 ): Promise<{ totalSize: number; objectCount: number | undefined }> {
   let totalSize = 0;
   let objectCount = 0;
   let pageCount = 0;
 
-  for await (const xml of listObjectPages(options, `${datasetId}/objects/`)) {
+  for await (const xml of listObjectPages(options, objectsPrefix(root))) {
     pageCount++;
     if (maxPages !== undefined && pageCount > maxPages) {
       // Cap exceeded: return undefined so the caller knows the count is
@@ -525,6 +585,43 @@ export async function listObjectSizes(
   return sizes;
 }
 
+/** {@link listObjectSizeTally}'s answer: the kept entries, and the count and bytes of every object. */
+export interface ObjectSizeTally {
+  /** The objects `keep` accepted, prefix stripped, with their S3-reported sizes. */
+  sizes: Map<string, number>;
+  /** Every object listed under the prefix, kept or not (the prefix placeholder excluded). */
+  count: number;
+  /** The summed size of every object listed under the prefix, kept or not. */
+  bytes: number;
+}
+
+/**
+ * The full paginated listing of `prefix`, like {@link listObjectSizes}, but holding in memory only
+ * the objects `keep` accepts (called with the prefix-stripped key) and a running count and byte total
+ * of all of them. A caller that looks up only known keys holds those keys, not the whole listing
+ * (#3300: a whole `<id>/objects/` listing of a large deposit, held as one Map, is tens of megabytes
+ * of a Worker invocation's 128 MB, and the daily tick shares that one invocation's memory).
+ */
+export async function listObjectSizeTally(
+  options: PresignedUrlOptions,
+  prefix: string,
+  keep: (key: string) => boolean,
+  /** When set, each page's request and body read is aborted after this many ms. */
+  pageTimeoutMs?: number,
+): Promise<ObjectSizeTally> {
+  const tally: ObjectSizeTally = { sizes: new Map(), count: 0, bytes: 0 };
+  for await (const xml of listObjectPages(options, prefix, pageTimeoutMs)) {
+    const page = new Map<string, number>();
+    mergeObjectSizesPage(xml, prefix, page);
+    for (const [key, size] of page) {
+      tally.count++;
+      tally.bytes += size;
+      if (keep(key)) tally.sizes.set(key, size);
+    }
+  }
+  return tally;
+}
+
 export interface BoundedS3ObjectList {
   /** Full object keys, with their exact S3-reported sizes. */
   sizes: Map<string, number>;
@@ -659,7 +756,7 @@ export async function fetchSignedNoStore(signed: Request, signal?: AbortSignal):
 export async function fetchS3Object(
   options: PresignedUrlOptions,
   key: string,
-  request: { method: "GET" | "HEAD"; range?: string },
+  request: { method: "GET" | "HEAD"; range?: string; signal?: AbortSignal },
 ): Promise<Response> {
   assertValidS3Key(key);
   const { bucket, region, endpointUrl } = options;
@@ -667,13 +764,13 @@ export async function fetchS3Object(
     /\/+$/,
     "",
   );
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const encodedKey = encodeKeyPath(key);
   const headers = request.range ? { Range: request.range } : undefined;
   const signed = await createS3Client(options).sign(`${origin}/${encodedKey}`, {
     method: request.method,
     headers,
   });
-  return fetchSignedNoStore(signed);
+  return fetchSignedNoStore(signed, request.signal);
 }
 
 // ---------------------------------------------------------------------------
@@ -695,15 +792,14 @@ export function extractExtensions(paths: string[]): string[] {
  */
 export async function uploadManifest(
   options: PresignedUrlOptions,
-  datasetId: string,
-  version: string,
+  root: StorageRoot,
+  version: VersionTag,
   manifestJson: string,
 ): Promise<void> {
   const { bucket, region } = options;
   const aws = createS3Client(options);
-  const versionTag = version.startsWith("v") ? version : `v${version}`;
-  const key = `${datasetId}/version/${versionTag}.json`;
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const key = versionArtifactKey(root, version, "");
+  const encodedKey = encodeKeyPath(key);
   const url = `https://${bucket}.s3.${region}.amazonaws.com/${encodedKey}`;
 
   const signed = await aws.sign(url, {
@@ -739,10 +835,27 @@ export async function uploadManifest(
  */
 export async function getManifest(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
 ): Promise<string | null> {
-  const fetched = await fetchManifestObject(options, datasetId, version);
+  const fetched = await fetchManifestOrThrow(options, root, version);
+  return fetched.kind === "found" ? fetched.response.text() : null;
+}
+
+/** {@link fetchManifestObject}, with `unavailable` thrown as {@link getManifest} throws it. */
+async function fetchManifestOrThrow(
+  options: PresignedUrlOptions,
+  root: StorageRoot,
+  version: string,
+  signal?: AbortSignal,
+): Promise<Exclude<ManifestObjectFetch, ManifestUnavailable>> {
+  const fetched = await fetchManifestObject(
+    options,
+    root,
+    toVersionTag(version),
+    undefined,
+    signal,
+  );
   if (fetched.kind === "unavailable") {
     if (fetched.reason === "signed-fallback-refused") {
       throw new S3ReadError(
@@ -753,7 +866,59 @@ export async function getManifest(
     }
     throw new Error(`Failed to get manifest: ${fetched.reason}`);
   }
-  return fetched.kind === "found" ? fetched.response.text() : null;
+  return fetched;
+}
+
+/** {@link getManifestCapped}'s answer when the manifest is larger than the cap: it was not read. */
+export interface ManifestTooLarge {
+  tooLarge: true;
+  /** The manifest's size from `Content-Length`, or null when S3 sent none (the cap was hit reading). */
+  bytes: number | null;
+}
+
+/**
+ * The body length a response's headers state for the bytes `text()` will decode, or null when they
+ * state none that can be trusted: no `Content-Length`, one that is not all digits (an empty header
+ * included), or a `Content-Encoding` other than `identity`, whose `Content-Length` counts the
+ * encoded bytes, not the decoded body (#3300).
+ */
+export function declaredBodyLength(headers: Headers): number | null {
+  const encoding = headers.get("content-encoding")?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") return null;
+  const length = headers.get("content-length")?.trim();
+  if (length === undefined || !/^\d+$/.test(length)) return null;
+  return Number(length);
+}
+
+/**
+ * {@link getManifest} with a byte ceiling (#3300): a manifest over `maxBytes` is never held whole.
+ * A trusted `Content-Length` ({@link declaredBodyLength}) over the cap refuses it before any of the
+ * body is read (S3 always sends one); otherwise the read stops at the cap ({@link readCappedText}).
+ * `signal` bounds the request and the body read. Same `null` for absence and the same throws as
+ * {@link getManifest}.
+ */
+export async function getManifestCapped(
+  options: PresignedUrlOptions,
+  root: StorageRoot,
+  version: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<string | ManifestTooLarge | null> {
+  const fetched = await fetchManifestOrThrow(options, root, version, signal);
+  if (fetched.kind !== "found") return null;
+  const declared = declaredBodyLength(fetched.response.headers);
+  if (declared !== null) {
+    if (declared > maxBytes) {
+      await fetched.response.body?.cancel().catch(() => {});
+      return { tooLarge: true, bytes: declared };
+    }
+    // Within the cap by its declared length: read it as one string. readCappedText holds the
+    // chunks, a joined copy and the decoded string at once, which measured about 17 MB more at
+    // the cap in workerd than this.
+    return fetched.response.text();
+  }
+  const text = await readCappedText(fetched.response, maxBytes);
+  return text === null ? { tooLarge: true, bytes: null } : text;
 }
 
 /**
@@ -794,14 +959,17 @@ export type ManifestObjectFetch =
  */
 export async function fetchManifestObject(
   options: PresignedUrlOptions,
-  datasetId: string,
-  version: string,
+  root: StorageRoot,
+  version: VersionTag,
   conditional?: { ifNoneMatch: string },
+  /** Bounds both requests and the caller's body read (#3300). */
+  signal?: AbortSignal,
 ): Promise<ManifestObjectFetch> {
+  const datasetId = storageRootDatasetId(root);
   const { bucket, region, endpointUrl } = options;
-  const versionTag = version.startsWith("v") ? version : `v${version}`;
-  const key = `${datasetId}/version/${versionTag}.json`;
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const versionTag = toVersionTag(version);
+  const key = versionArtifactKey(root, versionTag, "");
+  const encodedKey = encodeKeyPath(key);
   const origin = (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(
     /\/+$/,
     "",
@@ -811,7 +979,7 @@ export async function fetchManifestObject(
     ? { "If-None-Match": conditional.ifNoneMatch }
     : undefined;
 
-  let response = await fetch(url, headers ? { headers } : undefined);
+  let response = await fetch(url, headers || signal ? { headers, signal } : undefined);
   if (response.status === 403) {
     // An unsigned request cannot establish whether the key exists.
     // Retry as the Worker, which can read private and pre-publish manifests.
@@ -821,7 +989,7 @@ export async function fetchManifestObject(
     try {
       const aws = createS3Client(options);
       const signed = await aws.sign(url, { method: "GET", headers });
-      response = await fetch(signed);
+      response = await fetch(signed, signal ? { signal } : undefined);
     } catch (err) {
       // The retry could not be made at all: nothing was learned about the
       // object, so this is not absence (#1507).
@@ -870,12 +1038,13 @@ export type ManifestHead =
  */
 export async function headManifestObject(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
 ): Promise<ManifestHead> {
+  const datasetId = storageRootDatasetId(root);
   const { bucket, region, endpointUrl } = options;
-  const key = versionArtifactKey(datasetId, version, "");
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const key = versionArtifactKey(root, toVersionTag(version), "");
+  const encodedKey = encodeKeyPath(key);
   const origin = (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(
     /\/+$/,
     "",
@@ -909,12 +1078,12 @@ export async function headManifestObject(
  * (#615). Pure + exported so the key contract is unit-testable without S3.
  */
 export function versionArtifactKey(
-  datasetId: string,
-  version: string,
+  root: StorageRoot,
+  version: VersionTag,
   suffix: "" | "-summary" | "-records",
 ): string {
-  const versionTag = version.startsWith("v") ? version : `v${version}`;
-  return `${datasetId}/version/${versionTag}${suffix}.json`;
+  const versionTag = toVersionTag(version);
+  return versionKey(root, `${versionTag}${suffix}.json`);
 }
 
 /**
@@ -957,16 +1126,17 @@ export function isS3ReadRefusal(err: unknown): err is S3ReadError {
  * fallback throws a permission error. The standalone routes answer that
  * refusal with an uncached 503 and Retry-After.
  */
-async function loadVersionJson(
+async function fetchVersionJson(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   suffix: "-summary" | "-records",
   label: string,
-): Promise<string | null> {
+): Promise<Response | null> {
+  const datasetId = storageRootDatasetId(root);
   const { bucket, region, endpointUrl } = options;
-  const key = versionArtifactKey(datasetId, version, suffix);
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const key = versionArtifactKey(root, toVersionTag(version), suffix);
+  const encodedKey = encodeKeyPath(key);
   const origin = (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(
     /\/+$/,
     "",
@@ -1022,7 +1192,19 @@ async function loadVersionJson(
     throw new S3ReadError(`Failed to get ${label}: HTTP ${status}`, kind, status);
   }
 
-  return response.text();
+  return response;
+}
+
+/** The text of fetchVersionJson, or null on 404. */
+async function loadVersionJson(
+  options: PresignedUrlOptions,
+  root: StorageRoot,
+  version: string,
+  suffix: "-summary" | "-records",
+  label: string,
+): Promise<string | null> {
+  const response = await fetchVersionJson(options, root, version, suffix, label);
+  return response ? response.text() : null;
 }
 
 /**
@@ -1034,25 +1216,50 @@ async function loadVersionJson(
  */
 export async function loadSummary(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
 ): Promise<string | null> {
-  return loadVersionJson(options, datasetId, version, "-summary", "loadSummary");
+  return loadVersionJson(options, root, version, "-summary", "loadSummary");
 }
 
-/**
- * Get a records.json sibling artifact from S3 (#615). Returns null if not
- * found. Stored at `<datasetId>/version/v<version>-records.json`; written by
- * the central generate-records workflow alongside manifest/summary. Like
- * loadSummary it is a static-passthrough artifact (the emitter owns the
- * neuroschema-record array shape).
- */
-export async function loadRecords(
+/** Buffer at most this much declared data for hashing and caching to limit Worker memory use. */
+const MAX_BUFFERED_RECORDS_BYTES = 32 * 1024 * 1024;
+
+/** Hash the exact records bytes, or stream a known oversized artifact without a validator. */
+export async function loadRecordsWithEtag(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
-): Promise<string | null> {
-  return loadVersionJson(options, datasetId, version, "-records", "loadRecords");
+): Promise<
+  | { body: ArrayBuffer; etag: string }
+  | { body: ReadableStream<Uint8Array> | null; etag: null }
+  | null
+> {
+  const readFailure = (err: unknown) => {
+    if (err instanceof S3ReadError) throw err;
+    throw new S3ReadError(
+      `loadRecordsWithEtag transport failed: ${err instanceof Error ? err.message : String(err)}`,
+      "transport",
+      0,
+    );
+  };
+  const response = await fetchVersionJson(
+    options,
+    root,
+    version,
+    "-records",
+    "loadRecordsWithEtag",
+  ).catch(readFailure);
+  if (!response) return null;
+  if (Number(response.headers.get("Content-Length")) > MAX_BUFFERED_RECORDS_BYTES) {
+    return { body: response.body, etag: null };
+  }
+  const bytes = await response.arrayBuffer().catch(readFailure);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
+  );
+  return { body: bytes, etag: `"sha256:${hex}"` };
 }
 
 /**
@@ -1066,14 +1273,14 @@ export async function loadRecords(
  */
 export async function headVersionArtifact(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   suffix: "" | "-summary" | "-records" = "",
 ): Promise<boolean> {
   const { bucket, region } = options;
   const aws = createS3Client(options);
-  const key = versionArtifactKey(datasetId, version, suffix);
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const key = versionArtifactKey(root, toVersionTag(version), suffix);
+  const encodedKey = encodeKeyPath(key);
   const url = `https://${bucket}.s3.${region}.amazonaws.com/${encodedKey}`;
 
   const signed = await aws.sign(url, { method: "HEAD" });
@@ -1095,9 +1302,9 @@ export async function headVersionArtifact(
  */
 export async function listManifests(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
 ): Promise<string[]> {
-  const keys = await listObjectKeys(options, `${datasetId}/version/`);
+  const keys = await listObjectKeys(options, versionPrefix(root));
   return keys
     .filter((k) => k.endsWith(".json"))
     .map((k) => {
@@ -1120,10 +1327,10 @@ export async function listManifests(
  */
 export async function getArchiveSize(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
 ): Promise<number> {
   let maxSize = 0;
-  for await (const xml of listObjectPages(options, `${datasetId}/archives/`)) {
+  for await (const xml of listObjectPages(options, archivesPrefix(root))) {
     const matches = xml.matchAll(
       /<Contents>[\s\S]*?<Key>([^<]+)<\/Key>[\s\S]*?<Size>(\d+)<\/Size>[\s\S]*?<\/Contents>/g,
     );
@@ -1416,10 +1623,10 @@ export interface ZarrIndexInfo {
  */
 export async function getZarrIndex(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
 ): Promise<ZarrIndexInfo | null> {
-  const key = `${datasetId}/zarr/index.json`;
-  const response = await getZarrIndexResponse(options, datasetId);
+  const key = zarrKey(root, "index.json");
+  const response = await getZarrIndexResponse(options, root);
   if (response === null) return null;
 
   const etag = response.headers.get("etag");
@@ -1451,12 +1658,12 @@ export async function getZarrIndex(
  */
 export async function getZarrIndexResponse(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   signal?: AbortSignal,
 ): Promise<Response | null> {
   const { bucket, region, endpointUrl } = options;
-  const key = `${datasetId}/zarr/index.json`;
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const key = zarrKey(root, "index.json");
+  const encodedKey = encodeKeyPath(key);
   const origin = (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(
     /\/+$/,
     "",
@@ -1540,6 +1747,24 @@ async function retentionRequest(): Promise<{ xml: string; md5: string }> {
   return { xml, md5: await computeMd5Base64(new TextEncoder().encode(xml)) };
 }
 
+/** Whether a retention mode and date, as S3 states them, are a lock this module sets. */
+export function isArchivalLock(
+  mode: string | null | undefined,
+  retainUntil: string | null | undefined,
+): boolean {
+  const until = Date.parse(retainUntil ?? "");
+  const floor = new Date();
+  floor.setFullYear(floor.getFullYear() + CONFIRMED_RETENTION_YEARS);
+  return (
+    (mode === "GOVERNANCE" || mode === "COMPLIANCE") &&
+    Number.isFinite(until) &&
+    until >= floor.getTime()
+  );
+}
+
+/** How long one request that sets or reads a retention is waited for: S3 answers either at once. */
+const RETENTION_TIMEOUT_MS = 60_000;
+
 /**
  * Whether the object (or the named version of it) holds a GOVERNANCE or COMPLIANCE retention at
  * least {@link CONFIRMED_RETENTION_YEARS} years ahead, read with GetObjectRetention. Any other
@@ -1551,17 +1776,12 @@ async function retentionConfirmed(
 ): Promise<boolean> {
   try {
     const signed = await aws.sign(url, { method: "GET" });
-    const res = await fetch(signed);
+    const res = await fetch(signed, { signal: AbortSignal.timeout(RETENTION_TIMEOUT_MS) });
     if (!res.ok) return false;
     const xml = await res.text();
-    const mode = /<Mode>([A-Z]+)<\/Mode>/.exec(xml)?.[1];
-    const until = Date.parse(/<RetainUntilDate>([^<]+)<\/RetainUntilDate>/.exec(xml)?.[1] ?? "");
-    const floor = new Date();
-    floor.setFullYear(floor.getFullYear() + CONFIRMED_RETENTION_YEARS);
-    return (
-      (mode === "GOVERNANCE" || mode === "COMPLIANCE") &&
-      Number.isFinite(until) &&
-      until >= floor.getTime()
+    return isArchivalLock(
+      /<Mode>([A-Z]+)<\/Mode>/.exec(xml)?.[1],
+      /<RetainUntilDate>([^<]+)<\/RetainUntilDate>/.exec(xml)?.[1],
     );
   } catch {
     return false;
@@ -1588,7 +1808,7 @@ async function lockOneObject(
       headers: { "Content-Type": "application/xml", "Content-MD5": request.md5 },
       body: request.xml,
     });
-    const res = await fetch(signed);
+    const res = await fetch(signed, { signal: AbortSignal.timeout(RETENTION_TIMEOUT_MS) });
     if (res.ok) return { ok: true };
     const errorText = await res.text().catch(() => "");
     if (res.status === 403) {
@@ -1607,7 +1827,7 @@ async function lockOneObject(
 }
 
 /** The bucket's origin: the test-only endpoint override when set, else the real host. */
-function bucketOrigin(options: PresignedUrlOptions): string {
+export function bucketOrigin(options: PresignedUrlOptions): string {
   const { bucket, region, endpointUrl } = options;
   // endpointUrl: the same test-only origin override every other function in this file honors (see
   // PresignedUrlOptions), unset in every deployment, so a test drives the lock through its real
@@ -1615,11 +1835,69 @@ function bucketOrigin(options: PresignedUrlOptions): string {
   return (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(/\/+$/, "");
 }
 
-const encodeKeyPath = (key: string) => key.split("/").map(encodeURIComponent).join("/");
+/** A key that no request can name in its path. The message leaves the key out: some are printed in public. */
+export class UnaddressableKeyError extends Error {
+  constructor() {
+    super("an object's name cannot be written as a path that names it and nothing else");
+    this.name = "UnaddressableKeyError";
+  }
+}
+
+/**
+ * A key as it goes into a request's path, or into the header that names a copy's source: each segment
+ * percent-encoded once, the slashes kept. The one encoder of this module and of `s3-object-copy.ts`.
+ *
+ * `encodeURIComponent` leaves `.` and `..` alone, and `new URL()`, which the signer and `fetch` both use,
+ * resolves them, so such a key would name another object. It throws an {@link UnaddressableKeyError} for one,
+ * and for any other key whose path does not come out of the parser as it went in.
+ */
+export function encodeKeyPath(key: string): string {
+  const path = key.split("/").map(encodeURIComponent).join("/");
+  if (hasDotSegment(key) || new URL(`https://s3.invalid/${path}`).pathname !== `/${path}`) {
+    throw new UnaddressableKeyError();
+  }
+  return path;
+}
+
+/**
+ * Nothing under `prepublish/` is ever locked (ADR "Unpublished data lives under one `prepublish/`
+ * prefix and is promoted at publication"): a staged object has to be deletable after its promotion.
+ * A dataset is locked at its public root, so a staged one is refused before any request.
+ */
+function refuseStagedLock(root: StorageRoot): void {
+  if (isPrepublishRoot(root)) {
+    throw new Error(
+      `${storageRootDatasetId(root)} is stored under ${root}, where nothing is ever locked; it has to be promoted first`,
+    );
+  }
+}
+
+/**
+ * Lock one object of a public root at `key` (the full key), the named version when `versionId` is given:
+ * the lock {@link applyObjectLockBatch} sets, for a promotion, which locks each copy it verified.
+ */
+export async function lockObjectVersion(
+  options: PresignedUrlOptions,
+  root: StorageRoot,
+  key: string,
+  versionId: string | null,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  refuseStagedLock(root);
+  if (!key.startsWith(objectsPrefix(root))) {
+    throw new Error(`only an object under ${objectsPrefix(root)} is locked here`);
+  }
+  return lockOneObject(
+    createS3Client(options),
+    bucketOrigin(options),
+    encodeKeyPath(key),
+    versionId,
+    await retentionRequest(),
+  );
+}
 
 export async function applyObjectLockBatch(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   continuationToken?: string,
   batchSize = OBJECT_LOCK_BATCH_SIZE,
 ): Promise<{
@@ -1628,6 +1906,7 @@ export async function applyObjectLockBatch(
   hasMore: boolean;
   nextContinuationToken?: string;
 }> {
+  refuseStagedLock(root);
   const aws = createS3Client(options);
   const origin = bucketOrigin(options);
 
@@ -1635,7 +1914,7 @@ export async function applyObjectLockBatch(
   // per invocation — no full pagination here.
   const params = new URLSearchParams({
     "list-type": "2",
-    prefix: `${datasetId}/objects/`,
+    prefix: objectsPrefix(root),
     "max-keys": String(batchSize),
     ...(continuationToken ? { "continuation-token": continuationToken } : {}),
   });
@@ -1696,10 +1975,18 @@ export async function applyObjectLockBatch(
   // batch the CLI replays via the same continuation token, so order
   // doesn't affect correctness.
   const lockResults = await Promise.all(
-    keys.map(async (key) => ({
-      key,
-      result: await lockOneObject(aws, origin, encodeKeyPath(key), null, request),
-    })),
+    keys.map(async (key) => {
+      let path: string;
+      try {
+        path = encodeKeyPath(key);
+      } catch (err) {
+        // A failure of this key alone: the others are locked, no request is made for it, and the caller hears
+        // of it with the rest, on every try, until a person has dealt with it.
+        const error = err instanceof Error ? err.message : String(err);
+        return { key, result: { ok: false as const, error } };
+      }
+      return { key, result: await lockOneObject(aws, origin, path, null, request) };
+    }),
   );
 
   for (const { key, result } of lockResults) {
@@ -1732,7 +2019,7 @@ export const LOCKABLE_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._+=,~@-]{0,254}$/;
  */
 export async function lockObjectKeys(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   keys: readonly string[],
 ): Promise<{
   locked: number;
@@ -1747,12 +2034,13 @@ export async function lockObjectKeys(
       throw new Error("an object to lock is named by one annex key, never a path");
     }
   }
+  refuseStagedLock(root);
   const aws = createS3Client(options);
   const origin = bucketOrigin(options);
   const request = await retentionRequest();
   const results = await Promise.all(
     keys.map(async (key) => {
-      const encodedKey = encodeKeyPath(`${datasetId}/objects/${key}`);
+      const encodedKey = encodeKeyPath(objectKey(root, key));
       try {
         // Past Cloudflare's cache: the version id read below must be the current one (#2656).
         const signed = await aws.sign(`${origin}/${encodedKey}`, { method: "HEAD" });
@@ -1797,7 +2085,10 @@ export async function lockObjectKeys(
  * Get the current S3 bucket policy
  * Returns null if no policy is set
  */
-export async function getBucketPolicy(options: PresignedUrlOptions): Promise<BucketPolicy | null> {
+export async function getBucketPolicy(
+  options: PresignedUrlOptions,
+  signal?: AbortSignal,
+): Promise<BucketPolicy | null> {
   const { bucket, region, endpointUrl } = options;
   const aws = createS3Client(options);
   // Honors the test-only endpoint override (#1522), the same idiom
@@ -1810,7 +2101,7 @@ export async function getBucketPolicy(options: PresignedUrlOptions): Promise<Buc
   const url = `${origin}/?policy`;
 
   const signed = await aws.sign(url, { method: "GET" });
-  const response = await fetch(signed);
+  const response = await fetch(signed, signal === undefined ? undefined : { signal });
 
   if (response.status === 404) {
     return null; // No policy set
@@ -1833,13 +2124,14 @@ export async function getBucketPolicy(options: PresignedUrlOptions): Promise<Buc
 
 /**
  * A visibility transition refused because the policy it would write is over
- * AWS's cap (#2497, ADR 0145). Making one id of a wildcard-covered decade or
- * hundred public expands the wildcard into explicit entries (up to about 17
- * for a hundred), so a removal can grow the policy too. Callers with an env
- * pass it to `alertIfPolicyFull` (storage-policy-alert.ts). Declared in
- * bucket-policy.ts, so the alert module needs no import of this one.
+ * AWS's cap (ADR "The public-by-default bucket policy compacts its private carve-outs").
+ * Making one id of a wildcard-covered decade, hundred, or 10,000-id block public
+ * expands the wildcard (up to 17 net new entries for a hundred, 116 for a 10,000-id block),
+ * so a removal can grow the policy too. Callers with an env pass it to
+ * `alertIfPolicyFull` (storage-policy-alert.ts). Declared in bucket-policy.ts,
+ * so the alert module needs no import of this one.
  */
-export { BucketPolicyFullError, type PolicyWriteContext };
+export { BucketPolicyFullError, type PolicyWriteContext, type PublicPolicyPreflight };
 
 /** Overwrite the bucket policy; returns the written document's size in bytes. */
 async function putBucketPolicy(
@@ -1896,12 +2188,26 @@ async function putBucketPolicy(
  * (their whole prefix is carved out), so this is not filtered by visibility:
  * the policy, not D1, is what says a dataset is public at the moment of the
  * write, and a publication writes the policy before it flips the D1 row.
+ *
+ * A dataset at `prepublish` is left out: it has nothing under `<id>/`, and an entry for it would
+ * bring back the growth per private dataset that prefix ends (ADR 0194). A new deposit's tier is
+ * `unknown`, so without this every one of them would add an entry at the next write. `publishing`
+ * names one that is about to be promoted, whose entry has to be priced before its row says so.
+ * One that moved there and still has old files at `<id>/` needs none here either: the entry of its whole
+ * root is kept until they are gone (`public-root-entry.ts`), and covers its derivatives.
  */
-export async function listDerivativeCarveOutCandidates(db: D1Database): Promise<string[]> {
+export async function listDerivativeCarveOutCandidates(
+  db: D1Database,
+  publishing: string | null = null,
+): Promise<string[]> {
   const placeholders = DERIVATIVE_CARVE_OUT_TIERS.map(() => "?").join(", ");
   const { results } = await db
-    .prepare(`SELECT dataset_id FROM datasets WHERE license_tier IN (${placeholders})`)
-    .bind(...DERIVATIVE_CARVE_OUT_TIERS)
+    .prepare(
+      `SELECT dataset_id FROM datasets
+        WHERE license_tier IN (${placeholders})
+          AND (storage_location <> 'prepublish' OR dataset_id = ?)`,
+    )
+    .bind(...DERIVATIVE_CARVE_OUT_TIERS, publishing)
     .all<{ dataset_id: string }>();
   return results.map((r) => r.dataset_id).filter(isValidDatasetId);
 }
@@ -1964,11 +2270,16 @@ async function transitionDatasetVisibility(
   datasetId: string,
   makePrivate: boolean,
   ctx: PolicyWriteContext,
+  source: PolicyWriteSource = "dataset",
 ): Promise<number | null> {
   if (!isValidDatasetId(datasetId)) {
     throw new Error(`Invalid dataset ID for bucket policy: "${datasetId}"`);
   }
   const { bucket } = options;
+  // Whoever asks: while a move of its files is not over, private ones can be at `<id>/` (#3323).
+  if (!makePrivate && (await entriesThatMustStay(ctx.env.DB, [datasetId])).length > 0) {
+    throw new EntryMustStayError([datasetId]);
+  }
   const derivativeIds = await listDerivativeCarveOutCandidates(ctx.env.DB);
   const keepsDerivativesPrivate = derivativeIds.includes(datasetId);
 
@@ -1976,38 +2287,32 @@ async function transitionDatasetVisibility(
   let lastSeen: boolean | null = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const current = await getBucketPolicy(options);
-
-    const next = makePrivate
-      ? addPrivateDataset(current, bucket, datasetId, derivativeIds)
-      : removePrivateDataset(current, bucket, datasetId, derivativeIds);
+    const plan = planVisibilityTransition(current, bucket, datasetId, makePrivate, derivativeIds);
 
     // Fast path: already in the desired state, derivative entries included.
     // Avoids a needless policy rewrite (and the concurrent-write race it would
     // invite) on idempotent calls, e.g. deleting an already-public dataset.
-    if (
-      isDatasetPrivate(current, bucket, datasetId) === makePrivate &&
-      derivativeStateKey(current, bucket) === derivativeStateKey(next, bucket)
-    ) {
+    if (plan.noWriteNeeded) {
       return null;
     }
 
-    // Price the write before making it: a removal from a covered decade or
-    // hundred expands the wildcard and can push the policy over the cap. The
-    // derivative entries are already at their smallest form (the closed
-    // entry) when the exact ones did not fit.
-    const nextBytes = policyByteSize(next);
-    if (nextBytes > MAX_BUCKET_POLICY_BYTES) {
-      const cause = makePrivate
-        ? ""
-        : " (its wildcard carve-out expands into the ids it still covers)";
+    // Price the write before making it: a removal from a covered decade, hundred, or
+    // 10,000-id block expands the wildcard (up to 17 net new entries for a hundred,
+    // 116 for a 10,000-id block) and can push the policy over the cap.
+    // If the exact derivative entries did not fit, the plan uses the closed entry.
+    if (plan.bytes > MAX_BUCKET_POLICY_BYTES) {
+      const cause = plan.expandedWildcard
+        ? " (its wildcard carve-out expands into the ids it still covers)"
+        : "";
       throw new BucketPolicyFullError(
-        `Bucket policy full: making ${datasetId} ${makePrivate ? "private" : "public"} would write ${nextBytes} of ${MAX_BUCKET_POLICY_BYTES} bytes${cause}; free space in the bucket policy first (#2497, ADR 0145)`,
-        nextBytes,
+        `Bucket policy full: making ${datasetId} ${makePrivate ? "private" : "public"} would write ${plan.bytes} of ${MAX_BUCKET_POLICY_BYTES} bytes${cause}; free space in the bucket policy first (#2497, ADR 0145)`,
+        plan.bytes,
+        source,
       );
     }
     let written: number;
     try {
-      written = await putBucketPolicy(options, next);
+      written = await putBucketPolicy(options, plan.next);
     } catch (putErr) {
       const msg = putErr instanceof Error ? putErr.message : String(putErr);
       throw new Error(
@@ -2015,12 +2320,12 @@ async function transitionDatasetVisibility(
           `(attempt ${attempt}/${MAX_ATTEMPTS}): ${msg}`,
       );
     }
-    if (areDerivativesClosed(next, bucket)) {
+    if (plan.derivativesClosed) {
       await reportDerivativesClosed(
         ctx,
         bucket,
         written,
-        exactBytesOf(next, bucket, derivativeIds),
+        exactBytesOf(plan.next, bucket, derivativeIds),
       );
     }
 
@@ -2082,8 +2387,57 @@ export async function markDatasetPublic(
   options: PresignedUrlOptions,
   datasetId: string,
   ctx: PolicyWriteContext,
+  source: PolicyWriteSource = "dataset",
 ): Promise<void> {
-  await transitionDatasetVisibility(options, datasetId, false, ctx);
+  await transitionDatasetVisibility(options, datasetId, false, ctx, source);
+}
+
+/**
+ * Read-only preflight checking whether making `datasetId` public fits within
+ * AWS's 20,480-byte bucket-policy limit. Reads the live bucket policy and D1
+ * derivative carve-out candidates, then prices the exact candidate document
+ * `markDatasetPublic` would write.
+ */
+export async function preflightDatasetPublicPolicy(
+  options: PresignedUrlOptions,
+  datasetId: string,
+  db: D1Database,
+): Promise<PublicPolicyPreflight> {
+  if (!isValidDatasetId(datasetId)) {
+    throw new Error(`Invalid dataset ID for bucket policy: "${datasetId}"`);
+  }
+  const [current, derivativeIds] = await Promise.all([
+    getBucketPolicy(options),
+    listDerivativeCarveOutCandidates(db, datasetId),
+  ]);
+  return preflightPublicPolicySize(current, options.bucket, datasetId, derivativeIds);
+}
+
+/**
+ * Throw a {@link BucketPolicyFullError} unless making `datasetId` public fits and could be taken back: the
+ * policy after the publication has to fit, and so has that one with the dataset private again. Reads only. For the paths that write
+ * the policy before the database and put it back when the database fails; asked before anything is changed,
+ * so a refusal leaves everything as it was. A policy that cannot be read throws too.
+ */
+export async function assertPublicationCanBeUndone(
+  options: PresignedUrlOptions,
+  datasetId: string,
+  db: D1Database,
+): Promise<void> {
+  if (!isValidDatasetId(datasetId)) {
+    throw new Error(`Invalid dataset ID for bucket policy: "${datasetId}"`);
+  }
+  const [current, derivativeIds] = await Promise.all([
+    getBucketPolicy(options),
+    listDerivativeCarveOutCandidates(db),
+  ]);
+  const undo = planPublicationUndo(current, options.bucket, datasetId, derivativeIds);
+  if (undo.ok) return;
+  throw new BucketPolicyFullError(
+    `Bucket policy full: making ${datasetId} public, or making it private again if a later step failed, would write ${undo.bytes} of ${MAX_BUCKET_POLICY_BYTES} bytes; free space in the bucket policy first (#3318, ADR 0145)`,
+    undo.bytes,
+    "direct_publication",
+  );
 }
 
 /**
@@ -2098,6 +2452,284 @@ export class NoBucketPolicyError extends Error {
     );
     this.name = "NoBucketPolicyError";
   }
+}
+
+/**
+ * Private datasets at `<id>/` that `policy`, just written, leaves public by mistake: those of `dropped`
+ * (entries the write held and the read-back does not), those created in the last 15 minutes, and those whose
+ * files are being moved to `prepublish/` or back, whatever their row says by now (#3323). S3
+ * cannot refuse a policy write made from a stale read, so a rewrite can put back a policy without the
+ * entry a create wrote a moment before, and nothing in S3 shows it. The row does: it is claimed well
+ * before its entry is written. A dataset being published is left out, because its entry is taken out
+ * before its row changes, or it was promoted and never had one (ADR 0194). `s3_promote` among a
+ * request's steps without `s3_public_read` always means a promotion: a dataset that was at its public
+ * root all along records the two together (`stepS3PublicRead`). None of that applies to one whose entry
+ * must stay ({@link ENTRY_MUST_STAY_SQL}): it cannot be published before its move is over.
+ */
+async function privateDatasetsLeftPublic(
+  db: D1Database,
+  policy: BucketPolicy | null,
+  bucket: string,
+  dropped: readonly string[],
+): Promise<string[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT d.dataset_id FROM datasets d
+        WHERE ${NEEDS_OWN_ENTRY_SQL}
+          AND (${ENTRY_MUST_STAY_SQL}
+               OR (d.status = 'active'
+                   AND (d.created_at > datetime('now', '-15 minutes')
+                        OR d.dataset_id IN (SELECT value FROM json_each(?)))
+                   AND NOT ${APPROVAL_TAKES_ENTRY_SQL}))`,
+    )
+    .bind(JSON.stringify(dropped))
+    .all<{ dataset_id: string }>();
+  return results
+    .map((r) => r.dataset_id)
+    .filter((id) => isValidDatasetId(id) && !isDatasetPrivate(policy, bucket, id));
+}
+
+/**
+ * Take out the entry of each `restored` dataset whose row says public by now, or whose move to `prepublish/`
+ * ended meanwhile. A publication without an open request (an administrator's direct publish, a withdrawn
+ * dataset put back) takes its entry out a moment before its row changes, and the end of a move a moment before
+ * it is recorded, which looks like an entry that was lost, so it was put back.
+ * Returns the size of the last policy written, or null when none was.
+ */
+async function releasePublishedMeanwhile(
+  options: PresignedUrlOptions,
+  ctx: PolicyWriteContext,
+  restored: ReadonlySet<string>,
+): Promise<number | null> {
+  if (restored.size === 0) return null;
+  const { results } = await ctx.env.DB.prepare(
+    `SELECT d.dataset_id FROM datasets d
+      WHERE d.status = 'active' AND NOT ${NEEDS_OWN_ENTRY_SQL}
+        AND ((d.visibility = 'public' AND d.storage_location = 'public')
+             OR d.storage_location = 'prepublish')
+        AND d.dataset_id IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(JSON.stringify([...restored]))
+    .all<{ dataset_id: string }>();
+  let written: number | null = null;
+  for (const { dataset_id } of results) {
+    written = (await transitionDatasetVisibility(options, dataset_id, false, ctx)) ?? written;
+  }
+  return written;
+}
+
+/**
+ * A policy write stopped after it had left other private datasets without their entries, or before anybody could
+ * see whether it had. `cause` is why it stopped.
+ */
+export class EntriesAtRiskError extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = "EntriesAtRiskError";
+  }
+}
+
+/** What a policy write, tried a few times, knows of the private datasets it has nothing to do with. */
+class OthersEntries {
+  /** The last read-back lacked the entries of these. */
+  lost: string[] = [];
+  /**
+   * The private datasets of a policy that was sent, until it was read back and the database was asked. A write
+   * without an answer is among them: S3 may have made it all the same.
+   */
+  unverified: string[] | null = null;
+  /** Their entries were in a policy that was sent because an attempt before had lost them. */
+  readonly restored = new Set<string>();
+}
+
+/**
+ * Before a policy write ends with `why`: see which private datasets lack their entry, put each back, tell the
+ * administrators, and return the error to end with, which names them. Nothing else would: the next call begins
+ * without that knowledge. Returns `why` itself when none lacks it. Entries of `dropping` go on purpose, and are put
+ * back only when the database says that they must stay.
+ *
+ * When the policy or the database gives no answer here either, only the ones that were seen to be lost are tried,
+ * and the administrators are told that nobody knows of the others.
+ */
+async function withEntriesPutBack(
+  options: PresignedUrlOptions,
+  ctx: PolicyWriteContext,
+  others: OthersEntries,
+  why: unknown,
+  dropping: readonly string[] = [],
+): Promise<unknown> {
+  if (others.lost.length === 0 && others.unverified === null) return why;
+  let lost = others.lost;
+  let unverified = false;
+  try {
+    const live = await getBucketPolicy(options);
+    // Without a policy nothing is public, and an entry would be written into a new one that makes the bucket so.
+    if (live === null) return why;
+    const asked = [...others.lost, ...(others.unverified ?? [])];
+    const now = await privateDatasetsLeftPublic(ctx.env.DB, live, options.bucket, asked);
+    const stay = dropping.length === 0 ? [] : await entriesThatMustStay(ctx.env.DB, dropping);
+    lost = now.filter((id) => !dropping.includes(id) || stay.includes(id));
+  } catch (err) {
+    unverified = others.unverified !== null;
+    console.error("[s3] Could not see which bucket-policy entries are missing:", err);
+  }
+  if (lost.length === 0 && !unverified) return why;
+  const restored: string[] = [];
+  const open: string[] = [];
+  for (const id of lost) {
+    try {
+      await transitionDatasetVisibility(options, id, true, ctx);
+      restored.push(id);
+    } catch (err) {
+      open.push(id);
+      console.error(`[s3] Could not put back the bucket-policy entry of ${id}:`, err);
+    }
+  }
+  const said = [
+    ...(open.length === 0
+      ? []
+      : [`PRIVATE DATASETS WITHOUT THEIR ENTRY, which could not be put back: ${open.join(", ")}`]),
+    ...(restored.length === 0
+      ? []
+      : [`entries of other private datasets were lost and put back: ${restored.join(", ")}`]),
+    ...(unverified
+      ? [
+          "the bucket policy could not be read back after a write, so it is NOT KNOWN whether every private dataset has its entry",
+        ]
+      : []),
+  ].join("; ");
+  console.error(`[s3] ${said}`);
+  try {
+    await releasePublishedMeanwhile(options, ctx, new Set([...others.restored, ...restored]));
+  } catch (err) {
+    console.error("[s3] Could not see whether one of them was published meanwhile:", err);
+  }
+  try {
+    await ctx.onEntriesLost({ restored, open, unverified });
+  } catch (err) {
+    console.error("[s3] Could not tell the admins:", err);
+  }
+  const message = `${said}. ${why instanceof Error ? why.message : String(why)}`;
+  // A full policy is answered in its own way by every caller, so it stays that error.
+  return why instanceof BucketPolicyFullError
+    ? new BucketPolicyFullError(message, why.bytes, why.source)
+    : new EntriesAtRiskError(message, why);
+}
+
+/** What {@link dropMovedEntries} did, or would do. */
+export interface MovedEntriesDrop {
+  /** `grows`: nothing was written, because the policy would be larger without them and that was not allowed. */
+  outcome: "dropped" | "absent" | "grows" | "planned";
+  bytesBefore: number;
+  bytesAfter: number;
+}
+
+/**
+ * Take the entries of private datasets that moved to `prepublish/` out of the policy, in ONE write, and read it
+ * back (#3323). It refuses while the database says that one of them must stay ({@link EntryMustStayError}), asks
+ * `beforeWrite` right before each write, which throws unless each old place is still empty, and throws
+ * {@link BucketPolicyFullError} when the result passes the cap. `mayGrow` is for a whole decade: see
+ * {@link planEntryDrop}. The read-back must leave no other private dataset public, and is retried like a rewrite's;
+ * when it ends otherwise, however that is, entries it lost are put back first ({@link withEntriesPutBack}).
+ */
+export async function dropMovedEntries(
+  options: PresignedUrlOptions,
+  ctx: PolicyWriteContext,
+  datasetIds: readonly string[],
+  opts: MovedEntriesOptions,
+): Promise<MovedEntriesDrop> {
+  const others = new OthersEntries();
+  let result: MovedEntriesDrop;
+  try {
+    result = await tryToDropEntries(options, ctx, datasetIds, opts, others);
+  } catch (err) {
+    throw await withEntriesPutBack(options, ctx, others, err, datasetIds);
+  }
+  if (result.outcome === "grows" && others.lost.length > 0) {
+    const why = new Error(
+      "The policy would be larger without the others, so nothing more was written",
+    );
+    const ended = await withEntriesPutBack(options, ctx, others, why, datasetIds);
+    if (ended !== why) throw ended;
+  }
+  return result;
+}
+
+interface MovedEntriesOptions {
+  mayGrow: boolean;
+  dryRun: boolean;
+  beforeWrite: () => Promise<void>;
+}
+
+async function tryToDropEntries(
+  options: PresignedUrlOptions,
+  ctx: PolicyWriteContext,
+  datasetIds: readonly string[],
+  opts: MovedEntriesOptions,
+  others: OthersEntries,
+): Promise<MovedEntriesDrop> {
+  const { bucket } = options;
+  const MAX_ATTEMPTS = 3;
+  let written: number | null = null;
+  let bytesBefore = 0;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const stay = await entriesThatMustStay(ctx.env.DB, datasetIds);
+    if (stay.length > 0) throw new EntryMustStayError(stay);
+    const derivativeIds = await listDerivativeCarveOutCandidates(ctx.env.DB);
+    const live = await getBucketPolicy(options);
+    // Without a policy nothing is public, and writing one would make the bucket so.
+    if (live === null) throw new NoBucketPolicyError(bucket);
+    const toRestore = others.lost.filter((id) => !isDatasetPrivate(live, bucket, id));
+    const current = toRestore.reduce<BucketPolicy>(
+      (policy, id) => addPrivateDataset(policy, bucket, id),
+      live,
+    );
+    const plan = planEntryDrop(current, bucket, datasetIds, derivativeIds);
+    if (attempt === 1) bytesBefore = policyByteSize(live);
+    if (plan.dropped.length === 0 && toRestore.length === 0) {
+      const outcome = written === null ? "absent" : "dropped";
+      const released = await releasePublishedMeanwhile(options, ctx, others.restored);
+      return { outcome, bytesBefore, bytesAfter: released ?? policyByteSize(live) };
+    }
+    if (plan.bytes > plan.bytesWithThem && !opts.mayGrow) {
+      return { outcome: "grows", bytesBefore, bytesAfter: plan.bytes };
+    }
+    if (plan.bytes > MAX_BUCKET_POLICY_BYTES) {
+      throw new BucketPolicyFullError(
+        `Bucket policy full: without the entries of ${plan.dropped.join(", ")} it would be ${plan.bytes} of ${MAX_BUCKET_POLICY_BYTES} bytes, because the wildcard they are part of is spelled out; free space in the bucket policy first (ADR 0145)`,
+        plan.bytes,
+      );
+    }
+    if (opts.dryRun) return { outcome: "planned", bytesBefore, bytesAfter: plan.bytes };
+    await opts.beforeWrite();
+    others.unverified = listPrivateDatasets(plan.next, bucket);
+    for (const id of toRestore) others.restored.add(id);
+    written = await putBucketPolicy(options, plan.next);
+    if (areDerivativesClosed(plan.next, bucket)) {
+      const exact = exactBytesOf(plan.next, bucket, derivativeIds);
+      await reportDerivativesClosed(ctx, bucket, written, exact);
+    }
+
+    const verify = await getBucketPolicy(options);
+    const gone = plan.dropped.every((id) => !isDatasetPrivate(verify, bucket, id));
+    const held = new Set(listPrivateDatasets(verify, bucket));
+    const lost = listPrivateDatasets(plan.next, bucket).filter((id) => !held.has(id));
+    // The ones that go are not among them: until the end is recorded, the database asks for their entries.
+    others.lost = (await privateDatasetsLeftPublic(ctx.env.DB, verify, bucket, lost)).filter(
+      (id) => !datasetIds.includes(id),
+    );
+    others.unverified = null;
+    if (gone && others.lost.length === 0) {
+      const released = await releasePublishedMeanwhile(options, ctx, others.restored);
+      return { outcome: "dropped", bytesBefore, bytesAfter: released ?? written };
+    }
+    console.warn(
+      `[s3] Bucket-policy write without the entries of moved datasets did not persist (attempt ${attempt}/${MAX_ATTEMPTS}); likely a concurrent update, retrying`,
+    );
+  }
+  throw new Error(
+    `The bucket policy could not be read back as it was written after ${MAX_ATTEMPTS} attempts; concurrent bucket-policy update suspected`,
+  );
 }
 
 /** What a rewrite of the derivative entries would change, or changed. */
@@ -2116,6 +2748,8 @@ export interface DerivativeCarveOutRewrite {
   bytesAfter: number;
   /** Whether the rewritten policy is within `MAX_BUCKET_POLICY_BYTES`. */
   fits: boolean;
+  /** Whether the rewrite adds the static `prepublish/*` entry the live policy lacks (ADR 0194). */
+  addsPrepublish: boolean;
   /** Whether a policy was written (never on a dry run or when nothing changes). */
   written: boolean;
 }
@@ -2132,22 +2766,48 @@ export interface DerivativeCarveOutRewrite {
  * and `NoBucketPolicyError` (nothing written, dry run or not) when the bucket
  * has no policy.
  * Writes nothing when the entries are already current, or on a dry run. A
- * write is read back and retried on a lost update, like the transitions.
+ * policy without the static `prepublish/*` entry is not current: this is how the
+ * entry gets into the live policy before the first deposit is stored there (ADR 0194). A
+ * write is read back and retried on a lost update, like the transitions; the read-back also has to
+ * hold exactly the private datasets the policy held just before the write, and no private dataset may
+ * be left public ({@link privateDatasetsLeftPublic}); the next attempt puts such an entry back, and
+ * takes it out again if the dataset was published meanwhile ({@link releasePublishedMeanwhile}). When it ends
+ * otherwise, entries it lost are put back first ({@link withEntriesPutBack}).
  */
 export async function rewriteDerivativeCarveOuts(
   options: PresignedUrlOptions,
   ctx: PolicyWriteContext,
   opts: { dryRun?: boolean } = {},
 ): Promise<DerivativeCarveOutRewrite> {
+  const others = new OthersEntries();
+  try {
+    return await tryToRewriteCarveOuts(options, ctx, opts, others);
+  } catch (err) {
+    throw await withEntriesPutBack(options, ctx, others, err);
+  }
+}
+
+async function tryToRewriteCarveOuts(
+  options: PresignedUrlOptions,
+  ctx: PolicyWriteContext,
+  opts: { dryRun?: boolean },
+  others: OthersEntries,
+): Promise<DerivativeCarveOutRewrite> {
   const { bucket } = options;
   const derivativeIds = await listDerivativeCarveOutCandidates(ctx.env.DB);
   const MAX_ATTEMPTS = 3;
+  let first: DerivativeCarveOutRewrite | null = null;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const current = await getBucketPolicy(options);
     // Never create a bucket policy from nothing: with no policy the bucket is
     // not public at all, and a written statement would make it public.
     if (current === null) throw new NoBucketPolicyError(bucket);
-    const next = withDerivativeCarveOuts(current, bucket, derivativeIds);
+    const toRestore = others.lost.filter((id) => !isDatasetPrivate(current, bucket, id));
+    const next = withDerivativeCarveOuts(
+      toRestore.reduce<BucketPolicy>((p, id) => addPrivateDataset(p, bucket, id), current),
+      bucket,
+      derivativeIds,
+    );
     const before = listDerivativeCarveOuts(current, bucket);
     const after = listDerivativeCarveOuts(next, bucket);
     const beforeSet = new Set(before);
@@ -2161,10 +2821,18 @@ export async function rewriteDerivativeCarveOuts(
       bytesBefore: policyByteSize(current),
       bytesAfter,
       fits: bytesAfter <= MAX_BUCKET_POLICY_BYTES,
+      addsPrepublish: !excludesPrepublish(current, bucket),
       written: false,
     };
-    if (opts.dryRun || derivativeStateKey(current, bucket) === derivativeStateKey(next, bucket)) {
-      return plan;
+    const isCurrent =
+      toRestore.length === 0 &&
+      !plan.addsPrepublish &&
+      derivativeStateKey(current, bucket) === derivativeStateKey(next, bucket);
+    if (opts.dryRun || isCurrent) {
+      // On a later attempt another writer left the policy as it should be; this rewrite did write.
+      if (!first) return plan;
+      const released = await releasePublishedMeanwhile(options, ctx, others.restored);
+      return { ...first, bytesAfter: released ?? plan.bytesBefore };
     }
     if (!plan.fits) {
       throw new BucketPolicyFullError(
@@ -2173,7 +2841,11 @@ export async function rewriteDerivativeCarveOuts(
         "derivatives",
       );
     }
+    const wrote = listPrivateDatasets(next, bucket);
+    others.unverified = wrote;
+    for (const id of toRestore) others.restored.add(id);
     const written = await putBucketPolicy(options, next);
+    first ??= { ...plan, bytesAfter: written, written: true };
     if (plan.closed) {
       await reportDerivativesClosed(
         ctx,
@@ -2191,8 +2863,20 @@ export async function rewriteDerivativeCarveOuts(
       withDerivativeCarveOuts(verify, bucket, derivativeIds),
       bucket,
     );
-    if (derivativeStateKey(verify, bucket) === wanted) {
-      return { ...plan, bytesAfter: written, written: true };
+    const holds = listPrivateDatasets(verify, bucket);
+    const held = new Set(holds);
+    const dropped = wrote.filter((id) => !held.has(id));
+    others.lost = await privateDatasetsLeftPublic(ctx.env.DB, verify, bucket, dropped);
+    others.unverified = null;
+    if (
+      derivativeStateKey(verify, bucket) === wanted &&
+      excludesPrepublish(verify, bucket) &&
+      dropped.length === 0 &&
+      holds.length === wrote.length &&
+      others.lost.length === 0
+    ) {
+      const released = await releasePublishedMeanwhile(options, ctx, others.restored);
+      return { ...first, bytesAfter: released ?? written };
     }
     console.warn(
       `[s3] Bucket-policy derivative rewrite did not persist (attempt ${attempt}/${MAX_ATTEMPTS}); likely a concurrent update, retrying`,
@@ -2204,8 +2888,9 @@ export async function rewriteDerivativeCarveOuts(
 }
 
 /**
- * Check whether a dataset currently has public read access (no private
- * carve-out in the bucket policy).
+ * Check whether a dataset's public root `<id>/` currently has public read access (no private
+ * carve-out in the bucket policy). Not a question to ask of a dataset at `prepublish`, which has
+ * no carve-out of its own and is private.
  *
  * Note the public-by-default semantics: a dataset is "public" whenever it is
  * not carved out, so a missing/empty policy reports `true` (the inverse of the
@@ -2226,9 +2911,8 @@ export async function hasPublicRead(
  * instead of the pre-#1491 bare `v1.0.0.zip` -- no
  * `response-content-disposition` header involved, by owner decision (#1491).
  */
-export function archiveKey(datasetId: string, version: string): string {
-  const versionTag = version.startsWith("v") ? version : `v${version}`;
-  return `${datasetId}/archives/${datasetId}_${versionTag}.zip`;
+export function archiveKey(root: StorageRoot, version: VersionTag): string {
+  return archiveObjectKey(root, toVersionTag(version));
 }
 
 /**
@@ -2241,9 +2925,8 @@ export function archiveKey(datasetId: string, version: string): string {
  * and its one call site in `resolveArchiveKey` once the sweep has run
  * against every pre-#1491 archive -- that is the whole removal.
  */
-export function legacyArchiveKey(datasetId: string, version: string): string {
-  const versionTag = version.startsWith("v") ? version : `v${version}`;
-  return `${datasetId}/archives/${versionTag}.zip`;
+export function legacyArchiveKey(root: StorageRoot, version: VersionTag): string {
+  return legacyArchiveObjectKey(root, toVersionTag(version));
 }
 
 /**
@@ -2254,10 +2937,10 @@ export function legacyArchiveKey(datasetId: string, version: string): string {
  * `endpointUrl` is the same TEST-ONLY origin override `fetchManifestObject`
  * honors; unset in every deployment.
  */
-async function headArchiveKey(options: PresignedUrlOptions, key: string): Promise<boolean> {
+export async function headArchiveKey(options: PresignedUrlOptions, key: string): Promise<boolean> {
   const { bucket, region, endpointUrl } = options;
   const aws = createS3Client(options);
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
+  const encodedKey = encodeKeyPath(key);
   const origin = (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(
     /\/+$/,
     "",
@@ -2319,14 +3002,14 @@ async function headArchiveKey(options: PresignedUrlOptions, key: string): Promis
  */
 export async function resolveArchiveKey(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
 ): Promise<string | null> {
-  const newKey = archiveKey(datasetId, version);
+  const newKey = archiveKey(root, toVersionTag(version));
   if (await headArchiveKey(options, newKey)) return newKey;
   // #1491 TRANSITION FALLBACK: remove this branch (and legacyArchiveKey)
   // once the lead confirms the rename sweep has reached every archive.
-  const oldKey = legacyArchiveKey(datasetId, version);
+  const oldKey = legacyArchiveKey(root, toVersionTag(version));
   if (await headArchiveKey(options, oldKey)) return oldKey;
   return null;
 }
@@ -2372,23 +3055,22 @@ export interface PublicPropagationResult {
  */
 export async function waitForPublicPropagation(
   options: PresignedUrlOptions,
-  datasetId: string,
+  root: StorageRoot,
   opts?: { maxAttempts?: number; delayMs?: number },
 ): Promise<PublicPropagationResult> {
   const maxAttempts = opts?.maxAttempts ?? 6;
   const delayMs = opts?.delayMs ?? 2000;
-  const { bucket, region } = options;
 
   // Grab any one blob under objects/ to probe (the first page is enough).
   let key: string | null = null;
   try {
-    for await (const xml of listObjectPages(options, `${datasetId}/objects/`)) {
+    for await (const xml of listObjectPages(options, objectsPrefix(root))) {
       key = firstObjectKeyFromListXml(xml);
       break;
     }
   } catch (err) {
     console.warn(
-      `[public-propagation] could not list objects for ${datasetId}: ${
+      `[public-propagation] could not list objects for ${storageRootDatasetId(root)}: ${
         err instanceof Error ? err.message : String(err)
       }`,
     );
@@ -2400,8 +3082,15 @@ export async function waitForPublicPropagation(
     return { checked: false, propagated: false, attempts: 0, key: null };
   }
 
-  const encodedKey = key.split("/").map(encodeURIComponent).join("/");
-  const url = `https://${bucket}.s3.${region}.amazonaws.com/${encodedKey}`;
+  let url: string;
+  try {
+    url = `${bucketOrigin(options)}/${encodeKeyPath(key)}`;
+  } catch {
+    console.warn(
+      `[public-propagation] the first object of ${storageRootDatasetId(root)} has a name no request can carry`,
+    );
+    return { checked: false, propagated: false, attempts: 0, key };
+  }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     let status = 0;
@@ -2585,15 +3274,20 @@ export async function deleteObjects(
 /**
  * Delete all S3 objects belonging to a dataset.
  *
- * Scans the entire `{datasetId}/` prefix rather than enumerating known
+ * Scans the dataset's entire roots rather than enumerating known
  * sub-paths, ensuring nothing is missed if the prefix structure evolves.
+ * Always both, `prepublish/{datasetId}/` and `{datasetId}/`, whatever the row
+ * records: a promoted dataset is `public` and its staged copy is still there
+ * (`allStorageRoots`). One root failing does not stop the other: a root that
+ * could not be listed is a `failed` entry with the key `{root}*`.
  *
  * THE ONE EXCEPTION (ADR 0175 decision 8; card D2 decision 10): `keep` names
  * the derivative folders of the dataset's `published` derivatives
  * (`{id}/nemar-derivatives/{folder}/`, `publishedDerivativeFolders` in
  * deletion.ts), which code never deletes; every key under one of them is
- * left. It is required, so no caller deletes a published folder by default. A `keep` entry that is not one of this dataset's
- * derivative folders is refused, so it can never spare anything else.
+ * left, and so is the same folder under the other root. It is required, so no caller deletes a published folder by
+ * default. A `keep` entry that is not one of this dataset's derivative folders is refused, so it can never spare
+ * anything else.
  *
  * A delete here is plain, so in the versioned `nemar` bucket it leaves each object's versions behind a delete marker.
  * Under `{id}/nemar-derivatives/` that is deliberate: the delete makes the current objects unreadable at once, before
@@ -2614,19 +3308,30 @@ export async function deleteDatasetObjects(
     throw new Error(`Invalid dataset ID for deletion: "${datasetId}"`);
   }
   for (const prefix of keep) {
-    if (!isDerivativePrefix(prefix) || !prefix.startsWith(`${datasetId}/`)) {
+    if (!isDerivativePrefix(prefix) || !prefix.startsWith(publicStorageRoot(datasetId))) {
       throw new Error("a kept prefix is not one of the dataset's derivative folders");
     }
   }
 
-  const keys = (await listObjectKeys(options, `${datasetId}/`)).filter(
-    (key) => !keep.some((prefix) => key.startsWith(prefix)),
-  );
-  if (keys.length === 0) {
-    return { deleted: 0, failed: [] };
+  const keptFolders = keep.map((prefix) => prefix.slice(publicStorageRoot(datasetId).length));
+  const result: DeleteResult = { deleted: 0, failed: [] };
+  for (const root of allStorageRoots(datasetId)) {
+    try {
+      const keys = (await listObjectKeys(options, root)).filter(
+        (key) => !keptFolders.some((folder) => key.startsWith(`${root}${folder}`)),
+      );
+      const { deleted, failed } = await deleteObjects(options, keys, bypassGovernance);
+      result.deleted += deleted;
+      // Not a spread: a refused delete of a large dataset is more entries than a call takes arguments.
+      for (const failure of failed) result.failed.push(failure);
+    } catch (err) {
+      result.failed.push({
+        key: `${root}*`,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
   }
-
-  return deleteObjects(options, keys, bypassGovernance);
+  return result;
 }
 
 /**
@@ -2666,6 +3371,9 @@ export async function deleteStagingObjects(
  * refuses anything else before anything is signed or sent: no address and no delete of this section can reach
  * a dataset's own objects, its Zarr copy or another dataset.
  *
+ * Always the PUBLIC root: only a dataset that is public runs a pipeline (`compute-pipeline-eligibility.ts`), so
+ * a derivative is never stored for a dataset under `prepublish/`, and a key there is refused here.
+ *
  * The bucket keeps object versions (ADR 0012), so a delete here is by version id: `listDerivativeVersions`
  * names every version and delete marker under a folder and `deleteDerivativeVersions` removes each one, so a
  * deleted derivative leaves no noncurrent copy behind (ADR 0175 decision 6).
@@ -2673,8 +3381,6 @@ export async function deleteStagingObjects(
  * Each request honors the test-only `endpointUrl` (see {@link PresignedUrlOptions}), which
  * `s3OptionsFromEnv` drops in production.
  */
-
-const DERIVATIVE_SEGMENT = "nemar-derivatives";
 
 /** The longest key S3 takes, in bytes of UTF-8. */
 export const S3_KEY_MAX_BYTES = 1024;
@@ -2693,9 +3399,14 @@ function derivativeKeyParts(
     string,
     string,
   ];
-  if (!isValidDatasetId(dataset) || segment !== DERIVATIVE_SEGMENT) return null;
+  if (!isValidDatasetId(dataset) || segment !== DERIVATIVES_SEGMENT) return null;
   if (!DERIVATIVE_FOLDER_RE.test(folder)) return null;
-  return { dataset, folder, prefix: `${dataset}/${segment}/${folder}/`, rest };
+  return {
+    dataset,
+    folder,
+    prefix: `${derivativesPrefix(publicStorageRoot(dataset))}${folder}/`,
+    rest,
+  };
 }
 
 /**
@@ -2729,9 +3440,6 @@ function derivativeOrigin(options: PresignedUrlOptions): string {
   const { bucket, region, endpointUrl } = options;
   return (endpointUrl ?? `https://${bucket}.s3.${region}.amazonaws.com`).replace(/\/+$/, "");
 }
-
-const encodeDerivativeKey = (key: string): string =>
-  key.split("/").map(encodeURIComponent).join("/");
 
 /** `YYYYMMDDTHHMMSSZ`, the form aws4fetch takes for a date it did not choose itself. */
 const amzDateOf = (when: Date): string => when.toISOString().replace(/[:-]|\.\d{3}/g, "");
@@ -2794,7 +3502,7 @@ export async function presignDerivativePut(
     }
     signedOnly["content-length"] = String(put.contentLength);
   }
-  const url = `${derivativeOrigin(options)}/${encodeDerivativeKey(key)}?X-Amz-Expires=${put.expiresIn}`;
+  const url = `${derivativeOrigin(options)}/${encodeKeyPath(key)}?X-Amz-Expires=${put.expiresIn}`;
   const signed = await createS3Client(options).sign(url, {
     method: "PUT",
     headers: { ...headers, ...signedOnly },
@@ -2864,7 +3572,7 @@ export async function headDerivativeChecksum(
 ): Promise<DerivativeHead> {
   if (derivativeKeyProblem(key) !== null) throw new Error("the key is not a derivative file's key");
   const signed = await createS3Client(options).sign(
-    `${derivativeOrigin(options)}/${encodeDerivativeKey(key)}`,
+    `${derivativeOrigin(options)}/${encodeKeyPath(key)}`,
     { method: "HEAD", headers: { "x-amz-checksum-mode": "ENABLED" } },
   );
   const response = await fetchSignedNoStore(signed, derivativeRequestSignal());
@@ -3007,7 +3715,7 @@ export interface DerivativeFolderPage {
 /** `{dataset}/nemar-derivatives/`, for a valid dataset id; anything else throws. */
 function datasetDerivativeRoot(datasetId: string): string {
   if (!isValidDatasetId(datasetId)) throw new Error("not a dataset id");
-  return `${datasetId}/${DERIVATIVE_SEGMENT}/`;
+  return derivativesPrefix(publicStorageRoot(datasetId));
 }
 
 /** The versions and delete markers an S3 version listing names, each with its key and version id. */
@@ -3185,7 +3893,7 @@ export async function putDerivativeObject(
 ): Promise<void> {
   if (derivativeKeyProblem(key) !== null) throw new Error("the key is not a derivative file's key");
   const signed = await createS3Client(options).sign(
-    `${derivativeOrigin(options)}/${encodeDerivativeKey(key)}`,
+    `${derivativeOrigin(options)}/${encodeKeyPath(key)}`,
     { method: "PUT", headers: { "Content-Type": contentType }, body },
   );
   const res = await fetch(new Request(signed, { signal: derivativeRequestSignal() }));

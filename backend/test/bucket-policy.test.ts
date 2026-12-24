@@ -8,17 +8,21 @@ import {
   PUBLIC_ACCESS_SID,
   STAGING_PREFIX,
   addPrivateDataset,
+  buildMigratedPolicy,
   buildPublicAccessPolicy,
   compactPrivateIds,
   derivePublicPrefixes,
   ensurePublicAccessStatement,
+  excludesPrepublish,
   hasHeadroomForNewDataset,
   isDatasetPrivate,
   isPolicyNearCap,
   listPrivateDatasets,
+  planVisibilityTransition,
   policyByteSize,
   prefixArn,
   prefixIdFromArn,
+  preflightPublicPolicySize,
   removePrivateDataset,
 } from "../src/services/bucket-policy";
 
@@ -27,6 +31,9 @@ const BUCKET = "nemar";
 function stagingArn(): string {
   return prefixArn(BUCKET, STAGING_PREFIX);
 }
+
+/** What every written policy leaves out of public read, spelled out here (ADR 0194). */
+const STATIC_ARNS = ["arn:aws:s3:::nemar/staging/*", "arn:aws:s3:::nemar/prepublish/*"];
 
 function publicStatement(policy: BucketPolicy) {
   const stmt = policy.Statement.find((s) => s.Sid === PUBLIC_ACCESS_SID);
@@ -44,15 +51,15 @@ describe("buildPublicAccessPolicy", () => {
     expect(stmt.Action).toBe("s3:GetObject");
     expect(stmt.Resource).toBeUndefined();
     expect(stmt.NotResource).toEqual([
-      stagingArn(),
+      ...STATIC_ARNS,
       prefixArn(BUCKET, "nm000111"),
       prefixArn(BUCKET, "nm000116"),
     ]);
   });
 
-  test("staging is always excluded, even with no private datasets", () => {
+  test("the static prefixes are always excluded, even with no private datasets", () => {
     const policy = buildPublicAccessPolicy(BUCKET, []);
-    expect(publicStatement(policy).NotResource).toEqual([stagingArn()]);
+    expect(publicStatement(policy).NotResource).toEqual(STATIC_ARNS);
     expect(listPrivateDatasets(policy, BUCKET)).toEqual([]);
   });
 
@@ -121,15 +128,15 @@ describe("removePrivateDataset", () => {
     expect(isDatasetPrivate(policy, BUCKET, "nm000111")).toBe(false);
   });
 
-  test("never removes the staging carve-out", () => {
+  test("never removes a static entry", () => {
     let policy = buildPublicAccessPolicy(BUCKET, ["nm000111"]);
     policy = removePrivateDataset(policy, BUCKET, "nm000111");
-    expect(publicStatement(policy).NotResource).toEqual([stagingArn()]);
+    expect(publicStatement(policy).NotResource).toEqual(STATIC_ARNS);
   });
 
-  test("from a null policy yields a staging-only public statement", () => {
+  test("from a null policy yields a public statement with the static entries only", () => {
     const policy = removePrivateDataset(null, BUCKET, "nm000111");
-    expect(publicStatement(policy).NotResource).toEqual([stagingArn()]);
+    expect(publicStatement(policy).NotResource).toEqual(STATIC_ARNS);
     expect(isDatasetPrivate(policy, BUCKET, "nm000111")).toBe(false);
   });
 });
@@ -166,9 +173,9 @@ describe("statement preservation", () => {
 });
 
 describe("ensurePublicAccessStatement", () => {
-  test("creates a staging-only statement from null", () => {
+  test("creates a statement with the static entries only from null", () => {
     const policy = ensurePublicAccessStatement(null, BUCKET);
-    expect(publicStatement(policy).NotResource).toEqual([stagingArn()]);
+    expect(publicStatement(policy).NotResource).toEqual(STATIC_ARNS);
   });
 
   test("preserves the private set when already present", () => {
@@ -177,12 +184,12 @@ describe("ensurePublicAccessStatement", () => {
     expect(new Set(listPrivateDatasets(after, BUCKET))).toEqual(new Set(["nm000111", "nm000116"]));
   });
 
-  test("on a legacy allow-list policy carves out only staging and keeps legacy statements", () => {
+  test("on a legacy allow-list policy carves out only the static prefixes and keeps legacy statements", () => {
     // Bucket state just before migration: two datasets already published
     // (legacy per-dataset Allow), no PUBLIC_ACCESS_SID statement yet.
     const legacy = legacyAllowPolicy(["nm000103", "nm000104"]);
     const result = ensurePublicAccessStatement(legacy, BUCKET);
-    expect(publicStatement(result).NotResource).toEqual([stagingArn()]);
+    expect(publicStatement(result).NotResource).toEqual(STATIC_ARNS);
     // Legacy statements are preserved (withPrivateSet keeps non-PUBLIC_ACCESS_SID entries).
     expect(result.Statement.some((s) => s.Sid === "PublicReadDataset_nm000103")).toBe(true);
   });
@@ -312,6 +319,10 @@ function decade(prefix: string): string[] {
   return Array.from({ length: 10 }, (_, d) => `${prefix}${d}`);
 }
 
+function tenThousandBlock(prefix: string): string[] {
+  return Array.from({ length: 10_000 }, (_, i) => `${prefix}${String(i).padStart(4, "0")}`);
+}
+
 function notResource(policy: BucketPolicy): string[] {
   const nr = publicStatement(policy).NotResource;
   return Array.isArray(nr) ? nr : [nr as string];
@@ -321,7 +332,7 @@ describe("compaction: the canonical form", () => {
   test("a full decade compacts to one ? entry", () => {
     const policy = buildPublicAccessPolicy(BUCKET, [...decade("nm00054"), "nm000551"]);
     expect(notResource(policy)).toEqual([
-      stagingArn(),
+      ...STATIC_ARNS,
       prefixArn(BUCKET, "nm00054?"),
       prefixArn(BUCKET, "nm000551"),
     ]);
@@ -355,17 +366,34 @@ describe("compaction: the canonical form", () => {
     expect(compactPrivateIds(["abc", "nm00054"])).toEqual(["abc", "nm00054"]);
   });
 
+  test("a full 10,000-id block compacts to one ???? entry and round-trips", () => {
+    const ids = [...tenThousandBlock("nm00"), "nm010000"];
+    const policy = buildPublicAccessPolicy(BUCKET, ids);
+    expect(notResource(policy)).toEqual([
+      ...STATIC_ARNS,
+      prefixArn(BUCKET, "nm00????"),
+      prefixArn(BUCKET, "nm010000"),
+    ]);
+    expect(listPrivateDatasets(policy, BUCKET)).toEqual(ids);
+  });
+
+  test("9,999 of 10,000 do not compact to a block wildcard", () => {
+    const ids = tenThousandBlock("nm00").filter((id) => id !== "nm001543");
+    const compacted = compactPrivateIds(ids);
+    expect(compacted.some((e) => e.endsWith("???"))).toBe(false);
+    // 99 full hundreds + 9 full decades + 9 explicit ids.
+    expect(compacted).toHaveLength(117);
+  });
+
   test("no wildcard is ever written with * inside the id", () => {
-    const ids: string[] = [];
-    for (let t = 0; t < 10; t++) ids.push(...decade(`nm0005${t}`));
-    for (const arn of notResource(buildPublicAccessPolicy(BUCKET, ids))) {
+    for (const arn of notResource(buildPublicAccessPolicy(BUCKET, tenThousandBlock("nm00")))) {
       const id = prefixIdFromArn(BUCKET, arn);
       expect(id?.includes("*")).toBe(false);
     }
   });
 });
 
-describe("compaction: reading both forms back", () => {
+describe("compaction: reading carve-outs back", () => {
   test("explicit and wildcard entries round-trip to the same id set", () => {
     const ids = [...decade("nm00054"), "nm000551", "on004350"];
     const explicit = rawPolicy(ids);
@@ -389,6 +417,25 @@ describe("compaction: reading both forms back", () => {
     expect(isDatasetPrivate(policy, BUCKET, "nm000599")).toBe(true);
     expect(isDatasetPrivate(policy, BUCKET, "nm000600")).toBe(false);
     expect(listPrivateDatasets(policy, BUCKET)).toHaveLength(100);
+  });
+
+  test("a stored 10,000-id wildcard covers exactly its block", () => {
+    const policy = rawPolicy(["nm09????"]);
+    expect(isDatasetPrivate(policy, BUCKET, "nm089999")).toBe(false);
+    expect(isDatasetPrivate(policy, BUCKET, "nm090000")).toBe(true);
+    expect(isDatasetPrivate(policy, BUCKET, "nm099999")).toBe(true);
+    expect(isDatasetPrivate(policy, BUCKET, "nm100000")).toBe(false);
+    expect(listPrivateDatasets(policy, BUCKET)).toEqual(tenThousandBlock("nm09"));
+  });
+
+  test("a three-question-mark wildcard is opaque and kept verbatim on rewrite", () => {
+    const policy = rawPolicy(["staging", "nm001???"]);
+    expect(listPrivateDatasets(policy, BUCKET)).toEqual([]);
+    const next = addPrivateDataset(policy, BUCKET, "nm000111");
+    expect(notResource(next)).toContain(prefixArn(BUCKET, "nm001???"));
+    const removed = removePrivateDataset(policy, BUCKET, "nm001543");
+    expect(notResource(removed)).toContain(prefixArn(BUCKET, "nm001???"));
+    expect(preflightPublicPolicySize(policy, BUCKET, "nm001543").noWriteNeeded).toBe(true);
   });
 
   test("derivePublicPrefixes (the migration audit) sees a covered id as private", () => {
@@ -416,10 +463,37 @@ describe("compaction: reading both forms back", () => {
 });
 
 describe("compaction: transitions", () => {
+  test.each([
+    { datasetId: "nm000543", noWriteNeeded: false },
+    { datasetId: "nm010000", noWriteNeeded: true },
+  ])(
+    "expands each stored wildcard once when publishing $datasetId",
+    ({ datasetId, noWriteNeeded }) => {
+      const policy = rawPolicy(["nm00????", "nm02????"]);
+      const expansionCounts = new Map<string, number>();
+      const plan = planVisibilityTransition(
+        policy,
+        BUCKET,
+        datasetId,
+        false,
+        undefined,
+        expansionCounts,
+      );
+      expect(plan.noWriteNeeded).toBe(noWriteNeeded);
+      expect(plan.expandedWildcard).toBe(!noWriteNeeded);
+      expect(expansionCounts).toEqual(
+        new Map([
+          ["nm00", 1],
+          ["nm02", 1],
+        ]),
+      );
+    },
+  );
+
   test("adding the tenth id of a decade compacts it", () => {
     const nine = rawPolicy(["staging", ...decade("nm00054").slice(0, 9)]);
     const next = addPrivateDataset(nine, BUCKET, "nm000549");
-    expect(notResource(next)).toEqual([stagingArn(), prefixArn(BUCKET, "nm00054?")]);
+    expect(notResource(next)).toEqual([...STATIC_ARNS, prefixArn(BUCKET, "nm00054?")]);
   });
 
   test("removing one id of a covered decade expands it; the other nine stay private", () => {
@@ -429,7 +503,7 @@ describe("compaction: transitions", () => {
     for (const id of decade("nm00054").filter((i) => i !== "nm000543")) {
       expect(isDatasetPrivate(next, BUCKET, id)).toBe(true);
     }
-    expect(notResource(next)).toHaveLength(10); // staging + nine explicit
+    expect(notResource(next)).toHaveLength(2 + 9); // the static two and nine explicit
     expect(notResource(next).some((a) => a.includes("?"))).toBe(false);
   });
 
@@ -438,7 +512,16 @@ describe("compaction: transitions", () => {
     expect(listPrivateDatasets(next, BUCKET)).toHaveLength(99);
     expect(isDatasetPrivate(next, BUCKET, "nm000543")).toBe(false);
     // Nine decades stay wildcards, the broken one is nine explicit ids.
-    expect(notResource(next)).toHaveLength(1 + 9 + 9);
+    expect(notResource(next)).toHaveLength(2 + 9 + 9);
+  });
+
+  test("removing one id of a covered block keeps exactly the other 9,999 private", () => {
+    const next = removePrivateDataset(rawPolicy(["nm00????"]), BUCKET, "nm001543");
+    expect(listPrivateDatasets(next, BUCKET)).toEqual(
+      tenThousandBlock("nm00").filter((id) => id !== "nm001543"),
+    );
+    // staging + 99 hundred wildcards + 9 decade wildcards + 9 explicit ids.
+    expect(notResource(next)).toHaveLength(2 + 99 + 9 + 9);
   });
 
   test("a non-private id is never covered, whatever the set", () => {
@@ -511,5 +594,141 @@ describe("headroom and the near-cap guard", () => {
     const threshold = MAX_BUCKET_POLICY_BYTES * POLICY_WARN_FRACTION;
     expect(isPolicyNearCap(Math.floor(threshold))).toBe(false);
     expect(isPolicyNearCap(Math.floor(threshold) + 1)).toBe(true);
+  });
+
+  test("preflightPublicPolicySize reports the planned policy size and whether it fits", () => {
+    const build = (pad: string[]) => rawPolicy([STAGING_PREFIX, "nm00????", ...pad]);
+    const expandedBytes = (pad: string[]) =>
+      policyByteSize(removePrivateDataset(build(pad), BUCKET, "nm001543", []));
+    // Each padding id is explicit and contributes the same number of bytes.
+    const baseBytes = expandedBytes([]);
+    const bytesPerPadId = expandedBytes(["on000000"]) - baseBytes;
+    const padCount = Math.floor((MAX_BUCKET_POLICY_BYTES - baseBytes) / bytesPerPadId) + 1;
+    const pad = Array.from({ length: padCount }, (_, i) => `on${String(i * 10).padStart(6, "0")}`);
+    const over = build(pad);
+    const preflightOver = preflightPublicPolicySize(over, BUCKET, "nm001543", []);
+    const expectedOverBytes = policyByteSize(removePrivateDataset(over, BUCKET, "nm001543", []));
+    expect(preflightOver.ok).toBe(false);
+    expect(preflightOver.noWriteNeeded).toBe(false);
+    expect(preflightOver.bytes).toBe(expectedOverBytes);
+    expect(preflightOver.bytes).toBeGreaterThan(MAX_BUCKET_POLICY_BYTES);
+    expect(preflightOver.capBytes).toBe(MAX_BUCKET_POLICY_BYTES);
+
+    // Pop one pad id: now removing nm001543 fits right under the cap.
+    pad.pop();
+    const fits = build(pad);
+    const preflightFits = preflightPublicPolicySize(fits, BUCKET, "nm001543", []);
+    expect(preflightFits.ok).toBe(true);
+    expect(preflightFits.bytes).toBe(
+      policyByteSize(removePrivateDataset(fits, BUCKET, "nm001543", [])),
+    );
+    expect(preflightFits.bytes).toBeLessThanOrEqual(MAX_BUCKET_POLICY_BYTES);
+
+    // Already public with unchanged derivatives -> noWriteNeeded.
+    const alreadyPublic = preflightPublicPolicySize(over, BUCKET, "nm999999", []);
+    expect(alreadyPublic.ok).toBe(true);
+    expect(alreadyPublic.noWriteNeeded).toBe(true);
+    expect(alreadyPublic.expandedWildcard).toBe(false);
+
+    // Wildcard vs explicit detection.
+    expect(preflightOver.expandedWildcard).toBe(true);
+    const explicitOnly = preflightPublicPolicySize(
+      rawPolicy([STAGING_PREFIX, "nm000543"]),
+      BUCKET,
+      "nm000543",
+      [],
+    );
+    expect(explicitOnly.ok).toBe(true);
+    expect(explicitOnly.expandedWildcard).toBe(false);
+  });
+
+  test("preflightPublicPolicySize handles null policy with empty and non-empty derivativeIds", () => {
+    const empty = preflightPublicPolicySize(null, BUCKET, "nm000543", []);
+    expect(empty.ok).toBe(true);
+    expect(empty.noWriteNeeded).toBe(true);
+    expect(empty.bytes).toBe(0);
+    expect(empty.currentBytes).toBe(0);
+    expect(empty.expandedWildcard).toBe(false);
+
+    const withDerivs = preflightPublicPolicySize(null, BUCKET, "nm000543", ["nm000543"]);
+    expect(withDerivs.ok).toBe(true);
+    expect(withDerivs.noWriteNeeded).toBe(false);
+    expect(withDerivs.currentBytes).toBe(0);
+    expect(withDerivs.bytes).toBe(
+      policyByteSize(removePrivateDataset(null, BUCKET, "nm000543", ["nm000543"])),
+    );
+    expect(withDerivs.bytes).toBeGreaterThan(0);
+    expect(withDerivs.expandedWildcard).toBe(false);
+  });
+});
+
+describe("the static prepublish entry (ADR 0194)", () => {
+  /** A policy as it was written before the entry existed. */
+  const olderPolicy = (ids: string[]): BucketPolicy => {
+    const policy = buildPublicAccessPolicy(BUCKET, ids);
+    const stmt = publicStatement(policy) as { NotResource: string[] };
+    stmt.NotResource = stmt.NotResource.filter((a) => a !== STATIC_ARNS[1]);
+    return policy;
+  };
+  const withoutIt = olderPolicy(["nm000111"]);
+  const decade = Array.from({ length: 10 }, (_, d) => `nm00054${d}`);
+
+  test.each<[string, BucketPolicy]>([
+    ["adding a dataset", addPrivateDataset(withoutIt, BUCKET, "nm000112")],
+    ["removing a dataset", removePrivateDataset(withoutIt, BUCKET, "nm000111")],
+    [
+      "removing the last dataset",
+      removePrivateDataset(olderPolicy(["nm000111"]), BUCKET, "nm000111"),
+    ],
+    ["ensuring the statement", ensurePublicAccessStatement(withoutIt, BUCKET)],
+    ["creating a policy", addPrivateDataset(null, BUCKET, "nm000111")],
+    ["compacting a decade", addPrivateDataset(olderPolicy(decade.slice(1)), BUCKET, decade[0])],
+    ["the migration", buildMigratedPolicy(withoutIt, BUCKET, ["nm000111"], [])],
+    ["a second write", addPrivateDataset(ensurePublicAccessStatement(null, BUCKET), BUCKET, "x")],
+  ])("%s writes it, once", (_name, policy) => {
+    const arns = publicStatement(policy).NotResource as string[];
+    expect(arns.slice(0, 2)).toEqual(STATIC_ARNS);
+    expect(arns.filter((a) => a === STATIC_ARNS[1])).toHaveLength(1);
+    expect(excludesPrepublish(policy, BUCKET)).toBe(true);
+  });
+
+  test("it is no dataset: not listed, not private by id, and no transition drops it", () => {
+    const policy = addPrivateDataset(null, BUCKET, "nm000111");
+    expect(listPrivateDatasets(policy, BUCKET)).toEqual(["nm000111"]);
+    expect(isDatasetPrivate(policy, BUCKET, "prepublish")).toBe(false);
+    expect(excludesPrepublish(removePrivateDataset(policy, BUCKET, "prepublish"), BUCKET)).toBe(
+      true,
+    );
+    expect(derivePublicPrefixes(policy, BUCKET, ["prepublish", "staging", "nm000112"])).toEqual(
+      new Set(["nm000112"]),
+    );
+  });
+
+  test("a policy that lacks it is told apart, whatever else it holds", () => {
+    expect(excludesPrepublish(null, BUCKET)).toBe(false);
+    expect(excludesPrepublish(withoutIt, BUCKET)).toBe(false);
+    // One staged dataset, another bucket, or another statement is not the entry.
+    const other = olderPolicy([]);
+    (publicStatement(other) as { NotResource: string[] }).NotResource.push(
+      "arn:aws:s3:::nemar/prepublish/nm000111/*",
+      "arn:aws:s3:::nemar-dev/prepublish/*",
+    );
+    other.Statement.push({
+      Sid: "Other",
+      Effect: "Allow",
+      Principal: "*",
+      Action: "s3:GetObject",
+      NotResource: [STATIC_ARNS[1] as string],
+    });
+    expect(excludesPrepublish(other, BUCKET)).toBe(false);
+  });
+
+  test("the size a create is refused on counts it when the live policy lacks it", () => {
+    const priced = hasHeadroomForNewDataset(withoutIt, BUCKET).bytes;
+    expect(priced).toBe(
+      policyByteSize(withoutIt) +
+        JSON.stringify(`,${STATIC_ARNS[1]}`).length +
+        JSON.stringify(`,${prefixArn(BUCKET, "~".repeat(8))}`).length,
+    );
   });
 });

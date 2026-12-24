@@ -9,7 +9,11 @@
  */
 
 import { isGrantAccount, stampStatement } from "./collaborator-grants";
-import type { CollaboratorReconcileResult } from "./github/collaborators";
+import {
+  type CollaboratorReconcileResult,
+  type CollaboratorRepoRole,
+  githubRoleForTier,
+} from "./github/collaborators";
 
 export interface RepoCollaborators {
   /** Repo owner's GitHub login (from datasets.owner_user_id), or null. */
@@ -18,7 +22,11 @@ export interface RepoCollaborators {
    * Approved writers (from dataset_collaborators): the handle on each person's profile and, when
    * the grant was once confirmed on GitHub, the account id it was confirmed for.
    */
-  approvedWriters: Array<{ login: string; githubUserId: number | null }>;
+  approvedWriters: Array<{
+    login: string;
+    githubUserId: number | null;
+    role: CollaboratorRepoRole | null;
+  }>;
 }
 
 /**
@@ -32,7 +40,7 @@ export interface RepoCollaborators {
  * may belong to another account by now. That covers the row the invite route stamped `absent`
  * after refusing a changed handle, without leaving the row out of the list: left out, the same
  * person back on the repository under their own account would be removed as a stranger. A writer
- * with no recorded id (every row from before the columns existed) is still invited by handle.
+ * with a tier but no recorded id (every row from before the columns existed) is still invited by handle.
  */
 export async function resolveRepoCollaborators(
   db: D1Database,
@@ -53,23 +61,38 @@ export async function resolveRepoCollaborators(
     .bind(datasetId)
     .first<{ gh: string | null }>();
 
+  return {
+    ownerLogin: owner?.gh ?? null,
+    approvedWriters: await resolveApprovedWriters(db, datasetId),
+  };
+}
+
+export async function resolveApprovedWriters(
+  db: D1Database,
+  datasetId: string,
+  adminScope?: { userId: number | null },
+): Promise<RepoCollaborators["approvedWriters"]> {
   const writers = await db
     .prepare(
-      `SELECT u.github_username AS gh, dc.github_user_id AS gh_id
+      `SELECT u.github_username AS gh, dc.github_user_id AS gh_id, p.permission
          FROM dataset_collaborators dc
          JOIN datasets d ON dc.dataset_id = d.id
          JOIN users u ON dc.user_id = u.id
-        WHERE d.dataset_id = ? AND u.deleted_at IS NULL AND u.github_username IS NOT NULL`,
+         LEFT JOIN user_s3_permissions p ON p.user_id = dc.user_id AND p.s3_prefix = d.dataset_id
+        WHERE d.dataset_id = ? AND u.deleted_at IS NULL AND u.github_username IS NOT NULL
+          ${adminScope ? "AND u.status = 'approved' AND dc.user_id IS NOT d.owner_user_id" : ""}
+          ${adminScope?.userId != null ? "AND dc.user_id = ?" : ""}`,
     )
-    .bind(datasetId)
-    .all<{ gh: string; gh_id: number | null }>();
+    .bind(datasetId, ...(adminScope?.userId != null ? [adminScope.userId] : []))
+    .all<{ gh: string; gh_id: number | null; permission: string | null }>();
 
-  return {
-    ownerLogin: owner?.gh ?? null,
-    approvedWriters: (writers.results ?? [])
-      .filter((r) => Boolean(r.gh))
-      .map((r) => ({ login: r.gh, githubUserId: r.gh_id ?? null })),
-  };
+  return (writers.results ?? [])
+    .filter((r) => Boolean(r.gh))
+    .map((r) => ({
+      login: r.gh,
+      githubUserId: r.gh_id ?? null,
+      role: r.permission === null ? null : githubRoleForTier(r.permission),
+    }));
 }
 
 /**
@@ -146,10 +169,8 @@ export async function mirrorReconcileRemovals(
         stampStatement(
           db,
           { datasetPk: row.pk, granteeUserId: row.user_id },
-          // `canPush` is not stored; the reconcile has just raised any role that was below push.
           {
             state: "accepted",
-            canPush: true,
             invitation: null,
             userId: there.id,
             login: there.login,

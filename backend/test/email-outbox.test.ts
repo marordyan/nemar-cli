@@ -55,7 +55,6 @@ function setup(failure?: (m: BindingMessage) => unknown, extra: Partial<OutboxEn
     DB: realD1(db),
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
     FROM_EMAIL: "NEMAR Staging <noreply@staging.nemar.test>",
     ...extra,
@@ -170,7 +169,7 @@ describe("handleOutboxBatch", () => {
   });
 
   test("an unusable provider setting is a certain failure", async () => {
-    const { db, env } = setup(undefined, { EMAIL_PROVIDER: "cloudfare" });
+    const { db, env } = setup(undefined, { EMAIL: undefined });
     seedBroadcast(db, 1);
     const { batch, recorded } = recordingBatch([msg("a@nemar.test")]);
     await quiet(() => handleOutboxBatch(batch.messages as never, env, batch.queue));

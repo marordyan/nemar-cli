@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { failWith, requireSignedIn } from "../lib/admin-command.js";
 import { request } from "../lib/api/client.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 interface HeartbeatLedger {
@@ -74,7 +75,7 @@ heartbeatsCommand
     if (!requireSignedIn()) return;
     try {
       const ledger = await request<HeartbeatLedger>("/admin/heartbeats", { method: "GET" }, true);
-      if (json) console.log(JSON.stringify(ledger, null, 2));
+      if (json) await writeJson(ledger, 2);
       else printLedger(ledger, options.late === true);
     } catch (error) {
       failWith(error, null, "Failed to read the heartbeat ledger", undefined, { json: true });

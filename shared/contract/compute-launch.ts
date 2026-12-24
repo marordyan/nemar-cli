@@ -754,7 +754,7 @@ export const OutputsResponseSchema = z
              * `x-amz-checksum-sha256` when the Worker offered a signed checksum. Optional: a Worker from
              * before the member sends none, and an empty object means none.
              */
-            headers: z.record(z.string()).optional(),
+            headers: z.record(z.string(), z.string()).optional(),
           })
           .passthrough(),
       )

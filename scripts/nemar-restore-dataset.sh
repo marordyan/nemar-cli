@@ -19,7 +19,7 @@
 #     10.5281/zenodo.17613958 f9028a54-3d7e-4af0-994f-19dc40de6a0a
 #
 # Requirements:
-#   - git, git-annex, gh CLI, unzip, curl
+#   - git, git-annex, gh CLI, unzip, curl, jq
 #   - AWS credentials resolvable via the AWS default chain
 #     (~/.aws/credentials, or aws sso login). Long-lived keys in env
 #     vars are rejected; see https://docs.nemar.org/admin/operations/access-policies/.
@@ -69,6 +69,9 @@ GIT_COMMITTER_EMAIL="nemarRestore@osc.earth"
 S3_BUCKET="nemar"
 S3_REGION="us-east-2"
 S3_BASE_URL="https://nemar.s3.${S3_REGION}.amazonaws.com"
+
+# Public catalog
+API_BASE="${API_BASE:-https://api.nemar.org}"
 
 # Git-annex largefiles configuration.
 # Annex data files by extension or size, but NEVER annex metadata (TSV, JSON,
@@ -167,7 +170,7 @@ check_prerequisites() {
 
     local missing_deps=()
 
-    for cmd in git git-annex gh unzip curl; do
+    for cmd in git git-annex gh unzip curl jq; do
         if ! command_exists "$cmd"; then
             missing_deps+=("$cmd")
         fi
@@ -199,6 +202,26 @@ check_prerequisites() {
 
     log_success "All prerequisites satisfied"
     return 0
+}
+
+################################################################################
+# Public datasets only
+################################################################################
+
+# The restored repository is given anonymous URLs under the bucket's public root, <id>/. An
+# unpublished dataset is stored under prepublish/<id>/, where no such URL works, so it is refused,
+# and so is one the catalog does not answer for (ADR 0194).
+require_public_dataset() {
+    local dataset_id=$1
+    local answer visibility
+    answer=$(curl -sS --max-time 30 --retry 2 "${API_BASE}/datasets/${dataset_id}" 2>/dev/null) || answer=""
+    visibility=$(jq -r --arg id "$dataset_id" \
+        'select(.dataset.dataset_id == $id) | .dataset.visibility // ""' <<<"$answer" 2>/dev/null) || visibility=""
+    if [ "$visibility" != "public" ]; then
+        log_error "${dataset_id} is not public in the catalog at ${API_BASE} (or it did not answer)"
+        log_error "Only a public dataset can be restored with this script"
+        return 1
+    fi
 }
 
 ################################################################################
@@ -252,6 +275,18 @@ restore_dataset() {
     fi
 
     log_info "Input validation passed"
+
+    # The check below needs both; without them it would call every dataset not public.
+    local cmd missing=()
+    for cmd in curl jq; do
+        command_exists "$cmd" || missing+=("$cmd")
+    done
+    if [ ${#missing[@]} -gt 0 ]; then
+        log_error "Missing required commands: ${missing[*]}"
+        return 2
+    fi
+
+    require_public_dataset "$dataset_id" || return 1
 
     # Derived variables
     local work_dir="${WORK_BASE_DIR}/${dataset_id}"

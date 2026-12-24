@@ -32,6 +32,8 @@ const DEFAULT_WORKFLOW = "llm-enrichment.yml";
 const ORG = "nemarDatasets";
 const CONCURRENCY = 5;
 const API_BASE = "https://api.nemar.org";
+const CATALOG_PAGE_SIZE = 200;
+const CATALOG_MAX_PAGES = 100;
 const GITHUB_API_BASE = "https://api.github.com";
 const SHIM_EVENTS = {
   "bids-validation.yml": "run-bids-validation",
@@ -189,19 +191,81 @@ async function ghToken(): Promise<string> {
   return token;
 }
 
-async function listAllDatasetIds(): Promise<string[]> {
+export async function listAllDatasetIds(
+  apiBase = API_BASE,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string[]> {
   // Pull from the NEMAR list endpoint rather than enumerating GitHub
   // repos directly so we only touch repos D1 knows about — orphaned repos
   // on the org (test scratches, archives) are intentionally skipped.
-  const res = await fetch(`${API_BASE}/datasets?limit=500`);
-  if (!res.ok) {
-    throw new Error(`GET ${API_BASE}/datasets returned HTTP ${res.status}`);
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  let totalCount: number | undefined;
+
+  for (let page = 0; page < CATALOG_MAX_PAGES; page += 1) {
+    const url = `${apiBase}/datasets?limit=${CATALOG_PAGE_SIZE}&offset=${offset}`;
+    const res = await fetchImpl(url);
+    if (!res.ok) {
+      throw new Error(`GET ${url} returned HTTP ${res.status}`);
+    }
+
+    const body = (await res.json().catch((cause: unknown) => {
+      throw new Error(`GET ${url} returned invalid JSON (HTTP ${res.status})`, { cause });
+    })) as {
+      datasets?: Array<{ dataset_id?: unknown }>;
+      total_count?: unknown;
+      fallback?: unknown;
+    };
+    if (body.fallback === true) {
+      throw new Error("catalog listing unavailable: server returned a fallback page; rerun");
+    }
+    const reportedTotal = body.total_count;
+    if (
+      typeof reportedTotal !== "number" ||
+      !Number.isFinite(reportedTotal) ||
+      !Number.isInteger(reportedTotal) ||
+      reportedTotal < 0
+    ) {
+      throw new Error(`catalog listing short: read ${offset} of ${String(reportedTotal)} datasets`);
+    }
+    if (totalCount === undefined) {
+      totalCount = reportedTotal;
+    } else if (reportedTotal !== totalCount) {
+      throw new Error(
+        `catalog changed while listing: total_count ${totalCount} then ${reportedTotal}; rerun`,
+      );
+    }
+
+    const datasets = Array.isArray(body.datasets) ? body.datasets : [];
+    if (datasets.length === 0) {
+      if (offset < totalCount) {
+        throw new Error(`catalog listing short: read ${offset} of ${totalCount} datasets`);
+      }
+      return ids;
+    }
+
+    for (const { dataset_id: id } of datasets) {
+      if (typeof id !== "string") continue;
+      if (seen.has(id)) {
+        throw new Error(`catalog order shifted while listing (duplicate ${id}); rerun`);
+      }
+      seen.add(id);
+      if (/^(nm|on|xx)\d{6}$/.test(id)) ids.push(id);
+    }
+
+    // Filtered ids still occupy rows in the catalog.
+    offset += datasets.length;
+    if (offset > totalCount) {
+      throw new Error(
+        `catalog changed while listing: read ${offset} rows for total_count ${totalCount}; rerun`,
+      );
+    }
+    // If COUNT fails, the route may report a full page's length as total_count.
+    if (offset === totalCount && datasets.length < CATALOG_PAGE_SIZE) return ids;
   }
-  const body = (await res.json()) as { datasets?: Array<{ dataset_id: string }> };
-  const ids = (body.datasets ?? [])
-    .map((d) => d.dataset_id)
-    .filter((id) => /^(nm|on|xx)\d{6}$/.test(id));
-  return ids;
+
+  throw new Error(`catalog listing did not end after ${CATALOG_MAX_PAGES} pages`);
 }
 
 interface ContentsResponse {
@@ -772,7 +836,16 @@ async function main(): Promise<void> {
   const commitMessage = `chore(ci): remove ${args.workflow} (centralized on nemarDatasets/.github${issueAnchor})`;
 
   const token = await ghToken();
-  const datasets = args.datasets.length > 0 ? args.datasets : await listAllDatasetIds();
+  let catalogPages = 0;
+  const catalogFetch: typeof fetch = (input, init) => {
+    catalogPages += 1;
+    return fetch(input, init);
+  };
+  const datasets =
+    args.datasets.length > 0 ? args.datasets : await listAllDatasetIds(API_BASE, catalogFetch);
+  if (args.datasets.length === 0) {
+    console.log(`Catalog: ${datasets.length} datasets in ${catalogPages} page(s).`);
+  }
   console.log(
     `Stripping ${targetPath} from ${datasets.length} dataset repo(s) under ${ORG} (concurrency ${CONCURRENCY}${args.dryRun ? ", DRY RUN" : ""}).`,
   );

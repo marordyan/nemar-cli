@@ -21,14 +21,23 @@ describe("shouldSkipArchive", () => {
 
   test("over the byte ceiling -> skip with a GiB reason (binary units, never a bare GB)", () => {
     const d = shouldSkipArchive({ totalBytes: 680 * GiB, totalFiles: 11000 });
-    expect(d.skip).toBe(true);
+    if (!d.skip) throw new Error("expected a skip");
     // The whole text is public: it reaches the `.zip` 404 and the landing page.
     expect(d.reason).toBe("dataset 680.0 GiB exceeds 100.0 GiB archive limit; use direct download");
   });
 
   test("a fractional size keeps one decimal and the same unit", () => {
     const d = shouldSkipArchive({ totalBytes: 131.7 * GiB, totalFiles: 10 });
+    if (!d.skip) throw new Error("expected a skip");
     expect(d.reason).toBe("dataset 131.7 GiB exceeds 100.0 GiB archive limit; use direct download");
+  });
+
+  test("a skip's reason is a string the caller can use without a fallback", () => {
+    const d = shouldSkipArchive({ totalBytes: ARCHIVE_MAX_BYTES + 1, totalFiles: 10 });
+    if (!d.skip) throw new Error("expected a skip");
+    const reason: string = d.reason;
+    expect(reason).toContain("archive limit");
+    expect(Object.keys(shouldSkipArchive({ totalBytes: 1 }))).toEqual(["skip"]);
   });
 
   test("byte ceiling is strict (== is NOT over)", () => {
@@ -40,7 +49,7 @@ describe("shouldSkipArchive", () => {
 
   test("over the file-count ceiling -> skip even when bytes are modest", () => {
     const d = shouldSkipArchive({ totalBytes: 1 * GiB, totalFiles: ARCHIVE_MAX_FILES + 1 });
-    expect(d.skip).toBe(true);
+    if (!d.skip) throw new Error("expected a skip");
     expect(d.reason).toContain("files");
   });
 

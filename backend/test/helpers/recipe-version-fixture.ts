@@ -1,6 +1,10 @@
 /**
- * The nemar-process v0.1.12 CUDA image reference for `COMPUTE_RUNTIME_IMAGE` tests and its `sha256:` digest.
- * The recipe version fixture records the CPU image's output.
+ * Production compute policy version 4 points at the signed v0.1.16 CUDA image (sha256:5c2e233a...).
+ * `COMPUTE_RUNTIME_IMAGE`, when read by these tests, is a separate pin; `CUDA_REF` remains
+ * an opaque fixture value.
+ * `test/fixtures/nemar-recipe-version.json` records the v0.1.12 CPU image's print (frozen),
+ * `nemar-recipe-version-v0.1.14.json` the signed v0.1.14 CPU image's, and
+ * `nemar-recipe-version-v0.1.16-cuda.json` the signed v0.1.16 CUDA image's manifest print.
  */
 
 export const CUDA_REF =

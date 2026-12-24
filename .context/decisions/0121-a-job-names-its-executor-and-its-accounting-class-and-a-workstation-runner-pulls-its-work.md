@@ -30,7 +30,7 @@ Money must be counted only where an allocation exists, and every job, wherever i
    `compute_jobs.accounting` is `su` (the default) or `none`, and a Tapis job is always `su`: a table CHECK says so.
    Executor mechanics select `executor = 'tapis'`: the advance tick, the submit claim, the cancel sweep, the tenant sweep, the admin advance, and every Tapis admission path, including the pipeline admitter of #2121 phase P3 when it lands.
    Money and tenancy select `accounting = 'su'`: the ledger, `tenantGuard`, the pipelines' live cap, the observer's settlement and the ACCESS report.
-   Only a job whose `source` is `pipeline` (the administrator's pipeline run) can be a runner job; a person's or a partner's job is never `none`, which keeps ADR 0040 and ADR 0042 intact.
+   Only a job whose `source` is `pipeline` (an administrator's or the runner feed's pipeline run) can be a runner job; a person's or a partner's job is never `none`, which keeps ADR 0040 and ADR 0042 intact.
    `su` means Expanse's allocation: the ledger unit is the Expanse service unit (SU), so a runner on another cluster needs its own accounting decision before it is `su`, and an ACCESS report keyed on `su` must not be sent for it.
 2. **There is no new state.**
    A waiting runner job is `created` with `runner_claimed_at` NULL; a claim sets `runner_claimed_at`, `runner_id` and a lease and leaves the state `created`.
@@ -112,3 +112,29 @@ Money must be counted only where an allocation exists, and every job, wherever i
 
 - [ADR 0118](0118-the-compute-gateway-records-every-tenant-job-and-keeps-the-ledger-in-expanse-service-units.md), [ADR 0119](0119-nemar-is-an-openid-connect-provider-and-orcid-stays-the-upstream-identity.md), [ADR 0049](0049-compute-runs-in-the-browser-osa-owns-the-runtime-only-hpc-is-gated.md), [ADR 0027](0027-zarr-dispatch-is-raw-only-derivatives-sourcedata-code-excluded.md).
 - The runner contract, declared once (#2146): `shared/contract/compute-runner.ts` and `shared/compute-state.ts`.
+
+## Amendment (the runner queue, 2026-12) (owner, 2026-12-17, #3268)
+
+An administrator's `--executor runner --eligible` may dispatch the promoted release's eligible datasets over Zarr.
+The runner pool's own live cap is its only capacity cap, and the job INSERT enforces it atomically.
+A pool needs a live registered runner, and an unsized serving index is skipped before any stamp claim.
+The dry run shows the datasets, their sized memory, skip counts by refusal word and the pool's room.
+
+The owner also permits the production runner feed to dispatch recipes that declare both automatic dispatch and the runner executor.
+It runs only in production, every 30 minutes on its own trigger (`10,40 * * * *`), with its own D1 and subrequest allowances.
+It reads and writes nothing unless `COMPUTE_RUNNER_FEED_ENABLED`, `COMPUTE_ENABLED`, and `COMPUTE_RUNNERS_ENABLED` are all exactly `"1"`.
+The feeder syncs stamps once and shares its dispatch and scan limits across recipes.
+The dispatch service rechecks the feed switch and refuses a cron runner dispatch with `runner_feed_off` if the feed is disabled.
+The owner sets the new switch in a reviewed change.
+`COMPUTE_PIPELINES_DISPATCH_ENABLED` still governs only the daily Tapis queue.
+
+## Amendment 2026-12-18: a runner service stop is a platform interruption
+
+A trusted runner reports a shutdown, restart or update of its service as `runtime_error` with the detail `runner_stopping`.
+The Worker also accepts `stopped_for: "runner_stopping"` on a completion and records that detail for a runtime error.
+A plain `terminated` detail continues to mean an entry was killed and has submitter attribution.
+Older runners log the stop reason only locally and keep reporting `terminated` until upgraded.
+Deploy the accepting Worker before admitting a runner release that sends the new detail.
+
+The stamp records `runner_interrupted` and follows the interruption backoff and hold in [The compute gateway records every tenant job and keeps the ledger in Expanse service units](0118-the-compute-gateway-records-every-tenant-job-and-keeps-the-ledger-in-expanse-service-units.md#amendment-2026-12-18-bound-retries-after-platform-interruptions).
+An expired lease keeps its `runner_lost` outcome and follows the same retry bound.

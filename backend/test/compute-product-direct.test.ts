@@ -252,7 +252,7 @@ interface Job {
 }
 
 /** A version a case lists as `checked` (the global `NEMAR_SEPARATED_RECIPES`), which writes the runner file. */
-const CHECKED_VERSION = "1.0.0-b7";
+const CHECKED_VERSION = "1.0.0-test-checked";
 const checkedLists = () => {
   seams.NEMAR_SEPARATED_RECIPES = [{ recipe: "nemar-floor", recipe_version: CHECKED_VERSION }];
 };
@@ -1123,10 +1123,22 @@ describe("a pipeline product goes straight into the public store (card D2)", () 
     ]);
     expect(deleted.warnings.join(" ")).toContain("carve-out kept");
     expect(standin.log.some((e) => e.op === "GetBucketPolicy")).toBe(false);
+    // One root that cannot be listed is named in the warnings, and the other is still cleared.
+    await pub().put(`${devId}/objects/blob`, "x");
+    standin.failWith({
+      op: "ListObjectsV2",
+      bucket: PUBLIC_BUCKET,
+      status: 403,
+      code: "AccessDenied",
+    });
+    const again = await deleteDatasetCascade(env.DB, env, devId);
+    expect(again.steps.s3.failed.map((f) => f.key)).toEqual([`prepublish/${devId}/*`]);
+    expect(again.warnings.join("\n")).toContain(`S3 deletion failed under prepublish/${devId}/*: `);
+    expect(await keysOf(pub(), `${devId}/objects/`)).toEqual([]);
     // deleteDatasetObjects refuses a kept prefix that is not the dataset's own derivative folder.
     await expect(
       deleteDatasetObjects(s3OptionsFromEnv(env), devId, false, [`${devId}/objects/`]),
-    ).rejects.toThrow();
+    ).rejects.toThrow("a kept prefix is not one of the dataset's derivative folders");
   });
 
   test("(n') CHECKSUM_RUNNER_VERSION is null until NP3's release: a launcher of any version is offered no checksum", async () => {
@@ -1535,15 +1547,15 @@ describe("derivative signals in the store and the outputs route (card SIG1c; ADR
       (e) => e.op === op && e.bucket === PUBLIC_BUCKET && e.key?.endsWith(".bzx") === true,
     );
 
-  /** Three EEG stores of 64 channels whose `int16` level 0 sums to exactly 30 GiB. */
+  /** The 30 GiB of int16 split across 120 EEG stores so each recording fits the floor's memory grant. */
   const thirtyGibIndex = () => ({
     source_commit: COMMIT,
-    store_count: 3,
-    stores: STORES.concat("sub-03/eeg/sub-03_task-rest_eeg.edf").map((path) => ({
-      path,
-      zarr: path.replace(/\.edf$/, ".zarr"),
+    store_count: 120,
+    stores: Array.from({ length: 120 }, (_, i) => ({
+      path: `sub-${i}/eeg/sub-${i}_task-rest_eeg.edf`,
+      zarr: `sub-${i}/eeg/sub-${i}_task-rest_eeg.zarr`,
       groups: [
-        { name: "eeg_250hz", modality: "EEG", rate: 250, n_channels: 64, n_samples: 83_886_080 },
+        { name: "eeg_250hz", modality: "EEG", rate: 250, n_channels: 64, n_samples: 2_097_152 },
       ],
     })),
   });
@@ -1737,15 +1749,20 @@ describe("derivative signals in the store and the outputs route (card SIG1c; ADR
       job.jobId,
     );
 
-    // The switch off: the product goes to the results bucket, every byte is claimed, and 45 GiB passes the total.
+    // With the switch off, first-party jobs claim every byte in the results bucket, even above the total.
     const off = envOf(OFF);
     const results = await signalJob(off);
-    const refused = await outputs(results, await productOf(results, { extra }), {
+    const resultsFiles = await productOf(results, { extra });
+    const accepted = await outputs(results, resultsFiles, {
       env: off,
       launcherVersion: "2.0.0",
       sizes,
     });
-    expect([refused.status, refused.body.code]).toEqual([409, "results_quota_exceeded"]);
+    expect([accepted.status, accepted.body.code]).toEqual([200, undefined]);
+    const resultsTotal =
+      [...launcherOf(results, resultsFiles).values()].reduce((n, b) => n + b.length, 0) +
+      [...resultsFiles].reduce((n, [path, bytes]) => n + (sizes.get(path) ?? bytes.length), 0);
+    expect(await resultsBytes(off, results.jobId)).toBe(resultsTotal);
     // A small results-bucket job claims its outputs and its launcher's files together.
     const small = await dispatchJob(off);
     const smallFiles = await productOf(small);

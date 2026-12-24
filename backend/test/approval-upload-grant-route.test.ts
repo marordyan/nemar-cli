@@ -11,7 +11,7 @@
  * 0075 included), real Hono dispatch through authMiddleware + adminMiddleware
  * with a real hashed token, mirroring approve-by-id-route.test.ts. The target
  * users carry no aws_iam_username, no collaborations and no owned datasets, so
- * the revoke route's IAM and GitHub branches no-op; RESEND_API_KEY is unset
+ * the revoke route's IAM and GitHub branches no-op; the EMAIL binding is absent
  * with ENVIRONMENT="test", so the email delivery fence refuses before any
  * network call.
  */

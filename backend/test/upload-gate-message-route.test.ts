@@ -109,14 +109,14 @@ describe("the upload gate's 403 body", () => {
   test("a user who holds upload access is not stopped by this gate", async () => {
     await seedOwnerWithoutUploadAccess(1);
 
-    // No S3 credentials in the test env, so the request cannot reach a 200 and
-    // the route logs the presigning failure it hits next -- that noise in the
-    // run is expected. What matters is that the gate is behind us: neither the
-    // 403 nor the service-access body comes back.
+    // No S3 credentials in the test env, so the request cannot reach a 200: the
+    // next step, reading the bucket policy for this private dataset's entry,
+    // cannot be done, and the route logs that and refuses with its own code.
+    // That it got there shows that the gate is behind us.
     const res = await requestUploadUrls();
-    expect(res.status).not.toBe(403);
-    // Read as text: past the gate the route dies on the missing S3 credentials
-    // and Hono answers with a plain-text 500, which .json() cannot parse.
-    expect(await res.text()).not.toContain(SERVICE_ACCESS_ERROR.error);
+    expect(res.status).toBe(503);
+    const text = await res.text();
+    expect(text).not.toContain(SERVICE_ACCESS_ERROR.error);
+    expect(JSON.parse(text).code).toBe("dataset_storage_not_private");
   });
 });

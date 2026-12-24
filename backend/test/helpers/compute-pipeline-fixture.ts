@@ -8,9 +8,10 @@
  * end is `playLauncher`, whose scope and limits the lifecycle fixture states.
  */
 
-import { COMPUTE_RECIPES, recipeRequiredOutputs } from "../../../shared/compute-recipes";
+import { findRecipe, recipeRequiredOutputs } from "../../../shared/compute-recipes";
 import { PIPELINES_TAPIS_OWNER } from "../../../shared/contract/compute";
 import { GRANDFATHERED_RECIPES } from "../../../shared/contract/derivative-public-view";
+import { frozenRecipe } from "../../../test/helpers/frozen-recipes";
 import { advanceComputeJob } from "../../src/services/compute-lifecycle";
 import { pipelineKey } from "../../src/services/compute-pipeline";
 import type { Bindings } from "../../src/types/bindings";
@@ -123,13 +124,16 @@ export function setTapisExit(fx: LifecycleFixture, uuid: string, exit: number): 
   if (record) record.remoteResultInfo = String(exit);
 }
 
+/** The effective recipe used by the pipeline tests with no release pointer. */
+export const fixtureRecipe = frozenRecipe;
+
 /**
  * The registry's current `nemar-floor` tuple: its version and engine, and the engine split as a record states
  * it (`eegprep@<version>` is `{package: "eegprep", version}`). Suites that mean "whatever the registry
  * declares now" read it here rather than repeat the literals.
  */
 export const FLOOR_TUPLE = (() => {
-  const floor = COMPUTE_RECIPES.find((r) => r.name === "nemar-floor");
+  const floor = fixtureRecipe("nemar-floor");
   if (!floor) throw new Error("the registry declares no nemar-floor");
   const at = floor.engine.indexOf("@");
   return Object.freeze({
@@ -286,7 +290,7 @@ export function floorOutputs(
   path: string;
   content: string;
 }> {
-  const floor = COMPUTE_RECIPES.find((r) => r.name === "nemar-floor");
+  const floor = findRecipe("nemar-floor");
   if (!floor) throw new Error("no nemar-floor");
   const wanted = recipeRequiredOutputs(floor);
   return [

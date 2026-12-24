@@ -75,7 +75,7 @@
  * NO MAIL. Nothing here imports a mail service; the other network is Tapis, through the gateway's own submit.
  */
 
-import { COMPUTE_RECIPES, type ComputeRecipe } from "../../../shared/compute-recipes.js";
+import { RECIPE_TRAITS } from "../../../shared/compute-recipes.js";
 import { COMPUTE_PIPELINE_RUN_PER_INVOCATION } from "../../../shared/contract/compute-admin.js";
 import type { Bindings } from "../types/bindings.js";
 import {
@@ -87,8 +87,9 @@ import {
   poolOfRecipe,
   syncPipelineStamps,
 } from "./compute-pipeline.js";
-import { ComputePolicyUnreadable, getPolicy } from "./compute-policy.js";
+import { ComputePolicyUnreadable } from "./compute-policy.js";
 import { computePipelinesDispatchEnabled } from "./compute-switches.js";
+import { currentReleaseWithPolicy } from "./pipeline-release-resolve.js";
 import { isExactProduction } from "./repull-switches.js";
 
 /**
@@ -102,6 +103,10 @@ export const CRON_DISPATCH_PER_TICK = COMPUTE_PIPELINE_RUN_PER_INVOCATION;
 export const ENDS_THE_RUN: ReadonlySet<PipelineRefusal> = new Set<PipelineRefusal>([
   "compute_disabled",
   "runtime_unavailable",
+  "release_unavailable",
+  "recompute_none",
+  "release_revoked",
+  "recipe_not_in_release",
   "pipelines_account_missing",
   // No Tapis job can be submitted from this Worker, whatever the recipe or the pool.
   "tapis_unconfigured",
@@ -164,7 +169,7 @@ export async function runComputePipelineDispatchCron(
   const db = env.DB;
   try {
     result.synced = await syncPipelineStamps(env);
-    const policy = (await getPolicy(db)).policy;
+    const { policy, release } = await currentReleaseWithPolicy(env);
     // The one scan of the day's count in a tick (`PIPELINE_JOBS_TODAY_SQL` is a full table scan): every
     // recipe's room adds what this tick has dispatched to it, and `dispatchEligible` is handed the room.
     result.today = await pipelineJobsToday(db);
@@ -172,7 +177,7 @@ export async function runComputePipelineDispatchCron(
     const refusedPools = new Set<string>();
     let ended = false;
 
-    for (const recipe of COMPUTE_RECIPES) {
+    for (const recipe of RECIPE_TRAITS) {
       if (!recipe.autoDispatch) continue;
       const outcome: RecipeOutcome = {
         recipe: recipe.name,
@@ -188,6 +193,11 @@ export async function runComputePipelineDispatchCron(
       }
       if (refusedPools.has(pool)) {
         outcome.skipped = "pool_refused";
+        continue;
+      }
+      if (release.kind === "refused") {
+        outcome.stopped_by = release.word;
+        ended = true;
         continue;
       }
       // The one reading of both caps (`pipelineRoom`), shared with an administrator's run: what an
@@ -210,13 +220,17 @@ export async function runComputePipelineDispatchCron(
       // The bound of this file's own is what limits the run, and it was used up: more may be waiting.
       const cutByTick = tickLeft < dailyLeft && tickLeft < liveLeft;
 
-      const run = await dispatchEligible(env, {
-        recipe: recipe.name,
-        limit: room,
-        actor: { kind: "cron" },
-        sync: false,
-        room: caps,
-      });
+      const run = await dispatchEligible(
+        env,
+        {
+          recipe: recipe.name,
+          limit: room,
+          actor: { kind: "cron" },
+          sync: false,
+          room: caps,
+        },
+        release,
+      );
       outcome.dispatched = run.dispatched;
       outcome.stopped_by = run.stoppedBy;
       result.dispatched += run.dispatched;

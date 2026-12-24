@@ -22,10 +22,10 @@
  * the person predicate the other two mints share.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { auditLogStatement } from "../../db/audit-log";
 import { ownerMiddleware } from "../../middleware/auth";
+import { zValidator } from "../../middleware/validator";
 import {
   ADMIN_KEY_MINT_SQL,
   ADMIN_KEY_TARGET_SQL,
@@ -33,12 +33,14 @@ import {
   HTTP_STATUS_FOR_REFUSAL,
   KEY_BY_HASH_SQL,
   KEY_LIST_SQL,
+  KEY_NAME_LIVE_COUNT_SQL,
   KEY_REVOKE_BY_ID_SQL,
   KEY_ROW_BY_ID_FOR_USER_SQL,
   accountLivenessRefusal,
   buildApiKeySummary,
   deviceRefusal,
   normalizeMachineName,
+  readMintedKeyNameCount,
 } from "../../services/device-auth";
 import { revokeDocsCredentials } from "../../services/docs-auth";
 import { generateApiKey, hashApiKey } from "../../services/token";
@@ -106,13 +108,12 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
       const { apiKey, apiKeyPrefix } = generateApiKey();
       const hash = await hashApiKey(apiKey);
 
-      // Read-back INSIDE the same batch as the mint, for the same reason
-      // every other mint in this codebase does it (routes/auth-device.ts,
-      // routes/auth-keys.ts): D1 runs a batch as one transaction, so if
-      // anything after it throws, the mint was never committed.
+      // Both reads run inside the mint transaction, so they see the newly
+      // minted key. Once the batch commits, only the key row is required.
       const results = await db.batch<Record<string, unknown>>([
         db.prepare(ADMIN_KEY_MINT_SQL).bind(target.id, hash, apiKeyPrefix, name, target.id),
         db.prepare(KEY_BY_HASH_SQL).bind(hash),
+        db.prepare(KEY_NAME_LIVE_COUNT_SQL).bind(target.id, name),
       ]);
       const mintResult = results[0];
       if ((mintResult?.meta?.changes ?? 0) === 0) {
@@ -132,13 +133,14 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
           }
         | undefined;
       if (!keyRow) {
-        // Impossible inside one committed transaction: the INSERT just wrote
-        // the row this SELECT reads back by the very hash it inserted.
-        console.error(
-          `[admin-user-keys] canary: ADMIN_KEY_MINT_SQL committed for user_id=${target.id} but its read-back inside the same batch came back empty`,
-        );
-        throw new Error("admin key mint committed but its read-back was empty");
+        const message = "ADMIN_KEY_MINT_SQL committed but the same batch returned no key";
+        console.error(`[admin-user-keys] canary: ${message} (user_id=${target.id})`);
+        throw new Error(message);
       }
+      const nameLiveCount = readMintedKeyNameCount(
+        results[2]?.results?.[0]?.n,
+        `[admin-user-keys] canary: ADMIN_KEY_MINT_SQL committed for user_id=${target.id}`,
+      );
 
       await auditLogStatement(db, {
         userId: adminUser.id,
@@ -161,7 +163,7 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
         api_key: apiKey,
         // Minted for another account, so it is never the key that
         // authenticated THIS (the owner's own) request.
-        key: buildApiKeySummary(keyRow, false),
+        key: buildApiKeySummary({ ...keyRow, name_live_count: nameLiveCount }, false),
       });
     },
   );
@@ -172,7 +174,7 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
    */
   admin.get("/users/:username/keys", ownerMiddleware, async (c) => {
     c.header("Cache-Control", "no-store");
-    const username = c.req.param("username");
+    const username = c.req.param("username") as string;
     const db = c.env.DB;
 
     const target = await loadTarget(db, username);
@@ -187,6 +189,7 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
       created_at: string;
       last_used_at: string | null;
       api_key_hash: string;
+      name_live_count: number;
     }>();
 
     // Never "current": this lists the TARGET account's keys, and none of
@@ -201,7 +204,7 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
    */
   admin.delete("/users/:username/keys/:id", ownerMiddleware, async (c) => {
     c.header("Cache-Control", "no-store");
-    const username = c.req.param("username");
+    const username = c.req.param("username") as string;
     const db = c.env.DB;
     const adminUser = c.get("user");
 
@@ -210,7 +213,7 @@ export function registerUserKeyRoutes(admin: AdminRouter): void {
       return c.json({ error: "User not found" }, 404);
     }
 
-    const idParam = c.req.param("id");
+    const idParam = c.req.param("id") as string;
     if (!/^\d+$/.test(idParam)) {
       return keyNotFound(c);
     }

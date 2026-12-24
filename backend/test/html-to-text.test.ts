@@ -15,7 +15,6 @@ import {
   sendVerificationEmail,
 } from "../src/services/email";
 import { recordingBinding } from "./helpers/cloudflare-email";
-import { withFakeResend } from "./helpers/resend";
 
 describe("htmlToText", () => {
   test("drops head, style, script and comments", () => {
@@ -118,7 +117,6 @@ function staging(binding: ReturnType<typeof recordingBinding>["binding"]): Email
   return {
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
   };
 }
@@ -126,15 +124,7 @@ function staging(binding: ReturnType<typeof recordingBinding>["binding"]): Email
 describe("the text part of real mails on the Cloudflare provider", () => {
   test("the sign-in code mail carries the code, the instructions and the footer link", async () => {
     const { binding, sent } = recordingBinding();
-    await sendPasswordlessCodeEmail(
-      TO,
-      "483920",
-      "unused",
-      FROM,
-      undefined,
-      true,
-      staging(binding),
-    );
+    await sendPasswordlessCodeEmail(TO, "483920", FROM, undefined, true, staging(binding));
     const text = sent[0].text as string;
     expect(text).toContain("DEV BACKEND - NOT PRODUCTION");
     expect(text).toContain("Your NEMAR sign-in code");
@@ -149,7 +139,7 @@ describe("the text part of real mails on the Cloudflare provider", () => {
 
   test("the revocation mail reads as sentences", async () => {
     const { binding, sent } = recordingBinding();
-    await sendRevocationEmail(TO, "tester", "unused", FROM, undefined, true, staging(binding));
+    await sendRevocationEmail(TO, "tester", FROM, undefined, true, staging(binding));
     const text = sent[0].text as string;
     expect(text).toContain("Account Access Revoked\n\nHello tester,");
     expect(text).toContain("Your NEMAR account access has been revoked by an administrator.");
@@ -159,34 +149,9 @@ describe("the text part of real mails on the Cloudflare provider", () => {
   test("a verification link survives with its query string intact", async () => {
     const { binding, sent } = recordingBinding();
     const url = "https://nemar.org/verify?token=abc123&next=%2Fdashboard";
-    await sendVerificationEmail(
-      TO,
-      "tester",
-      url,
-      "unused",
-      FROM,
-      undefined,
-      true,
-      staging(binding),
-    );
+    await sendVerificationEmail(TO, "tester", url, FROM, undefined, true, staging(binding));
     const text = sent[0].text as string;
     expect(text).toContain(`Verify Email Address (${url})`);
     expect(text).toContain(url);
-  });
-
-  test("the Resend request carries no text part", async () => {
-    await withFakeResend(async (calls) => {
-      await sendPasswordlessCodeEmail(TO, "483920", "k", FROM, undefined, true, {
-        ENVIRONMENT: "development",
-        DEV_EMAIL_ALLOWLIST: "@nemar.test",
-      });
-      expect(calls.length).toBe(1);
-      expect(Object.keys(calls[0].body as object).sort()).toEqual([
-        "from",
-        "html",
-        "subject",
-        "to",
-      ]);
-    });
   });
 });

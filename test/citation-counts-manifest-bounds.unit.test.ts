@@ -5,7 +5,6 @@
  * parameter of fetchCitationManifest; nothing here reaches dashboard.nemar.org.
  */
 
-import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import {
   MAX_MANIFEST_BYTES,
@@ -13,6 +12,7 @@ import {
   fetchCitationManifest,
   syncCitationCounts,
 } from "../backend/src/services/citation-counts-sync";
+import { freshDb } from "../backend/test/helpers/d1";
 
 const SIX_MIB = 6 * 1024 * 1024;
 
@@ -157,13 +157,10 @@ describe("fetchCitationManifest bounds", () => {
 
 describe("an empty manifest result writes nothing", () => {
   test("syncCitationCounts(db, []) issues no statement and leaves the rows alone", async () => {
-    const sqlite = new Database(":memory:");
-    sqlite.exec(
-      `CREATE TABLE datasets (dataset_id TEXT NOT NULL UNIQUE, source_id TEXT,
-         num_dataset_citations INTEGER NOT NULL DEFAULT 0,
-         num_datapaper_citations INTEGER NOT NULL DEFAULT 0, sweep_stamps TEXT);
-       INSERT INTO datasets (dataset_id, num_dataset_citations, num_datapaper_citations)
-         VALUES ('nm000001', 4, 5);`,
+    const sqlite = freshDb();
+    sqlite.run(
+      `INSERT INTO datasets (dataset_id, name, owner_user_id, num_dataset_citations, num_datapaper_citations)
+         VALUES ('nm000001', 'Dataset', 1, 4, 5)`,
     );
     const statements: string[] = [];
     const db = {
@@ -178,7 +175,13 @@ describe("an empty manifest result writes nothing", () => {
     } as unknown as D1Database;
     expect(await syncCitationCounts(db, [])).toEqual({ updated: 0, skipped: 0 });
     expect(statements).toEqual([]);
-    expect(sqlite.query("SELECT * FROM datasets").all()).toEqual([
+    expect(
+      sqlite
+        .query(
+          "SELECT dataset_id, source_id, num_dataset_citations, num_datapaper_citations, sweep_stamps FROM datasets",
+        )
+        .all(),
+    ).toEqual([
       {
         dataset_id: "nm000001",
         source_id: null,

@@ -1,3 +1,4 @@
+import { CAPTURE_EMAIL } from "./helpers/cloudflare-email";
 /**
  * Real route tests for the dormant email-code sign-in: POST /auth/code/request
  * and POST /auth/code/verify refuse outside development and test.
@@ -31,7 +32,7 @@ function envFor(environment: string | undefined): Bindings {
   const env: Record<string, unknown> = {
     DB: realD1(db),
     ENCRYPTION_KEY: "route-test-encryption-key-0123456789",
-    RESEND_API_KEY: "fake-key-should-never-be-used",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR Archive <noreply@nemar.org>",
     APP_BASE_URL: APP_ORIGIN,
     WEB_SESSION_COOKIE_DOMAIN: "",

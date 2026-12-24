@@ -8,7 +8,10 @@
  * {@link PUBLIC_GATE_TTL_SECONDS}. Nothing else is cached: a private, missing or invalid answer reads
  * D1 on every request, exactly as before.
  *
- * The cached entry holds only what the gate answers (the dataset id and the word `public`). The
+ * The cached entry holds only what the gate answers: the dataset id, the word `public`, and where the
+ * dataset is stored, which every object read needs. An entry without a location this code knows, such
+ * as one written before the location was recorded, is a miss. A write that changes the location of a
+ * public dataset has to purge the gate too; none exists yet. The
  * archive columns the dataset root shows are not in it: that route keeps its own uncached read, so an
  * archive write never needs a purge.
  *
@@ -24,6 +27,12 @@
  * at all and needs no entry.
  */
 
+import {
+  type StorageRoot,
+  isStorageLocation,
+  parseStorageLocation,
+  storageRoot,
+} from "../../../shared/storage-location.js";
 import { recordFailure } from "../middleware/server-errors.js";
 import type { Bindings } from "../types/bindings.js";
 import { purgeCacheUrls } from "./cloudflare.js";
@@ -43,7 +52,8 @@ export const GATE_PURGE_ATTEMPTS = 3;
 export const GATE_PURGE_BACKOFF_MS = 250;
 
 /** The one statement the gate runs on a miss. */
-export const PUBLIC_GATE_SQL = "SELECT visibility FROM datasets WHERE dataset_id = ?";
+export const PUBLIC_GATE_SQL =
+  "SELECT visibility, storage_location FROM datasets WHERE dataset_id = ?";
 
 type GateCache = Pick<Cache, "match" | "put"> & Partial<Pick<Cache, "delete">>;
 
@@ -89,9 +99,10 @@ export function latestAliasKey(
   return origin && `${origin}/__nemar-internal/latest-alias/v1/${encodeURIComponent(datasetId)}`;
 }
 
-/** What the gate answers for a public dataset: its id, and nothing the gate did not decide. */
+/** What the gate answers for a public dataset: its id, and the root its storage keys are built on. */
 export interface PublicGate {
   dataset_id: string;
+  root: StorageRoot;
 }
 
 /** Hands work to `executionCtx.waitUntil`, so it can outlive the response. */
@@ -185,22 +196,30 @@ export async function loadPublicGate(
   const cache = key === null ? null : gateCache();
   if (cache && key) {
     const hit = await matchJson(cache, key);
-    if (hit && hit.dataset_id === datasetId && hit.visibility === "public") {
-      return { dataset_id: datasetId };
+    if (
+      hit &&
+      hit.dataset_id === datasetId &&
+      hit.visibility === "public" &&
+      isStorageLocation(hit.storage_location)
+    ) {
+      return { dataset_id: datasetId, root: storageRoot(datasetId, hit.storage_location) };
     }
   }
-  const row = await env.DB.prepare(PUBLIC_GATE_SQL).bind(datasetId).first<{ visibility: string }>();
+  const row = await env.DB.prepare(PUBLIC_GATE_SQL)
+    .bind(datasetId)
+    .first<{ visibility: string; storage_location: string }>();
   if (!row || row.visibility !== "public") return null;
+  const location = parseStorageLocation(row.storage_location);
   if (cache && key) {
     await putJson(
       cache,
       key,
-      { dataset_id: datasetId, visibility: "public" },
+      { dataset_id: datasetId, visibility: "public", storage_location: location },
       PUBLIC_GATE_TTL_SECONDS,
       defer,
     );
   }
-  return { dataset_id: datasetId };
+  return { dataset_id: datasetId, root: storageRoot(datasetId, location) };
 }
 
 /**

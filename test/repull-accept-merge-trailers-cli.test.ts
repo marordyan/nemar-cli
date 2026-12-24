@@ -11,16 +11,17 @@
  * commits onto the origin's `main` with the message it is sent, and its Git Data and Contents
  * answers are read from, and written to, the same origin. No mocks.
  *
- * The properties, each with a test that fails when its line is changed:
- *  - a merge without the trailers is refused at the release without the flag, and the dataset
- *    then fails the fresh-clone proof (`ledger-commit-not-alone`): the premise;
+ * Each property was mutated at the line that carries it and failed by a test below (audit of
+ * #2666). The fresh-clone claim covers the ledger check, and ownership is the Worker's check.
+ *  - without the flag the release refuses a merge missing the trailers, and the fresh-clone
+ *    ledger check counts that merge as a commit in which the ledger change was not alone;
  *  - with a reason, the merge is verified, accepted, the ledger line naming it is written to
  *    `main` in a commit of its own, the release goes on to `complete`, and the proof passes;
  *  - a line that could not be written leaves the acceptance recorded, the Worker refuses the
  *    release until the line is on `main`, and the next run writes it once;
- *  - a parent, a head or a tree that is not the record's, a record the automatic path opened or
- *    another administrator's, and a merge commit that is not the record's are refused, by the CLI
- *    and by the Worker on its own, and nothing is written;
+ *  - the CLI and Worker independently refuse a foreign parent or head, a mismatched tree or
+ *    merge commit, and a record the automatic path opened. The Worker refuses another
+ *    administrator's record when called by the CLI. These refusals write no acceptance or ledger;
  *  - a head or a parent enrichment moved is accepted;
  *  - the output says what this run verified and every field of what the Worker read (its head,
  *    parent and tree, whether enrichment moved them, and what the merge did to the ledger, in each
@@ -1193,6 +1194,26 @@ describe.skipIf(!awsInstalled)("a merge made outside the gate", () => {
       code: "bad-transition",
     });
     expect(acceptances()).toEqual([]);
+  });
+
+  test("a merge with an unchanged ledger reports it in both readings", async () => {
+    await w.restore(gated);
+    const row = w.row();
+    const branch = `refs/heads/${row.branch}`;
+    const ledger = await gitIn(w.fx.originRepo, ["show", `${row.base_sha}:${LEDGER}`]);
+    const head = await w.commitOnto(branch, LEDGER, ledger, "Keep the ledger as it was on main");
+    await w.mergeOnGitHub();
+    await tagged();
+    expect((await resume()).exitCode).toBe(3);
+    w.db().run("UPDATE upstream_repulls SET head_sha = ?", [head]);
+
+    const run = await accepting();
+
+    expect(run.exitCode, run.all).toBe(0);
+    expect(run.all).toContain("  - it does not touch the privacy ledger;");
+    expect(run.all).toContain("; the merge does not touch the privacy ledger;");
+    expect(acceptances()).toMatchObject([{ attestation_needed: 0 }]);
+    expect(w.ledgerWrites()).toBe(0);
   });
 
   test("a merge appending only a scrub's import line: accepted with no ledger line, said in both readings", async () => {

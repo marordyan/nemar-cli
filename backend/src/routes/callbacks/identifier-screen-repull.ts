@@ -23,6 +23,7 @@ import { isValidDatasetId } from "../../services/datasetId.js";
 import { verifyIdentifierRepullCallbackToken } from "../../services/github/callback-tokens.js";
 import {
   REPULL_SCREEN_WAITING_SQL,
+  acknowledgeAttestedRepullScreen,
   storeRepullScreenResult,
 } from "../../services/upstream-repull-screen.js";
 import type { WebhookRouter } from "../webhooks/shared.js";
@@ -102,6 +103,11 @@ export function registerIdentifierScreenRepullCallbackRoutes(webhooks: WebhookRo
       console.warn(`[identifier-screen-repull-result] ${datasetId}: result already recorded`);
       return c.json({ ok: true, dataset_id: datasetId, duplicate: true });
     }
+    const acknowledgment = await acknowledgeAttestedRepullScreen(c.env.DB, {
+      datasetId,
+      screenId: waiting.id,
+    });
+    if (acknowledgment.status === "retry") console.warn("[identifier-screen-repull-result] retry");
     // Fixed vocabulary only; the verdict is not logged.
     console.log(
       `[identifier-screen-repull-result] ${datasetId} re-pull ${waiting.repull_id} ${waiting.pr}: ${

@@ -5,16 +5,13 @@
  * queue's declared limit. Pure: no database, no Tapis.
  *
  * The figures are UNVERIFIED with the site (they come from the public user guide through the program's
- * Tapis execution system). They are pinned below as literals written out, and when a nemar-process
- * checkout is named in `NEMAR_PROCESS_DIR` they are compared with that file's `maxMemoryMB` for each
- * queue; without it that comparison SKIPS VISIBLY, except that `NEMAR_REQUIRE_PROCESS_QUEUES=1` (set by
- * the CI workflow, with the template in its sparse checkout) makes a missing checkout or file FAIL. THE LITERALS MUST MATCH
- * `deploy/tapis/systems/exec.json.tmpl` in nemarOrg/nemar-process (`batchLogicalQueues[].maxMemoryMB`).
+ * Tapis execution system). The literals below and the vendored execution-system template
+ * both hold the queue maximums (`batchLogicalQueues[].maxMemoryMB`).
  * MUTATION: drop the clamp and the cases below that name a 262,144 fail.
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PARTITIONS, type PartitionName, submitMemoryMb } from "../../shared/contract/compute";
 import { QUEUE_MAX_MEMORY_MB, submitMemoryForQueue } from "../src/services/compute-queues";
@@ -42,35 +39,16 @@ describe("the queue maximums", () => {
     expect(Object.isFrozen(QUEUE_MAX_MEMORY_MB)).toBe(true);
   });
 
-  // A checkout is optional on a developer machine (the comparison skips VISIBLY) and REQUIRED in CI:
-  // `NEMAR_REQUIRE_PROCESS_QUEUES=1` turns a missing directory or template into a failure, because the
-  // workflow sets NEMAR_PROCESS_DIR and a checkout that quietly lacked the file disabled this check once.
-  const DIR = process.env.NEMAR_PROCESS_DIR;
-  const required = process.env.NEMAR_REQUIRE_PROCESS_QUEUES === "1";
-  const template = DIR ? join(DIR, "deploy/tapis/systems/exec.json.tmpl") : null;
-  test.skipIf(template === null && !required)(
-    "NEMAR_PROCESS_DIR names a checkout that holds the execution-system template",
-    () => {
-      expect(
-        template,
-        "NEMAR_REQUIRE_PROCESS_QUEUES=1 needs NEMAR_PROCESS_DIR to name a nemar-process checkout",
-      ).not.toBeNull();
-      expect(existsSync(template ?? ""), `${template} is not there`).toBe(true);
-    },
-  );
-  test.skipIf(!required && (template === null || !existsSync(template)))(
-    "match the maxMemoryMB of every logical queue in the nemar-process execution-system template",
-    () => {
-      expect(template, "no template to compare with").not.toBeNull();
-      const system = JSON.parse(readFileSync(template as string, "utf8")) as {
-        batchLogicalQueues: Array<{ name: string; maxMemoryMB: number }>;
-      };
-      const declared = Object.fromEntries(
-        system.batchLogicalQueues.map((q) => [q.name, q.maxMemoryMB]),
-      );
-      expect(declared).toEqual(LITERALS);
-    },
-  );
+  test("match the maxMemoryMB of every logical queue in the vendored execution-system template", () => {
+    const template = join(import.meta.dir, "../../test/fixtures/nemar-process/exec.json.tmpl");
+    const system = JSON.parse(readFileSync(template, "utf8")) as {
+      batchLogicalQueues: Array<{ name: string; maxMemoryMB: number }>;
+    };
+    const declared = Object.fromEntries(
+      system.batchLogicalQueues.map((q) => [q.name, q.maxMemoryMB]),
+    );
+    expect(declared).toEqual(QUEUE_MAX_MEMORY_MB);
+  });
 });
 
 describe("submitMemoryForQueue", () => {

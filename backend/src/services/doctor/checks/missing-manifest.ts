@@ -15,13 +15,16 @@
  * so this check carries no new manifest-generation logic.
  */
 
+import { toVersionTag } from "../../../../../shared/contract/version.js";
 import { type VersionManifest, generateManifest } from "../../manifest";
 import { extractRepoName } from "../../repo-metadata";
 import { getManifest, uploadManifest } from "../../s3";
+import { loadStorageRoot, storageRootOf } from "../../storage-root.js";
 import type { CheckContext, DoctorCheck, Finding, FixResult } from "../types";
 
 interface CandidateRow {
   dataset_id: string;
+  storage_location: string;
   version: string;
   doi: string;
   github_repo: string;
@@ -40,7 +43,7 @@ const SCAN_CONCURRENCY = 5;
 async function listCandidates(ctx: CheckContext, datasetId?: string): Promise<CandidateRow[]> {
   const where = datasetId ? "AND d.dataset_id = ?" : "";
   const sql = `
-    SELECT d.dataset_id, dv.version, dv.doi, d.github_repo, d.concept_doi
+    SELECT d.dataset_id, d.storage_location, dv.version, dv.doi, d.github_repo, d.concept_doi
     FROM datasets d
     JOIN dataset_versions dv ON dv.dataset_id = d.dataset_id
     WHERE d.status = 'active'
@@ -60,7 +63,7 @@ async function partitionMissing(ctx: CheckContext, candidates: CandidateRow[]): 
     const batch = candidates.slice(i, i + SCAN_CONCURRENCY);
     const checked = await Promise.all(
       batch.map(async (row): Promise<Finding | null> => {
-        const manifest = await getManifest(ctx.s3, row.dataset_id, row.version);
+        const manifest = await getManifest(ctx.s3, storageRootOf(row), row.version);
         if (manifest !== null) return null;
         const details: MissingManifestDetails = {
           doi: row.doi,
@@ -116,7 +119,8 @@ export const missingManifestCheck: DoctorCheck = {
     // Re-check S3 immediately before write. Another caller (or a successful
     // earlier fix attempt) may have already uploaded; treat that as skipped,
     // not failed.
-    const existing = await getManifest(ctx.s3, finding.dataset_id, finding.version);
+    const root = await loadStorageRoot(ctx.db, finding.dataset_id);
+    const existing = await getManifest(ctx.s3, root, finding.version);
     if (existing !== null) {
       return { status: "skipped", message: "manifest already exists" };
     }
@@ -141,8 +145,8 @@ export const missingManifestCheck: DoctorCheck = {
     try {
       await uploadManifest(
         ctx.s3,
-        finding.dataset_id,
-        finding.version,
+        root,
+        toVersionTag(finding.version),
         JSON.stringify(manifest, null, 2),
       );
     } catch (err) {

@@ -246,7 +246,7 @@ export type OidcKeyRevokeResponse = z.infer<typeof oidcKeyRevokeResponseSchema>;
 export const oidcAccountEndRequestSchema = z.object({
   // The message names the words and never the value sent: an unknown reason is not echoed back.
   reason: z.enum(OIDC_ACCOUNT_END_NAMES, {
-    errorMap: () => ({ message: `reason must be one of: ${OIDC_ACCOUNT_END_NAMES.join(", ")}` }),
+    error: () => `reason must be one of: ${OIDC_ACCOUNT_END_NAMES.join(", ")}`,
   }),
 });
 export const OIDC_ACCOUNT_END_FIELDS: readonly string[] = Object.keys(
@@ -299,7 +299,7 @@ export const oidcLogoutDeliveriesResponseSchema = z
   .object({
     deliveries: z.array(oidcLogoutDeliveryViewSchema),
     /** How many deliveries of each status exist, whatever the filter and the limit. */
-    counts: z.record(z.number()),
+    counts: z.record(z.string(), z.number()),
   })
   .passthrough();
 export type OidcLogoutDeliveriesResponse = z.infer<typeof oidcLogoutDeliveriesResponseSchema>;

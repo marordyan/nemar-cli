@@ -49,6 +49,7 @@ import {
 } from "../src/services/publication-review";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings } from "../src/types/bindings";
+import { sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { interceptingD1, realD1 } from "./helpers/d1";
 import { SCREENED_HEAD } from "./helpers/identifier-screen";
 import { logged } from "./helpers/logs";
@@ -68,7 +69,6 @@ import {
   hookedD1,
   reportFor,
 } from "./helpers/publication-review-harness";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const h = createHarness();
 
@@ -546,7 +546,7 @@ describe("the claim", () => {
       "UPDATE publication_requests SET identifier_screen_report = json_set(identifier_screen_report, '$.head', ?) WHERE id = ?",
       [OTHER_HEAD, requestId],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await h.claim(reviewId)).body.reason).toBe("stale_head");
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
     });
@@ -1179,7 +1179,7 @@ describe("a failed submission minimum re-blocks the request", () => {
         "SELECT u.email FROM publication_requests pr JOIN users u ON u.id = pr.requested_by WHERE pr.id = ?",
       )
       .get(requestId) as { email: string };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await h.result(reviewId, { outcome: "reported", report: failing() });
       expect(sendsTo(calls, depositor.email)).toHaveLength(0);
     });
@@ -1241,7 +1241,7 @@ describe("a web approval's claim does not outlive the block it meets", () => {
     });
 
     const token = await h.tokenFor(reviewId);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await h.claim(reviewId, token)).status).toBe(200);
       await h.result(reviewId, { outcome: "reported", report: failing() }, token);
     });
@@ -1267,7 +1267,7 @@ describe("a web approval's claim does not outlive the block it meets", () => {
     h.db.run("UPDATE users SET sandbox_completed = 1 WHERE id = ?", [depositorId]);
     const depositorKey = await keyFor(depositorId, "rev_depositor");
 
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await click(clicker.key, { overrideFor: reviewId })).status).toBe(202);
       const token = await h.tokenFor(reviewId);
       await h.claim(reviewId, token);
@@ -1312,7 +1312,7 @@ describe("a web approval's claim does not outlive the block it meets", () => {
     const { requestId, reviewId } = dispatched();
     expect((await click(admin.key, { overrideFor: reviewId })).status).toBe(202);
     const token = await h.tokenFor(reviewId);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await h.claim(reviewId, token);
       await h.result(
         reviewId,
@@ -1330,7 +1330,7 @@ describe("the watchdog", () => {
     seedAdmin();
     const { reviewId } = dispatched({ minutesAgo: 45, mailed: false });
     const nonce = h.nonceOf(reviewId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await sweepPublicationReviews(h.env());
       expect(r).toEqual({ timedOut: 1, mailed: 1, errors: 0, skipped: false });
       expect(state(reviewId)).toMatchObject({ state: "unreported", nonce });
@@ -1406,7 +1406,7 @@ describe("the watchdog", () => {
     seedAdmin();
     const { requestId, reviewId } = dispatched({ claimed: true, minutesAgo: 45, mailed: false });
     const token = await h.tokenFor(reviewId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sweepPublicationReviews(h.env());
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
       expect(h.requestRow(requestId).identifier_screen_emailed_at).not.toBeNull();
@@ -1431,7 +1431,7 @@ describe("the watchdog", () => {
     seedAdmin();
     const { requestId, reviewId } = dispatched({ minutesAgo: 45, mailed: false, claimed: true });
     const token = await h.tokenFor(reviewId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(h.env(), requestId)).toBe("sent");
       expect(state(reviewId).state).toBe("dispatched");
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
@@ -1454,7 +1454,7 @@ describe("the watchdog", () => {
     const { requestId, reviewId } = dispatched({ minutesAgo: 10, mailed: true, claimed: true });
     const token = await h.tokenFor(reviewId);
     const stamp = h.requestRow(requestId).identifier_screen_emailed_at;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await h.result(
         reviewId,
         { outcome: "reported", report: reportFor(SCREENED_HEAD, false) },
@@ -1473,7 +1473,7 @@ describe("the watchdog", () => {
     const { requestId, reviewId } = dispatched({ minutesAgo: 45, mailed: true });
     const token = await h.tokenFor(reviewId);
     const stamp = h.requestRow(requestId).identifier_screen_emailed_at;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await h.result(
         reviewId,
         { outcome: "reported", report: reportFor(SCREENED_HEAD, false) },
@@ -1490,7 +1490,7 @@ describe("the watchdog", () => {
     seedAdmin();
     const { requestId, reviewId } = dispatched({ minutesAgo: 45, mailed: false });
     const token = await h.tokenFor(reviewId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sweepPublicationReviews(h.env());
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
       expect(state(reviewId).state).toBe("unreported");
@@ -1545,7 +1545,7 @@ describe("the watchdog", () => {
         );
       },
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await h.result(
         reviewId,
         { outcome: "reported", report: reportFor(SCREENED_HEAD, false) },
@@ -1618,13 +1618,13 @@ describe("the callbacks answer before the mail", () => {
   };
 
   test("a stored result answers while the mail is still being sent, and the mail follows", async () => {
-    // The job's POST has a timeout and its retry finds the token spent, so a slow Resend must not
+    // The job's POST has a timeout and its retry finds the token spent, so a slow binding must not
     // sit inside it. The result is stored before the answer; the mail finishes after it.
     seedAdmin();
     const { reviewId } = dispatched({ claimed: true, mailed: false });
     const { gate, release } = gateOf();
     h.deferred = [];
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await answersWithin(
         h.result(
           reviewId,
@@ -1653,7 +1653,7 @@ describe("the callbacks answer before the mail", () => {
     );
     const { gate, release } = gateOf();
     h.deferred = [];
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await answersWithin(h.claim(reviewId, undefined, h.env({ DB: gatedMail(gate) })));
       expect(res).toEqual({
         status: 409,
@@ -1672,7 +1672,7 @@ describe("the callbacks answer before the mail", () => {
   test("without an execution context the mail is awaited, so a harness sees it done", async () => {
     seedAdmin();
     const { reviewId } = dispatched({ claimed: true, mailed: false });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await h.result(reviewId, { outcome: "reported", report: reportFor(SCREENED_HEAD, false) });
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
     });
@@ -1684,7 +1684,7 @@ describe("the callbacks answer before the mail", () => {
       const dataset = ds(3000 + i);
       const { reviewId } = dispatched({ dataset, claimed: true, mailed: false });
       h.deferred = deferred ? [] : null;
-      await withFakeResend(
+      await withMailCapture(
         async () => {
           const res = await h.result(
             reviewId,
@@ -1697,7 +1697,7 @@ describe("the callbacks answer before the mail", () => {
           expect(res.status).toBe(200);
           expect(state(reviewId)).toMatchObject({ state: "reported" });
         },
-        { status: 500 },
+        { code: "E_INTERNAL_SERVER_ERROR" },
       );
     }
   });

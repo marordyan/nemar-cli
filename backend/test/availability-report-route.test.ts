@@ -55,48 +55,44 @@ beforeEach(async () => {
 });
 
 describe("availability-report manifest reads", () => {
-  test.each([0, 1])(
-    "signed refusal after %i successful manifest reads answers 503",
-    async (after) => {
-      const id = "nm000778";
-      const path = `/${id}/version/v1.0.0.json`;
-      db.run(
-        "INSERT INTO datasets (dataset_id, name, owner_user_id, status) VALUES (?, ?, 1, 'active')",
-        [id, id],
-      );
-      db.run(
-        "INSERT INTO dataset_versions (dataset_id, version, doi) VALUES (?, '1.0.0', '10.82901/availability-refusal')",
-        [id],
-      );
+  // The report reads its manifest once (#3300), so a refusal of that one read is the only one.
+  test("a signed refusal of the manifest read answers 503", async () => {
+    const id = "nm000778";
+    const path = `/${id}/version/v1.0.0.json`;
+    db.run(
+      "INSERT INTO datasets (dataset_id, name, owner_user_id, status) VALUES (?, ?, 1, 'active')",
+      [id, id],
+    );
+    db.run(
+      "INSERT INTO dataset_versions (dataset_id, version, doi) VALUES (?, '1.0.0', '10.82901/availability-refusal')",
+      [id],
+    );
 
-      const s3 = startS3ManifestStandin();
-      try {
-        s3.put(path, '{"files":{}}');
-        s3.put("/", "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
-        s3.setFixedStatus(path, 403, "GET", undefined, { after });
-        const res = await post(`/admin/datasets/${id}/availability-report?dry_run=1`, {
-          S3_ENDPOINT_URL: s3.url,
-          S3_BUCKET: "availability-report-fixture",
-          AWS_REGION: "us-east-1",
-          AWS_ACCESS_KEY_ID: "test-access-key",
-          AWS_SECRET_ACCESS_KEY: "test-secret-key",
-        });
-        expect(res.status).toBe(503);
-        expect(res.headers.get("Retry-After")).toBe("30");
-        expect(res.headers.get("Cache-Control")).toBe("no-store");
-        expect(await res.json()).toMatchObject({ error: "Service Unavailable" });
-        const refusal = [
-          [path, false, 403],
-          [path, true, 403],
-        ];
-        expect(s3.log.map((r) => [r.path, r.signed, r.status])).toEqual(
-          after === 0 ? refusal : [[path, false, 200], ["/", true, 200], ...refusal],
-        );
-      } finally {
-        s3.stop();
-      }
-    },
-  );
+    const s3 = startS3ManifestStandin();
+    try {
+      s3.put(path, '{"files":{}}');
+      s3.put("/", "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+      s3.setFixedStatus(path, 403, "GET", undefined, { after: 0 });
+      const res = await post(`/admin/datasets/${id}/availability-report?dry_run=1`, {
+        S3_ENDPOINT_URL: s3.url,
+        S3_BUCKET: "availability-report-fixture",
+        AWS_REGION: "us-east-1",
+        AWS_ACCESS_KEY_ID: "test-access-key",
+        AWS_SECRET_ACCESS_KEY: "test-secret-key",
+      });
+      expect(res.status).toBe(503);
+      expect(res.headers.get("Retry-After")).toBe("30");
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(await res.json()).toMatchObject({ error: "Service Unavailable" });
+      const refusal = [
+        [path, false, 403],
+        [path, true, 403],
+      ];
+      expect(s3.log.map((r) => [r.path, r.signed, r.status])).toEqual(refusal);
+    } finally {
+      s3.stop();
+    }
+  });
 });
 
 describe("POST /admin/datasets/:id/availability-report (real route, unknown dataset -> zero S3 calls)", () => {

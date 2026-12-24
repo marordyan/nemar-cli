@@ -3,6 +3,8 @@
 **Status:** accepted
 **Date:** 2026-11-03
 **Owner:** Seyed Yahya Shirazi
+**Amended by:** [A pipeline release is a manifest stored under its image digest, and the owner policy names the current one](0190-a-pipeline-release-is-a-manifest-stored-under-its-image-digest.md) (compiled version and engine expectations apply while no release is promoted, and a hold is judged against its job’s release).
+**Refined by:** [ADR 0191: nemar-process is the pipeline and nemar-compute is whatever runs it; they meet only at the result contract](0191-nemar-process-is-the-pipeline-and-nemar-compute-runs-it.md). The dispatch modules in decision 10 gain the nemar-compute role name.
 
 Epic #2005, issue #2006.
 This Architecture Decision Record (ADR) refines stage 3 of [ADR 0049](0049-compute-runs-in-the-browser-osa-owns-the-runtime-only-hpc-is-gated.md) and keeps [ADR 0040](0040-approval-is-the-single-writer-of-upload-access.md) and [ADR 0042](0042-upload-access-is-requested-once-by-the-person-who-wants-it.md) intact: compute access is its own grant, never `service_access`, and approval is a person's decision.
@@ -1351,3 +1353,46 @@ Items 1 and 4 of the D2 amendment (#2023) are corrected; their verdict stands, b
    A `true` therefore means that no global refusal applies, not that a given job will be accepted.
 
 No switch, no wrangler file and no migration changes.
+
+## Amendment 2026-12-16 (owner): first-party jobs are accounted for their result bytes and never capped
+
+Owner, 2026-12-16 (#3207): "first aprty jobs just get accouting no cap".
+A first-party job is a row with `source = 'pipeline'`: the Worker writes the word only in `dispatchPipelineJob`, for an administrator’s run or the daily dispatcher, never from a request, and no statement changes a row’s source.
+Its results claim writes `results_bytes` as every job’s does, and holds it to neither the person’s share (`maxStoredBytesPerPerson`) nor the platform total (`maxStoredBytesTotal`), which applied to it through the pipelines service account until production floors were refused `results_quota_exceeded` on 2026-12-16.
+Its bytes are in neither sum that holds another job, so NEMAR’s own products never use up a person’s share or the total people and partners are held to.
+Every other limit applies to it as before: the file count, the per-file maximum, each launcher file’s cap and the per-job bound (`maxJobBytes`, plus the stamp’s signal bytes for a signal recipe).
+Nothing bounds first-party result bytes in total now; the results retention still expires them, and `nemar admin compute status` shows the first-party total beside everyone else’s.
+No job is refused before it runs for its expected result bytes: no request states one.
+
+The daily dispatcher remains Tapis-only. See [A job names its executor and its accounting class, and a workstation runner pulls its work](0121-a-job-names-its-executor-and-its-accounting-class-and-a-workstation-runner-pulls-its-work.md#amendment-the-runner-queue-2026-12-owner-2026-12-17-3268) for the separately switched production runner feed.
+
+## Amendment 2026-12-17: pin the provider contract in CI
+
+`test/fixtures/nemar-process-pin.json` now names the nemar-process commit CI checks out for the observer contract, execution-system template and recipe sources.
+`NEMAR_REQUIRE_PROCESS_PIN=1` requires the checkout at that commit and verifies the vendored contracts against its Git blobs.
+
+## Amendment 2026-12-18: bound retries after platform interruptions
+
+When an authenticated runner reports a service stop as `runtime_error` with detail `runner_stopping`,
+the pipeline stamp ends as `runner_interrupted`.
+A launcher code with any other detail declared for that code and attributed to the platform stamps
+`platform_failure` unless the code is a consumed-failure word.
+Consumed-failure codes, `image_missing`, and `image_unverified` retain their explicit stamp words.
+Other failures keep their existing stamp classification, and the job keeps its own code and detail.
+
+The consumed-failure rule of the 2026-11-06 review fixes still applies.
+A charged job with a `platform_failure` stamp counts toward the dataset cooldown and cap, as do the
+existing consumed-failure words such as `tapis_record_lost`.
+An uncharged `platform_failure` and a `runner_interrupted` do not consume dataset attempts.
+Runner jobs settle at zero.
+
+The runner feed and `--eligible` wait one hour after a `runner_interrupted`, `platform_failure` or
+`runner_lost` stamp before considering the same dataset version, recipe version, engine and input.
+Five such stamps hold that tuple from automatic dispatch.
+An administrator can dispatch the dataset by name, and a different dataset version starts with its
+own history.
+The grid marks a tuple on retry hold as `held` at the current dataset and recipe versions; otherwise an ended
+`runner_interrupted` or `platform_failure` run shows as `interrupted`.
+Coverage trends count those two words separately from failures.
+
+The runner's shutdown signal is described in [A job names its executor and its accounting class, and a workstation runner pulls its work](0121-a-job-names-its-executor-and-its-accounting-class-and-a-workstation-runner-pulls-its-work.md#amendment-2026-12-18-a-runner-service-stop-is-a-platform-interruption).

@@ -19,7 +19,10 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { availabilityReportSweepCandidateQuery } from "../src/services/availability-report";
+import {
+  AVAILABILITY_REPORT_STAMP_SQL,
+  availabilityReportSweepCandidateQuery,
+} from "../src/services/availability-report";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "../src/db/migrations");
 
@@ -91,9 +94,11 @@ describe("availability_report_at stamp (0061, collapsed by 0073)", () => {
     const db = freshDb();
     seedDataset(db, "nm000001"); // never swept
     seedDataset(db, "nm000002"); // will be stamped
-    db.prepare(
-      "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.availability_report_at', datetime('now')) WHERE dataset_id = ?",
-    ).run("nm000002");
+    db.prepare(AVAILABILITY_REPORT_STAMP_SQL).run(
+      "1.0.0",
+      JSON.stringify(["10.82901/nemar.nm000002.v1.0.0", null]),
+      "nm000002",
+    );
     const candidates = db.prepare(availabilityReportSweepCandidateQuery(false)).all(50) as {
       dataset_id: string;
     }[];

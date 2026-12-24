@@ -50,9 +50,13 @@ import { normalizeDoiKey } from "./never-data-paper.js";
  * SourceDatasets DOI equal to a non-NEMAR DatasetDOI kept, the same ADR, amendment of 2026-11-28);
  * version 8: an OSF ProjectComponent read like an OSF project, and an InC/1.0 rights statement
  * beside a copyright-based license dropped, ADR 0139 decision 7, amendment of 2026-12-12;
+ * version 9: a figshare collection of up to 100 members read whole (two pages of 100, the second
+ * must be empty), its members read at most 8 at a time and judged in list order, and a data-like
+ * figshare article with no figshare license completed from its DataCite `rightsList` only when
+ * every entry is a recognized license, ADR 0139 decision 7, amendment of 2026-12-14 (#2880, #2949);
  * the cache key carries it, so a record of an older version is never served.
  */
-export const RESOLVER_VERSION = "license-lineage/8";
+export const RESOLVER_VERSION = "license-lineage/9";
 
 /** The User-Agent of every registry request. It carries no contact details on purpose. */
 export const LICENSE_CHECK_USER_AGENT = "nemar-license-check/1";
@@ -88,13 +92,18 @@ export const LINEAGE_RETRY: RetryPolicy = { attempts: 3, backoffMs: [250, 1_000]
 export const MAX_RETRY_AFTER_MS = 2_000;
 
 /**
- * The most requests one lineage makes, retries included. The first attempts of {@link MAX_SOURCES}
- * sources need about 30 (three registries or repository calls each; an OSF node with a license
- * file needs five, a Kaggle dataset three); the rest is for retries, and
- * a request past it is a failed fetch, never a verdict. Far below the Worker's subrequest limit, so
- * the review inputs route's GitHub reads still fit beside it.
+ * The most requests one lineage makes, retries included. A figshare collection of up to
+ * {@link MAX_COLLECTION_MEMBERS} members sets the ceiling (amendment of 2026-12-14): its first
+ * reads are at most 203 (its DataCite record, two list pages, 100 members, and one DataCite read
+ * for each member figshare gives no license, which shares this budget), and the other sources and
+ * the retries keep the 60 they had (the first attempts of {@link MAX_SOURCES} sources need about
+ * 30 (three registries or repository calls each, an OSF node with a license file five, a Kaggle
+ * dataset three), the rest for retries), so 263, rounded up to 300. A request past it is a failed
+ * fetch, never a verdict (a lineage that runs out is `unresolved`). Still far below the Worker's
+ * subrequest limit (`SUBREQUESTS_PER_INVOCATION`, 10,000), so the review inputs route's GitHub
+ * reads still fit beside it.
  */
-export const LINEAGE_FETCH_BUDGET = 60;
+export const LINEAGE_FETCH_BUDGET = 300;
 
 /**
  * No retry starts once it could end later than this after the lineage began: the review job waits
@@ -2138,8 +2147,15 @@ export function isOsfProject(doi: string, resourceType: unknown): boolean {
 /** A figshare collection DOI (`10.6084/m9.figshare.c.6979581.v1`) and its collection id. */
 const FIGSHARE_COLLECTION_DOI = /^10\.6084\/m9\.figshare\.c\.(\d+)(?:\.v\d+)?$/;
 
-/** The most members of a figshare collection read; a larger collection is not judged. */
-export const MAX_COLLECTION_MEMBERS = 10;
+/**
+ * The most members of a figshare collection read whole (amendment of 2026-12-14, #2880): the list
+ * is two pages of this size, and a collection with more members (a non-empty second page) is not
+ * judged. It also sets each page's `page_size`.
+ */
+export const MAX_COLLECTION_MEMBERS = 100;
+
+/** The most member reads in flight at once, so a full collection is bounded in time too. */
+const MAX_MEMBER_READS_IN_FLIGHT = 8;
 
 /** A record that was read but whose license is not known: the source is `unresolved`, never cached. */
 /**
@@ -2164,12 +2180,39 @@ function unknownLicense(
 }
 
 /**
+ * Map over `items` with at most `limit` calls in flight, returning the results in the items'
+ * order so the caller judges them in list order (amendment of 2026-12-14).
+ */
+async function mapInFlight<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) {
+      results[i] = await fn(items[i]);
+    }
+  };
+  const workers = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+  return results;
+}
+
+/**
  * A DataCite `Collection` (ADR 0139 decision 7, amendment of 2026-11-27): a collection's own rights
  * are not its members' (`10.6084/m9.figshare.c.6979581.v1` declares CC BY 4.0 on DataCite while
- * its one member is CC0), so they are never used. A figshare collection is judged by its members'
- * licenses, read from figshare's API, the most restrictive winning; a collection with no member,
- * more than {@link MAX_COLLECTION_MEMBERS}, or a member whose license cannot be read is
- * `unresolved`. Any other collection is `unresolved`: an administrator decides.
+ * its one member is CC0), so they are never used. A figshare collection of up to
+ * {@link MAX_COLLECTION_MEMBERS} members is judged by its members' licenses (amendment of
+ * 2026-12-14, #2880), read from figshare's API in two pages of that size: the first holds the
+ * members, the second must be empty, or the collection has more members than are read and is
+ * `unresolved`. Each member is read like a figshare article (its figshare license, or its DataCite
+ * `rightsList` when figshare gives none), at most {@link MAX_MEMBER_READS_IN_FLIGHT} at a time, and
+ * judged in list order, the most restrictive winning; a failed page or member read, a page that is
+ * not a list, a member without an integer id, a member whose license cannot be read, and a
+ * collection with no member are all `unresolved`. Any other collection is `unresolved`: an
+ * administrator decides.
  */
 async function resolveCollection(
   doi: string,
@@ -2187,45 +2230,153 @@ async function resolveCollection(
       evidence_url: dcUrl,
     });
   }
-  const listUrl = `${o.bases.figshare}/v2/collections/${fs[1]}/articles?page_size=${MAX_COLLECTION_MEMBERS + 1}`;
+  const baseUrl = `${o.bases.figshare}/v2/collections/${fs[1]}/articles`;
+  const pageUrl = (page: number) => `${baseUrl}?page_size=${MAX_COLLECTION_MEMBERS}&page=${page}`;
   const base = {
     id: doi,
     resolver: "figshare" as const,
     resource_type: "Collection",
     ...described,
-    evidence_url: listUrl,
+    evidence_url: pageUrl(1),
   };
-  const list = await o.get(listUrl);
-  if (list.kind === "failed") return failedRecord(doi, list.status, listUrl);
-  if (list.kind === "absent") return failedRecord(doi, "not_found", listUrl);
-  if (!Array.isArray(list.body)) return failedRecord(doi, "unparseable", listUrl);
-  const ids = list.body.map((m) => (isRecord(m) && Number.isInteger(m.id) ? Number(m.id) : null));
-  if (ids.length === 0 || ids.length > MAX_COLLECTION_MEMBERS) return unknownLicense(base);
-  if (ids.some((id) => id === null)) return failedRecord(doi, "unparseable", listUrl);
+  const ids: number[] = [];
+  for (const page of [1, 2]) {
+    const listUrl = pageUrl(page);
+    const list = await o.get(listUrl);
+    if (list.kind === "failed") return failedRecord(doi, list.status, listUrl);
+    if (list.kind === "absent") return failedRecord(doi, "not_found", listUrl);
+    if (!Array.isArray(list.body)) return failedRecord(doi, "unparseable", listUrl);
+    if (page === 2) {
+      // The second page must be empty; any member on it means more than MAX_COLLECTION_MEMBERS.
+      if (list.body.length > 0) return unknownLicense(base);
+      break;
+    }
+    for (const m of list.body) {
+      if (!isRecord(m) || !Number.isInteger(m.id)) return failedRecord(doi, "unparseable", listUrl);
+      ids.push(Number(m.id));
+    }
+    // No member, or a server that ignored page_size and returned more than one page's worth.
+    if (ids.length === 0 || ids.length > MAX_COLLECTION_MEMBERS) return unknownLicense(base);
+  }
+  const members = await mapInFlight(ids, MAX_MEMBER_READS_IN_FLIGHT, (id) =>
+    resolveCollectionMember(id, o),
+  );
   const values: NormalizedLicenseValue[] = [];
   const raws: string[] = [];
   const entries: Array<DeclaredLicense | null> = [];
-  for (const id of ids as number[]) {
-    const url = `${o.bases.figshare}/v2/articles/${id}`;
-    const got = await o.get(url);
-    if (got.kind === "failed") return failedRecord(doi, got.status, url);
-    if (got.kind === "absent") return failedRecord(doi, "not_found", url);
-    const lic = isRecord(got.body) ? got.body.license : null;
-    if (!isRecord(lic)) return unknownLicense(base);
-    const texts = [lic.url, lic.name].filter(
-      (t): t is string => typeof t === "string" && t.trim() !== "",
-    );
-    if (texts.length === 0) return unknownLicense(base);
+  for (const m of members) {
+    // Judge in list order, so the first member that cannot be read names the cause.
+    if (m.kind === "failed") return failedRecord(doi, m.status, m.url);
+    if (m.kind === "unknown") return unknownLicense(base);
+    values.push(...m.values);
+    raws.push(...m.raws);
+    entries.push(...m.declared);
+  }
+  return { ...withLicense(base, values, raws, true, declaredList(entries)), parts: values };
+}
+
+/** One member's license(s), or the reason the collection cannot be judged from it. */
+type MemberLicense =
+  | {
+      kind: "licensed";
+      values: NormalizedLicenseValue[];
+      raws: string[];
+      declared: DeclaredLicense[];
+    }
+  | { kind: "unknown" }
+  | { kind: "failed"; status: SourceStatus; url: string };
+
+/** Result of reading a record's DataCite `rightsList` when figshare omits its own license. */
+type DataciteRightsFallback =
+  | { kind: "failed"; status: SourceStatus; url: string }
+  | { kind: "unknown" }
+  | {
+      kind: "licensed";
+      url: string;
+      values: NormalizedLicenseValue[];
+      raws: string[];
+      declared: DeclaredLicense[];
+    };
+
+/**
+ * Read a record's DataCite `rightsList` as a fallback when figshare omits its own license.
+ * Returns `licensed` only when every entry `dataciteLicenses` keeps is a recognized license.
+ */
+async function readDataciteRights(doi: string, o: FetchContext): Promise<DataciteRightsFallback> {
+  const dcUrl = `${o.bases.datacite}/dois/${encodeURIComponent(doi)}`;
+  const dcGot = await o.get(dcUrl);
+  if (dcGot.kind === "failed") return { kind: "failed", status: dcGot.status, url: dcUrl };
+  if (dcGot.kind === "ok") {
+    const dcData = isRecord(dcGot.body) && isRecord(dcGot.body.data) ? dcGot.body.data : null;
+    const dcAttr = dcData && isRecord(dcData.attributes) ? dcData.attributes : null;
+    if (!dcAttr) return { kind: "failed", status: "unparseable", url: dcUrl };
+    const dcLic = dataciteLicenses(dcAttr.rightsList);
+    if (
+      dcLic.values.length > 0 &&
+      dcLic.values.every((v) => v.license !== "other" && v.license !== "none")
+    ) {
+      return {
+        kind: "licensed",
+        url: dcUrl,
+        values: dcLic.values,
+        raws: dcLic.raws,
+        declared: dcLic.declared,
+      };
+    }
+  }
+  return { kind: "unknown" };
+}
+
+/**
+ * One figshare collection member's license, read as a figshare article has always been (its
+ * `license`, the collection's own rights never standing in for it); when figshare gives no license,
+ * the member is completed from its DataCite `rightsList`, used only when every entry
+ * `dataciteLicenses` keeps is a recognized license (none `other` or `none`), with the lineage's
+ * retries (amendment of 2026-12-14, #2949). A read that fails (5xx, timeout, 404, a body that is
+ * not a record) is a failed read, so the collection is asked again; a member with no usable
+ * license is `unknown`, so the collection is `unresolved`.
+ */
+async function resolveCollectionMember(id: number, o: FetchContext): Promise<MemberLicense> {
+  const url = `${o.bases.figshare}/v2/articles/${id}`;
+  const got = await o.get(url);
+  if (got.kind === "failed") return { kind: "failed", status: got.status, url };
+  if (got.kind === "absent") return { kind: "failed", status: "not_found", url };
+  const a = isRecord(got.body) ? got.body : null;
+  const lic = a && isRecord(a.license) ? a.license : null;
+  const texts = lic
+    ? [lic.url, lic.name].filter((t): t is string => typeof t === "string" && t.trim() !== "")
+    : [];
+  if (texts.length > 0) {
     let value = normalizeLicense(texts[0]);
     for (const t of texts.slice(1)) {
       if (value.license !== "other") break;
       value = normalizeLicense(t);
     }
-    values.push(value);
-    raws.push(texts[0]);
-    entries.push(declared(lic.name, lic.url));
+    return {
+      kind: "licensed",
+      values: [value],
+      raws: [texts[0]],
+      declared: declaredList([declared(lic?.name, lic?.url)]),
+    };
   }
-  return { ...withLicense(base, values, raws, true, declaredList(entries)), parts: values };
+  const doi =
+    a && typeof a.doi === "string" && /^10\.\d{4,9}\//.test(a.doi.trim())
+      ? normalizeDoiKey(a.doi)
+      : null;
+  if (doi !== null) {
+    const dc = await readDataciteRights(doi, o);
+    if (dc.kind === "failed") return dc;
+    if (dc.kind === "licensed") {
+      return {
+        kind: "licensed",
+        values: dc.values,
+        raws: dc.raws,
+        declared: dc.declared,
+      };
+    }
+    // A 404, or a record with no recognized license: unknown, as a member with no license is.
+  }
+  return { kind: "unknown" };
 }
 
 /** The DOI prefix of PLOS, whose policy puts supplementary files under the article's CC BY. */
@@ -2387,7 +2538,28 @@ async function resolveFigshareArticle(
     (t): t is string => typeof t === "string" && t.trim() !== "",
   );
   if (texts.length === 0) {
-    return dataLike ? unknownLicense(described) : withLicense(described, [], [], false, []);
+    if (!dataLike) return withLicense(described, [], [], false, []);
+    // A data-like figshare article with no license on figshare is completed from the DataCite
+    // record of the DOI figshare gives, once, with the lineage's retries (#2949, amendment of
+    // 2026-12-14). Its `rightsList` is used only when every entry `dataciteLicenses` keeps is a
+    // recognized license (none reads `other` or `none`): an `InC/1.0` notice, an unrecognized
+    // text and an empty list leave the source unresolved. A record DataCite does not hold (404),
+    // and a record whose DOI is not registered, stay unresolved as before; a failed read (a 5xx,
+    // a timeout, a body that is not a record) is a failed read, never cached, asked again next run.
+    if (doi !== fallbackId) {
+      const dc = await readDataciteRights(doi, o);
+      if (dc.kind === "failed") return failedRecord(doi, dc.status, dc.url);
+      if (dc.kind === "licensed") {
+        return withLicense(
+          { ...described, evidence_url: dc.url },
+          dc.values,
+          dc.raws,
+          dataLike,
+          dc.declared,
+        );
+      }
+    }
+    return unknownLicense(described);
   }
   let value = normalizeLicense(texts[0]);
   for (const t of texts.slice(1)) {

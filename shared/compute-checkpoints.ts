@@ -35,6 +35,7 @@ import {
   type ProgressCheckpointCounts,
   type ProgressFailure,
 } from "./contract/compute-progress.js";
+import { PIPELINE_INTERRUPTION_WORDS } from "./contract/compute-stamp.js";
 import { QUALITY_RELATIVE_LOCATION_SOURCE } from "./contract/quality-route.js";
 
 // --- The recordings table -------------------------------------------------------------------------
@@ -439,6 +440,7 @@ export const PIPELINE_RUN_STATUSES = [
   "stalled",
   "finished",
   "failed",
+  "interrupted",
 ] as const;
 export type PipelineRunStatus = (typeof PIPELINE_RUN_STATUSES)[number];
 
@@ -460,7 +462,7 @@ export const STALLABLE_JOB_STATES: readonly ComputeState[] = ["submitted", "queu
  * What a run shows, from its stamp, its job and its last report. Never stored: it is worked out each time
  * it is read, and `PIPELINE_STALLED_SQL` in the backend states the same rule.
  *
- * - An ended stamp: `finished` or `failed`. A dispatched stamp whose job is terminal: the job's end.
+ * - An ended stamp: `finished`, `interrupted` or `failed`. A dispatched stamp whose job is terminal: the job's end.
  * - `stalled`: an `unreported` job, or a `submitted`, `queued` or `running` job whose last report is
  *   older than {@link PIPELINE_STALLED_SECONDS}. A job that never reported is never stalled (it may not
  *   follow the contract, ADR 0134 decision 8), and an `archiving` job is uploading, so `running`.
@@ -468,6 +470,7 @@ export const STALLABLE_JOB_STATES: readonly ComputeState[] = ["submitted", "queu
  */
 export function pipelineRunStatus(input: {
   stampState: PipelineStampState;
+  stampCode: string | null;
   jobState: ComputeState | null;
   /** Seconds since the epoch of the last report, or null. */
   reportedAt: number | null;
@@ -475,6 +478,11 @@ export function pipelineRunStatus(input: {
   now: number;
 }): PipelineRunStatus {
   if (input.stampState === "succeeded") return "finished";
+  if (
+    input.stampState === "failed" &&
+    (PIPELINE_INTERRUPTION_WORDS as readonly string[]).includes(input.stampCode ?? "")
+  )
+    return "interrupted";
   if (input.stampState === "failed" || input.stampState === "refused") return "failed";
   const job = input.jobState;
   if (job === "finished") return "finished";
@@ -497,7 +505,7 @@ export function pipelineRunStatus(input: {
 // --- The admin grid ----------------------------------------------------------------------------------
 
 /** What a dataset's row in the admin grid shows: its run's status, or `not_started` when it has none. */
-export type PipelineGridStatus = "not_started" | PipelineRunStatus;
+export type PipelineGridStatus = "not_started" | PipelineRunStatus | "held";
 
 /**
  * The mark of one cell of the admin grid (a dataset's run at one checkpoint), declared once so the CLI and
@@ -513,13 +521,15 @@ export const PIPELINE_CELL_MARKS = [
   "passed",
   "failed",
   "skipped",
+  "interrupted",
+  "held",
 ] as const;
 export type PipelineCellMark = (typeof PIPELINE_CELL_MARKS)[number];
 
 /**
  * The mark of a cell, in this order:
  *
- * 1. a dataset with no run: `not_started`;
+ * 1. a dataset with no run: `not_started`; a platform interruption: `interrupted`; a retry hold: `held`;
  * 2. a COMPLETE cell (its counts sum to its total, and the total is above zero or the run has ended):
  *    `failed` when any recording failed there, `passed` when all passed, otherwise `skipped`;
  * 3. an incomplete or missing cell of a live run (`waiting`, `running`, `stalled`): the run's status;
@@ -542,7 +552,7 @@ export function pipelineCellMark(input: {
   hasJob?: boolean;
 }): PipelineCellMark {
   const { status, counts } = input;
-  if (status === "not_started") return "not_started";
+  if (status === "not_started" || status === "interrupted" || status === "held") return status;
   const ended = status === "finished" || status === "failed";
   if (
     counts !== null &&

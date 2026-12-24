@@ -5,7 +5,7 @@
  * carry the lease's guarantee are the ones run here, through the real service functions with only
  * the database swapped: the `UPDATE ... RETURNING` lease with its correlated `EXISTS` over
  * `publication_reviews` and its `json_extract` of the screened head, the watchdog's unmailed
- * query with the same clause, and the review's read for the mail's section. Resend is the shared
+ * query with the same clause, and the review's read for the mail's section. The EMAIL binding is the shared
  * capture; nothing leaves the machine.
  *
  * Real D1 enforces the foreign key from `publication_requests.requested_by` to `users`, which
@@ -23,10 +23,10 @@ import {
 } from "../src/services/identifier-screen";
 import { sqliteInstant } from "../src/services/publication-review-rows";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { SCREENED_HEAD, cleanScreenReportBody } from "./helpers/identifier-screen";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
-import { asSend, withFakeResend } from "./helpers/resend";
 
 const DATASET = "nm000471";
 const OTHER_HEAD = "f".repeat(40);
@@ -34,7 +34,6 @@ const OTHER_HEAD = "f".repeat(40);
 /** A request whose screen reported clean five or more minutes ago and whose mail has not gone out. */
 async function seededD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   await d1
     .prepare(
       `INSERT INTO users (id, username, email, password_hash, status, role, email_verified)
@@ -58,7 +57,7 @@ function env(d1: D1Database, reviewOn = true): Bindings {
   return {
     DB: d1,
     ENVIRONMENT: "production",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     PUBLICATION_REVIEW_ENABLED: reviewOn ? "1" : undefined,
   } as Bindings;
@@ -111,7 +110,7 @@ describe("the review's lease on D1", () => {
     async () => {
       const d1 = await seededD1();
       await dispatchedReview(d1, { minutesAgo: 2 });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await unmailedIds(d1, true)).toEqual([]);
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("not-claimed");
         expect(await mailState(d1)).toEqual({ emailed: null, claimed: null });
@@ -123,7 +122,7 @@ describe("the review's lease on D1", () => {
           .run();
         expect(await unmailedIds(d1, true)).toEqual([1]);
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("sent");
-        const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+        const sends = calls;
         expect(sends).toHaveLength(1);
         expect(sends[0].html).toContain("Publication review: action required");
         expect((await mailState(d1))?.emailed).not.toBeNull();
@@ -174,10 +173,10 @@ describe("the review's lease on D1", () => {
       const d1 = await seededD1();
       await dispatchedReview(d1, { head: OTHER_HEAD });
       await dispatchedReview(d1, { anonymous: 1 });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await unmailedIds(d1, true)).toEqual([1]);
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("sent");
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+        expect(calls).toHaveLength(1);
       });
     },
     MINIFLARE_RESET_BUDGET_MS,
@@ -189,9 +188,9 @@ describe("the review's lease on D1", () => {
       const d1 = await seededD1();
       await dispatchedReview(d1, { minutesAgo: 2 });
       expect(await unmailedIds(d1, false)).toEqual([1]);
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await notifyAdminsOfScreen(env(d1, false), 1)).toBe("sent");
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+        expect(calls).toHaveLength(1);
       });
     },
     MINIFLARE_RESET_BUDGET_MS,
@@ -207,10 +206,10 @@ describe("the review's lease on D1", () => {
           "UPDATE publication_requests SET status = 'blocked', block_reason = 'min_requirements_failed' WHERE id = 1",
         )
         .run();
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await unmailedIds(d1, true)).toEqual([1]);
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("sent");
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+        expect(calls).toHaveLength(1);
       });
     },
     MINIFLARE_RESET_BUDGET_MS,
@@ -221,7 +220,7 @@ describe("the review's lease on D1", () => {
     async () => {
       const d1 = await seededD1();
       await dispatchedReview(d1, { minutesAgo: 2 });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect((await sweepIdentifierScreens(env(d1))).emailed).toBe(0);
         await d1
           .prepare(
@@ -231,7 +230,7 @@ describe("the review's lease on D1", () => {
           )
           .run();
         expect((await sweepIdentifierScreens(env(d1))).emailed).toBe(1);
-        const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+        const sends = calls;
         expect(sends).toHaveLength(1);
         expect(sends[0].html).toContain("The review could not run");
       });

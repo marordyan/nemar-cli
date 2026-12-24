@@ -153,3 +153,9 @@ and migrates an existing file an older build left at `conf`'s default file mode 
 - Migration 0078 (`orcid_link_intents`) -- the precedent for a short-lived,
   single-use table over a stateless signed token.
 - Migration 0081 (`device_codes`).
+
+## Amendment (2026-12, one SQL time rule)
+
+[`backend/src/lib/sql-time.ts`](../../backend/src/lib/sql-time.ts) defines how to write an expiry compared with SQLite's `datetime('now')`.
+SQL computes the expiry from its own clock, or `toSqlDatetime` formats the shared UTC instant when it also travels outside the database, as in the signed ORCID link state.
+The `auth_expiry_format` migration normalized stored UTC ISO expiries in `auth_codes` and `orcid_link_intents`.

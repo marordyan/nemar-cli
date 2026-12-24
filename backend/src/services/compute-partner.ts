@@ -52,6 +52,7 @@ import {
   jobIdForHold,
 } from "../../../shared/contract/compute-partner.js";
 import { COMPUTE_JOB_ID_RE, type ComputePolicy } from "../../../shared/contract/compute.js";
+import { toSqlDatetime } from "../lib/sql-time.js";
 import type { Bindings } from "../types/bindings.js";
 import {
   ACCOUNT_LIVE_COUNT_SQL,
@@ -189,7 +190,7 @@ export async function effectiveCaps(
 /** A time as the database writes its own, `minutes` after another. */
 export function plusMinutes(sqlTime: string, minutes: number): string {
   const ms = Date.parse(`${sqlTime.replace(" ", "T")}Z`) + minutes * 60_000;
-  return new Date(ms).toISOString().slice(0, 19).replace("T", " ");
+  return toSqlDatetime(ms);
 }
 
 /**

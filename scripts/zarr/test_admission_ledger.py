@@ -220,6 +220,7 @@ class TestSleepUnlocked(LedgerTestCase):
         a, b = Ledger(self.root, pid=1001), Ledger(self.root, pid=1002)
         took = []
         with a.exclusive():
+
             def other():
                 with b.exclusive(timeout=2.0):
                     took.append(time.monotonic())
@@ -376,8 +377,11 @@ class TestPeers(LedgerTestCase):
 
     def test_an_unreadable_document_is_removed_not_trusted(self):
         os.makedirs(self.root)
-        for name, body in (("4001.json", "{not json"), ("4002.json", "[]"),
-                           ("4003.json", json.dumps({"pid": 4003, "reservations": 7}))):
+        for name, body in (
+            ("4001.json", "{not json"),
+            ("4002.json", "[]"),
+            ("4003.json", json.dumps({"pid": 4003, "reservations": 7})),
+        ):
             with open(os.path.join(self.root, name), "w") as fh:
                 fh.write(body)
         me = Ledger(self.root, pid=os.getpid())
@@ -393,8 +397,12 @@ class TestPeers(LedgerTestCase):
         me = Ledger(self.root, pid=os.getpid())
         with me.exclusive():
             self.assertEqual(me.peers(), [])
-        self.assertTrue(all(os.path.exists(os.path.join(self.root, n))
-                            for n in ("README", "notes.json", "notes.json.tmp")))
+        self.assertTrue(
+            all(
+                os.path.exists(os.path.join(self.root, n))
+                for n in ("README", "notes.json", "notes.json.tmp")
+            )
+        )
 
     def test_others_in_flight_means_a_reservation_not_just_a_file(self):
         child = self.live_process()
@@ -459,8 +467,9 @@ class TestOutstanding(LedgerTestCase):
 class TestStarvation(LedgerTestCase):
     def setUp(self):
         super().setUp()
-        self.addCleanup(setattr, admission_ledger, "STARVATION_SECONDS",
-                        admission_ledger.STARVATION_SECONDS)
+        self.addCleanup(
+            setattr, admission_ledger, "STARVATION_SECONDS", admission_ledger.STARVATION_SECONDS
+        )
         admission_ledger.STARVATION_SECONDS = 1800.0
 
     def waiting_peer(self, since, blocked_by=None):
@@ -633,8 +642,12 @@ class TestReadingThePeers(LedgerTestCase):
         with open(path, "w") as fh:
             json.dump(
                 {
-                    "v": 1, "pid": driver.pid, "start": None, "track_dir": track,
-                    "waiting_since": None, "blocked_by": [],
+                    "v": 1,
+                    "pid": driver.pid,
+                    "start": None,
+                    "track_dir": track,
+                    "waiting_since": None,
+                    "blocked_by": [],
                     "reservations": {"1": {"ram": 7, "scratch": 9, "paths": []}},
                 },
                 fh,
@@ -660,8 +673,14 @@ class TestReadingThePeers(LedgerTestCase):
         os.makedirs(self.root, exist_ok=True)
         with open(os.path.join(self.root, f"{driver.pid}.json"), "w") as fh:
             json.dump(
-                {"v": 1, "pid": driver.pid, "start": None, "track_dir": track,
-                 "waiting_since": None, "reservations": {}},
+                {
+                    "v": 1,
+                    "pid": driver.pid,
+                    "start": None,
+                    "track_dir": track,
+                    "waiting_since": None,
+                    "reservations": {},
+                },
                 fh,
             )
         me = Ledger(self.root, pid=os.getpid())
@@ -810,8 +829,7 @@ class TestSeveralDriversShareOneBudget(LedgerTestCase):
         # what `peers()` shows it IS everything in flight, and the cap is exact.
         procs = [
             subprocess.Popen(
-                [sys.executable, "-c", self.WORKER, here, self.root, events,
-                 str(self.CAP), "25"]
+                [sys.executable, "-c", self.WORKER, here, self.root, events, str(self.CAP), "25"]
             )
             for _ in range(5)
         ]

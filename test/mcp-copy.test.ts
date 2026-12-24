@@ -41,9 +41,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type CatalogApi, serveCatalogApi } from "../backend/test/helpers/catalog-api";
 import { freshDb } from "../backend/test/helpers/d1";
+import { readWindowOutputSchema } from "../shared/contract/mcp";
 import type { ZarrIndex } from "../shared/contract/zarr-index";
 import type { RecordingToolDeps } from "../shared/mcp/deps";
 import type { IndexReadResult } from "../shared/mcp/index-reader";
+import { readWindowOutputSchema4 } from "../shared/mcp/schemas";
 import { readWindowTool } from "../shared/mcp/tools/read-window";
 import { publicCatalogSource } from "../src/lib/mcp/catalog-source";
 import { dataRootCopySource } from "../src/lib/mcp/copy-source";
@@ -141,6 +143,38 @@ const temp = (prefix: string): string => {
 /** Every line the server adds about the copy, after a response's own blocks. */
 const texts = (result: ToolResult): string => result.content.map((c) => c.text ?? "").join("\n");
 const lastText = (result: ToolResult): string => result.content.at(-1)?.text ?? "";
+
+// The hosted server never sends these two fields; both schema copies must still agree on them.
+describe("the zod 3 and zod 4 schemas of `local` and `source`", () => {
+  const golden = JSON.parse(
+    readFileSync(join(FIXTURES, "nm099500-read-window-golden.json"), "utf8"),
+  );
+  const output = golden.recipe.result.structuredContent;
+  const local = {
+    path: "/data/nm099500/zarr/v/a.zarr",
+    version_id: "v",
+    data_root: "/data",
+    data_root_source: "config",
+  };
+  const source = { kind: "local", version_id: "v", data_root: "/data", data_root_source: "env" };
+  const withBoth = (l: unknown, so: unknown) => ({
+    ...output,
+    recipe: { ...output.recipe, local: l },
+    envelope: { ...output.envelope, source: so },
+  });
+
+  test.each([
+    ["both", withBoth(local, source), true],
+    ["a remote source", withBoth(undefined, { kind: "remote" }), true],
+    ["an offline source", withBoth(local, { ...source, offline: true }), true],
+    ["a local without its path", withBoth({ ...local, path: undefined }, source), false],
+    ["an unknown root source", withBoth({ ...local, data_root_source: "other" }, source), false],
+    ["an unknown kind", withBoth(local, { kind: "cloud" }), false],
+  ])("%s", (_name, doc, valid) => {
+    expect(readWindowOutputSchema.safeParse(doc).success).toBe(valid);
+    expect(readWindowOutputSchema4.safeParse(doc).success).toBe(valid);
+  });
+});
 
 describe.skipIf(!ready)("the recording tools over a downloaded copy", () => {
   let stand: S3Standin;

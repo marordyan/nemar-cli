@@ -1280,6 +1280,38 @@ describe("the delete of old files", () => {
     expectMoved();
   });
 
+  test("GitHub is asked once a call, however many groups go, and again at the beginning of the next", async () => {
+    await moved(many(400));
+    w.limits = { requests: 450 };
+    const asked = () => w.git.log.filter((line) => line.endsWith("/contents/remote.log")).length;
+    const deleted = () => w.s3.opCount("DeleteObject");
+    // One that does not come to the end: there GitHub is asked once more.
+    const call = async () => {
+      const was = { asked: asked(), deleted: deleted() };
+      const answer = await w.move(ID);
+      expect(answer.body, JSON.stringify(answer.body)).toMatchObject({
+        state: "more",
+        step: "clear",
+      });
+      return { asked: asked() - was.asked, deleted: deleted() - was.deleted };
+    };
+    let first = await call();
+    while (first.deleted === 0) first = await call();
+    expect(first.deleted).toBeGreaterThanOrEqual(100);
+    expect(first.asked).toBe(1);
+    expect(w.live(OLD).length).toBeGreaterThan(50);
+
+    const later = Math.floor(Date.now() / 1000) + 600;
+    w.pushRemoteLine(ID, w.stagedLine(ID, later).replace(NEW, OLD));
+    expect((await call()).deleted).toBe(0);
+    expect(recorded()).toBe(`${NEW}objects/`);
+    const next = await call();
+    expect(next).toMatchObject({ asked: 1 });
+    expect(next.deleted).toBeGreaterThan(0);
+    await finish();
+    expectMoved();
+  }, 120_000);
+
   test("the job that deletes staged copies does not touch the dataset", async () => {
     legacy();
     await reach("done");
@@ -1500,6 +1532,7 @@ describe("moved, and then published", () => {
       repoName: ID,
       pat: "standin",
       approverId: 1,
+      requestId: 0,
       continuation: undefined,
       onStart,
     });

@@ -32,7 +32,13 @@ export const JOB_WAIT = "+7 hours";
  * How long a dataset is held by a call that says nothing more: then another may take it up. A {@link Hold} renews it.
  * A single copy is given up after 10 minutes, so one that began while the hold was sure ends within this.
  */
-const LEASE = "+15 minutes";
+export const LEASE = "+15 minutes";
+
+/**
+ * The same for a call that has the files copied in lanes (ADR 0195). They go on without it and each has a lease of its
+ * own, so what this one guards is short: one that was cut off must not keep the next from joining them.
+ */
+export const LANES_LEASE = "+2 minutes";
 
 /** How old the proof of a hold may be, in milliseconds, for one more write of a file. */
 const SURE_MS = 60_000;
@@ -300,16 +306,20 @@ export async function beginMove(
  * Hold a dataset's move for one call: a second call, or a publication, must not work on it at the same time. Null
  * when another call holds it, or it is being published. The lease ends by itself, for a call that was cut off.
  */
-export async function leaseMove(db: D1Database, datasetId: string): Promise<string | null> {
+export async function leaseMove(
+  db: D1Database,
+  datasetId: string,
+  length = LEASE,
+): Promise<string | null> {
   const lease = crypto.randomUUID();
   const taken = await db
     .prepare(
-      `UPDATE dataset_migrations SET lease = ?1, lease_until = datetime('now', '${LEASE}')
+      `UPDATE dataset_migrations SET lease = ?1, lease_until = datetime('now', ?3)
         WHERE dataset_id = ?2 AND (lease_until IS NULL OR lease_until <= datetime('now'))
           AND EXISTS (SELECT 1 FROM datasets d
                        WHERE d.dataset_id = ?2 AND d.storage_location <> 'promoting')`,
     )
-    .bind(lease, datasetId)
+    .bind(lease, datasetId, length)
     .run();
   return (taken.meta.changes ?? 0) > 0 ? lease : null;
 }
@@ -356,19 +366,26 @@ export class Hold {
     readonly lease: string,
     /** Where the row says the dataset is, for as long as this call works on it. */
     private readonly location: StorageLocation,
+    private length = LEASE,
   ) {}
+
+  /** {@link check}, and hold it for the whole {@link LEASE} from now on: the call does the work itself again. */
+  async keep(): Promise<void> {
+    this.length = LEASE;
+    await this.check();
+  }
 
   /** Renew the lease if it is this call's still and the row is where it was; {@link LeaseLost} if not. */
   async check(): Promise<void> {
     const now = Date.now();
     const renewed = await this.db
       .prepare(
-        `UPDATE dataset_migrations SET lease_until = datetime('now', '${LEASE}')
+        `UPDATE dataset_migrations SET lease_until = datetime('now', ?4)
           WHERE dataset_id = ?1 AND lease = ?2
             AND EXISTS (SELECT 1 FROM datasets d WHERE d.dataset_id = ?1 AND d.storage_location = ?3
                          AND d.visibility = 'private')`,
       )
-      .bind(this.datasetId, this.lease, this.location)
+      .bind(this.datasetId, this.lease, this.location, this.length)
       .run();
     if ((renewed.meta.changes ?? 0) === 0) throw new LeaseLost(this.datasetId);
     this.sureSince = now;
@@ -405,8 +422,15 @@ export async function saveProgress(
 /** Names in one statement: a parameter holds 2 MB, and a key 1 KB. */
 const NAMES_AT_ONCE = 500;
 
-/** `dataset_migration_copies` for the one move of a dataset that is under way: see migration 0214. */
-export function copiesOf(db: D1Database, datasetId: string): OldCopies {
+/**
+ * `dataset_migration_copies` for the one move of a dataset that is under way: see migration 0214. With `runId` only
+ * while that is the one, for a call that may have outlived its move.
+ */
+export function copiesOf(
+  db: D1Database,
+  datasetId: string,
+  runId: string | null = null,
+): OldCopies {
   const ofRun = "(SELECT run_id FROM dataset_migrations WHERE dataset_id = ?1)";
   return {
     async remember(files) {
@@ -415,9 +439,10 @@ export function copiesOf(db: D1Database, datasetId: string): OldCopies {
           .prepare(
             `INSERT OR IGNORE INTO dataset_migration_copies (run_id, name, etag, dataset_id)
              SELECT ${ofRun}, json_extract(value, '$.name'), json_extract(value, '$.etag'), ?1
-               FROM json_each(?2)`,
+               FROM json_each(?2)
+              WHERE ?3 IS NULL OR ?3 = ${ofRun}`,
           )
-          .bind(datasetId, JSON.stringify(files.slice(i, i + NAMES_AT_ONCE)))
+          .bind(datasetId, JSON.stringify(files.slice(i, i + NAMES_AT_ONCE)), runId)
           .run();
       }
     },

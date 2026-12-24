@@ -1392,7 +1392,14 @@
     "test/prepublish-purge.test.ts": 36000,
     "backend/test/dataset-migration.test.ts": 85000,
     "backend/test/public-root-entry.test.ts": 4300,
-    "test/annex-remote-log.unit.test.ts": 104
+    "test/annex-remote-log.unit.test.ts": 104,
+    "backend/test/copy-lanes.test.ts": 24000,
+    "backend/test/copy-lanes-approval.test.ts": 14000,
+    "backend/test/copy-lanes-endings.test.ts": 11000,
+    "backend/test/copy-lanes-queue-config.test.ts": 200,
+    "test/publication-lanes-cli.test.ts": 7000,
+    "backend/test/copy-lanes-move.test.ts": 45000,
+    "test/storage-migrate-lanes-cli.test.ts": 9000
   },
   "version": 1
 }

@@ -13,6 +13,43 @@ what merged, and this file says what it meant.
 Newest first. Dates are the tag's publication date, UTC. Backfilled from 0.9.16 onward;
 earlier releases are described only by their generated notes.
 
+## 0.10.81 - 2026-12-24
+
+Release 0.10.81 (#3338, #3343, #3346, #3347, #3349, ADR 0195).
+A publication from `prepublish/`, and the move of a private dataset there, copied one group of files after the other, which takes hours for a dataset of 100,000 files and more than a day for one of tens of terabytes.
+This release copies in many lanes at once, carried by a queue.
+No check of a copied file was given up, and CLI 0.10.80 works with it unchanged.
+
+**Publishing a dataset stored under `prepublish/`.**
+
+- The files are checked, copied and locked in up to 32 lanes at once, and closing the terminal no longer stops the copying: `nemar admin dataset publish approve <id> --resume` finds it done or joins it (#3346, migration `0215_copy_lanes.sql`).
+  A small dataset is still copied within the approval's own call.
+- `nemar dataset publish status` shows how far the copying is, and says when nobody has worked on it for some minutes (#3346).
+- A failure that does not pass by itself ends the approval with its reason at once.
+  One that may pass is tried again for some minutes before it is told, and ends the approval after three such stops without progress (#3346).
+- When the copying ended more than 10 minutes before the approval goes on, the files are looked at once more, so that what an earlier upload session changed since is published too (#3346).
+
+**Moving a private dataset.**
+
+- `nemar admin storage migrate <id>` copies in the same lanes; the lanes go on when the command is cut off, and running it again joins them (#3346).
+  Every file is still compared with its source on every pass, and nothing is locked.
+- `--rollback` asked for during the copying ends it first, which takes two minutes at the most (#3346).
+- Deleting the old files asks GitHub for the recorded place once a call and no longer for every 50 files, which used up the hourly limit that all of NEMAR shares (#3346).
+- The administrators are mailed when a lane finds `prepublish/` open to strangers (#3346).
+
+**Cost.**
+
+- Statistics and import queries read a dataset's own publication requests and no longer every published one: the largest of them read about 900,000 rows a run, nearly half of all rows read in production (#3347, #3349).
+
+**Deploy note.**
+
+- The queues `nemar-copy-lanes` and `nemar-copy-lanes-dlq`, and for staging `nemar-copy-lanes-dev` and `nemar-copy-lanes-dev-dlq`, have to exist before the deploy; they do since 2026-12-24.
+- Going back to 0.10.80 loses no data, but the lanes stop, because that Worker acknowledges their messages without doing them.
+  Run `approve --resume` or `migrate` again: it goes on from the first file, one group after the other, and skips what is there.
+  An approval that stood in its lock step has to be started again with `--resume`, because 0.10.80 does not know its continuation.
+  Turns that are at work may go on for some minutes.
+- No switch goes on with this release.
+
 ## 0.10.80 - 2026-12-23
 
 Release 0.10.80 (#3318, #3334, #3335, ADR 0194).

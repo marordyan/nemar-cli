@@ -185,6 +185,7 @@ export function startPromotedWorld(): PromotedWorld {
           repoName: id,
           pat: "standin",
           approverId: adminId,
+          requestId: 0,
           continuation,
           onStart: async () => {},
         });

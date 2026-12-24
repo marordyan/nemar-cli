@@ -72,6 +72,7 @@ import {
   isCentralManifestWorkflowEnabled,
   publishEzidVersionDoiViaCentral,
 } from "./central-manifest";
+import { forgetRunStatements } from "./copy-lanes-record";
 import { type DataCiteEnrichment, nemarMetadataToEnrichment, parseNemarMetadata } from "./datacite";
 import { publishImportAvailability } from "./dataset-availability";
 import { runEnrichmentForDataset } from "./dataset-reindex";
@@ -120,7 +121,7 @@ import { bidsValidationGatesPublication } from "./mirror-bids-validation";
 import { scheduleNeurobagelSync } from "./neurobagel-hooks.js";
 import { readReviewIntent } from "./pr-review-eligibility.js";
 import { refuseWhileMigrating } from "./prepublish.js";
-import { promoteForApproval } from "./promotion.js";
+import { lockAfterPromotion, promoteForApproval, withoutLanesToken } from "./promotion.js";
 import { ENTRY_MUST_STAY_SQL } from "./public-root-entry.js";
 import { addPublicationLicense } from "./publication-license";
 import {
@@ -710,6 +711,14 @@ async function stepEnrichmentCheck(c: ApproveStepContext): Promise<RespondOutcom
 }
 
 /**
+ * With the queue bound, let a call that hands work to it come to that point also when its caller has gone away:
+ * after that the work needs no caller (ADR 0195).
+ */
+function keepGoing(c: ApproveStepContext, call: Promise<unknown>): void {
+  if (c.env.COPY_LANES) c.executionCtx.waitUntil(call.catch(() => {}));
+}
+
+/**
  * Move a staged dataset to its public root (ADR 0194): one call's worth of it, and the CLI calls again
  * while the answer says `hasMore`, as it does for `s3_lock`. In the steps to run only for a dataset that is
  * not at its public root; for any other see the end of {@link stepS3PublicRead}.
@@ -720,15 +729,18 @@ async function stepEnrichmentCheck(c: ApproveStepContext): Promise<RespondOutcom
 async function stepS3Promote(c: ApproveStepContext): Promise<RespondOutcome | undefined> {
   if (!c.stepsToRun.includes("s3_promote")) return undefined;
   const { startStep, updateProgress, completed, stepResults } = c.recorder;
-  const outcome = await promoteForApproval({
+  const call = promoteForApproval({
     env: c.env,
     datasetId: c.datasetId,
     repoName: c.repoName,
     pat: c.pat,
     approverId: c.approver.id,
+    requestId: c.requestId,
     continuation: c.body.s3_promote_continuation_token,
     onStart: () => startStep("s3_promote"),
   });
+  keepGoing(c, call);
+  const outcome = await call;
   const base = { step: "s3_promote", steps_completed: completed, step_results: stepResults };
   switch (outcome.kind) {
     case "done":
@@ -2232,6 +2244,66 @@ async function stepS3Lock(c: ApproveStepContext): Promise<RespondOutcome | undef
       await startStep("s3_lock");
       const root = storageRootOf(c.dataset);
 
+      // A dataset that this request has promoted is locked in lanes (ADR 0195), and answered for in the same
+      // fields. Any other, and every one without the queue, by what follows.
+      const inLanes = lockAfterPromotion({
+        env: c.env,
+        datasetId,
+        requestId: c.requestId,
+        continuation: body.s3_lock_continuation_token,
+      });
+      keepGoing(c, inLanes);
+      const lanes = await inLanes;
+      if (lanes) {
+        const counts = { s3_lock_total: lanes.total, s3_lock_batch_count: lanes.batch };
+        const base = { step: "s3_lock", steps_completed: completed, step_results: stepResults };
+        if (lanes.stop) {
+          await updateProgress("s3_lock", lanes.stop.reason);
+          return c.json(
+            {
+              error: `S3 lock partially failed: ${lanes.stop.reason}`,
+              ...base,
+              details: {
+                locked: lanes.batch,
+                failed: [{ key: lanes.stop.key, error: lanes.stop.reason }],
+                hasMore: true,
+              },
+              s3_lock_continuation_token: lanes.continuation,
+              ...counts,
+            },
+            500,
+          );
+        }
+        if (!lanes.done) {
+          return c.json({
+            message: `S3 lock in progress: ${lanes.batch} locked since the last answer`,
+            ...base,
+            ...c.manifestResult,
+            s3_lock_continuation_token: lanes.continuation,
+            ...counts,
+            hasMore: true,
+          });
+        }
+        c.s3LockFinalTotal = lanes.total;
+        c.s3LockFinalBatchCount = lanes.batch;
+        await updateProgress("s3_lock");
+        try {
+          await c.db.batch(
+            forgetRunStatements(c.db, datasetId, {
+              kind: "promotion",
+              stage: "lock",
+              now: "public",
+            }),
+          );
+        } catch (err) {
+          // The step is recorded as done, so nobody asks for these rows; the next run of the dataset replaces them.
+          console.warn(`[publish] ${datasetId}: could not remove the rows of its lock step:`, err);
+        }
+        return undefined;
+      }
+
+      const listToken = withoutLanesToken(body.s3_lock_continuation_token);
+
       // Count total objects once at the start of the s3_lock stream so the
       // CLI can render a real progress bar instead of just a running count
       // (#284). The CLI threads `s3_lock_total` back via the request body
@@ -2248,7 +2320,7 @@ async function stepS3Lock(c: ApproveStepContext): Promise<RespondOutcome | undef
       // risking a "Too many subrequests" failure on the first invocation.
       const MAX_COUNT_LISTS = 20;
       let s3LockTotal = body.s3_lock_total;
-      if (s3LockTotal === undefined && body.s3_lock_continuation_token === undefined) {
+      if (s3LockTotal === undefined && listToken === undefined) {
         const stats = await getDatasetS3Stats(getS3Config(c.env), root, MAX_COUNT_LISTS);
         // stats.objectCount is undefined when the cap was hit; leave
         // s3LockTotal as undefined so the CLI shows "N locked" without a
@@ -2258,11 +2330,7 @@ async function stepS3Lock(c: ApproveStepContext): Promise<RespondOutcome | undef
         }
       }
 
-      const lockResult = await applyObjectLockBatch(
-        getS3Config(c.env),
-        root,
-        body.s3_lock_continuation_token,
-      );
+      const lockResult = await applyObjectLockBatch(getS3Config(c.env), root, listToken);
 
       if (lockResult.failed.length > 0) {
         const msg = `${lockResult.locked} locked, ${lockResult.failed.length} failed`;
@@ -2279,7 +2347,7 @@ async function stepS3Lock(c: ApproveStepContext): Promise<RespondOutcome | undef
             // this route's lock counts as locked).
             // Without this echo, the CLI would lose its place and
             // re-stream from page 1 on retry.
-            s3_lock_continuation_token: body.s3_lock_continuation_token,
+            s3_lock_continuation_token: listToken,
             s3_lock_total: s3LockTotal,
             s3_lock_batch_count: lockResult.locked,
           },

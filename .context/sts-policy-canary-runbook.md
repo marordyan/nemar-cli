@@ -486,7 +486,8 @@ Expected: thirteen lines that end in `ok`, one line with the time of the large c
 
 The time of the large copy is a measurement, not a check.
 A single request copies up to 5 GiB, and the CLI, the Worker and the network between them have to wait for it.
-If 4.8 GiB takes longer than about 60 seconds, lower `singleCopyMaxBytes` in `COPY_LIMITS` (`backend/src/services/promotion-copy.ts`), so that such files are copied in parts, before the switch goes on.
+In production on 2026-12-23, one call copied two files of 4.45 GiB in 73 seconds.
+If one of 4.8 GiB takes much longer than that, lower `singleCopyMaxBytes` in `COPY_LIMITS` (`backend/src/services/promotion-copy.ts`), so that such files are copied in parts, before the switch goes on.
 
 ### 3. One publication on staging
 
@@ -925,6 +926,12 @@ The second does the next step, and the same command is run again after each wait
 Before the first `--apply`, tell the depositor to update to `nemar-cli` 0.10.80: an older one cannot upload to the dataset afterward, and may not accept the new place of its files.
 A dataset without an open publication request needs `--publication-intended "<how its depositor said so>"` the first time.
 
+The second step copies the files.
+They are copied in parts by calls of the Worker's own (ADR 0195), up to 32 at a time, and the command waits and says how far they are.
+One call alone copies about 470 MB a second, so 50 TB took 30 hours before that; with the lanes one and a half to two hours are expected (about 504 lanes, 32 at a time), and a single file of 711 GB takes about 30 minutes by itself.
+Neither has been measured on Cloudflare (ADR 0195 has what was measured on Amazon).
+Closing the terminal does not stop the copying, but the dataset's row changes only when the command is run again: run it again to see how far it is, and to end the step.
+
 | When | What it must answer | What is true then |
 | --- | --- | --- |
 | at once | that it takes no uploads now, and when to come back | `migrating`; nothing is copied yet |
@@ -959,7 +966,7 @@ When it says something else:
 | `the bucket policy does not keep its public place private` | the dataset can be read by anyone now. That comes first: see the end of this section |
 | `run the same command again` | do that; it goes on where it stopped |
 | `this does not pass by itself`, with files | they are at the old place and the new one does not answer for them. `missing`: the new place has none; copy it there, or delete the old one if it was deleted on purpose. `differs`: compare the two as in section 10, and delete or copy. `locked`: only published data is locked, so bring it to the owner. `unaddressable` or `unexpected`: section 9. Nothing else goes on until each is settled |
-| `another call is working on it` | wait; a call that was cut off is forgotten after 15 minutes |
+| `another call is working on it` | wait; a call that was cut off is forgotten after 2 minutes while the files are copied to `prepublish/`, and after 15 in any other step |
 | `another call took the move of ... over` | nothing was lost; run the same command again |
 | `PRIVATE DATASETS WITHOUT THEIR ENTRY`, with ids | two writes of the policy met, and those datasets can be read by anyone now. Act at once: see "A private dataset without its entry" below. When it says that the entries were put back, there is nothing to do |
 | `its row says that it is public` | nothing in NEMAR does that while a dataset moves. Find out who changed the row, and put it right by hand first |
@@ -971,7 +978,7 @@ When it says something else:
 Deleting one old file by hand, once it is settled: `aws s3api delete-object --bucket nemar --key "<id>/<file>"`, without a version id.
 
 **The way back**: the same command with `--rollback`.
-Before the row said `prepublish` it is done at once.
+Before the row said `prepublish` it is done at once, or within about two minutes when files are being copied: those calls have to end first, and the command waits for them.
 After that it closes the dataset, waits two hours, and copies the files back; the copy under `prepublish/` stays.
 A file that arrived at `<id>/` after it had been copied from there, and is not what `prepublish/` has, is named as `differs` and not replaced.
 Compare the two: delete the one at `<id>/` if the other is right, or copy it over the other if it is; then run the same command again.

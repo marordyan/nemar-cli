@@ -61,6 +61,20 @@ export interface S3Io {
    * error is the caller's: a call that lost its hold on a dataset must not go on writing (`migration-record.ts`).
    */
   beforeWrite?: () => Promise<void>;
+  /** How a request that S3 answers with a server error is asked again; {@link MAX_TRIES} quick ones without it. */
+  patience?: Patience;
+}
+
+/**
+ * S3 says 503 SlowDown when a prefix gets more writes than it has grown to take, which many calls at once can do:
+ * they have to wait, each for another time, or they come back together. A request without an answer is not asked
+ * more often than without it, and a copy without one only once: it is waited for ten minutes, a call of the queue
+ * lives for fifteen, and whoever has patience comes back to that copy in another call.
+ */
+export interface Patience {
+  tries: number;
+  pauseMs: (attempt: number) => number;
+  onRetry: () => void;
 }
 
 /**
@@ -106,6 +120,7 @@ async function send(
   for (let attempt = 1; ; attempt++) {
     if (init.method !== "GET" && init.method !== "HEAD") await io.beforeWrite?.();
     let problem: string;
+    let tries = MAX_TRIES;
     try {
       const signed = await aws.sign(url, {
         method: init.method,
@@ -121,12 +136,21 @@ async function send(
       const text = await response.text();
       if (response.status < 500) return { response, text };
       problem = `HTTP ${response.status}${codeOf(text)}`;
+      tries = io.patience?.tries ?? MAX_TRIES;
     } catch (err) {
       problem = `no answer (${err instanceof Error ? err.name : "error"})`;
+      if (init.copy && io.patience) tries = 1;
     }
-    if (attempt === MAX_TRIES) throw new S3CopyError("failed", `${what}: ${problem}`);
-    await new Promise((resolve) => setTimeout(resolve, RETRY_PAUSE_MS * 2 ** (attempt - 1)));
+    if (attempt >= tries) throw new S3CopyError("failed", `${what}: ${problem}`);
+    await pauseBeforeRetry(io, attempt);
   }
+}
+
+/** Wait before asking S3 again, after the `attempt`th try. */
+export async function pauseBeforeRetry(io: S3Io, attempt: number): Promise<void> {
+  io.patience?.onRetry();
+  const ms = io.patience?.pauseMs(attempt) ?? RETRY_PAUSE_MS * 2 ** (attempt - 1);
+  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const tag = (xml: string, name: string): string | null => {

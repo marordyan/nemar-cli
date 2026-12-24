@@ -15,7 +15,6 @@
 import chalk from "chalk";
 import type { Command } from "commander";
 import ora from "ora";
-import { formatBytesCli } from "../../shared/bytes.js";
 import {
   PUBLICATION_REVIEW_NOT_CLEAR_CODE,
   type PublicationReviewDetail,
@@ -57,6 +56,7 @@ import {
 } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
 import { identifierScreenLines } from "../lib/identifier-screen-display.js";
+import { promotionAmounts } from "../lib/promotion-progress.js";
 import {
   type ApproveDecision,
   decideApproval,
@@ -824,13 +824,15 @@ export function timelineLines(stepResults: StepResult[] | undefined): string[] {
   ];
 }
 
-/** How far a promotion is. The numbers are the server's, so they pass `plain` like every network string. */
+/** How far a promotion is. */
 function promotionProgressText({ pass, done, total }: PromotionProgress): string {
-  const amount = (n: { objects: number; bytes: number }) =>
-    `${plain(String(n.objects))} files, ${plain(formatBytesCli(n.bytes))}`;
-  if (pass === 0) return `Checking the staged files before they move: ${amount(done)}`;
-  if (pass > 1) return `Checking for files that arrived meanwhile (${amount(done)} moved)`;
-  return `Moving to public storage: ${amount(done)}${total === null ? "" : ` of ${amount(total)}`}`;
+  if (pass === 0) {
+    return `Checking the staged files before they move: ${promotionAmounts(done, null)}`;
+  }
+  if (pass > 1) {
+    return `Checking for files that arrived meanwhile (${promotionAmounts(done, null)} moved)`;
+  }
+  return `Moving to public storage: ${promotionAmounts(done, total)}`;
 }
 
 /** The storage key in the Worker's answer of a promotion that stopped or did not begin, or null. */

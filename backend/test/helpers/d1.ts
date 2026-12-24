@@ -294,3 +294,40 @@ export function interceptingD1(
 ): D1Database {
   return wrapD1(d1, hook, batchHook);
 }
+
+/**
+ * A D1 on which a statement, or a batch, fails when `hit` says yes to its SQL: before it took effect, or after, as
+ * when only the answer was lost.
+ */
+export function failingD1(
+  d1: D1Database,
+  when: "before" | "after",
+  hit: (sql: string) => boolean,
+): D1Database {
+  const once = async <T>(sql: string, run: () => Promise<T>): Promise<T> => {
+    const fails = hit(sql);
+    if (fails && when === "before") throw new Error("D1 did not answer (test)");
+    const result = await run();
+    if (fails) throw new Error("D1's answer was lost (test)");
+    return result;
+  };
+  return {
+    prepare(sql: string) {
+      const inner = d1.prepare(sql) as D1PreparedStatement & { __execForBatch(): unknown };
+      const api = {
+        bind(...values: unknown[]) {
+          inner.bind(...values);
+          return api;
+        },
+        run: () => once(sql, () => inner.run()),
+        first: () => once(sql, () => inner.first()),
+        all: () => once(sql, () => inner.all()),
+        __execForBatch: () => inner.__execForBatch(),
+        __batched: () => ({ sql }),
+      };
+      return api;
+    },
+    batch: (statements: Array<D1PreparedStatement & { __batched(): { sql: string } }>) =>
+      once(statements.map((s) => s.__batched().sql).join(";\n"), () => d1.batch(statements)),
+  } as unknown as D1Database;
+}

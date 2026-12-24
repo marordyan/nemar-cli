@@ -60,6 +60,7 @@ import {
   hideObject,
   listObjectsAfter,
   partSizeFor,
+  pauseBeforeRetry,
   readSmallObject,
 } from "./s3-object-copy.js";
 import { type PresignedUrlOptions, isArchivalLock, lockObjectVersion } from "./s3.js";
@@ -82,7 +83,7 @@ export const PROMOTED_FOLDERS: ReadonlyArray<{
 export type PromotedFolder = (typeof PROMOTED_FOLDERS)[number]["name"];
 
 /** A source that is written to faster than it can be copied is not going to settle. */
-const MAX_PASSES = 20;
+export const MAX_PASSES = 20;
 
 /** How much one call does before it answers, and how it copies. */
 export interface CopyLimits {
@@ -190,7 +191,7 @@ export function keep<Because extends string>(
 /** The promotion cannot go on past `key`. `retry` when trying again may be enough. */
 export class PromotionStop extends Error {
   constructor(
-    readonly phase: PromotedFolder | "marker",
+    readonly phase: PromotedFolder | "marker" | "counting",
     readonly key: string | null,
     readonly reason: string,
     readonly retry: boolean,
@@ -287,6 +288,9 @@ export interface OldPlace {
 
 export const PROMOTION: MoveKind = { locks: true, which: "staged", place: "public storage" };
 
+/** Nothing under `prepublish/` is ever locked, and nothing of an unpublished dataset is. */
+export const MOVE: MoveKind = { locks: false, which: "stored", place: "the new storage" };
+
 /** What the copying needs. One per call. */
 export class CopyRun extends BoundedRun {
   constructor(
@@ -308,11 +312,27 @@ export class CopyRun extends BoundedRun {
   same(source: ListedObject, etag: string): void {
     this.compared.push({ name: source.key.slice(this.source.length), etag });
   }
-  /** Record them, before anything says how far the run got. */
-  async rememberCompared(): Promise<void> {
-    const files = this.compared;
-    this.compared = [];
-    if (this.old !== null && files.length > 0) await this.old.copies.remember(files);
+  private remembering: Promise<void> = Promise.resolve();
+  /**
+   * Record them, before anything says how far the run got. When it returns, every one of before it was called is
+   * recorded: a call under way is waited for, and what it could not record is recorded by the next.
+   */
+  rememberCompared(): Promise<void> {
+    const mine = this.remembering
+      .catch(() => {})
+      .then(async () => {
+        const files = this.compared;
+        this.compared = [];
+        if (this.old === null || files.length === 0) return;
+        try {
+          await this.old.copies.remember(files);
+        } catch (err) {
+          this.compared.push(...files);
+          throw err;
+        }
+      });
+    this.remembering = mine;
+    return mine;
   }
   /** Whether what is at the destination arrived at `<id>/` unseen, and may not be replaced. */
   async arrivedUnseen(source: ListedObject, present: ListedObject): Promise<boolean> {
@@ -330,7 +350,7 @@ export class CopyRun extends BoundedRun {
 }
 
 /** S3 lists by the bytes of a key's UTF-8, which is not how JavaScript compares two strings. */
-function sortsBefore(a: string, b: string): boolean {
+export function sortsBefore(a: string, b: string): boolean {
   const [x, y] = [new TextEncoder().encode(a), new TextEncoder().encode(b)];
   for (let i = 0; i < Math.min(x.length, y.length); i++) {
     if (x[i] !== y[i]) return (x[i] as number) < (y[i] as number);
@@ -358,6 +378,16 @@ export async function listRange(
     if (!page.more || end === undefined || !sortsBefore(end, last)) return found;
     from = end;
   }
+}
+
+/** What a page of a listing has of the keys up to `until` (all, when that is null), and whether more of them follow. */
+export function upTo(
+  until: string | null,
+  page: { objects: ListedObject[]; more: boolean },
+): { objects: ListedObject[]; more: boolean } {
+  const last = page.objects.at(-1);
+  if (until === null || last === undefined || !sortsBefore(until, last.key)) return page;
+  return { objects: page.objects.filter(({ key }) => !sortsBefore(until, key)), more: false };
 }
 
 /** Whether anything but the git-annex marker is stored in the root's `objects/`. */
@@ -635,17 +665,30 @@ async function problemWithAnnexed(
     : { why: `the copy's checksum is not the ${run.kind.which} file's` };
 }
 
-async function lockCopy(run: CopyRun, source: ListedObject, copy: ObjectFacts): Promise<void> {
-  run.io.onRequest();
-  const locked = await lockObjectVersion(
-    run.options,
-    run.destination,
-    run.to(source.key),
-    copy.versionId,
-  );
-  if (!locked.ok) {
-    // Its text is S3's own, which names the key.
+/**
+ * Lock an object under the destination's `objects/`, the named version or the current one. Null when it is locked,
+ * or how S3 refused, without the key that S3 names in its text.
+ */
+export async function lockAt(
+  run: CopyRun,
+  key: string,
+  versionId: string | null,
+): Promise<string | null> {
+  for (let attempt = 1; ; attempt++) {
+    await run.io.beforeWrite?.();
+    run.io.onRequest();
+    const locked = await lockObjectVersion(run.options, run.destination, key, versionId);
+    if (locked.ok) return null;
     const status = /^HTTP \d+/.exec(locked.error)?.[0] ?? "no answer";
+    const tries = status.startsWith("HTTP 5") ? (run.io.patience?.tries ?? 1) : 1;
+    if (attempt >= tries) return status;
+    await pauseBeforeRetry(run.io, attempt);
+  }
+}
+
+async function lockCopy(run: CopyRun, source: ListedObject, copy: ObjectFacts): Promise<void> {
+  const status = await lockAt(run, run.to(source.key), copy.versionId);
+  if (status !== null) {
     throw new PromotionStop(
       "objects",
       source.key,
@@ -911,19 +954,32 @@ export async function checkStagedFiles(
   run: CopyRun,
   cursor: CheckCursor,
 ): Promise<{ done: boolean; cursor: CheckCursor }> {
+  const at = { ...cursor };
+  return { done: await checkRange(run, at, null), cursor: at };
+}
+
+/**
+ * {@link checkStagedFiles} of the keys after `at.after` up to `until`, or to the end when that is null. It moves
+ * `at` along, which has only what was looked at when this throws. False when the call is spent before the end.
+ */
+export async function checkRange(
+  run: CopyRun,
+  at: CheckCursor,
+  until: string | null,
+): Promise<boolean> {
   const prefix = objectsPrefix(run.source);
   const marker = annexMarkerKey(run.source);
-  const at = { ...cursor };
   for (;;) {
-    if (run.spent) return { done: false, cursor: at };
-    const page = await listObjectsAfter(run.io, run.source, at.after);
+    if (run.spent) return false;
+    const page = upTo(until, await listObjectsAfter(run.io, run.source, at.after));
     for (let next = 0; next < page.objects.length; ) {
-      if (run.spent) return { done: false, cursor: at };
+      if (run.spent) return false;
       run.moved = true;
       const ask: ListedObject[] = [];
+      const seen = { after: at.after, objects: at.objects, bytes: at.bytes };
       for (; next < page.objects.length && ask.length < run.limits.inFlight; next++) {
         const source = page.objects[next] as ListedObject;
-        at.after = source.key;
+        seen.after = source.key;
         const problem = nameProblem(run.source, source.key);
         if (problem !== null) throw misnamed(run, source.key, problem);
         if (!run.kind.locks) {
@@ -938,16 +994,17 @@ export async function checkStagedFiles(
         const wrong = wrongSize(run, annexKey, source);
         if (wrong !== null) throw new PromotionStop("objects", source.key, wrong, false);
         if (run.kind.locks && needsChecksum(run, annexKey, source)) ask.push(source);
-        at.objects += 1;
-        at.bytes += source.size;
+        seen.objects += 1;
+        seen.bytes += source.size;
       }
       const facts = await Promise.all(ask.map((source) => headObject(run.io, source.key)));
       facts.forEach((found, i) => {
         const problem = problemAtSource(run, ask[i] as ListedObject, found);
         if (problem !== null) throw problem;
       });
+      Object.assign(at, seen);
     }
-    if (!page.more) return { done: true, cursor: at };
+    if (!page.more) return true;
   }
 }
 
@@ -998,12 +1055,37 @@ async function copyPasses(
   throw new PromotionStop("objects", null, `the ${run.kind.which} files keep changing`, true);
 }
 
-/** One folder from where `at` stands, moving it along. False when the call is spent before the end. */
+/** Where the copying of one folder, or of a part of it, stands. */
+export type FolderCursor = Omit<CopyCursor, "folder">;
+
+/**
+ * The keys of one folder after `at.after` up to `until`, or to its end when that is null: a lane's part of a pass
+ * (`copy-lanes.ts`). It moves `at` along, also when it throws. False when the call is spent before the end.
+ */
+export async function copyRange(
+  run: CopyRun,
+  name: PromotedFolder,
+  at: FolderCursor,
+  until: string | null,
+): Promise<boolean> {
+  const folder = PROMOTED_FOLDERS.find((f) => f.name === name);
+  if (folder === undefined) throw new Error("a promotion has no such folder");
+  return copyFolder(run, folder, at, null, until);
+}
+
+/**
+ * One folder from where `at` stands, moving it along. False when the call is spent before the end.
+ *
+ * `at.after` and the counts say only what is settled together with everything before it, at any moment;
+ * `at.changed` counts each file as it is settled. So a cursor kept from a call that failed or was cut off skips
+ * nothing and counts nothing twice.
+ */
 async function copyFolder(
   run: CopyRun,
   folder: (typeof PROMOTED_FOLDERS)[number],
-  at: CopyCursor,
+  at: FolderCursor,
   late: LateLook | null,
+  until: string | null = null,
 ): Promise<boolean> {
   const under = folder.prefix(run.source).slice(run.source.length);
   const marker = annexMarkerKey(run.source);
@@ -1012,7 +1094,7 @@ async function copyFolder(
     let page: Awaited<ReturnType<typeof listObjectsAfter>>;
     let there: Map<string, ListedObject>;
     try {
-      page = await listObjectsAfter(run.io, `${run.source}${under}`, at.after);
+      page = upTo(until, await listObjectsAfter(run.io, `${run.source}${under}`, at.after));
       const last = page.objects.at(-1);
       if (last === undefined) return true;
       const name = (key: string) => key.slice(run.source.length);
@@ -1044,41 +1126,48 @@ async function copyFolder(
       }
       return settleAnnexed(run, source, present, late);
     };
-    const count = (source: ListedObject, settled: Settled) => {
-      if (settled !== "held") at.changed += 1;
-      if (at.pass === 1 && source.key !== marker) {
-        at.objects += 1;
-        at.bytes += source.size;
+    const settled = new Set<number>();
+    let front = 0;
+    const count = (index: number, how: Settled) => {
+      if (how !== "held") at.changed += 1;
+      settled.add(index);
+      for (; settled.has(front); front++) {
+        const source = page.objects[front] as ListedObject;
+        at.after = source.key;
+        if (at.pass === 1 && source.key !== marker) {
+          at.objects += 1;
+          at.bytes += source.size;
+        }
       }
     };
 
-    // Up to `inFlight` at once, begun in key order, so everything before the last one begun is done. An
-    // object that takes several parts goes alone: its parts share the same connections.
+    // Up to `inFlight` at once, begun in key order. An object that takes several parts goes alone: its parts
+    // share the same connections.
     let next = 0;
     while (next < page.objects.length) {
       if (run.spent) return false;
       const large = page.objects[next] as ListedObject;
       if (large.size > run.limits.singleCopyMaxBytes) {
-        let settled: Settled | "paused";
+        let how: Settled | "paused";
         try {
-          settled = await settle(large);
+          how = await settle(large);
         } catch (err) {
           throw asStop(folder.name, large.key, err);
         }
-        if (settled === "paused") return false;
-        count(large, settled);
+        if (how === "paused") return false;
+        count(next, how);
         next += 1;
-        at.after = large.key;
         continue;
       }
       let stop: PromotionStop | null = null;
       const work = async () => {
         while (stop === null && next < page.objects.length && !run.spent) {
-          const source = page.objects[next] as ListedObject;
+          const index = next;
+          const source = page.objects[index] as ListedObject;
           if (source.size > run.limits.singleCopyMaxBytes) return;
           next += 1;
           try {
-            count(source, (await settle(source)) as Settled);
+            count(index, (await settle(source)) as Settled);
           } catch (err) {
             stop ??= asStop(folder.name, source.key, err);
           }
@@ -1086,7 +1175,6 @@ async function copyFolder(
       };
       await Promise.all(Array.from({ length: run.limits.inFlight }, work));
       if (stop !== null) throw stop;
-      at.after = (page.objects[next - 1] as ListedObject).key;
     }
     if (!page.more) return true;
   }

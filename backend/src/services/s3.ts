@@ -1762,6 +1762,9 @@ export function isArchivalLock(
   );
 }
 
+/** How long one request that sets or reads a retention is waited for: S3 answers either at once. */
+const RETENTION_TIMEOUT_MS = 60_000;
+
 /**
  * Whether the object (or the named version of it) holds a GOVERNANCE or COMPLIANCE retention at
  * least {@link CONFIRMED_RETENTION_YEARS} years ahead, read with GetObjectRetention. Any other
@@ -1773,7 +1776,7 @@ async function retentionConfirmed(
 ): Promise<boolean> {
   try {
     const signed = await aws.sign(url, { method: "GET" });
-    const res = await fetch(signed);
+    const res = await fetch(signed, { signal: AbortSignal.timeout(RETENTION_TIMEOUT_MS) });
     if (!res.ok) return false;
     const xml = await res.text();
     return isArchivalLock(
@@ -1805,7 +1808,7 @@ async function lockOneObject(
       headers: { "Content-Type": "application/xml", "Content-MD5": request.md5 },
       body: request.xml,
     });
-    const res = await fetch(signed);
+    const res = await fetch(signed, { signal: AbortSignal.timeout(RETENTION_TIMEOUT_MS) });
     if (res.ok) return { ok: true };
     const errorText = await res.text().catch(() => "");
     if (res.status === 403) {

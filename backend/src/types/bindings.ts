@@ -229,6 +229,10 @@ export interface Bindings {
    *  `nemar-email-outbox-dev` in [env.dev]. Optional: with no binding `nemar admin notify`
    *  sends inline as before. Consumed by `queue()` in index.ts. */
   EMAIL_OUTBOX?: Queue;
+  /** Turns of the lanes a publication's files are copied in (ADR 0195): `nemar-copy-lanes` in production,
+   *  `nemar-copy-lanes-dev` in [env.dev]. Optional: with no binding the approval copies them itself, one call
+   *  after the other. Consumed by `queue()` in index.ts. */
+  COPY_LANES?: Queue;
   /** Reply-To address (e.g. "info@nemar.org") when FROM is a no-reply mailbox.
    *  Omitted when unset/empty. */
   REPLY_TO?: string;
@@ -416,8 +420,9 @@ export interface Bindings {
   // promoted 14 days ago (services/staged-cleanup.ts); with any other value, unset included, it counts what
   // it would delete. In no table of wrangler-sccn.toml (backend/test/prepublish-switch-flag.test.ts).
   PREPUBLISH_CLEANUP_ENABLED?: string;
-  // TEST-ONLY: smaller limits for a promotion's copies, as JSON (`CopyLimits`). Read only beside a test's
-  // own S3_ENDPOINT_URL, so no deployment has a use for it (services/promotion.ts).
+  // TEST-ONLY: smaller limits for a promotion's copies, as JSON (`CopyLimits`, and `LaneLimits` as its
+  // `lanes`). Read only beside a test's own S3_ENDPOINT_URL, so no deployment has a use for it
+  // (services/promotion.ts, services/copy-lanes.ts).
   PROMOTION_TEST_LIMITS?: string;
 
   // Automatic OpenNeuro import (#775). When "true" the cron tick discovers new

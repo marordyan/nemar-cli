@@ -575,6 +575,31 @@ describe.skipIf(!ready)("the recording tools over a downloaded copy", () => {
     },
   );
 
+  test("a catalog that answers, then fails, is not offline", async () => {
+    const catalog = redirectsToNowhere();
+    const scratch = scratchCopy(full);
+    const version = join(scratch, ID, "zarr", versionIn(scratch));
+    if (!root8) {
+      chmodSync(join(version, ".nemar/manifest.json"), 0o000);
+      chmodSync(join(version, "index.json"), 0o000);
+    }
+    try {
+      const env = { TEST_API_URL: `http://127.0.0.1:${catalog.port}` };
+      const today = await session({ env }, answers);
+      stand.requestLog.length = 0;
+      const withCopy = await session({ dataRoot: scratch, env }, async (mcp) => {
+        const results = await answers(mcp);
+        expect(mcp.stderr()).not.toContain("Not reading");
+        return results;
+      });
+      expect(withCopy).toEqual(today);
+      for (const result of withCopy) expect(result.isError).toBe(true);
+      expect(dataRequests()).toEqual([]);
+    } finally {
+      catalog.stop(true);
+    }
+  });
+
   test.each([404, 403, 500])(
     "an index.json HTTP %i is answered as today, the copy unread",
     async (status) => {

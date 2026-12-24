@@ -3,7 +3,7 @@
  * (phase 5.1), with the real downloader against the S3 stand-in. Run ONCE, at the epic tip
  * before the upstream merge (8bc3007a), where zod 3 parses the contracts:
  *
- *   bun run scripts/zarr/capture_download_v1_fixtures.ts
+ *   bun run test/helpers/capture-download-v1-fixtures.ts
  *
  * Writes `test/fixtures/zarr-download-v1/`: the `.nemar/` documents (manifest, store records)
  * of three data roots, a lock `owner.json` written by `acquireDownloadLock`, and
@@ -27,12 +27,12 @@ import { join } from "node:path";
 import { parseDownloadManifest, parseStoreRecords } from "../../shared/contract/zarr-download";
 import { inspectLock } from "../../src/lib/zarr-download/lock";
 import { type ZarrDownloadOptions, runZarrDownload } from "../../src/lib/zarr-download/run";
-import { startS3Standin } from "../../test/helpers/s3-standin";
-import { publishDataset } from "../../test/helpers/zarr-dataset-standin";
-import { generateStores } from "../../test/helpers/zarr-download-gen";
+import { startS3Standin } from "./s3-standin";
+import { publishDataset } from "./zarr-dataset-standin";
+import { generateStores } from "./zarr-download-gen";
 
 const ID = "nm000001";
-const OUT = join(import.meta.dir, "../../test/fixtures/zarr-download-v1");
+const OUT = join(import.meta.dir, "../fixtures/zarr-download-v1");
 const stores = ["sub-01", "sub-02", "sub-03"].map((sub) => ({
   path: `${sub}/eeg/${sub}_task-a_eeg.edf`,
   zarr: `${sub}/eeg/${sub}_task-a_eeg.zarr`,
@@ -166,7 +166,7 @@ keep("superseded", rootB);
 const rootC = newRoot();
 const child = spawn(
   "bun",
-  [join(import.meta.dir, "../../test/helpers/zarr-lock-runner.ts"), "hold", rootC, ID],
+  [join(import.meta.dir, "zarr-lock-runner.ts"), "hold", rootC, ID],
   {
     stdio: ["pipe", "pipe", "inherit"],
   },

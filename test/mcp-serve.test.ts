@@ -24,6 +24,11 @@
  * documented difference in a result is the `recipeHint` line the CLI appends to a read recipe: it is
  * asserted present, then removed before comparing.
  *
+ * The goldens are replayed twice: with no data root, and with a data root holding a full copy of
+ * every dataset that can be downloaded, made by the real downloader from the same indexes. The
+ * second replay answers the same values without one request for a chunk, footer, view or parquet
+ * file.
+ *
  * Two translations make the committed fixtures usable by a subprocess (see
  * `test/helpers/fixture-origin-preload.ts`): the index fixtures name `https://fixture.nemar.test`
  * (the shared schema requires https) and the events.tsv fallback reads `raw.githubusercontent.com`,
@@ -48,6 +53,10 @@ import { type FixtureServer, startFixtureServer } from "../backend/test/helpers/
 import { datasetNotFoundResult, zarrNotReadyResult } from "../shared/mcp/catalog-row";
 import { RECIPE_HINT } from "../src/lib/mcp/server";
 import { assertLoopbackApi } from "./helpers/loopback-api";
+import { startS3Standin } from "./helpers/s3-standin";
+import type { GeneratedStore } from "./helpers/zarr-download-gen";
+import { ready as uvReady } from "./helpers/zarr-download-harness";
+import { type IndexDoc, downloadCopy, publishIndex } from "./helpers/zarr-mcp-copy";
 
 const ROOT = join(import.meta.dir, "..");
 const ENTRY = join(ROOT, "src", "index.ts");
@@ -142,11 +151,22 @@ function tempDir(prefix: string): string {
   return dir;
 }
 
-async function startCli(world: World, cacheDir = tempDir("mcp-serve-cache-")): Promise<Cli> {
+async function startCli(
+  world: World,
+  cacheDir = tempDir("mcp-serve-cache-"),
+  dataRoot?: string,
+): Promise<Cli> {
   const configDir = tempDir("mcp-serve-config-");
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ["--preload", PRELOAD, ENTRY, "mcp", "serve"],
+    args: [
+      "--preload",
+      PRELOAD,
+      ENTRY,
+      "mcp",
+      "serve",
+      ...(dataRoot ? ["--data-root", dataRoot] : []),
+    ],
     cwd: ROOT,
     env: childEnv(world, cacheDir, configDir),
     stderr: "pipe",
@@ -468,6 +488,19 @@ afterAll(() => {
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 }, HOOK_TIMEOUT_MS);
 
+type GoldenCase = { tool?: string; args: Record<string, unknown>; result: Record<string, unknown> };
+
+const GOLDEN_FILES: Array<{ file: string; world: () => World; tool?: string }> = [
+  { file: join(GOLDENS, "list-recordings.json"), world: () => worldA },
+  { file: join(GOLDENS, "get-events.json"), world: () => worldA },
+  { file: join(GOLDENS, "render-overview.json"), world: () => worldB },
+  {
+    file: join(FIXTURES, "nm099500-read-window-golden.json"),
+    world: () => worldC,
+    tool: "read_window",
+  },
+];
+
 describe("nemar mcp serve: the four recording tools", () => {
   test("tools/list is the Worker's four entries, exactly", async () => {
     const worker = (await workerToolsList(worldA.db, worldA.zarrBase)).filter((t) =>
@@ -505,22 +538,8 @@ describe("nemar mcp serve: the four recording tools", () => {
     }
   }, 60_000);
 
-  const GOLDEN_FILES: Array<{ file: string; world: () => World; tool?: string }> = [
-    { file: join(GOLDENS, "list-recordings.json"), world: () => worldA },
-    { file: join(GOLDENS, "get-events.json"), world: () => worldA },
-    { file: join(GOLDENS, "render-overview.json"), world: () => worldB },
-    {
-      file: join(FIXTURES, "nm099500-read-window-golden.json"),
-      world: () => worldC,
-      tool: "read_window",
-    },
-  ];
-
   for (const { file, world, tool: fixedTool } of GOLDEN_FILES) {
-    const golden = readJson(file) as Record<
-      string,
-      { tool?: string; args: Record<string, unknown>; result: Record<string, unknown> }
-    >;
+    const golden = readJson(file) as Record<string, GoldenCase>;
     for (const [name, entry] of Object.entries(golden)) {
       test(`${name}: the CLI's result equals the Worker's golden`, async () => {
         const toolName = entry.tool ?? fixedTool;
@@ -551,6 +570,163 @@ describe("nemar mcp serve: the four recording tools", () => {
           expect(JSON.stringify(actualOutput)).toBe(
             JSON.stringify(toolOutput(swapIds(entry.result))),
           );
+          expect(cli.errors).toEqual([]);
+        } finally {
+          await cli.close();
+        }
+      }, 60_000);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The goldens again, with a full downloaded copy
+// ---------------------------------------------------------------------------
+
+/** Small real stores under the index's names: what the tools answer comes from the index, the
+ *  committed view chunks, the committed events.parquet and the committed level-0 shards. */
+const tiny = (zarr: string, over: Partial<GeneratedStore> = {}): GeneratedStore => ({
+  zarr,
+  channels: 4,
+  samples: 400,
+  chunk_samples: 100,
+  shard_samples: 200,
+  views: [1],
+  ...over,
+});
+
+/** A view level the index describes as three chunks, so the downloader fetches all three. */
+const THREE_CHUNKS = encode({
+  zarr_format: 3,
+  node_type: "array",
+  shape: [2, 4, 117],
+  data_type: "int16",
+  chunk_grid: { name: "regular", configuration: { chunk_shape: [2, 4, 50] } },
+  chunk_key_encoding: { name: "default", configuration: { separator: "/" } },
+  fill_value: 0,
+  codecs: [{ name: "bytes", configuration: { endian: "little" } }],
+});
+
+/** Download what the worlds serve (their indexes, with the objects on an S3 stand-in). */
+async function downloadWorlds(root: string): Promise<void> {
+  const served = (world: World, id: string): IndexDoc =>
+    JSON.parse(new TextDecoder().decode(world.fixture.files.get(`${id}/zarr/index.json`)));
+  const stand = await startS3Standin();
+  try {
+    const publish = async (
+      index: IndexDoc,
+      stores: GeneratedStore[],
+      overlays: Record<string, Uint8Array>,
+    ) => {
+      publishIndex(stand, index, { stores, overlays });
+      await downloadCopy(stand, root, index.dataset_id);
+    };
+    const v3 = served(worldB, V3);
+    await publish(
+      v3,
+      v3.stores.map(({ zarr }) =>
+        zarr === MULTI_CHUNK_STORE_ZARR
+          ? tiny(zarr, { group: MULTI_CHUNK_GROUP })
+          : tiny(zarr, zarr === FIRST_STORE_ZARR ? { views: [1, 2, 3, 4, 5] } : {}),
+      ),
+      {
+        "events.parquet": fixtureBytes("nm000329-events.parquet"),
+        ...Object.fromEntries(
+          [5, 4].map((level) => [
+            `${FIRST_STORE_ZARR}/eeg_250hz/view/${level}/c/0/0/0`,
+            fixtureBytes(`nm000329-view${level}-c-0-0-0.bin`),
+          ]),
+        ),
+        [`${MULTI_CHUNK_STORE_ZARR}/${MULTI_CHUNK_GROUP}/view/1/zarr.json`]: THREE_CHUNKS,
+        ...Object.fromEntries(
+          [0, 1, 2].map((k) => [
+            `${MULTI_CHUNK_STORE_ZARR}/${MULTI_CHUNK_GROUP}/view/1/c/0/0/${k}`,
+            fixtureBytes(`nm000329-synthetic-multichunk-view1-c-0-0-${k}.bin`),
+          ]),
+        ),
+      },
+    );
+    await publish(
+      served(worldB, MEG_ID),
+      [tiny(MEG_STORE_ZARR, { group: MEG_GROUP, views: [1, 2, 3] })],
+      {
+        [`${MEG_STORE_ZARR}/${MEG_GROUP}/view/3/c/0/0/0`]: fixtureBytes(
+          "on003392-synthetic-meg-view3-c-0-0-0.bin",
+        ),
+      },
+    );
+    const level0 = `${SHARD_ZARR}/${SHARD_GROUP}/0`;
+    await publish(served(worldC, SHARD_ID), [tiny(SHARD_ZARR)], {
+      [`${level0}/zarr.json`]: fixtureBytes("nm099500-level0-zarr.json"),
+      [`${level0}/c/0/0`]: fixtureBytes("nm099500-shard-0.bin"),
+      [`${level0}/c/0/1`]: fixtureBytes("nm099500-shard-1.bin"),
+    });
+  } finally {
+    stand.stop();
+  }
+}
+
+type Golden = {
+  content: Array<{ type: string; text?: string }>;
+  structuredContent?: Record<string, unknown> & {
+    envelope?: Record<string, unknown>;
+    recipe?: Record<string, unknown> & { how_to: Record<string, string> };
+  };
+  isError?: boolean;
+};
+
+describe.skipIf(!uvReady)("nemar mcp serve: the goldens over a full downloaded copy", () => {
+  let dataRoot = "";
+  beforeAll(async () => {
+    dataRoot = tempDir("mcp-serve-data-root-");
+    await downloadWorlds(dataRoot);
+  }, HOOK_TIMEOUT_MS * 2);
+
+  for (const { file, world, tool: fixedTool } of GOLDEN_FILES) {
+    const golden = readJson(file) as Record<string, GoldenCase>;
+    for (const [name, entry] of Object.entries(golden)) {
+      test(`${name}: the same values, read from the copy`, async () => {
+        const toolName = (entry.tool ?? fixedTool) as string;
+        const cli = await startCli(world(), undefined, dataRoot);
+        try {
+          world().fixture.requestLog.length = 0;
+          const actual = toolOutput(await call(cli, toolName, swapIds(entry.args))) as Golden;
+          const expected = toolOutput(swapIds(entry.result)) as Golden;
+          const id = swapIds(entry.args).dataset_id as string;
+          const copied = [V3, MEG_ID, SHARD_ID].includes(id);
+          // A read is a chunk, footer, view or parquet request; list_recordings reads none.
+          const read = copied && !expected.isError && toolName !== "list_recordings";
+          if (copied) {
+            expect(
+              world()
+                .fixture.requestLog.map((r) => r.url)
+                .filter((url) => url.startsWith(`${id}/`) && !url.endsWith("/index.json")),
+            ).toEqual([]);
+          }
+
+          if (read) {
+            const source = actual.structuredContent?.envelope?.source as Record<string, unknown>;
+            expect(source).toMatchObject({ kind: "local", data_root: dataRoot });
+            expect(actual.content.at(-1)?.text).toStartWith(
+              `Read from the downloaded copy, version ${source.version_id}, data root ${dataRoot} `,
+            );
+            // Take away what the copy adds; what is left is the golden.
+            actual.content.pop();
+            const output = actual.structuredContent as NonNullable<Golden["structuredContent"]>;
+            const text = actual.content.find((c) => c.text === JSON.stringify(output));
+            output.envelope = { ...output.envelope, source: undefined };
+            if (output.recipe) {
+              expect(output.recipe.local).toMatchObject({ version_id: source.version_id });
+              output.recipe.local = undefined;
+              output.recipe.how_to.python_zarr = (
+                expected.structuredContent?.recipe as { how_to: Record<string, string> }
+              ).how_to.python_zarr as string;
+            }
+            if (text) text.text = JSON.stringify(output);
+          } else if (actual.structuredContent?.recipe) {
+            throw new Error("a recipe over a full copy must read it");
+          }
+          expect(JSON.parse(JSON.stringify(actual))).toEqual(expected as never);
           expect(cli.errors).toEqual([]);
         } finally {
           await cli.close();

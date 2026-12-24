@@ -280,7 +280,12 @@ export async function withDataset(
         // A repair cleared the flag while the read ran: what was read is not to be trusted.
         held.discard();
         if (offline) return toolError("The downloaded copy changed during the read; try again.");
-      } else if (offline) {
+        fromRemote(
+          "The downloaded copy changed during the read, so this answer uses the remote copy.",
+        );
+        return run(remote, null);
+      }
+      if (offline) {
         const what =
           need === "events"
             ? `events.parquet for recording "${recording}"`

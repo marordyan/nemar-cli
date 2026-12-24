@@ -21,6 +21,8 @@ export interface GeneratedStore {
   flat_shards?: number;
   seed?: number;
   views?: number[];
+  /** The channel group's name; default `eeg_250hz`. */
+  group?: string;
   plain_array?: boolean;
   /** Events in the `events` group (default 20); 0: the group only; "missing" / "invalid": a bad n_events. */
   n_events?: number | "missing" | "invalid";

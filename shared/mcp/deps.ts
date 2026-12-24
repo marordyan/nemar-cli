@@ -13,6 +13,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { CacheKey, JsonCache } from "../zarr/interfaces.js";
 import type { RecordingDatasetRow } from "./catalog-row.js";
+import type { CopySource } from "./copy.js";
 import type { IndexReadResult } from "./index-reader.js";
 import type { BinaryProjectionReadResult, RawJsonReadResult } from "./projection-cache.js";
 
@@ -21,13 +22,20 @@ import type { BinaryProjectionReadResult, RawJsonReadResult } from "./projection
  *  its own fetch without carrying a runtime's extra properties. */
 export type ToolFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/** A source could not be reached at all: a transport failure, never an HTTP answer. Only this
+ *  lets a downloaded copy answer without the check the source would have made. */
+export class NetworkUnreachableError extends Error {}
+
 /** The public catalog every tool starts from. `null` for an unknown, private,
  *  or sandboxed dataset id. Only the {@link RecordingDatasetRow} fields are
  *  read; the host's full row stays host-side.
  *
  *  `zarr_converted_at` must be a per-CONVERSION identity (it changes whenever
  *  the dataset is re-converted): it is part of the projection cache key, so a
- *  value that stays put across a re-conversion serves stale cached payloads. */
+ *  value that stays put across a re-conversion serves stale cached payloads.
+ *
+ *  A host with a {@link CopySource} throws {@link NetworkUnreachableError} when the catalog
+ *  cannot be reached. */
 export interface CatalogSource {
   loadPublicDatasetRow(datasetId: string): Promise<RecordingDatasetRow | null>;
 }
@@ -44,7 +52,8 @@ export interface CatalogSource {
  * - `not_found`: the host has no index for this dataset (unknown, not public,
  *   or a converted dataset whose index is missing).
  * - `invalid`: the document could not be read, did not parse as JSON, or
- *   matched neither index schema.
+ *   matched neither index schema. `unreachable` marks the one case where no
+ *   answer came at all (a host with a {@link CopySource} sets it).
  * - `too_large`: the document is over `MAX_INDEX_BYTES` (`index-reader.ts`),
  *   which every implementation enforces. The document is presumably fine; the
  *   server declines to parse it inline, and `detail` tells the caller where to
@@ -108,6 +117,9 @@ export interface RecordingToolDeps {
    *  instead of failing the same way until the cache is cleared by hand (the CLI mirrors
    *  `nemar zarr read`). The error text is unchanged; the Worker leaves this unset. */
   forget?: (reads: WindowReads) => void;
+  /** The downloaded Zarr copy, where the host has a data root (`nemar mcp serve`). The Worker
+   *  never sets it, and without it the tools behave as they always did (`copy.ts`). */
+  copy?: CopySource;
 }
 
 /** What one `read_window` call read through the host's caches. */

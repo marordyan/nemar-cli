@@ -40,6 +40,7 @@ import {
   isZarrReady,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import { type DatasetSession, withDataset } from "../copy.js";
 import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { buildEnvelopeForStore } from "../envelope.js";
 import {
@@ -122,10 +123,18 @@ function chunkFetchFailedResult(
   );
 }
 
-export async function renderOverviewTool(
+export function renderOverviewTool(
   deps: RecordingToolDeps,
   args: RenderOverviewInput,
 ): Promise<ToolOutcome> {
+  return withDataset(deps, args.dataset_id, (session) => answerRenderOverview(session, args));
+}
+
+async function answerRenderOverview(
+  session: DatasetSession,
+  args: RenderOverviewInput,
+): Promise<ToolOutcome> {
+  const deps = session.lookup;
   const row: RecordingDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
@@ -174,176 +183,178 @@ export async function renderOverviewTool(
     return { result: missingIndexFactsResult(args.dataset_id) };
   }
 
-  // Level selection uses the caller's RAW width, deliberately. Choosing the
-  // level from the rounded-up width would read a FINER level than asked for --
-  // width_px 100 on nm000329 would jump from level 5 (135 columns) to level 4
-  // (541), quadrupling the read to satisfy a request that got smaller. The
-  // rounding exists to bound cache keys, not to change what gets read.
-  const level = pickViewLevel(nSamples, nViewLevels, args.width_px);
-  const levelColumns = computeViewLevelColumns(nSamples, nViewLevels)[level - 1];
-  // ...and the served width is floored at the level's own column count, so it
-  // is always a pure downsample of what was read, never an upscale, and two
-  // requests that resolve to the same level and bucket share one entry.
-  const servedWidthPx = Math.min(quantizeWidthPx(args.width_px), levelColumns);
+  return session.read("views", matched.zarr, args.recording, async (from) => {
+    // Level selection uses the caller's RAW width, deliberately. Choosing the
+    // level from the rounded-up width would read a FINER level than asked for --
+    // width_px 100 on nm000329 would jump from level 5 (135 columns) to level 4
+    // (541), quadrupling the read to satisfy a request that got smaller. The
+    // rounding exists to bound cache keys, not to change what gets read.
+    const level = pickViewLevel(nSamples, nViewLevels, args.width_px);
+    const levelColumns = computeViewLevelColumns(nSamples, nViewLevels)[level - 1];
+    // ...and the served width is floored at the level's own column count, so it
+    // is always a pure downsample of what was read, never an upscale, and two
+    // requests that resolve to the same level and bucket share one entry.
+    const servedWidthPx = Math.min(quantizeWidthPx(args.width_px), levelColumns);
 
-  // The key carries the LEVEL and a QUANTIZED width, not the caller's raw
-  // `width_px`. Keyed on the raw value, a caller walking width_px 1..4000
-  // forced up to 4000 distinct renders and 4000 Cache API writes per
-  // (recording, group), each re-fetching the identical view chunks straight
-  // from S3 with no edge cache in front -- a write amplifier and an S3
-  // amplifier over the same bytes. The ladder bounds that to one entry per
-  // (level, bucket). The level belongs in the key too: it is what determines
-  // which chunks were read.
-  const cacheKey = {
-    datasetId: args.dataset_id,
-    sourceCommit: sourceCommitFinal,
-    convertedAt: row.zarr_converted_at,
-    projection: `overview/${matched.zarr}/${targetGroup.name}/${level}/${servedWidthPx}`,
-  };
-  const cached = await deps.projections.readBinary(cacheKey);
+    // The key carries the LEVEL and a QUANTIZED width, not the caller's raw
+    // `width_px`. Keyed on the raw value, a caller walking width_px 1..4000
+    // forced up to 4000 distinct renders and 4000 Cache API writes per
+    // (recording, group), each re-fetching the identical view chunks straight
+    // from S3 with no edge cache in front -- a write amplifier and an S3
+    // amplifier over the same bytes. The ladder bounds that to one entry per
+    // (level, bucket). The level belongs in the key too: it is what determines
+    // which chunks were read.
+    const cacheKey = {
+      datasetId: args.dataset_id,
+      sourceCommit: sourceCommitFinal,
+      convertedAt: row.zarr_converted_at,
+      projection: `overview/${matched.zarr}/${targetGroup.name}/${level}/${servedWidthPx}`,
+    };
+    const cached = await from.projections.readBinary(cacheKey);
 
-  const rowPx = computeRowPx(nChannels);
-  const heightPx = nChannels * rowPx + Math.max(0, nChannels - 1);
+    const rowPx = computeRowPx(nChannels);
+    const heightPx = nChannels * rowPx + Math.max(0, nChannels - 1);
 
-  let pngBytes: Uint8Array;
-  let cacheStatus: "hit" | "miss";
-  let columnsRead = 0;
-  let chunksRead = 0;
-  let bytesRead = 0;
+    let pngBytes: Uint8Array;
+    let cacheStatus: "hit" | "miss";
+    let columnsRead = 0;
+    let chunksRead = 0;
+    let bytesRead = 0;
 
-  if (cached.status === "hit") {
-    pngBytes = cached.bytes;
-    cacheStatus = "hit";
-  } else {
-    const chunkPlan = buildChunkPlan({
-      level,
-      levelColumns,
-      viewChunkColumns: targetGroup.view_chunk_columns,
+    if (cached.status === "hit") {
+      pngBytes = cached.bytes;
+      cacheStatus = "hit";
+    } else {
+      const chunkPlan = buildChunkPlan({
+        level,
+        levelColumns,
+        viewChunkColumns: targetGroup.view_chunk_columns,
+      });
+
+      if (chunkPlan.chunkKeys.length > MAX_OVERVIEW_CHUNKS) {
+        return {
+          result: chunkPlanTooLargeResult(
+            args.dataset_id,
+            args.recording,
+            targetGroup.name,
+            chunkPlan.chunkKeys.length,
+            level,
+          ),
+        };
+      }
+
+      let decodedChunks: Int16Array[];
+      try {
+        decodedChunks = await Promise.all(
+          chunkPlan.chunkKeys.map(async (key) => {
+            const url = `${dataBase}${matched.zarr}/${targetGroup.name}/${key}`;
+            const response = await from.fetch(url);
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status} fetching ${url}`);
+            }
+            const buf = new Uint8Array(await response.arrayBuffer());
+            bytesRead += buf.byteLength;
+            // A view chunk holds 2 rows (min, max) per channel, each chunkColumns wide.
+            return decodeBloscZstdInt16(buf, 2 * nChannels * chunkPlan.chunkColumns * 2);
+          }),
+        );
+      } catch (err) {
+        return {
+          result: chunkFetchFailedResult(
+            args.dataset_id,
+            args.recording,
+            err instanceof Error ? err.message : String(err),
+          ),
+        };
+      }
+
+      // Inside the try, not after it. `reassembleViewChunks` throws when a store's
+      // real geometry disagrees with what the index reported, and that is a
+      // fidelity problem about someone else's data, not a bug in this request --
+      // so it has to come back as this file's typed tool error like every other
+      // failure here. Left outside, it escaped as an opaque JSON-RPC internal
+      // error, which is how the padded-boundary-chunk defect presented.
+      let rendered: { png: Uint8Array };
+      try {
+        const reassembled = reassembleViewChunks({
+          nChannels,
+          totalColumns: levelColumns,
+          chunkColumns: chunkPlan.chunkColumns,
+          chunks: decodedChunks,
+        });
+        rendered = renderOverviewPng({
+          nChannels,
+          totalColumns: levelColumns,
+          widthPx: servedWidthPx,
+          data: reassembled,
+        });
+      } catch (err) {
+        return {
+          result: chunkFetchFailedResult(
+            args.dataset_id,
+            args.recording,
+            err instanceof Error ? err.message : String(err),
+          ),
+        };
+      }
+      pngBytes = rendered.png;
+      columnsRead = levelColumns;
+      chunksRead = chunkPlan.chunkKeys.length;
+      cacheStatus = "miss";
+
+      from.projections.writeBinary(cacheKey, pngBytes, "image/png");
+    }
+
+    const built = buildEnvelopeForStore({
+      indexFacts: projection.indexFacts,
+      sourceCommit: sourceCommitFinal,
+      indexEtag: projection.indexEtag,
+      row,
+      store: {
+        path: matched.path,
+        source_tree: matched.source_tree,
+        derived: matched.derived,
+        sss: matched.sss,
+        units_report: matched.units_report,
+      },
+      group: targetGroup,
+      // ALWAYS null. `dtype` is the LEVEL-0 array's dtype as read from its own
+      // zarr.json, and this tool reads the view/* pyramid and never zarr.json --
+      // its own module doc says so. The view arrays it decodes are int16, but
+      // reporting that here would answer a different question under the same
+      // field name, and it made the field mean one thing on a cache miss, another
+      // on a hit, and a third in read_window. Only read_window can populate it.
+      dtype: null,
     });
 
-    if (chunkPlan.chunkKeys.length > MAX_OVERVIEW_CHUNKS) {
-      return {
-        result: chunkPlanTooLargeResult(
-          args.dataset_id,
-          args.recording,
-          targetGroup.name,
-          chunkPlan.chunkKeys.length,
-          level,
-        ),
-      };
-    }
+    const metadata = renderOverviewOutputSchema.parse({
+      dataset_id: args.dataset_id,
+      recording: args.recording,
+      group: targetGroup.name,
+      level,
+      // The SERVED width, which is the requested one rounded UP to the next
+      // render bucket -- always >= what was asked for, and always the PNG's real
+      // width, which is what this field has always meant.
+      width_px: servedWidthPx,
+      height_px: heightPx,
+      mime_type: "image/png",
+      columns_read: columnsRead,
+      chunks_read: chunksRead,
+      bytes_read: bytesRead,
+      envelope: built.envelope ?? undefined,
+    } satisfies RenderOverviewOutput);
 
-    let decodedChunks: Int16Array[];
-    try {
-      decodedChunks = await Promise.all(
-        chunkPlan.chunkKeys.map(async (key) => {
-          const url = `${dataBase}${matched.zarr}/${targetGroup.name}/${key}`;
-          const response = await deps.fetch(url);
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status} fetching ${url}`);
-          }
-          const buf = new Uint8Array(await response.arrayBuffer());
-          bytesRead += buf.byteLength;
-          // A view chunk holds 2 rows (min, max) per channel, each chunkColumns wide.
-          return decodeBloscZstdInt16(buf, 2 * nChannels * chunkPlan.chunkColumns * 2);
-        }),
-      );
-    } catch (err) {
-      return {
-        result: chunkFetchFailedResult(
-          args.dataset_id,
-          args.recording,
-          err instanceof Error ? err.message : String(err),
-        ),
-      };
-    }
-
-    // Inside the try, not after it. `reassembleViewChunks` throws when a store's
-    // real geometry disagrees with what the index reported, and that is a
-    // fidelity problem about someone else's data, not a bug in this request --
-    // so it has to come back as this file's typed tool error like every other
-    // failure here. Left outside, it escaped as an opaque JSON-RPC internal
-    // error, which is how the padded-boundary-chunk defect presented.
-    let rendered: { png: Uint8Array };
-    try {
-      const reassembled = reassembleViewChunks({
-        nChannels,
-        totalColumns: levelColumns,
-        chunkColumns: chunkPlan.chunkColumns,
-        chunks: decodedChunks,
-      });
-      rendered = renderOverviewPng({
-        nChannels,
-        totalColumns: levelColumns,
-        widthPx: servedWidthPx,
-        data: reassembled,
-      });
-    } catch (err) {
-      return {
-        result: chunkFetchFailedResult(
-          args.dataset_id,
-          args.recording,
-          err instanceof Error ? err.message : String(err),
-        ),
-      };
-    }
-    pngBytes = rendered.png;
-    columnsRead = levelColumns;
-    chunksRead = chunkPlan.chunkKeys.length;
-    cacheStatus = "miss";
-
-    deps.projections.writeBinary(cacheKey, pngBytes, "image/png");
-  }
-
-  const built = buildEnvelopeForStore({
-    indexFacts: projection.indexFacts,
-    sourceCommit: sourceCommitFinal,
-    indexEtag: projection.indexEtag,
-    row,
-    store: {
-      path: matched.path,
-      source_tree: matched.source_tree,
-      derived: matched.derived,
-      sss: matched.sss,
-      units_report: matched.units_report,
-    },
-    group: targetGroup,
-    // ALWAYS null. `dtype` is the LEVEL-0 array's dtype as read from its own
-    // zarr.json, and this tool reads the view/* pyramid and never zarr.json --
-    // its own module doc says so. The view arrays it decodes are int16, but
-    // reporting that here would answer a different question under the same
-    // field name, and it made the field mean one thing on a cache miss, another
-    // on a hit, and a third in read_window. Only read_window can populate it.
-    dtype: null,
+    return {
+      result: {
+        content: [
+          { type: "image", data: bytesToBase64(pngBytes), mimeType: "image/png" },
+          { type: "text", text: JSON.stringify(metadata) },
+        ],
+        structuredContent: metadata,
+      },
+      metrics: { cacheStatus, upstreamBytes: bytesRead + recordingsBytes },
+    };
   });
-
-  const metadata = renderOverviewOutputSchema.parse({
-    dataset_id: args.dataset_id,
-    recording: args.recording,
-    group: targetGroup.name,
-    level,
-    // The SERVED width, which is the requested one rounded UP to the next
-    // render bucket -- always >= what was asked for, and always the PNG's real
-    // width, which is what this field has always meant.
-    width_px: servedWidthPx,
-    height_px: heightPx,
-    mime_type: "image/png",
-    columns_read: columnsRead,
-    chunks_read: chunksRead,
-    bytes_read: bytesRead,
-    envelope: built.envelope ?? undefined,
-  } satisfies RenderOverviewOutput);
-
-  return {
-    result: {
-      content: [
-        { type: "image", data: bytesToBase64(pngBytes), mimeType: "image/png" },
-        { type: "text", text: JSON.stringify(metadata) },
-      ],
-      structuredContent: metadata,
-    },
-    metrics: { cacheStatus, upstreamBytes: bytesRead + recordingsBytes },
-  };
 }
 
 /** Re-exported for `mcp-overview.test.ts`, which drives `render_overview`

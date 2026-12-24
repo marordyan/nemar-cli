@@ -11,7 +11,7 @@
  */
 
 import { z } from "zod";
-import type { CatalogSource } from "../../../shared/mcp/deps.js";
+import { type CatalogSource, NetworkUnreachableError } from "../../../shared/mcp/deps.js";
 
 /**
  * The fields the tools and the public-row filter read, as `catalogItemSchema` declares them
@@ -61,7 +61,7 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
           signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
         });
       } catch (err) {
-        throw new Error(
+        throw new NetworkUnreachableError(
           `could not reach the NEMAR catalog at ${base} for ${datasetId} (${err instanceof Error ? err.message : String(err)}); check the network and try again`,
         );
       }

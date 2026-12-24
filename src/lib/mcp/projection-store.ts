@@ -66,34 +66,34 @@ export interface DiskProjectionStore extends ProjectionStore {
   forgetJson(keys: readonly CacheKey[]): void;
 }
 
-export function diskProjectionStore(
-  disk: DiskCache,
-  log: (line: string) => void = (line) => console.error(line),
-): DiskProjectionStore {
+export interface MemoryProjectionStore extends ProjectionStore {
+  /** Drop these footer / array-metadata entries. */
+  forgetJson(keys: readonly CacheKey[]): void;
+}
+
+/** A store that never touches disk, for what is read from a downloaded copy. */
+export function memoryProjectionStore(): MemoryProjectionStore {
   const memory = new MemoryBytes();
-  // A refused directory is reported by the disk cache itself, once; a zero limit is said here.
-  // Either way the memory copy below keeps this process from re-deriving what it just derived.
-  if (!disk.enabled) {
-    log(
-      "[nemar mcp] the disk cache is turned off; recordings and events are cached in memory for this session only",
-    );
-  }
-  const get = (name: string): Uint8Array | undefined => {
-    const held = memory.get(name);
-    if (held) return held;
-    const stored = disk.get(name);
-    if (stored) memory.put(name, stored);
-    return stored;
+  const core = new MemoryJsonCache("public");
+  return {
+    ...projectionsOver(
+      (name) => memory.get(name),
+      (name, bytes) => memory.put(name, bytes),
+    ),
+    jsonCache: () => core,
+    forgetJson(keys) {
+      for (const key of keys) core.delete(key);
+    },
   };
-  const put = (name: string, bytes: Uint8Array): void => {
-    memory.put(name, bytes);
-    disk.put(name, bytes);
-  };
+}
+
+/** The projection reads and writes over a byte store. */
+function projectionsOver(
+  get: (name: string) => Uint8Array | undefined,
+  put: (name: string, bytes: Uint8Array) => void,
+): Omit<ProjectionStore, "jsonCache"> {
   const jsonName = (key: CacheKey) => `${NAMESPACE}/json/${keyPath(key)}`;
   const binName = (key: CacheKey) => `${NAMESPACE}/bin/${keyPath(key)}`;
-  const coreMemory = new MemoryJsonCache("public");
-  const coreCache: JsonCache = new TieredJsonCache(coreMemory, disk, NAMESPACE);
-
   return {
     async readJson(key): Promise<RawJsonReadResult> {
       const bytes = get(jsonName(key));
@@ -133,6 +133,37 @@ export function diskProjectionStore(
       out.set(bytes, head.length);
       put(binName(key), out);
     },
+  };
+}
+
+export function diskProjectionStore(
+  disk: DiskCache,
+  log: (line: string) => void = (line) => console.error(line),
+): DiskProjectionStore {
+  const memory = new MemoryBytes();
+  // A refused directory is reported by the disk cache itself, once; a zero limit is said here.
+  // Either way the memory copy below keeps this process from re-deriving what it just derived.
+  if (!disk.enabled) {
+    log(
+      "[nemar mcp] the disk cache is turned off; recordings and events are cached in memory for this session only",
+    );
+  }
+  const get = (name: string): Uint8Array | undefined => {
+    const held = memory.get(name);
+    if (held) return held;
+    const stored = disk.get(name);
+    if (stored) memory.put(name, stored);
+    return stored;
+  };
+  const put = (name: string, bytes: Uint8Array): void => {
+    memory.put(name, bytes);
+    disk.put(name, bytes);
+  };
+  const coreMemory = new MemoryJsonCache("public");
+  const coreCache: JsonCache = new TieredJsonCache(coreMemory, disk, NAMESPACE);
+
+  return {
+    ...projectionsOver(get, put),
     jsonCache: () => coreCache,
     forgetJson(keys) {
       for (const key of keys) {

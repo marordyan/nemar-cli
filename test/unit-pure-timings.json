@@ -233,6 +233,7 @@
     "backend/test/cron-sweep-log.test.ts": 3,
     "backend/test/cron-sweep-wiring.test.ts": 203,
     "backend/test/d1-guard.test.ts": 1273,
+    "backend/test/d1-rows-read.test.ts": 7890,
     "backend/test/data-complete-migration.test.ts": 2737,
     "backend/test/data-complete-write.test.ts": 369,
     "backend/test/data-integrity-sweep-route.test.ts": 474,

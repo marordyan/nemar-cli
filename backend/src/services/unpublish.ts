@@ -175,10 +175,11 @@ export async function unpublishDataset(
     .first<UnpublishCandidate>();
   if (!dataset) return { dataset_id: datasetId, dry_run: dryRun, skipped: "Dataset not found" };
 
+  // `+status`, here and in the reset: by status SQLite reads every published request (d1-rows-read.test.ts).
   const live = await db
     .prepare(
       `SELECT COUNT(*) AS n FROM publication_requests
-       WHERE dataset_id = ? AND status = 'published' AND unpublished_at IS NULL`,
+       WHERE dataset_id = ? AND +status = 'published' AND unpublished_at IS NULL`,
     )
     .bind(datasetId)
     .first<{ n: number }>();
@@ -248,7 +249,7 @@ export async function unpublishDataset(
         .prepare(
           `UPDATE publication_requests
            SET unpublished_at = datetime('now'), updated_at = datetime('now')
-           WHERE dataset_id = ? AND status = 'published' AND unpublished_at IS NULL`,
+           WHERE dataset_id = ? AND +status = 'published' AND unpublished_at IS NULL`,
         )
         .bind(datasetId),
       db

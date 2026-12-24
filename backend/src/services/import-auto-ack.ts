@@ -198,14 +198,15 @@ export const IMPORTER_HELD_IN_ATTEMPT_SQL = `pr.status = 'denied'
 
 /**
  * Did the importer hold this dataset's publication in its current attempt? A request denied with
- * one of the importer's hold reasons, filed at or after the job's `attempt_started_at`.
+ * one of the importer's hold reasons, filed at or after the job's `attempt_started_at`. `+pr.status` keeps
+ * SQLite on the dataset's index: by status it reads every denied request.
  */
 export async function importerHeld(db: D1Database, datasetId: string): Promise<boolean> {
   const row = await db
     .prepare(
       `SELECT 1 AS held FROM publication_requests pr
          JOIN import_jobs j ON j.dataset_id = pr.dataset_id
-        WHERE pr.dataset_id = ? AND pr.status = 'denied'
+        WHERE pr.dataset_id = ? AND +pr.status = 'denied'
           AND substr(pr.denied_reason, 1, ${IMPORTER_HOLD_PREFIX.length}) = ?
           AND j.attempt_started_at IS NOT NULL AND pr.requested_at >= j.attempt_started_at
         LIMIT 1`,

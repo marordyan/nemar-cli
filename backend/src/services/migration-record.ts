@@ -39,14 +39,15 @@ const SURE_MS = 60_000;
 
 /**
  * Whether the dataset, or any version of it, was ever published, by everything that would show it. Its files
- * at `<id>/` are then locked and part of a DOI, and never leave.
+ * at `<id>/` are then locked and part of a DOI, and never leave. `+pr.status` keeps SQLite on the dataset's
+ * index: by status it reads every published request for each dataset.
  */
 export const EVER_PUBLISHED_SQL = `(d.first_published_at IS NOT NULL OR d.withdrawn_at IS NOT NULL
   OR d.concept_doi IS NOT NULL OR d.latest_version_doi IS NOT NULL
   OR EXISTS (SELECT 1 FROM dataset_versions v WHERE v.dataset_id = d.dataset_id)
   OR EXISTS (SELECT 1 FROM dataset_promotions p WHERE p.dataset_id = d.dataset_id)
   OR EXISTS (SELECT 1 FROM publication_requests pr
-              WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published'))`;
+              WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published'))`;
 
 /**
  * Whether an approval is running, was just sent to its workflow, or has changed something and stopped, or a direct
@@ -226,7 +227,8 @@ const audit = (db: D1Database, actor: Actor, step: string, datasetId: string, de
 
 /**
  * One step of a move: `change`, its audit row, and then `rest`, each only if the one before it changed a row.
- * In one batch, so a step is never recorded without its audit row or the other way around.
+ * In one batch, so a step is never recorded without its audit row or the other way around. `before` runs ahead of
+ * them in that batch, whether or not `change` then changes a row.
  */
 export async function step(
   db: D1Database,
@@ -236,9 +238,15 @@ export async function step(
   change: D1PreparedStatement,
   rest: D1PreparedStatement[] = [],
   details?: object,
+  before: D1PreparedStatement[] = [],
 ): Promise<boolean> {
-  const [changed] = await db.batch([change, audit(db, actor, name, datasetId, details), ...rest]);
-  return (changed?.meta.changes ?? 0) > 0;
+  const results = await db.batch([
+    ...before,
+    change,
+    audit(db, actor, name, datasetId, details),
+    ...rest,
+  ]);
+  return (results[before.length]?.meta.changes ?? 0) > 0;
 }
 
 /**
@@ -274,6 +282,17 @@ export async function beginMove(
         .bind(datasetId, actor.userId, intended),
     ],
     { publication_intended: intended },
+    // A call cut off from an earlier move, now taken back, may have named files after that one was forgotten.
+    // Its `run_id` is about to be replaced, and nothing would find them afterwards.
+    [
+      db
+        .prepare(
+          `DELETE FROM dataset_migration_copies
+            WHERE run_id = (SELECT run_id FROM dataset_migrations
+                             WHERE dataset_id = ? AND rolled_back_at IS NOT NULL)`,
+        )
+        .bind(datasetId),
+    ],
   );
 }
 
@@ -415,10 +434,16 @@ export function copiesOf(db: D1Database, datasetId: string): OldCopies {
   };
 }
 
-/** Forget them, as the last statement of a batch whose first changed a row. */
+/**
+ * Forget them, as the last statement of a batch whose first changed a row. By the run, which the primary key
+ * begins with: by `dataset_id` it reads the whole table. {@link beginMove} forgets those of an earlier run.
+ */
 export const forgetCopies = (db: D1Database, datasetId: string): D1PreparedStatement =>
   db
-    .prepare("DELETE FROM dataset_migration_copies WHERE dataset_id = ? AND changes() > 0")
+    .prepare(
+      `DELETE FROM dataset_migration_copies
+        WHERE run_id = (SELECT run_id FROM dataset_migrations WHERE dataset_id = ?) AND changes() > 0`,
+    )
     .bind(datasetId);
 
 export async function recordStop(

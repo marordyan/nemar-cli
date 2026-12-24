@@ -55,6 +55,7 @@ import {
 } from "../../../shared/contract/zarr-index.js";
 import { MAX_CONCURRENCY, isRetryableStatus } from "../file-download.js";
 import { DataRootError, ensureWritableDataRoot } from "../zarr-data-root.js";
+import { versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
 import {
   checkHost,
   createPublicFetcher,
@@ -523,7 +524,7 @@ const encodeKey = (key: string): string => key.split("/").map(encodeURIComponent
 /** Remove what an earlier run that was killed left in any version folder's `.nemar/tmp/`. The
  *  dataset lock is held, so no other downloader is writing there. */
 function clearStaleTemporaryFiles(datasetDir: string): void {
-  const zarrDir = join(datasetDir, "zarr");
+  const zarrDir = zarrDirOf(datasetDir);
   if (!existsSync(zarrDir)) return;
   for (const entry of readdirSync(zarrDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -617,7 +618,7 @@ function decideVersion(args: {
   // Only versions OLDER than the live one are reuse sources or prune candidates: a newer folder
   // (after the dataset was rolled back) is never touched.
   const others = existing.filter((v) => v < versionId);
-  const readOf = (v: string): ManifestRead => readManifest(join(datasetDir, "zarr", v));
+  const readOf = (v: string): ManifestRead => readManifest(versionDirOf(datasetDir, v));
   const newer = (read: ManifestRead): void => {
     if (read.kind === "newer") throw new ZarrDownloadError(read.message, "manifest-newer");
   };
@@ -639,7 +640,7 @@ function decideVersion(args: {
   const previous =
     latest === null
       ? null
-      : { version: latest, dir: join(datasetDir, "zarr", latest), read: readOf(latest) };
+      : { version: latest, dir: versionDirOf(datasetDir, latest), read: readOf(latest) };
   if (previous) newer(previous.read);
   const keep = (): Pick<VersionDecision, "previous" | "others"> => ({ previous, others });
   /** K and W the same: the run does what is kept. */
@@ -905,7 +906,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
   if (options.datasetDir !== undefined) ensureWritableFolder(options.datasetDir);
   else ensureWritableDataRoot(root);
-  const versionDir = join(datasetDir, "zarr", versionId);
+  const versionDir = versionDirOf(datasetDir, versionId);
 
   const lock: DownloadLock = await acquireDownloadLock({
     // The lock lives at <root>/<name>/.nemar/, which is <datasetDir>/.nemar/ for either layout.
@@ -1221,7 +1222,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       if (there.nlink <= 1) return;
       const versions = localVersions().filter((v) => {
         if (v === versionId) return false;
-        const other = lstatOrNull(join(datasetDir, "zarr", v, obj.fullKey));
+        const other = lstatOrNull(join(versionDirOf(datasetDir, v), obj.fullKey));
         return other !== null && other.ino === there.ino && other.dev === there.dev;
       });
       verification.sharedDamage.push({ file: obj.fullKey, versions });
@@ -1804,8 +1805,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       const status = manifest.status();
       const candidates = otherVersions.map((version) => ({
         version,
-        dir: join(datasetDir, "zarr", version),
-        read: readManifest(join(datasetDir, "zarr", version)),
+        dir: versionDirOf(datasetDir, version),
+        read: readManifest(versionDirOf(datasetDir, version)),
       }));
       if (candidates.length === 0) return report;
       if (outcome !== "complete" || status !== "complete") {

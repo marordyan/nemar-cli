@@ -24,6 +24,7 @@ import {
   parseDownloadManifest,
 } from "../../../shared/contract/zarr-download.js";
 import { parseZarrLinks } from "../../../shared/contract/zarr-links.js";
+import { versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
 import { removeTreeWithRetry } from "./fs-safe.js";
 import type { RunSelection } from "./plan.js";
 
@@ -31,7 +32,7 @@ export const FILTER_KEYS = ["subjects", "sessions", "tasks", "runs", "datatypes"
 
 /** The version ids under `<datasetDir>/zarr/`, oldest first (the id starts with its time). */
 export function listLocalVersions(datasetDir: string): string[] {
-  const zarrDir = join(datasetDir, "zarr");
+  const zarrDir = zarrDirOf(datasetDir);
   if (!existsSync(zarrDir)) return [];
   return readdirSync(zarrDir, { withFileTypes: true })
     .filter((e) => e.isDirectory() && VERSION_ID_RE.test(e.name))
@@ -358,7 +359,7 @@ export async function retireVersion(
   version: string,
   platform: NodeJS.Platform,
 ): Promise<{ retired: string; deleted: boolean; error?: string }> {
-  const from = join(datasetDir, "zarr", version);
+  const from = versionDirOf(datasetDir, version);
   mkdirSync(retiredDir(datasetDir), { recursive: true });
   const first = retiredPath(datasetDir, version);
   let retired = first;

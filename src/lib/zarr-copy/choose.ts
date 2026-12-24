@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { type DownloadManifest, zarrVersionId } from "../../../shared/contract/zarr-download.js";
 import { DATASET_ID_RE, type ZarrIndex } from "../../../shared/contract/zarr-index.js";
 import type { DataRootSource } from "../zarr-data-root.js";
+import { versionDirOf, zarrDirOf } from "./layout.js";
 import { loopbackIndexSchema } from "../zarr-download/index-schema.js";
 import { listLocalVersions, readManifest } from "../zarr-download/versions.js";
 import { checkHost } from "../zarr-engine/http.js";
@@ -64,7 +65,7 @@ export function localVersionsOf(
   datasetDir: string,
   warn: (message: string) => void = console.warn,
 ): string[] {
-  const zarrDir = join(datasetDir, "zarr");
+  const zarrDir = zarrDirOf(datasetDir);
   try {
     // `existsSync` in the listing would read a refused stat as "not there".
     statSync(zarrDir);
@@ -82,7 +83,7 @@ export function chooseCopy(options: ChooseCopyOptions): CopyChoice {
   const datasetDir = join(root, datasetId);
   const warn = options.warn ?? console.warn;
   const versions = localVersionsOf(datasetDir, warn);
-  const dirOf = (version: string): string => join(datasetDir, "zarr", version);
+  const dirOf = (version: string): string => versionDirOf(datasetDir, version);
   const usableManifest = (version: string): DownloadManifest | null => {
     const read = readManifest(dirOf(version));
     if (read.kind === "newer") warnOnce(warn, dirOf(version), read.message);

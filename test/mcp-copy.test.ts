@@ -735,6 +735,22 @@ describe.skipIf(!ready)("the recording tools over a downloaded copy", () => {
     });
   });
 
+  test("offline, a dataset with no events.parquet is told so, not that it is missing", async () => {
+    const scratch = scratchCopy(full);
+    const path = join(scratch, ID, "zarr", versionIn(scratch), "index.json");
+    const { events_parquet: _omitted, ...doc } = JSON.parse(readFileSync(path, "utf8"));
+    writeFileSync(`${path}.new`, JSON.stringify(doc));
+    renameSync(`${path}.new`, path);
+    await session({ dataRoot: scratch, env: offlineEnv() }, async (mcp) => {
+      const events = await mcp.call("get_events", eventsArgs(S1));
+      expect(events.isError).toBe(true);
+      expect(events.content[0]?.text).toBe(
+        `Dataset "${ID}" has no events.parquet (its events come from the repository's events.tsv), and the network can't be reached.`,
+      );
+      expect(lastText(events)).toContain("Served offline from the downloaded copy");
+    });
+  });
+
   test("offline with no copy of the dataset: the same errors as with no data root", async () => {
     const empty = temp("mcp-copy-empty-");
     mkdirSync(join(empty, "nm000111"));

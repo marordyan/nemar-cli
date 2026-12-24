@@ -156,7 +156,8 @@ const remoteSession = (deps: RecordingToolDeps): DatasetSession => ({
   read: (_need, _zarr, _recording, run) => run(deps, null),
 });
 
-/** The row of a dataset whose catalog cannot be reached, from the copy's own index. */
+/** The row of a dataset whose catalog cannot be reached, from the copy's own index. `concept_doi`
+ *  and `license` stay null: `index.doi` may hold a version DOI, which is not the concept DOI. */
 function rowFromCopy(datasetId: string, index: ZarrIndex): RecordingDatasetRow {
   return {
     dataset_id: datasetId,
@@ -286,6 +287,11 @@ export async function withDataset(
         return run(remote, null);
       }
       if (offline) {
+        if (!inCopy) {
+          return toolError(
+            `Dataset "${datasetId}" has no events.parquet (its events come from the repository's events.tsv), and the network can't be reached.`,
+          );
+        }
         const what =
           need === "events"
             ? `events.parquet for recording "${recording}"`

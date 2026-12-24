@@ -2,8 +2,10 @@
  * The CLI host's {@link CopySource} (ADR 0185 decision 7): the downloaded copy under one data
  * root. The version choice, coverage and the file-backed fetcher are `../zarr-copy/`; this adds
  * the per-version in-memory caches the tools read through, and nothing here is written to disk.
+ * The caches are dropped when the version's manifest changes, as a repair changes it.
  */
 
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { ZarrDownloadContractError } from "../../../shared/contract/zarr-download.js";
 import type { ZarrIndex } from "../../../shared/contract/zarr-index.js";
@@ -17,21 +19,40 @@ import { type MemoryProjectionStore, memoryProjectionStore } from "./projection-
 /** Versions whose caches are kept at once; the least recently used goes first. */
 const MAX_KEPT_VERSIONS = 4;
 
+/** Identifies the manifest file as it is now; null when it cannot be stat'ed. A repair replaces
+ *  it by rename, so inode, size or ctime differ. */
+function manifestStamp(versionDir: string): string | null {
+  try {
+    const { ino, size, ctimeNs } = statSync(join(versionDir, ".nemar", "manifest.json"), {
+      bigint: true,
+    });
+    return `${ino}:${size}:${ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
 export function dataRootCopySource(
   dataRoot: ResolvedDataRoot,
   warn: (message: string) => void = (message) => console.error(`[nemar mcp] ${message}`),
 ): CopySource {
   const root = dataRoot.path;
-  const caches = new Map<string, MemoryProjectionStore>();
+  const caches = new Map<string, { store: MemoryProjectionStore; stamp: string | null }>();
+  /** Asked once per request, before anything is read from the version or its caches. */
   const cacheOf = (versionDir: string): MemoryProjectionStore => {
-    const held = caches.get(versionDir) ?? memoryProjectionStore();
+    const stamp = manifestStamp(versionDir);
+    const kept = caches.get(versionDir);
+    const held =
+      kept && stamp !== null && kept.stamp === stamp
+        ? kept
+        : { store: memoryProjectionStore(), stamp };
     caches.delete(versionDir);
     caches.set(versionDir, held);
     for (const oldest of caches.keys()) {
       if (caches.size <= MAX_KEPT_VERSIONS) break;
       caches.delete(oldest);
     }
-    return held;
+    return held.store;
   };
 
   const localVersion = (copy: UsableCopy): LocalVersion => {

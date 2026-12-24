@@ -803,6 +803,49 @@ describe.skipIf(!ready)("the recording tools over a downloaded copy", () => {
     }
   });
 
+  test("after a repair, the next call reads the version again, not its cache", async () => {
+    const scratch = scratchCopy(full);
+    const version = join(scratch, ID, "zarr", versionIn(scratch));
+    const key = `${S1}/${GROUP}/view/1/c/0/0/0`;
+    // A valid view chunk with other samples (2 rows x 4 channels x 50 columns), put in place
+    // of the downloaded one.
+    const encode = [
+      "import sys, numpy as np",
+      "from numcodecs import Blosc",
+      'codec = Blosc(cname="zstd", clevel=5, shuffle=1)',
+      'sys.stdout.buffer.write(codec.encode(np.arange(400, dtype="int16")))',
+    ].join("\n");
+    const other = spawnSync(
+      "uv",
+      ["run", "--no-project", "--python", "3.12", "--with", "zarr", "python", "-I", "-c", encode],
+      { cwd: temp("mcp-copy-damage-") },
+    );
+    expect(other.status, other.stderr.toString()).toBe(0);
+    writeFileSync(join(version, `${key}.new`), other.stdout);
+    renameSync(join(version, `${key}.new`), join(version, key));
+
+    await session({ dataRoot: scratch, env: offlineEnv() }, async (mcp) => {
+      const overview = () => mcp.call("render_overview", overviewArgs(S1));
+      const damaged = await overview();
+      expect(damaged.isError, texts(damaged)).not.toBe(true);
+      expect(damaged.structuredContent?.chunks_read).toBe(1);
+      // An unchanged manifest keeps the cache.
+      expect((await overview()).structuredContent?.chunks_read).toBe(0);
+
+      // The real repair, which needs the stand-in's own URLs in the index.
+      putIndex(stand, served);
+      await downloadCopy(stand, scratch, ID, { verifyLocal: true });
+
+      const repaired = await overview();
+      expect(repaired.structuredContent?.chunks_read).toBe(1);
+      expect(repaired.content[0]?.data).not.toBe(damaged.content[0]?.data as string);
+      const intact = await session({ dataRoot: full, env: offlineEnv() }, (other) =>
+        other.call("render_overview", overviewArgs(S1)),
+      );
+      expect(repaired.content[0]?.data).toBe(intact.content[0]?.data as string);
+    });
+  });
+
   async function standinIndex(zarrBase: string): Promise<IndexReadResult> {
     putIndex(stand, served);
     const response = await fetch(`${zarrBase}/${ID}/zarr/index.json`);

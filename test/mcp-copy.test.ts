@@ -586,6 +586,36 @@ describe.skipIf(!ready)("the recording tools over a downloaded copy", () => {
     },
   );
 
+  /** A server that answers every request with a redirect to a port nothing listens on. */
+  const redirectsToNowhere = () =>
+    Bun.serve({
+      port: 0,
+      fetch: (request) => Response.redirect(`${closed}${new URL(request.url).pathname}`, 302),
+    });
+
+  test("an index.json that answers, then fails, is not offline", async () => {
+    const zarr = redirectsToNowhere();
+    const scratch = scratchCopy(full);
+    const version = join(scratch, ID, "zarr", versionIn(scratch));
+    if (!root8) {
+      chmodSync(join(version, ".nemar/manifest.json"), 0o000);
+      chmodSync(join(version, "index.json"), 0o000);
+    }
+    try {
+      const env = { NEMAR_ZARR_BASE: `http://127.0.0.1:${zarr.port}` };
+      const today = await session({ env }, answers);
+      const withCopy = await session({ dataRoot: scratch, env }, async (mcp) => {
+        const results = await answers(mcp);
+        expect(mcp.stderr()).not.toContain("Not reading");
+        return results;
+      });
+      expect(withCopy).toEqual(today);
+      for (const result of withCopy) expect(result.isError).toBe(true);
+    } finally {
+      zarr.stop(true);
+    }
+  });
+
   function expectOffline(result: ToolResult, checks: "neither" | "status"): void {
     const note =
       checks === "neither"

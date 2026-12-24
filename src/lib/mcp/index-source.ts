@@ -105,9 +105,21 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   // The same protections as the Zarr reads: https or loopback http only, redirects followed by
   // hand and each re-checked, no credentials; plus a timeout over the whole exchange.
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const publicFetcher = createPublicFetcher((url, init) =>
-    fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }),
-  );
+  // One per request, so it can tell a transport failure (no answer at all) from a refusal or a
+  // failure that came after the host had answered.
+  const publicFetcher = (onUnreachable: () => void) => {
+    let answered = false;
+    return createPublicFetcher(async (url, init) => {
+      try {
+        const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+        answered = true;
+        return response;
+      } catch (err) {
+        if (!answered) onUnreachable();
+        throw err;
+      }
+    });
+  };
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
   const keep = (id: string, value: OkIndex): void => {
@@ -140,12 +152,16 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (previous?.etag) headers["If-None-Match"] = previous.etag;
     let response: Response;
+    let unreachable = false;
     try {
-      response = await publicFetcher(url, { headers });
+      response = await publicFetcher(() => {
+        unreachable = true;
+      })(url, { headers });
     } catch (err) {
       return {
         status: "invalid",
         detail: `index.json fetch failed: ${err instanceof Error ? err.message : String(err)}`,
+        ...(unreachable ? { unreachable: true as const } : {}),
       };
     }
     if (response.status === 304 && previous) {

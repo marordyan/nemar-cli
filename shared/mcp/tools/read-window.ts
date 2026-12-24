@@ -98,6 +98,7 @@ import {
   isZarrReady,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import { type DatasetSession, type LocalVersion, withDataset } from "../copy.js";
 import type { RecordingToolDeps, ToolOutcome, WindowReads } from "../deps.js";
 import { type EnvelopeIndexFacts, buildEnvelopeForStore } from "../envelope.js";
 import {
@@ -341,10 +342,30 @@ function toWireFilledRanges(
   }));
 }
 
-export async function readWindowTool(
+/** What a recipe says about the downloaded version it reads, or nothing when it reads S3. */
+const localRecipeFacts = (local: LocalVersion | null, zarr: string) =>
+  local
+    ? {
+        versionDir: local.versionDir,
+        storePath: local.storePath(zarr),
+        versionId: local.versionId,
+        dataRoot: local.dataRoot,
+        dataRootSource: local.dataRootSource,
+      }
+    : undefined;
+
+export function readWindowTool(
   deps: RecordingToolDeps,
   args: ReadWindowInput,
 ): Promise<ToolOutcome> {
+  return withDataset(deps, args.dataset_id, (session) => answerReadWindow(session, args));
+}
+
+async function answerReadWindow(
+  session: DatasetSession,
+  args: ReadWindowInput,
+): Promise<ToolOutcome> {
+  const deps = session.lookup;
   const row: RecordingDatasetRow | null = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
@@ -459,50 +480,56 @@ export async function readWindowTool(
   const indexFacts = resolveIndexFacts(index);
 
   if (!args.taste) {
-    const sampleSlice = { start: startSample, end: endSample };
-    const channelSlice =
-      args.channels && args.channels.length > 0
-        ? { start: Math.min(...args.channels), end: Math.max(...args.channels) + 1 }
-        : undefined;
-    const recipe = buildReadRecipe({
-      index,
-      store,
-      groupName: targetGroup.name,
-      level: "0",
-      sampleSlice,
-      channelSlice,
-    });
-    const built = buildEnvelopeForStore({
-      indexFacts,
-      sourceCommit: index.source_commit,
-      indexEtag: indexResult.etag,
-      row,
-      store: envelopeStoreInput(store),
-      group: targetGroup,
-      dtype: null,
-    });
-    if (!built.envelope) {
+    return session.read("level0", store.zarr, args.recording, async (from, local) => {
+      const sampleSlice = { start: startSample, end: endSample };
+      const channelSlice =
+        args.channels && args.channels.length > 0
+          ? { start: Math.min(...args.channels), end: Math.max(...args.channels) + 1 }
+          : undefined;
+      const recipe = buildReadRecipe({
+        index,
+        store,
+        groupName: targetGroup.name,
+        level: "0",
+        sampleSlice,
+        channelSlice,
+        local: localRecipeFacts(local, store.zarr),
+      });
+      const built = buildEnvelopeForStore({
+        indexFacts,
+        sourceCommit: index.source_commit,
+        indexEtag: indexResult.etag,
+        row,
+        store: envelopeStoreInput(store),
+        group: targetGroup,
+        dtype: null,
+      });
+      if (!built.envelope) {
+        return {
+          result: toolError(
+            `internal: dataset "${args.dataset_id}" has a v3 index but no usable source_commit for its envelope`,
+          ),
+        };
+      }
+      const output = readWindowOutputSchema.parse({
+        mode: "recipe",
+        recipe,
+        envelope: built.envelope,
+      } satisfies ReadWindowOutput);
       return {
-        result: toolError(
-          `internal: dataset "${args.dataset_id}" has a v3 index but no usable source_commit for its envelope`,
-        ),
+        result: {
+          content: [
+            { type: "text", text: JSON.stringify(output) },
+            // The hint offers the download; a recipe that already reads it has no use for one.
+            ...(from.recipeHint && !local
+              ? [{ type: "text" as const, text: from.recipeHint }]
+              : []),
+          ],
+          structuredContent: output,
+        },
+        metrics: { cacheStatus: "none", upstreamBytes: 0 },
       };
-    }
-    const output = readWindowOutputSchema.parse({
-      mode: "recipe",
-      recipe,
-      envelope: built.envelope,
-    } satisfies ReadWindowOutput);
-    return {
-      result: {
-        content: [
-          { type: "text", text: JSON.stringify(output) },
-          ...(deps.recipeHint ? [{ type: "text" as const, text: deps.recipeHint }] : []),
-        ],
-        structuredContent: output,
-      },
-      metrics: { cacheStatus: "none", upstreamBytes: 0 },
-    };
+    });
   }
 
   // Taste mode from here. The schema already requires a non-empty `channels`
@@ -583,161 +610,164 @@ export async function readWindowTool(
     };
   }
 
-  const arrayMeta = await loadLevel0ArrayMetadata(
-    deps,
-    args.dataset_id,
-    index.source_commit,
-    row.zarr_converted_at,
-    index.data_base,
-    store.zarr,
-    targetGroup.name,
-  );
-  if (!arrayMeta.ok) {
-    return {
-      result: toolError(
-        `read_window could not read the level-0 array metadata for recording "${args.recording}" ` +
-          `in dataset "${args.dataset_id}": ${arrayMeta.detail}`,
-      ),
-    };
-  }
-  const metadata: Level0ArrayMetadata = arrayMeta.metadata;
-  if (metadata.scale.length < nChannelsGroup || metadata.offset.length < nChannelsGroup) {
-    return {
-      result: toolError(
-        `level-0 array metadata for recording "${args.recording}" in dataset "${args.dataset_id}" carries scale[]/offset[] shorter than n_channels (${nChannelsGroup}); read_window cannot convert digital values to physical units.`,
-      ),
-    };
-  }
-
-  // With a host `forget`, note what this call reads so a decode failure can drop it.
-  const reads: WindowReads = { ranges: [], json: [] };
-  const recording = deps.forget !== undefined;
-  const read = await readLevel0Window({
-    fetcher: recording ? recordingRanges(deps.fetch, reads) : deps.fetch,
-    cache: recording
-      ? recordingKeys(deps.projections.jsonCache(), reads)
-      : deps.projections.jsonCache(),
-    key: {
-      datasetId: args.dataset_id,
-      sourceCommit: index.source_commit,
-      convertedAt: row.zarr_converted_at,
-    },
-    dataBase: index.data_base,
-    zarr: store.zarr,
-    groupName: targetGroup.name,
-    shardSamples,
-    chunkSamples,
-    nInner,
-    nChannelsInStore: nChannelsGroup,
-    nSamplesTotal: nSamplesGroup,
-    startSample,
-    endSampleExclusive: endSample,
-  });
-  if (!read.ok) {
-    // Bytes that do not decode may have come from a cache (a damaged disk entry, or footer
-    // offsets cached from an earlier read): let the host drop what this call read.
-    if (read.cause === "decode") deps.forget?.(reads);
-    // The prefixes are the tool's own error texts; `mcp-read-window.test.ts` pins
-    // `footer` and `chunk` (`plan` is unreachable from a route, see the test).
-    const prefix = {
-      footer: "could not read the shard index for recording",
-      plan: "could not plan the shard read for recording",
-      chunk: "could not read a chunk for recording",
-    }[read.stage];
-    return {
-      result: toolError(
-        `read_window ${prefix} "${args.recording}" in dataset ` +
-          `"${args.dataset_id}": ${read.detail}`,
-      ),
-    };
-  }
-  const cacheHitEverywhere = arrayMeta.cacheStatus === "hit" && read.footersAllHit;
-  const bytesRead = arrayMeta.upstreamBytes + read.bytes;
-  const chunksRead = read.chunksRead;
-  const segments = read.segments;
-
-  let assembled: { values: number[][]; filledRanges: FilledRange[] };
-  try {
-    assembled = assembleTasteValues({
-      channels,
-      startSample,
-      nSamples: windowSamples,
-      segments,
-      scale: metadata.scale,
-      offset: metadata.offset,
-      fillValue: 0,
-      significantDigits: TASTE_SIGNIFICANT_DIGITS,
-    });
-  } catch (err) {
-    return {
-      result: toolError(
-        `read_window failed to assemble the taste for recording "${args.recording}" in dataset ` +
-          `"${args.dataset_id}": ${err instanceof Error ? err.message : String(err)}`,
-      ),
-    };
-  }
-  const { values, filledRanges } = assembled;
-  const wireFilledRanges = toWireFilledRanges(filledRanges, rate);
-
-  const channelSlice = { start: Math.min(...channels), end: Math.max(...channels) + 1 };
-  const recipe = buildReadRecipe({
-    index,
-    store,
-    groupName: targetGroup.name,
-    level: "0",
-    sampleSlice: { start: startSample, end: endSample },
-    channelSlice,
-    arrayMetadata: { data_type: metadata.dataType, codecs: metadata.codecs },
-  });
-
-  const built = buildEnvelopeForStore({
-    indexFacts,
-    sourceCommit: index.source_commit,
-    indexEtag: indexResult.etag,
-    row,
-    store: envelopeStoreInput(store),
-    group: targetGroup,
-    dtype: metadata.dataType,
-  });
-  if (!built.envelope) {
-    return {
-      result: toolError(
-        `internal: dataset "${args.dataset_id}" has a v3 index but no usable source_commit for its envelope`,
-      ),
-    };
-  }
-
-  const notes = [
-    "values are rounded to six significant digits; see recipe for the exact byte-level read",
-  ];
-  if (wireFilledRanges.length > 0) {
-    const totalFilled = filledRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
-    notes.push(
-      `${wireFilledRanges.length} span(s) totalling ${totalFilled} sample(s) had no stored chunk and were filled with the channel's baseline offset rather than recorded signal -- see filled_ranges.`,
+  return session.read("level0", store.zarr, args.recording, async (from, local) => {
+    const arrayMeta = await loadLevel0ArrayMetadata(
+      from,
+      args.dataset_id,
+      index.source_commit,
+      row.zarr_converted_at,
+      index.data_base,
+      store.zarr,
+      targetGroup.name,
     );
-  }
+    if (!arrayMeta.ok) {
+      return {
+        result: toolError(
+          `read_window could not read the level-0 array metadata for recording "${args.recording}" ` +
+            `in dataset "${args.dataset_id}": ${arrayMeta.detail}`,
+        ),
+      };
+    }
+    const metadata: Level0ArrayMetadata = arrayMeta.metadata;
+    if (metadata.scale.length < nChannelsGroup || metadata.offset.length < nChannelsGroup) {
+      return {
+        result: toolError(
+          `level-0 array metadata for recording "${args.recording}" in dataset "${args.dataset_id}" carries scale[]/offset[] shorter than n_channels (${nChannelsGroup}); read_window cannot convert digital values to physical units.`,
+        ),
+      };
+    }
 
-  const tasteOutput = {
-    mode: "taste" as const,
-    start_s: startSample / rate,
-    duration_s: windowSamples / rate,
-    channels,
-    sample_rate_hz: rate,
-    values,
-    recipe,
-    chunks_read: chunksRead,
-    bytes_read: bytesRead,
-    filled_ranges: wireFilledRanges,
-    note: notes.join(" "),
-    envelope: built.envelope,
-  };
-  const output = readWindowOutputSchema.parse(tasteOutput satisfies ReadWindowOutput);
+    // With a host `forget`, note what this call reads so a decode failure can drop it.
+    const reads: WindowReads = { ranges: [], json: [] };
+    const recording = from.forget !== undefined;
+    const read = await readLevel0Window({
+      fetcher: recording ? recordingRanges(from.fetch, reads) : from.fetch,
+      cache: recording
+        ? recordingKeys(from.projections.jsonCache(), reads)
+        : from.projections.jsonCache(),
+      key: {
+        datasetId: args.dataset_id,
+        sourceCommit: index.source_commit,
+        convertedAt: row.zarr_converted_at,
+      },
+      dataBase: index.data_base,
+      zarr: store.zarr,
+      groupName: targetGroup.name,
+      shardSamples,
+      chunkSamples,
+      nInner,
+      nChannelsInStore: nChannelsGroup,
+      nSamplesTotal: nSamplesGroup,
+      startSample,
+      endSampleExclusive: endSample,
+    });
+    if (!read.ok) {
+      // Bytes that do not decode may have come from a cache (a damaged disk entry, or footer
+      // offsets cached from an earlier read): let the host drop what this call read.
+      if (read.cause === "decode") from.forget?.(reads);
+      // The prefixes are the tool's own error texts; `mcp-read-window.test.ts` pins
+      // `footer` and `chunk` (`plan` is unreachable from a route, see the test).
+      const prefix = {
+        footer: "could not read the shard index for recording",
+        plan: "could not plan the shard read for recording",
+        chunk: "could not read a chunk for recording",
+      }[read.stage];
+      return {
+        result: toolError(
+          `read_window ${prefix} "${args.recording}" in dataset ` +
+            `"${args.dataset_id}": ${read.detail}`,
+        ),
+      };
+    }
+    const cacheHitEverywhere = arrayMeta.cacheStatus === "hit" && read.footersAllHit;
+    const bytesRead = arrayMeta.upstreamBytes + read.bytes;
+    const chunksRead = read.chunksRead;
+    const segments = read.segments;
 
-  return {
-    result: {
-      content: [{ type: "text", text: buildTasteSummary(tasteOutput) }],
-      structuredContent: output,
-    },
-    metrics: { cacheStatus: cacheHitEverywhere ? "hit" : "miss", upstreamBytes: bytesRead },
-  };
+    let assembled: { values: number[][]; filledRanges: FilledRange[] };
+    try {
+      assembled = assembleTasteValues({
+        channels,
+        startSample,
+        nSamples: windowSamples,
+        segments,
+        scale: metadata.scale,
+        offset: metadata.offset,
+        fillValue: 0,
+        significantDigits: TASTE_SIGNIFICANT_DIGITS,
+      });
+    } catch (err) {
+      return {
+        result: toolError(
+          `read_window failed to assemble the taste for recording "${args.recording}" in dataset ` +
+            `"${args.dataset_id}": ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      };
+    }
+    const { values, filledRanges } = assembled;
+    const wireFilledRanges = toWireFilledRanges(filledRanges, rate);
+
+    const channelSlice = { start: Math.min(...channels), end: Math.max(...channels) + 1 };
+    const recipe = buildReadRecipe({
+      index,
+      store,
+      groupName: targetGroup.name,
+      level: "0",
+      sampleSlice: { start: startSample, end: endSample },
+      channelSlice,
+      arrayMetadata: { data_type: metadata.dataType, codecs: metadata.codecs },
+      local: localRecipeFacts(local, store.zarr),
+    });
+
+    const built = buildEnvelopeForStore({
+      indexFacts,
+      sourceCommit: index.source_commit,
+      indexEtag: indexResult.etag,
+      row,
+      store: envelopeStoreInput(store),
+      group: targetGroup,
+      dtype: metadata.dataType,
+    });
+    if (!built.envelope) {
+      return {
+        result: toolError(
+          `internal: dataset "${args.dataset_id}" has a v3 index but no usable source_commit for its envelope`,
+        ),
+      };
+    }
+
+    const notes = [
+      "values are rounded to six significant digits; see recipe for the exact byte-level read",
+    ];
+    if (wireFilledRanges.length > 0) {
+      const totalFilled = filledRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
+      notes.push(
+        `${wireFilledRanges.length} span(s) totalling ${totalFilled} sample(s) had no stored chunk and were filled with the channel's baseline offset rather than recorded signal -- see filled_ranges.`,
+      );
+    }
+
+    const tasteOutput = {
+      mode: "taste" as const,
+      start_s: startSample / rate,
+      duration_s: windowSamples / rate,
+      channels,
+      sample_rate_hz: rate,
+      values,
+      recipe,
+      chunks_read: chunksRead,
+      bytes_read: bytesRead,
+      filled_ranges: wireFilledRanges,
+      note: notes.join(" "),
+      envelope: built.envelope,
+    };
+    const output = readWindowOutputSchema.parse(tasteOutput satisfies ReadWindowOutput);
+
+    return {
+      result: {
+        content: [{ type: "text", text: buildTasteSummary(tasteOutput) }],
+        structuredContent: output,
+      },
+      metrics: { cacheStatus: cacheHitEverywhere ? "hit" : "miss", upstreamBytes: bytesRead },
+    };
+  });
 }

@@ -17,6 +17,7 @@ Optional keys of a store spec:
   zero_duration     the `events/duration` array is all zeros and written the way the converter
                     writes (write_empty_chunks=False), so its one chunk is NOT stored
   scale             "varying" (default), "ones" or "zeros": the level-0 array's per-channel scale
+  group             the channel group's name (default `eeg_250hz`)
   constant_group    level 0 and every view are all zeros and written without empty chunks: no
                     shard and no view chunk is stored (a group of constant channels)
 Each store gets an `events` group (onset, duration, code: bytes + zstd, one chunk) and one group `eeg_250hz` with level 0 at `eeg_250hz/0` (sharded, bytes + blosc
@@ -90,10 +91,10 @@ def write_events(root, spec, rng):
 def write_store(out, spec):
     root = zarr.open_group(
         LocalStore(f"{out}/{spec['zarr']}"), mode="w", zarr_format=3,
-        attributes={"channel_groups": ["eeg_250hz"]},
+        attributes={"channel_groups": [spec.get("group", "eeg_250hz")]},
     )
     views = spec.get("views", [1, 2])
-    group = root.create_group("eeg_250hz", attributes={"view_levels": views})
+    group = root.create_group(spec.get("group", "eeg_250hz"), attributes={"view_levels": views})
     channels, samples = spec["channels"], spec["samples"]
     chunk, shard = spec["chunk_samples"], spec["shard_samples"]
     rng = np.random.default_rng(spec.get("seed", 0))

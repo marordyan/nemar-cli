@@ -27,9 +27,24 @@ Processing must later be able to start before a download finishes, so nothing de
    The catalog source calls the public `GET /datasets/:id` with no credentials and re-applies the public-row filter on the client (active, public, not sandbox unless exemplar); `is_sandbox` and `is_exemplar` are declared in `shared/contract/dataset.ts`.
    `get_events` and `render_overview` read through the same Fetcher and cache, and the NZE0 protocol is unchanged.
    `index.json` stays uncached on disk (ADR 0120 decision 11); a long-running server re-checks it with a conditional GET (`If-None-Match`) when it opens a dataset again.
+   With a data root (decision 4), the server also reads downloaded copies. A data root that is set but wrong (not absolute, missing, not a directory, not readable) stops it at startup rather than reading remotely; with none set, or none of a dataset under it, nothing changes.
+   Offline means a transport failure only, no answer at all, and then the newest usable copy is served and every response says which checks could not be made:
+
+   | Case | Public status checked? | Live version checked? |
+   |---|---|---|
+   | Catalog unreachable | No | No |
+   | Catalog reachable, index unreachable | Yes | No |
+
+   When the catalog is unreachable, the public-row gate is replaced by the copy's own index, and the fields only the catalog has (DOI, licence, verification status) are null.
+   A catalog or index answer (404, 403, 5xx) is not offline: it is answered as without a copy, and the copy is not read.
 3. **`read_window` keeps recipe and taste, and the recipe follows the data.**
    Taste keeps the hosted caps (ADR 0049) and reads local or remote objects.
    A recipe points at the local store only when every object the window touches is on disk, and names the version it reads; otherwise it is the existing S3 recipe, with a line suggesting `nemar zarr download` for repeated or offline reads.
+   A local recipe keeps the existing fields and adds `local` (the store's path, the version, the data root and where it was set), and its `python_zarr` lane reads that path; the other lanes still read over HTTPS.
+   A response that reads the copy says so in one line and in the envelope's `source`, which only the local server sends.
+   The four recording tools' shared output schemas now include the optional `local` and `source` fields, so the Worker's advertised `tools/list` schema gains them, although the Worker never sets them and its tool results are unchanged.
+   With a copy of another version only, the answer is remote and names both versions and the choice (`nemar zarr download <id> --update`, or the remote recipe); with a partly downloaded one it says what is not downloaded yet.
+   Offline, a recording that the copy's index lists but the version does not hold is an error naming the recording and the version.
    No window is written to a file by default.
 4. **`nemar zarr download <id>`, and `--zarr` on the existing download, write into one explicitly configured data root.**
    `nemar dataset download <id> --zarr` and `nemar download <id> --zarr` (the same `createDownloadCommand()`) run the same backend as `nemar zarr download`, and options shared with the BIDS download keep their meaning: the recording filters, `-j/--jobs`, `--no-data` (metadata only: `index.json`, the `zarr.json` objects, `events.parquet`), `--resume`, `--update`, `--prune`, `--require-complete` and `--no-verify`.
@@ -70,6 +85,10 @@ Processing must later be able to start before a download finishes, so nothing de
    Which requests may use which objects is a policy over that layer. In this decision a request is served wholly from the copy when the copy covers it and wholly from the remote and cache path otherwise; local and remote objects of one store may be combined only when that store's `updated_utc` is the same on both sides.
    Which version is read is a sequence and never an automatic update: with no local copy the read is remote; a local folder of the live version is used; with only other versions nothing is read from them, the read is remote, and the user is told the choice (`nemar zarr download <id> --update`, or the remote recipe).
    A version folder is used only if its manifest parses and it is not marked `superseded_by`.
+   A live `index.json` whose `updated_utc` cannot make a version id is malformed, not unknown: the copy is not used and the request is answered remotely.
+   A local version that differs from the live one may be older or newer; the rule and the wording ("a different version") are the same.
+   What is read from a copy is cached in memory only, per version folder, never in the disk or range cache of remote reads.
+   The server drops a version's cached reads when that version's manifest changes, so after a repair cached reads may persist briefly (on NFS up to the client's attribute-cache time).
    Coverage comes from the manifest's store flags, and a request is covered whole or not at all: level-0 reads need the store's `level0_complete`, views need it `complete` in a selection that includes them (`--level0-only` and `--no-data` leave stores `complete` without views), events need `events.parquet` in the folder, and a `failed` or `inconsistent` store covers nothing.
    Readers take no lock, so after a local read the store's flag is read again, and if it was cleared the result is discarded.
    This is not snapshot consistency: atomic object writes and the flag check do not give one during a concurrent repair, and a flag cleared and set again while a read runs passes the re-check.

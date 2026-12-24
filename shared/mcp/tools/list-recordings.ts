@@ -46,6 +46,7 @@ import {
   isZarrReady,
   zarrNotReadyResult,
 } from "../catalog-row.js";
+import { withDataset } from "../copy.js";
 import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import {
   type EnvelopeIndexFacts,
@@ -407,7 +408,16 @@ export function recordingNotFoundResult(
   };
 }
 
-export async function listRecordingsTool(
+export function listRecordingsTool(
+  deps: RecordingToolDeps,
+  args: ListRecordingsInput,
+): Promise<ToolOutcome> {
+  return withDataset(deps, args.dataset_id, (session) =>
+    answerListRecordings(session.listing, args),
+  );
+}
+
+async function answerListRecordings(
   deps: RecordingToolDeps,
   args: ListRecordingsInput,
 ): Promise<ToolOutcome> {

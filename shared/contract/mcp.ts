@@ -180,6 +180,21 @@ export const ZARR_VERIFY_STATUS_VALUES = ["verified", "failed", "unverifiable"] 
  *  never a precondition for serving). */
 export const zarrVerifyStatusSchema = z.enum(ZARR_VERIFY_STATUS_VALUES).nullable();
 
+/** Where a response's data came from. Set only by a host with a downloaded copy
+ *  (`nemar mcp serve`); the hosted server never sends it. */
+export const provenanceSourceSchema = z
+  .object({
+    kind: z.enum(["local", "remote"]),
+    /** The downloaded version that was read (`kind: "local"`). */
+    version_id: z.string().optional(),
+    data_root: z.string().optional(),
+    data_root_source: z.enum(["flag", "env", "config"]).optional(),
+    /** True when a check could not be made because the network could not be reached. */
+    offline: z.boolean().optional(),
+  })
+  .passthrough();
+export type ProvenanceSource = z.infer<typeof provenanceSourceSchema>;
+
 export const provenanceEnvelopeSchema = z
   .object({
     dataset_id: z.string().regex(DATASET_ID_RE),
@@ -226,6 +241,7 @@ export const provenanceEnvelopeSchema = z
     /** A short caveat the caller should surface verbatim (e.g. "this dataset
      *  has 3 recordings pending conversion"). Null when there is none. */
     note: z.string().nullable().optional(),
+    source: provenanceSourceSchema.optional(),
   })
   .passthrough()
   .superRefine(assertSssIffDerived);
@@ -364,6 +380,18 @@ export const readRecipeSchema = z
      *  level-0 array's own attrs, one more fetch away). */
     scale_offset: z.string(),
     how_to: readRecipeHowToSchema,
+    /** Present when the recipe reads a downloaded copy on this machine (`nemar mcp serve`);
+     *  `how_to.python_zarr` then reads that path. */
+    local: z
+      .object({
+        /** The store's folder on disk. */
+        path: z.string(),
+        version_id: z.string(),
+        data_root: z.string(),
+        data_root_source: z.enum(["flag", "env", "config"]),
+      })
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export type ReadRecipe = z.infer<typeof readRecipeSchema>;
@@ -406,6 +434,8 @@ function buildHowTo(opts: {
   storePath: string;
   groupName: string;
   isLevel0: boolean;
+  /** The array's folder on disk, when a downloaded copy covers it. */
+  localArrayPath?: string;
 }): ReadRecipeHowTo {
   // Every value below comes from an index document and is written into code a client
   // may run, so each is a quoted literal from JSON.stringify: its escapes are valid in
@@ -448,13 +478,23 @@ function buildHowTo(opts: {
         ...rawRead,
         "# async throughout: the loop is already running, so there is no synchronous form",
       ];
+  const pythonZarr =
+    opts.localArrayPath === undefined
+      ? [
+          `arr = zarr.open(${s3Path}, mode="r", storage_options={"anon": True})`,
+          "window = arr[:, start_sample:end_sample]",
+          "# desktop and HPC only: zarr.open starts an IO thread, which a browser cannot",
+        ]
+      : [
+          `arr = zarr.open(${q(opts.localArrayPath)}, mode="r")`,
+          "window = arr[:, start_sample:end_sample]",
+          "# reads the downloaded copy on this machine; no network",
+        ];
   return {
     python_zarr: [
       "import zarr",
       "",
-      `arr = zarr.open(${s3Path}, mode="r", storage_options={"anon": True})`,
-      "window = arr[:, start_sample:end_sample]",
-      "# desktop and HPC only: zarr.open starts an IO thread, which a browser cannot",
+      ...pythonZarr,
       "# physical = digital * scale + offset -- see the recipe's scale_offset field",
     ].join("\n"),
     python_browser: pythonBrowser.join("\n"),
@@ -499,8 +539,18 @@ export function buildReadRecipe(input: {
   sampleSlice?: { start: number; end: number };
   channelSlice?: { start: number; end: number };
   arrayMetadata?: Pick<ZarrArrayMetadata, "data_type" | "codecs">;
+  /** A downloaded version that covers what the recipe reads. */
+  local?: {
+    versionDir: string;
+    /** The store's folder on disk. */
+    storePath: string;
+    versionId: string;
+    dataRoot: string;
+    dataRootSource: "flag" | "env" | "config";
+  };
 }): ReadRecipe {
   const { index, store, groupName, level = "0", sampleSlice, channelSlice, arrayMetadata } = input;
+  const local = input.local;
   const group = store.groups?.find((g) => g.name === groupName);
   if (!group) {
     throw new Error(`recording ${store.zarr} has no group named "${groupName}"`);
@@ -537,7 +587,14 @@ export function buildReadRecipe(input: {
       storePath: store.path,
       groupName,
       isLevel0,
+      localArrayPath: local && `${local.versionDir}/${relativePath}`,
     }),
+    local: local && {
+      path: local.storePath,
+      version_id: local.versionId,
+      data_root: local.dataRoot,
+      data_root_source: local.dataRootSource,
+    },
   });
 }
 

@@ -8,10 +8,14 @@
  * the Worker's public-row predicate is re-applied here on what came back:
  * active, public, and not sandbox unless exemplar. Anything else is `null`, the
  * same answer the Worker gives, so the tools say "dataset not found".
+ *
+ * Redirects are followed by hand, as the index source does, so only a failure before any
+ * answer counts as offline ({@link NetworkUnreachableError}).
  */
 
 import { z } from "zod";
-import type { CatalogSource } from "../../../shared/mcp/deps.js";
+import { type CatalogSource, NetworkUnreachableError } from "../../../shared/mcp/deps.js";
+import { createPublicFetcher } from "../zarr-engine/http.js";
 
 /**
  * The fields the tools and the public-row filter read, as `catalogItemSchema` declares them
@@ -54,15 +58,34 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
   return {
     async loadPublicDatasetRow(datasetId) {
       let response: Response;
+      let answered = false;
+      let unreachable = false;
+      const publicFetch = createPublicFetcher(async (url, init) => {
+        try {
+          const hop = await doFetch(url, {
+            ...init,
+            signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+          });
+          answered = true;
+          return hop;
+        } catch (err) {
+          if (!answered) unreachable = true;
+          throw err;
+        }
+      });
       try {
-        response = await doFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
+        response = await publicFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
           headers: { Accept: "application/json" },
-          credentials: "omit",
-          signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
         });
       } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (unreachable) {
+          throw new NetworkUnreachableError(
+            `could not reach the NEMAR catalog at ${base} for ${datasetId} (${detail}); check the network and try again`,
+          );
+        }
         throw new Error(
-          `could not reach the NEMAR catalog at ${base} for ${datasetId} (${err instanceof Error ? err.message : String(err)}); check the network and try again`,
+          `the NEMAR catalog could not be read for ${datasetId} (${detail}); try again later`,
         );
       }
       // 404: unknown or not visible to an anonymous caller. 400: not a dataset id.

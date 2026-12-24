@@ -70,6 +70,50 @@ export function resolveDataRoot(sources: {
   return null;
 }
 
+/**
+ * The root a reader serves from, checked once at startup: null when none is set anywhere. A root
+ * that is set but cannot be used throws {@link DataRootError} naming the value, where it came
+ * from, what is wrong and how to fix it, so that it is never silently read around.
+ */
+export function resolveReadableDataRoot(sources: {
+  flag?: string;
+  env?: string;
+  config?: string;
+}): ResolvedDataRoot | null {
+  const set = (
+    [
+      ["flag", sources.flag, "--data-root"],
+      ["env", sources.env, NEMAR_ZARR_DATA_ROOT_ENV],
+      ["config", sources.config, "config `zarrDataRoot`"],
+    ] as const
+  ).find(([, value]) => value?.trim());
+  if (!set) return null;
+  const [source, value, name] = set as [DataRootSource, string, string];
+  const refuse = (wrong: string): never => {
+    throw new DataRootError(
+      `The data root "${value}" from ${name} ${wrong}. Correct it, or unset it to read remotely.`,
+    );
+  };
+  let path: string;
+  try {
+    path = normalizeDataRoot(value);
+  } catch (err) {
+    if (!(err instanceof DataRootError)) throw err;
+    return refuse("is not an absolute path");
+  }
+  try {
+    if (!statSync(path).isDirectory()) return refuse("is not a directory");
+    accessSync(path, constants.R_OK | constants.X_OK);
+  } catch (err) {
+    if (err instanceof DataRootError) throw err;
+    const code = (err as { code?: string }).code;
+    if (code === "ENOENT") return refuse("does not exist");
+    if (code === "ENOTDIR") return refuse("is not a directory");
+    return refuse(`is not readable (${code ?? String(err)})`);
+  }
+  return { path, source };
+}
+
 /** Create the directory if needed and check it is writable; throws {@link DataRootError}. */
 export function ensureWritableDataRoot(path: string): void {
   try {

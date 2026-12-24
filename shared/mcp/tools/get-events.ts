@@ -107,6 +107,7 @@ import {
 } from "../../contract/mcp.js";
 import { SOURCE_COMMIT_RE } from "../../contract/zarr-index.js";
 import { datasetNotFoundResult, isZarrReady, zarrNotReadyResult } from "../catalog-row.js";
+import { type DatasetSession, withDataset } from "../copy.js";
 import type { RecordingToolDeps, ToolOutcome } from "../deps.js";
 import { NO_COMMIT_NOTE, buildEnvelopeForStore } from "../envelope.js";
 import { readValidatedJson } from "../projection-cache.js";
@@ -748,10 +749,15 @@ function unknownColumnsResult(
   );
 }
 
-export async function getEventsTool(
-  deps: RecordingToolDeps,
+export function getEventsTool(deps: RecordingToolDeps, args: GetEventsInput): Promise<ToolOutcome> {
+  return withDataset(deps, args.dataset_id, (session) => answerGetEvents(session, args));
+}
+
+async function answerGetEvents(
+  session: DatasetSession,
   args: GetEventsInput,
 ): Promise<ToolOutcome> {
+  const deps = session.lookup;
   const row = await deps.catalog.loadPublicDatasetRow(args.dataset_id);
   if (!row) {
     return { result: datasetNotFoundResult(args.dataset_id) };
@@ -793,232 +799,234 @@ export async function getEventsTool(
     targetGroup = groups[0];
   }
 
-  const sourceCommitFinal = projection.sourceCommit || null;
-  const eventsParquetUrl = projection.eventsParquetUrl;
+  return session.read("events", matched.zarr, args.recording, async (from) => {
+    const sourceCommitFinal = projection.sourceCommit || null;
+    const eventsParquetUrl = projection.eventsParquetUrl;
 
-  let rows: EventRow[];
-  let source: GetEventsOutput["source"];
-  let estimated: boolean;
-  let note: string | null = null;
-  let cacheStatus: "hit" | "miss" = "miss";
-  let upstreamBytes = 0;
+    let rows: EventRow[];
+    let source: GetEventsOutput["source"];
+    let estimated: boolean;
+    let note: string | null = null;
+    let cacheStatus: "hit" | "miss" = "miss";
+    let upstreamBytes = 0;
 
-  if (eventsParquetUrl) {
-    // The parquet is the data source whenever the index names one --
-    // `sourceCommitFinal` gates the CACHE only (see the module doc); never
-    // fall through to the strictly-worse tsv fallback just because a
-    // commit happens to be unusable for caching.
-    let result: Awaited<ReturnType<typeof loadEventsFromParquet>>;
-    try {
-      result = await loadEventsFromParquet(
-        deps,
-        args.dataset_id,
-        sourceCommitFinal,
-        row.zarr_converted_at,
-        eventsParquetUrl,
-        matched.zarr,
-        projection.recordings.map((r) => r.zarr),
-      );
-    } catch (err) {
-      // A size refusal is a deliberate decline with a workaround in it, not a
-      // read failure, so it says so in its own words rather than borrowing
-      // "could not read", which would read like an outage.
-      if (err instanceof EventsParquetTooLargeError) {
-        return { result: toolError(`get_events declines this request: ${err.message}`) };
-      }
-      return {
-        result: parquetReadFailedResult(
+    if (eventsParquetUrl) {
+      // The parquet is the data source whenever the index names one --
+      // `sourceCommitFinal` gates the CACHE only (see the module doc); never
+      // fall through to the strictly-worse tsv fallback just because a
+      // commit happens to be unusable for caching.
+      let result: Awaited<ReturnType<typeof loadEventsFromParquet>>;
+      try {
+        result = await loadEventsFromParquet(
+          from,
           args.dataset_id,
-          args.recording,
-          err instanceof Error ? err.message : String(err),
-        ),
-      };
-    }
-    rows = result.rows;
-    source = "events_parquet";
-    estimated = false;
-    cacheStatus = result.cacheStatus;
-    upstreamBytes = result.upstreamBytes;
-    // The "no rows" note is NOT computed here. It used to be, on the PRE-filter
-    // rows, so a group that exists but has no events answered `events: []`,
-    // `total_count: 0`, `note: null` -- indistinguishable from a confident "this
-    // group has no events". It is computed after the group filter below.
-    if (result.invalidRowCount > 0) {
-      note = `${result.invalidRowCount} row(s) failed validation and were omitted`;
-    }
-  } else {
-    const ref =
-      sourceCommitFinal && SOURCE_COMMIT_RE.test(sourceCommitFinal) ? sourceCommitFinal : "main";
-    const fallback = await loadEventsFromTsvFallback(
-      deps,
-      args.dataset_id,
-      matched.path,
-      ref,
-      matched.zarr,
-      targetGroup?.name ?? "",
-      targetGroup?.rate ?? null,
-    );
-    if (fallback.kind === "error") {
-      return {
-        result: tsvFetchFailedResult(
-          args.dataset_id,
-          args.recording,
-          fallback.tsvPath,
-          fallback.detail,
-        ),
-      };
-    }
-    rows = fallback.rows;
-    source = "events_tsv_fallback";
-    estimated = true;
-    note = fallback.note;
-    upstreamBytes = fallback.bytesFetched;
-    // The fallback always reads through raw.githubusercontent.com, which is
-    // not the projection cache -- reported as a "miss" every time (never a
-    // "hit"), matching the recordings-cache-bypass convention for an
-    // unusable commit.
-    cacheStatus = "miss";
-  }
-
-  // Filter by the RESOLVED group whether or not the caller named one.
-  //
-  // Defaulting to the first group is what `render_overview` and `read_window`
-  // already do, and what this tool's own envelope already describes. Not
-  // filtering was the outlier and it double-counted: `events.parquet` carries
-  // one row per (event, CHANNEL GROUP), so a two-group store returned every
-  // event twice and reported `total_count` as double, with no note, while the
-  // envelope described only the first group's rates.
-  const resolvedGroupName = targetGroup?.name ?? null;
-  const notes: string[] = note ? [note] : [];
-  if (resolvedGroupName) {
-    rows = rows.filter((r) => r.group_name === resolvedGroupName);
-    if (!args.group && groups.length > 1) {
-      // Say which group answered, and how to ask for another. Silently picking
-      // one of several is the part that would surprise a caller.
-      notes.push(
-        `group not specified, so these events are group "${resolvedGroupName}" only; ` +
-          `this recording also has ${groups
-            .filter((g) => g.name !== resolvedGroupName)
-            .map((g) => `"${g.name}"`)
-            .join(", ")}`,
-      );
-    }
-  } else {
-    // No group at all in the projection: nothing to filter by, so every row for
-    // the store is returned. Rare (a malformed index), and worth saying.
-    notes.push(
-      "this recording's index entry names no channel groups, so these events are unfiltered " +
-        "across whatever groups the events file contains",
-    );
-  }
-
-  // Now that the rows are the ones being answered with, an empty result can be
-  // described honestly, naming the group it was empty FOR.
-  if (rows.length === 0) {
-    notes.push(
-      source === "events_parquet"
-        ? `${NO_PARQUET_ROWS_NOTE}${resolvedGroupName ? ` (group "${resolvedGroupName}")` : ""}`
-        : `no events.tsv rows resolved for this recording${resolvedGroupName ? ` (group "${resolvedGroupName}")` : ""}`,
-    );
-  }
-  // `where` and `columns` (#1500). The summary and the column check describe
-  // this group's rows BEFORE the filter, so a filter that keeps nothing still
-  // answers with what it could have asked for. A recording with no rows has no
-  // columns to check against; the note above already says why it is empty.
-  const columnNames = eventColumnNames(rows);
-  if (rows.length > 0) {
-    const named = [
-      ["where", Object.keys(args.where ?? {})],
-      ["columns", args.columns ?? []],
-    ] as const;
-    for (const [input, columns] of named) {
-      const unknown = columns.filter((c) => !columnNames.includes(c));
-      if (unknown.length > 0) {
+          sourceCommitFinal,
+          row.zarr_converted_at,
+          eventsParquetUrl,
+          matched.zarr,
+          projection.recordings.map((r) => r.zarr),
+        );
+      } catch (err) {
+        // A size refusal is a deliberate decline with a workaround in it, not a
+        // read failure, so it says so in its own words rather than borrowing
+        // "could not read", which would read like an outage.
+        if (err instanceof EventsParquetTooLargeError) {
+          return { result: toolError(`get_events declines this request: ${err.message}`) };
+        }
         return {
-          result: unknownColumnsResult(
+          result: parquetReadFailedResult(
             args.dataset_id,
             args.recording,
-            input,
-            unknown,
-            columnNames,
+            err instanceof Error ? err.message : String(err),
           ),
         };
       }
+      rows = result.rows;
+      source = "events_parquet";
+      estimated = false;
+      cacheStatus = result.cacheStatus;
+      upstreamBytes = result.upstreamBytes;
+      // The "no rows" note is NOT computed here. It used to be, on the PRE-filter
+      // rows, so a group that exists but has no events answered `events: []`,
+      // `total_count: 0`, `note: null` -- indistinguishable from a confident "this
+      // group has no events". It is computed after the group filter below.
+      if (result.invalidRowCount > 0) {
+        note = `${result.invalidRowCount} row(s) failed validation and were omitted`;
+      }
+    } else {
+      const ref =
+        sourceCommitFinal && SOURCE_COMMIT_RE.test(sourceCommitFinal) ? sourceCommitFinal : "main";
+      const fallback = await loadEventsFromTsvFallback(
+        from,
+        args.dataset_id,
+        matched.path,
+        ref,
+        matched.zarr,
+        targetGroup?.name ?? "",
+        targetGroup?.rate ?? null,
+      );
+      if (fallback.kind === "error") {
+        return {
+          result: tsvFetchFailedResult(
+            args.dataset_id,
+            args.recording,
+            fallback.tsvPath,
+            fallback.detail,
+          ),
+        };
+      }
+      rows = fallback.rows;
+      source = "events_tsv_fallback";
+      estimated = true;
+      note = fallback.note;
+      upstreamBytes = fallback.bytesFetched;
+      // The fallback always reads through raw.githubusercontent.com, which is
+      // not the projection cache -- reported as a "miss" every time (never a
+      // "hit"), matching the recordings-cache-bypass convention for an
+      // unusable commit.
+      cacheStatus = "miss";
     }
-  }
-  // After the refusal, which needs only the names, so a refused request does not
-  // pay for a pass over every value.
-  const columnsSummary = summarizeEventColumns(rows, columnNames);
-  if (args.where) {
-    const allowed = new Map(
-      Object.entries(args.where).map(([column, values]) => [column, new Set(values.map(String))]),
-    );
-    const before = rows.length;
-    rows = rows.filter((r) => matchesWhere(r, allowed));
-    if (before > 0 && rows.length === 0) {
+
+    // Filter by the RESOLVED group whether or not the caller named one.
+    //
+    // Defaulting to the first group is what `render_overview` and `read_window`
+    // already do, and what this tool's own envelope already describes. Not
+    // filtering was the outlier and it double-counted: `events.parquet` carries
+    // one row per (event, CHANNEL GROUP), so a two-group store returned every
+    // event twice and reported `total_count` as double, with no note, while the
+    // envelope described only the first group's rates.
+    const resolvedGroupName = targetGroup?.name ?? null;
+    const notes: string[] = note ? [note] : [];
+    if (resolvedGroupName) {
+      rows = rows.filter((r) => r.group_name === resolvedGroupName);
+      if (!args.group && groups.length > 1) {
+        // Say which group answered, and how to ask for another. Silently picking
+        // one of several is the part that would surprise a caller.
+        notes.push(
+          `group not specified, so these events are group "${resolvedGroupName}" only; ` +
+            `this recording also has ${groups
+              .filter((g) => g.name !== resolvedGroupName)
+              .map((g) => `"${g.name}"`)
+              .join(", ")}`,
+        );
+      }
+    } else {
+      // No group at all in the projection: nothing to filter by, so every row for
+      // the store is returned. Rare (a malformed index), and worth saying.
       notes.push(
-        `none of this recording's ${before} events matched where; columns_summary lists each column's values when it has few`,
+        "this recording's index entry names no channel groups, so these events are unfiltered " +
+          "across whatever groups the events file contains",
       );
     }
-  }
-  note = notes.length > 0 ? notes.join(" ") : null;
 
-  const totalCount = rows.length;
-  const pageRows = rows.slice(args.offset, args.offset + args.limit);
-  const columns = args.columns;
-  const page = columns ? pageRows.map((r) => projectEventRow(r, columns)) : pageRows;
-  const truncated = args.offset + page.length < totalCount;
+    // Now that the rows are the ones being answered with, an empty result can be
+    // described honestly, naming the group it was empty FOR.
+    if (rows.length === 0) {
+      notes.push(
+        source === "events_parquet"
+          ? `${NO_PARQUET_ROWS_NOTE}${resolvedGroupName ? ` (group "${resolvedGroupName}")` : ""}`
+          : `no events.tsv rows resolved for this recording${resolvedGroupName ? ` (group "${resolvedGroupName}")` : ""}`,
+      );
+    }
+    // `where` and `columns` (#1500). The summary and the column check describe
+    // this group's rows BEFORE the filter, so a filter that keeps nothing still
+    // answers with what it could have asked for. A recording with no rows has no
+    // columns to check against; the note above already says why it is empty.
+    const columnNames = eventColumnNames(rows);
+    if (rows.length > 0) {
+      const named = [
+        ["where", Object.keys(args.where ?? {})],
+        ["columns", args.columns ?? []],
+      ] as const;
+      for (const [input, columns] of named) {
+        const unknown = columns.filter((c) => !columnNames.includes(c));
+        if (unknown.length > 0) {
+          return {
+            result: unknownColumnsResult(
+              args.dataset_id,
+              args.recording,
+              input,
+              unknown,
+              columnNames,
+            ),
+          };
+        }
+      }
+    }
+    // After the refusal, which needs only the names, so a refused request does not
+    // pay for a pass over every value.
+    const columnsSummary = summarizeEventColumns(rows, columnNames);
+    if (args.where) {
+      const allowed = new Map(
+        Object.entries(args.where).map(([column, values]) => [column, new Set(values.map(String))]),
+      );
+      const before = rows.length;
+      rows = rows.filter((r) => matchesWhere(r, allowed));
+      if (before > 0 && rows.length === 0) {
+        notes.push(
+          `none of this recording's ${before} events matched where; columns_summary lists each column's values when it has few`,
+        );
+      }
+    }
+    note = notes.length > 0 ? notes.join(" ") : null;
 
-  if (!sourceCommitFinal) {
-    note = note ? `${note} ${NO_COMMIT_NOTE}` : NO_COMMIT_NOTE;
-  }
+    const totalCount = rows.length;
+    const pageRows = rows.slice(args.offset, args.offset + args.limit);
+    const columns = args.columns;
+    const page = columns ? pageRows.map((r) => projectEventRow(r, columns)) : pageRows;
+    const truncated = args.offset + page.length < totalCount;
 
-  let envelope: GetEventsOutput["envelope"];
-  if (sourceCommitFinal) {
-    const built = buildEnvelopeForStore({
-      indexFacts: projection.indexFacts,
-      sourceCommit: sourceCommitFinal,
-      indexEtag: projection.indexEtag,
-      row,
-      store: {
-        path: matched.path,
-        source_tree: matched.source_tree,
-        derived: matched.derived,
-        sss: matched.sss,
-        units_report: matched.units_report,
+    if (!sourceCommitFinal) {
+      note = note ? `${note} ${NO_COMMIT_NOTE}` : NO_COMMIT_NOTE;
+    }
+
+    let envelope: GetEventsOutput["envelope"];
+    if (sourceCommitFinal) {
+      const built = buildEnvelopeForStore({
+        indexFacts: projection.indexFacts,
+        sourceCommit: sourceCommitFinal,
+        indexEtag: projection.indexEtag,
+        row,
+        store: {
+          path: matched.path,
+          source_tree: matched.source_tree,
+          derived: matched.derived,
+          sss: matched.sss,
+          units_report: matched.units_report,
+        },
+        group: targetGroup,
+        dtype: null,
+      });
+      envelope = built.envelope ?? undefined;
+      if (built.note && !note) note = built.note;
+    }
+
+    const output = getEventsOutputSchema.parse({
+      dataset_id: args.dataset_id,
+      recording: args.recording,
+      events: page,
+      source,
+      estimated,
+      total_count: totalCount,
+      limit: args.limit,
+      offset: args.offset,
+      truncated,
+      note,
+      columns_summary: columnsSummary,
+      envelope,
+    } satisfies GetEventsOutput);
+
+    return {
+      result: {
+        content: [{ type: "text", text: JSON.stringify(output) }],
+        structuredContent: output,
       },
-      group: targetGroup,
-      dtype: null,
-    });
-    envelope = built.envelope ?? undefined;
-    if (built.note && !note) note = built.note;
-  }
-
-  const output = getEventsOutputSchema.parse({
-    dataset_id: args.dataset_id,
-    recording: args.recording,
-    events: page,
-    source,
-    estimated,
-    total_count: totalCount,
-    limit: args.limit,
-    offset: args.offset,
-    truncated,
-    note,
-    columns_summary: columnsSummary,
-    envelope,
-  } satisfies GetEventsOutput);
-
-  return {
-    result: {
-      content: [{ type: "text", text: JSON.stringify(output) }],
-      structuredContent: output,
-    },
-    // `cacheStatus` reflects the EVENTS cache specifically (the fact the
-    // definition-of-done test cares about: "the second call served from
-    // the per-store cache entry"); `upstreamBytes` sums whatever bytes were
-    // actually fetched -- the recordings-projection read (when it missed
-    // too) plus the events read (parquet OR the tsv fallback).
-    metrics: { cacheStatus, upstreamBytes: upstreamBytes + recordingsBytes },
-  };
+      // `cacheStatus` reflects the EVENTS cache specifically (the fact the
+      // definition-of-done test cares about: "the second call served from
+      // the per-store cache entry"); `upstreamBytes` sums whatever bytes were
+      // actually fetched -- the recordings-projection read (when it missed
+      // too) plus the events read (parquet OR the tsv fallback).
+      metrics: { cacheStatus, upstreamBytes: upstreamBytes + recordingsBytes },
+    };
+  });
 }

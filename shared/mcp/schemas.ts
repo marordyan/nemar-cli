@@ -130,6 +130,19 @@ function assertSssIffDerived4(
   }
 }
 
+const provenanceSourceSchema4 = z4
+  .object({
+    kind: z4.enum(["local", "remote"]),
+    version_id: z4.string().optional().describe("The downloaded version that was read."),
+    data_root: z4.string().optional(),
+    data_root_source: z4.enum(["flag", "env", "config"]).optional(),
+    offline: z4
+      .boolean()
+      .optional()
+      .describe("True when a check could not be made because the network could not be reached."),
+  })
+  .passthrough();
+
 export const provenanceEnvelopeSchema4 = z4
   .object({
     dataset_id: z4.string().regex(DATASET_ID_RE).describe(DATASET_ID_DESCRIPTION),
@@ -176,6 +189,11 @@ export const provenanceEnvelopeSchema4 = z4
       .nullable()
       .optional()
       .describe("A short caveat the caller should surface verbatim; null when there is none."),
+    source: provenanceSourceSchema4
+      .optional()
+      .describe(
+        "Where the data was read from. Sent only by a local server with a downloaded copy.",
+      ),
   })
   .passthrough()
   .superRefine(assertSssIffDerived4);
@@ -503,6 +521,18 @@ const readRecipeSchema4 = z4
       .string()
       .describe("Where to find the physical-units conversion (not the values themselves)."),
     how_to: readRecipeHowToSchema4,
+    local: z4
+      .object({
+        path: z4.string().describe("The store's folder on disk."),
+        version_id: z4.string(),
+        data_root: z4.string(),
+        data_root_source: z4.enum(["flag", "env", "config"]),
+      })
+      .passthrough()
+      .optional()
+      .describe(
+        "Present when a downloaded copy covers the read; how_to.python_zarr then reads that path.",
+      ),
   })
   .passthrough();
 

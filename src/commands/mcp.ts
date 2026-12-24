@@ -11,10 +11,14 @@ export const mcpCommand = new Command("mcp").description("Run NEMAR's MCP server
 mcpCommand
   .command("serve")
   .description("Serve the recording tools to an MCP client over stdio")
+  .option("--data-root <dir>", "Read downloaded Zarr copies from this folder first")
   .addHelpText(
     "after",
     `
 stdout carries only the MCP protocol; logs go to stderr.
+
+Downloaded copies (see \`nemar zarr download\`) are read from the data root: --data-root,
+then NEMAR_ZARR_DATA_ROOT, then the saved root. With none set, everything is read remotely.
 
 Add it to Claude Code:
   $ claude mcp add nemar -- nemar mcp serve
@@ -22,7 +26,7 @@ Add it to Claude Code:
 For a client that takes JSON config:
   {"mcpServers": {"nemar": {"command": "nemar", "args": ["mcp", "serve"]}}}`,
   )
-  .action(async () => {
+  .action(async (options: { dataRoot?: string }) => {
     const { serveLocalMcp } = await import("../lib/mcp/server.js");
-    process.exit(await serveLocalMcp());
+    process.exit(await serveLocalMcp({ dataRoot: options.dataRoot }));
   });

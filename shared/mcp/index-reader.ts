@@ -33,7 +33,7 @@ export type IndexReadResult =
   | { status: "not_found" }
   /** index.json could not be read, did not parse as JSON, or parsed but matched
    *  neither `zarrIndexSchema` nor `zarrIndexLegacySchema`. */
-  | { status: "invalid"; detail: string }
+  | { status: "invalid"; detail: string; unreachable?: true }
   /** The document is larger than {@link MAX_INDEX_BYTES}. Distinct from
    *  `invalid`: the document is presumably fine, this server just declines to
    *  parse it inline. `detail` carries the figures and where to read the document

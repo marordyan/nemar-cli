@@ -208,6 +208,70 @@ describe.skipIf(!ready)("chooseCopy", () => {
   });
 });
 
+describe.skipIf(!ready)("chooseCopy on a copy it cannot use", () => {
+  const locked = process.getuid?.() !== 0;
+  const collect = () => {
+    const warnings: string[] = [];
+    return { warnings, warn: (m: string) => warnings.push(m) };
+  };
+
+  test("a zarr that is a file is none, with one warning naming it", () => {
+    mkdirSync(join(h.root, ID));
+    writeFileSync(join(h.root, ID, "zarr"), "not a folder");
+    const { warnings, warn } = collect();
+    expect(choose("offline", warn)).toEqual({ kind: "none" });
+    expect(choose(liveIndex(), warn)).toEqual({ kind: "none" });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(join(h.root, ID, "zarr"));
+    expect(warnings[0]).toContain("cannot be listed");
+  });
+
+  test.skipIf(!locked)("a zarr that cannot be listed is none, with a warning", async () => {
+    await download();
+    const zarrDir = join(h.root, ID, "zarr");
+    chmodSync(zarrDir, 0o000);
+    try {
+      const { warnings, warn } = collect();
+      expect(choose("offline", warn)).toEqual({ kind: "none" });
+      expect(choose(liveIndex(), warn)).toEqual({ kind: "none" });
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain("EACCES");
+    } finally {
+      chmodSync(zarrDir, 0o755);
+    }
+  });
+
+  test("a corrupt manifest is skipped with one warning naming the folder", async () => {
+    const version = await download();
+    overwrite(join(versionDir(version), ".nemar/manifest.json"), "{");
+    const { warnings, warn } = collect();
+    expect(choose(liveIndex(), warn)).toEqual({ kind: "none" });
+    expect(choose("offline", warn)).toEqual({ kind: "none" });
+    expect(warnings).toEqual([
+      `Not reading the downloaded copy in ${versionDir(version)}: its manifest cannot be read`,
+    ]);
+  });
+
+  test("offline refuses a copy index of another dataset or with a refused base", async () => {
+    const version = await download();
+    const path = join(versionDir(version), "index.json");
+    const index = JSON.parse(readFileSync(path, "utf8"));
+    for (const over of [
+      { dataset_id: "nm000002" },
+      { data_base: "http://example.org/nm000001/zarr/" },
+      { contract_base: "ftp://127.0.0.1/nm000001/zarr/" },
+    ]) {
+      overwrite(path, JSON.stringify({ ...index, ...over }));
+      expect(
+        choose("offline", () => {}),
+        JSON.stringify(over),
+      ).toEqual({ kind: "none" });
+    }
+    overwrite(path, JSON.stringify(index));
+    expect(usableVersion(choose("offline"))).toBe(version);
+  });
+});
+
 describe.skipIf(!ready)("covers, hasEvents and recheck", () => {
   const manifestNow = () => h.manifestOf(onlyVersionDir(h.root));
 
@@ -395,6 +459,21 @@ describe.skipIf(!ready)("the file-backed fetcher", () => {
     expect((await fetcher(index.events_parquet as string)).status).toBe(403);
     const gone = createCopyFetcher({ versionDir: `${dir}-gone`, index });
     expect((await gone(`${index.data_base}${chunkKey()}`)).status).toBe(403);
+  });
+
+  test("a key given as a URL or a Request is served as a string is", async () => {
+    const { index, fetcher } = await setUp();
+    const url = `${index.data_base}${chunkKey()}`;
+    const want = Buffer.from(await (await fetcher(url)).arrayBuffer());
+    expect(want.length).toBeGreaterThan(0);
+    for (const input of [new URL(url), new Request(url)]) {
+      const response = await fetcher(input);
+      expect(response.status).toBe(200);
+      expect(Buffer.from(await response.arrayBuffer()).equals(want)).toBe(true);
+    }
+    const ranged = await fetcher(new Request(url, { headers: { Range: "bytes=-4" } }));
+    expect(ranged.status).toBe(206);
+    expect(Buffer.from(await ranged.arrayBuffer()).equals(want.subarray(-4))).toBe(true);
   });
 
   test("a URL outside the version, `..` and other methods are refused", async () => {

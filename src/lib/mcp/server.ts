@@ -12,9 +12,17 @@ import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/s
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
+import { getZarrDataRoot } from "../config.js";
 import { version } from "../version.js";
+import {
+  DataRootError,
+  NEMAR_ZARR_DATA_ROOT_ENV,
+  type ResolvedDataRoot,
+  resolveReadableDataRoot,
+} from "../zarr-data-root.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
 import { publicCatalogSource } from "./catalog-source.js";
+import { dataRootCopySource } from "./copy-source.js";
 import { publicIndexSource } from "./index-source.js";
 import { PendingRequestsTransport } from "./pending-requests.js";
 import { diskProjectionStore } from "./projection-store.js";
@@ -39,8 +47,12 @@ export const SERVER_INSTRUCTIONS = [
   "use search_datasets and describe_dataset on the hosted server at mcp.nemar.org.",
 ].join(" ");
 
-/** The tool dependencies of this process: public sources, the engine's disk cache. */
-export function buildLocalDeps(env: Record<string, string | undefined> = process.env): {
+/** The tool dependencies of this process: public sources, the engine's disk cache, and the
+ *  downloaded copy under `dataRoot` when there is one. */
+export function buildLocalDeps(
+  env: Record<string, string | undefined> = process.env,
+  dataRoot: ResolvedDataRoot | null = null,
+): {
   deps: RecordingToolDeps;
 } {
   const config = resolveEngineConfig(env);
@@ -69,6 +81,7 @@ export function buildLocalDeps(env: Record<string, string | undefined> = process
       toolFetch.forgetRanges(reads.ranges);
       projections.forgetJson(reads.json);
     },
+    ...(dataRoot ? { copy: dataRootCopySource(dataRoot) } : {}),
   };
   return { deps };
 }
@@ -109,8 +122,21 @@ const flushStdout = (): Promise<void> =>
  * drain timed out with a request unanswered, `close()` failed, or `close()` hung past
  * {@link FORCE_EXIT_MS}.
  */
-export async function serveLocalMcp(): Promise<number> {
-  const { deps } = buildLocalDeps();
+export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promise<number> {
+  // Checked once, before anything is served: a wrong root must not read as "no copy".
+  let dataRoot: ResolvedDataRoot | null;
+  try {
+    dataRoot = resolveReadableDataRoot({
+      flag: options.dataRoot,
+      env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
+      config: getZarrDataRoot(),
+    });
+  } catch (err) {
+    if (!(err instanceof DataRootError)) throw err;
+    console.error(`[nemar mcp] ${err.message}`);
+    return 1;
+  }
+  const { deps } = buildLocalDeps(process.env, dataRoot);
   const wire = new PendingRequestsTransport(new StdioServerTransport());
   const handle = serveStdio(() => buildLocalServer(deps), {
     transport: wire,

@@ -250,7 +250,7 @@ export interface AccountInfo {
 interface StoreSchema {
   activeAccount?: string;
   accounts?: Record<string, Config>;
-  /** Machine-wide root for downloaded Zarr copies (ADR 0185). Top level on purpose: switching
+  /** Machine-wide root for downloaded Zarr copies (ADR 0196). Top level on purpose: switching
    *  accounts never changes where the data lives. */
   zarrDataRoot?: string;
   // Legacy flat fields (read by migrateConfig, not used at runtime)
@@ -647,7 +647,7 @@ export function setZarrDataRoot(dir: string): void {
 
 /**
  * Empty the store but keep the settings that describe this machine rather than an account
- * (today only `zarrDataRoot`, ADR 0185): logging out must not change where downloaded Zarr
+ * (today only `zarrDataRoot`, ADR 0196): logging out must not change where downloaded Zarr
  * copies are read from.
  */
 function clearAccountState(): void {

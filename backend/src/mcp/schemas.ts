@@ -19,7 +19,7 @@
  * rather than by comparing two JSON Schema documents.
  *
  * Only `search_datasets` and `describe_dataset` live here: the four recording
- * tools' schemas moved to `shared/mcp/schemas.ts` (ADR 0185 decision 1).
+ * tools' schemas moved to `shared/mcp/schemas.ts` (ADR 0196 decision 1).
  *
  * Every field carries `.describe()` so the JSON Schema `tools/list` and
  * `server/discover` publish teaches the calling agent what the field means,

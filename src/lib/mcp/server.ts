@@ -1,5 +1,5 @@
 /**
- * `nemar mcp serve` (ADR 0185 decision 2): the four recording tools over stdio, answered
+ * `nemar mcp serve` (ADR 0196 decision 2): the four recording tools over stdio, answered
  * from the public catalog API, `index.json` and the Zarr serving copy through the CLI's fetch
  * stack and disk cache.
  *
@@ -32,7 +32,7 @@ import { type ConversionIdentity, createToolFetch } from "./tool-fetch.js";
 const DATASET_ORG = "nemarDatasets";
 const RAW_GITHUB_BASE = "https://raw.githubusercontent.com";
 
-/** What `read_window` appends to a read recipe (ADR 0185 decision 3). */
+/** What `read_window` appends to a read recipe (ADR 0196 decision 3). */
 export const RECIPE_HINT =
   "Reading the same recordings repeatedly, or without a network? `nemar zarr download <dataset_id>` copies the Zarr serving copy to this machine.";
 

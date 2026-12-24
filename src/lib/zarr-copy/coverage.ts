@@ -1,5 +1,5 @@
 /**
- * What a downloaded version covers (ADR 0185 decision 7), from the manifest's store flags alone:
+ * What a downloaded version covers (ADR 0196 decision 7), from the manifest's store flags alone:
  * no per-object listing and no records files.
  *
  * A flag says that every object the download SELECTED is in place, so a `complete` store of a
@@ -34,7 +34,7 @@ export function hasEvents(versionDir: string): boolean {
 /**
  * Call after a local read: does the manifest ON DISK still cover it? The downloader clears a
  * flag before it repairs a store, so false means the result must be discarded. A flag cleared
- * AND set again while the read ran passes (ADR 0185 decision 7 documents this limit).
+ * AND set again while the read ran passes (ADR 0196 decision 7 documents this limit).
  */
 export function recheck(versionDir: string, zarr: string, need: CopyNeed): boolean {
   const read = readManifest(versionDir);

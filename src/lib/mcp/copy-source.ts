@@ -1,5 +1,5 @@
 /**
- * The CLI host's {@link CopySource} (ADR 0185 decision 7): the downloaded copy under one data
+ * The CLI host's {@link CopySource} (ADR 0196 decision 7): the downloaded copy under one data
  * root. The version choice, coverage and the file-backed fetcher are `../zarr-copy/`; this adds
  * the per-version in-memory caches the tools read through, and nothing here is written to disk.
  * The caches are dropped when the version's manifest changes, as a repair changes it.

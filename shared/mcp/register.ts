@@ -1,5 +1,5 @@
 /**
- * Registers the four recording tools on an MCP server (ADR 0185 decision 1),
+ * Registers the four recording tools on an MCP server (ADR 0196 decision 1),
  * with the titles, descriptions and zod v4 schemas both hosts advertise, so the
  * Worker's `tools/list` and the CLI's are the same four entries by construction.
  *

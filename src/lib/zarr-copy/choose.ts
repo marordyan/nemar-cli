@@ -1,5 +1,5 @@
 /**
- * Which downloaded version of a dataset a read may use (ADR 0185 decision 7). Reads only; nothing
+ * Which downloaded version of a dataset a read may use (ADR 0196 decision 7). Reads only; nothing
  * is ever downloaded or updated from here.
  *
  *  - Online (`live` is the live `index.json`): only the folder named by the live version is a

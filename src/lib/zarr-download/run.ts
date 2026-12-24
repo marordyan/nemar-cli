@@ -1,7 +1,7 @@
 /**
  * `runZarrDownload`: write a dataset's Zarr serving copy into `<root>/<id>/zarr/<version>/`.
  *
- * The guarantees (ADR 0185 decisions 5 and 6), each held by one mechanism:
+ * The guarantees (ADR 0196 decisions 5 and 6), each held by one mechanism:
  *  - a final path never holds a partial or unverified file: every object is fetched to
  *    `.nemar/tmp/`, checked, and renamed ({@link fetchObject}, `fs-safe.ts`);
  *  - nothing is written in place, and a verified file is read-only (`fs-safe.ts`);
@@ -513,7 +513,7 @@ const isoMtime = (st: { mtimeMs: number }): string => new Date(st.mtimeMs).toISO
 
 const md5File = md5OfFile;
 
-/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0185 decision 6). */
+/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0196 decision 6). */
 const STORE_SAMPLE = 3;
 
 const SPACE_CODES = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
@@ -746,7 +746,7 @@ function decideVersion(args: {
     return recorded(target) ?? asGiven();
   }
   if (mode === "run" && target.kind === "ok") {
-    // A plain re-run ADDS its selection to the recorded one (ADR 0185 decision 4): the union of
+    // A plain re-run ADDS its selection to the recorded one (ADR 0196 decision 4): the union of
     // the two, no filters meaning the whole dataset, and a level that widens and never narrows.
     const r = runSelectionOfManifest(target.manifest);
     const level = widenLevel(r, args);

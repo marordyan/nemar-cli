@@ -1,6 +1,6 @@
 /**
  * `nemar mcp serve`: the MCP recording tools (`list_recordings`, `read_window`, `get_events`,
- * `render_overview`) over stdio, for an agent on this machine (ADR 0185). Reads public data
+ * `render_overview`) over stdio, for an agent on this machine (ADR 0196). Reads public data
  * through the CLI's fetch stack and disk cache; sends no credentials.
  */
 

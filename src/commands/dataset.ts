@@ -1681,7 +1681,7 @@ Examples:
   $ ${invokedAs(command)} ds000248              # Download from OpenNeuro`,
     )
     .action(async (datasetId, paths: string[], options) => {
-      // `--zarr` is the same backend as `nemar zarr download` (ADR 0185 decision 4); options of
+      // `--zarr` is the same backend as `nemar zarr download` (ADR 0196 decision 4); options of
       // the BIDS download that it does not support are refused there, by name.
       if (options.zarr) {
         const result = await runZarrDownloadCommand([datasetId, ...paths], options);

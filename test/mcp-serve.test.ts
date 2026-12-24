@@ -1,5 +1,5 @@
 /**
- * Gate G2 (ADR 0185, epic #20 phase 2): `nemar mcp serve` is a second host of the four recording
+ * Gate G2 (ADR 0196, epic #20 phase 2): `nemar mcp serve` is a second host of the four recording
  * tools, and it answers exactly what the hosted Worker answers.
  *
  * NO MOCKS. Everything is real and local:

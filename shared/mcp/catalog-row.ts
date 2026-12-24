@@ -1,6 +1,6 @@
 /**
  * The pure half of the public catalog row every MCP tool starts from (epic
- * #1065 phase 3, issue #1295; moved to `shared/mcp/` by ADR 0185 phase 1).
+ * #1065 phase 3, issue #1295; moved to `shared/mcp/` by ADR 0196 phase 1).
  *
  * The row's SQL and the D1 read stay in the Worker (`mcp/
  * catalog-row.ts`, which implements {@link CatalogSource}); what lives here is

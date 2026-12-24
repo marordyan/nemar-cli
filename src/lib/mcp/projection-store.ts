@@ -1,5 +1,5 @@
 /**
- * The CLI host's {@link ProjectionStore} (ADR 0185 decision 2): derived
+ * The CLI host's {@link ProjectionStore} (ADR 0196 decision 2): derived
  * projections (recordings, event rows, overview PNGs) in the engine's disk cache,
  * so a second `list_recordings` in a later session costs one catalog read and one
  * file read.

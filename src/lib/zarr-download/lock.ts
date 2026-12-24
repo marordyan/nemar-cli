@@ -1,5 +1,5 @@
 /**
- * One downloader per dataset per data root (ADR 0185 decision 5).
+ * One downloader per dataset per data root (ADR 0196 decision 5).
  *
  * The lock is the directory `<root>/<id>/.nemar/download.lock`, taken with an atomic `mkdir`
  * (`flock` is unreliable on the network filesystems clusters use, and `mkdir` is atomic on

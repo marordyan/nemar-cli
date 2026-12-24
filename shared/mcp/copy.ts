@@ -1,5 +1,5 @@
 /**
- * The downloaded Zarr copy as a source of the recording tools (ADR 0185 decisions 2, 3 and 7).
+ * The downloaded Zarr copy as a source of the recording tools (ADR 0196 decisions 2, 3 and 7).
  * Only a local host sets {@link RecordingToolDeps.copy}; with none (the Worker), or with no copy
  * of the dataset, a tool behaves exactly as it did before and a response is byte for byte the same.
  *

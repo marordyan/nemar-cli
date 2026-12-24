@@ -1,5 +1,5 @@
 /**
- * The CLI host's `ToolFetch` (ADR 0185 decision 2): the stack `nemar zarr read` builds
+ * The CLI host's `ToolFetch` (ADR 0196 decision 2): the stack `nemar zarr read` builds
  * (`createPublicFetcher` -> `withBodyCaps` -> `withRangeCache` -> `withDiskRangeCache`),
  * behind the tools' `fetch(input, init)` signature.
  *

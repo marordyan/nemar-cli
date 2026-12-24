@@ -1,5 +1,5 @@
 /**
- * The CLI host's {@link CatalogSource} (ADR 0185 decision 2): one anonymous
+ * The CLI host's {@link CatalogSource} (ADR 0196 decision 2): one anonymous
  * `GET <api>/datasets/:id`, no API key and no cookie, projected to the eight
  * fields the recording tools read.
  *

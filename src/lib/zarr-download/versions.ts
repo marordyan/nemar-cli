@@ -1,6 +1,6 @@
 /**
  * The version folders of a dataset (`<datasetDir>/zarr/<version>/`) and what is decided across
- * them (ADR 0185 decision 6, plan 3.3): which one a run continues, what a recorded selection
+ * them (ADR 0196 decision 6, plan 3.3): which one a run continues, what a recorded selection
  * is, which old versions `--prune` may delete and how much space that frees, and how a version
  * is retired. Everything here reads; only {@link retireVersion} and {@link cleanRetired} write,
  * and only under the dataset's download lock.

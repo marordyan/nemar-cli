@@ -1,6 +1,6 @@
 /**
  * The commands behind `nemar zarr download`, `nemar zarr unlock` and `--zarr` on
- * `nemar dataset download` / `nemar download` (ADR 0185 decision 4). Both spellings of the
+ * `nemar dataset download` / `nemar download` (ADR 0196 decision 4). Both spellings of the
  * download call {@link runZarrDownloadCommand}, so they cannot differ.
  *
  * The command decides what the engine (`run.ts`) must not: which arguments are valid, where the
@@ -434,7 +434,7 @@ async function chooseRoot(
     if (options.dataRoot !== undefined) {
       throw new Refusal("Give -o or --data-root, not both.");
     }
-    // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0185 decision 4):
+    // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0196 decision 4):
     // the copy goes to <path>/zarr/<version>/, and the data root that would find it is the parent.
     const path = outputFolder(options.output);
     const parent = dirname(path);

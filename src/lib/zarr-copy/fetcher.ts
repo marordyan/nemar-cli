@@ -1,5 +1,5 @@
 /**
- * The file-backed fetcher over ONE downloaded version folder (ADR 0185 decision 7): the read
+ * The file-backed fetcher over ONE downloaded version folder (ADR 0196 decision 7): the read
  * core and hyparquet ask for the same URLs as they would ask S3, and are answered from disk.
  *
  *  - `<data_base><key>` is `<version>/<key>`; the exact `index.events_parquet` URL is

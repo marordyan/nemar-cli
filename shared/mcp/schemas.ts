@@ -1,7 +1,7 @@
 /**
  * Registration schemas of the four recording tools (`list_recordings`,
  * `get_events`, `render_overview`, `read_window`), shared by the Worker and the
- * CLI's local MCP server (ADR 0185 decision 1) so both advertise the same
+ * CLI's local MCP server (ADR 0196 decision 1) so both advertise the same
  * `tools/list` entries.
  *
  * `registerTool` in `@modelcontextprotocol/server` takes a Standard Schema

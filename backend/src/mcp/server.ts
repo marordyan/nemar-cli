@@ -17,14 +17,11 @@
 
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import pkg from "../../../package.json" with { type: "json" };
-import {
-  type McpToolName,
-  RECIPE_SANITY_MAX_CHANNELS,
-  SEARCH_DATASETS_MAX_FILTERS,
-} from "../../../shared/contract/mcp.js";
+import { type McpToolName, SEARCH_DATASETS_MAX_FILTERS } from "../../../shared/contract/mcp.js";
 import { FACETS } from "../../../shared/facets.js";
 import type { RecordingToolDeps, ToolOutcome } from "../../../shared/mcp/deps.js";
 import { indexReadLimitNote } from "../../../shared/mcp/index-reader.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { registerRecordingTools } from "../../../shared/mcp/register.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../shared/modality-filter.js";
 import type { CacheLike } from "../routes/zarr-data.js";
@@ -69,9 +66,9 @@ export interface BuildMcpServerDeps {
   rawGithubBase: string;
 }
 
-// The SDK counts array elements and object keys (GHSA-46jr-4wx8-v453).
-// The largest legitimate input is read_window's 4,096 channel indices plus its keys.
-export const MCP_MAX_TOOL_INPUT_ELEMENTS = RECIPE_SANITY_MAX_CHANNELS + 64;
+// The limit is shared with the CLI's local server (shared/mcp/limits.ts); the Worker's tests
+// import it from here.
+export { MCP_MAX_TOOL_INPUT_ELEMENTS };
 
 const INSTRUCTIONS = [
   "NEMAR (Neuroelectromagnetic Data Archive and Tools Resource) archives, describes, and serves",

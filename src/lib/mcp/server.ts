@@ -10,6 +10,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
 import { getZarrDataRoot } from "../config.js";
@@ -90,7 +91,12 @@ export function buildLocalDeps(
 export function buildLocalServer(deps: RecordingToolDeps): McpServer {
   const server = new McpServer(
     { name: "nemar", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { tools: {} },
+      instructions: SERVER_INSTRUCTIONS,
+      // The Worker's limit, from the same constant: a call over it is refused before any fetch.
+      maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS,
+    },
   );
   registerRecordingTools(server, deps, identityWrap);
   return server;

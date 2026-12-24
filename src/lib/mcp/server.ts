@@ -7,6 +7,7 @@
  * their schemas and their registration are the Worker's own shared code (`shared/mcp/`).
  */
 
+import { PassThrough } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
@@ -143,7 +144,12 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
     return 1;
   }
   const { deps } = buildLocalDeps(process.env, dataRoot);
-  const wire = new PendingRequestsTransport(new StdioServerTransport());
+  // SDK 2.3 closes its stdio transport itself when stdin ends, aborting requests in flight.
+  // This server drains them first, so the transport reads a stream that never ends; the end of
+  // `process.stdin` is handled below.
+  const input = new PassThrough();
+  process.stdin.pipe(input, { end: false });
+  const wire = new PendingRequestsTransport(new StdioServerTransport(input, process.stdout));
   const handle = serveStdio(() => buildLocalServer(deps), {
     transport: wire,
     onerror: (err) => console.error(`[nemar mcp] ${err.message}`),
@@ -163,6 +169,8 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
       closing = true;
       let code = 0;
       if (drain) {
+        // Let what stdin delivered last reach the transport, so it counts as pending.
+        await new Promise<void>((r) => setImmediate(r));
         const outcome = await Promise.race([wire.idle(DRAIN_MS), interrupted]);
         if (outcome === false) {
           code = 1;

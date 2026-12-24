@@ -1,0 +1,119 @@
+/**
+ * Which downloaded version of a dataset a read may use (ADR 0185 decision 7). Reads only; nothing
+ * is ever downloaded or updated from here.
+ *
+ *  - Online (`live` is the live `index.json`): only the folder named by the live version is a
+ *    candidate. Without it, a dataset with other usable versions is `stale`: nothing is read from
+ *    them.
+ *  - Offline: the newest usable version, with its own `index.json` as the index.
+ *
+ * A version folder is usable when its manifest parses and it carries no `superseded_by`. A
+ * manifest written by a newer nemar is skipped with a warning. Offline, a folder whose own
+ * `index.json` cannot be used is skipped with a warning too: there is nothing to read it by.
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type DownloadManifest, zarrVersionId } from "../../../shared/contract/zarr-download.js";
+import { DATASET_ID_RE, type ZarrIndex } from "../../../shared/contract/zarr-index.js";
+import type { DataRootSource } from "../zarr-data-root.js";
+import { loopbackIndexSchema } from "../zarr-download/index-schema.js";
+import { listLocalVersions, readManifest } from "../zarr-download/versions.js";
+import { checkHost } from "../zarr-engine/http.js";
+
+export interface UsableCopy {
+  kind: "usable";
+  versionId: string;
+  versionDir: string;
+  manifest: DownloadManifest;
+  /** The live index when online; the copy's own when offline. */
+  index: ZarrIndex;
+  root: string;
+  rootSource: DataRootSource;
+  offline: boolean;
+}
+
+export type CopyChoice =
+  | { kind: "none" }
+  /** There are usable versions, none of them the live one. Oldest first. */
+  | { kind: "stale"; localVersions: string[]; liveVersion: string }
+  | UsableCopy;
+
+export interface ChooseCopyOptions {
+  root: string;
+  rootSource: DataRootSource;
+  datasetId: string;
+  /** The live `index.json`, or `"offline"` when the network cannot be reached. */
+  live: ZarrIndex | "offline";
+  /** Where warnings go; default stderr. Each folder is warned about once per process. */
+  warn?: (message: string) => void;
+}
+
+const warned = new Set<string>();
+
+export function chooseCopy(options: ChooseCopyOptions): CopyChoice {
+  const { root, rootSource, datasetId, live } = options;
+  if (!DATASET_ID_RE.test(datasetId)) return { kind: "none" };
+  const datasetDir = join(root, datasetId);
+  const versions = listLocalVersions(datasetDir);
+  const warnOnce = (versionDir: string, why: string): void => {
+    if (warned.has(versionDir)) return;
+    warned.add(versionDir);
+    (options.warn ?? console.warn)(`Not reading the downloaded copy in ${versionDir}: ${why}`);
+  };
+  const dirOf = (version: string): string => join(datasetDir, "zarr", version);
+  const usableManifest = (version: string): DownloadManifest | null => {
+    const read = readManifest(dirOf(version));
+    if (read.kind === "newer") warnOnce(dirOf(version), read.message);
+    if (read.kind !== "ok" || read.manifest.superseded_by !== undefined) return null;
+    return read.manifest;
+  };
+  const usable = (version: string, manifest: DownloadManifest, index: ZarrIndex): UsableCopy => ({
+    kind: "usable",
+    versionId: version,
+    versionDir: dirOf(version),
+    manifest,
+    index,
+    root,
+    rootSource,
+    offline: live === "offline",
+  });
+
+  if (live === "offline") {
+    for (const version of [...versions].reverse()) {
+      const manifest = usableManifest(version);
+      if (manifest === null) continue;
+      const index = readCopyIndex(dirOf(version), datasetId);
+      if (index === null) {
+        warnOnce(dirOf(version), "its index.json is missing or not usable");
+        continue;
+      }
+      return usable(version, manifest, index);
+    }
+    return { kind: "none" };
+  }
+
+  const liveVersion = zarrVersionId(live);
+  if (versions.includes(liveVersion)) {
+    const manifest = usableManifest(liveVersion);
+    if (manifest !== null) return usable(liveVersion, manifest, live);
+  }
+  const localVersions = versions.filter((v) => v !== liveVersion && usableManifest(v) !== null);
+  return localVersions.length > 0
+    ? { kind: "stale", localVersions, liveVersion }
+    : { kind: "none" };
+}
+
+/** The copy's own `index.json`, under the same rules the downloader accepted it with. */
+function readCopyIndex(versionDir: string, datasetId: string): ZarrIndex | null {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(readFileSync(join(versionDir, "index.json"), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = loopbackIndexSchema.safeParse(doc);
+  if (!parsed.success || parsed.data.dataset_id !== datasetId) return null;
+  const index = parsed.data as ZarrIndex;
+  return checkHost(index.data_base).ok && checkHost(index.contract_base).ok ? index : null;
+}

@@ -1295,6 +1295,8 @@
     "test/workflow-yaml.test.ts": 129,
     "test/zarr-assemble-channel-major.test.ts": 4,
     "test/zarr-cli.test.ts": 54023,
+    "test/zarr-copy-read.test.ts": 1500,
+    "test/zarr-copy.test.ts": 4500,
     "test/zarr-data-route.test.ts": 41,
     "test/zarr-doctor-cli.test.ts": 16928,
     "test/zarr-download-absent.test.ts": 4956,

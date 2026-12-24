@@ -38,7 +38,6 @@ import {
   statSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { z } from "zod";
 import {
   type DownloadManifest,
   MANIFEST_PATH,
@@ -87,6 +86,7 @@ import {
   writeBytesAtomic,
   writeJsonAtomic,
 } from "./fs-safe.js";
+import { loopbackIndexSchema } from "./index-schema.js";
 import { type DownloadLock, type LockOwner, acquireDownloadLock, shellQuote } from "./lock.js";
 import { ManifestWriter } from "./manifest.js";
 import {
@@ -344,12 +344,6 @@ interface FetchedIndex {
   etag: string | null;
   lastModified: string | null;
 }
-
-const loopbackIndexSchema = zarrIndexSchema.extend({
-  contract_base: z.string(),
-  data_base: z.string(),
-  events_parquet: z.string().optional(),
-});
 
 const md5Of = (bytes: Uint8Array): string => createHash("md5").update(bytes).digest("hex");
 

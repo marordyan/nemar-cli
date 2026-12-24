@@ -54,8 +54,8 @@ import {
   zarrIndexSchema,
 } from "../../../shared/contract/zarr-index.js";
 import { MAX_CONCURRENCY, isRetryableStatus } from "../file-download.js";
-import { DataRootError, ensureWritableDataRoot } from "../zarr-data-root.js";
 import { versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
+import { DataRootError, ensureWritableDataRoot } from "../zarr-data-root.js";
 import {
   checkHost,
   createPublicFetcher,

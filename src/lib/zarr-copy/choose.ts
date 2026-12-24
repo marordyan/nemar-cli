@@ -18,10 +18,10 @@ import { join } from "node:path";
 import { type DownloadManifest, zarrVersionId } from "../../../shared/contract/zarr-download.js";
 import { DATASET_ID_RE, type ZarrIndex } from "../../../shared/contract/zarr-index.js";
 import type { DataRootSource } from "../zarr-data-root.js";
-import { versionDirOf, zarrDirOf } from "./layout.js";
 import { loopbackIndexSchema } from "../zarr-download/index-schema.js";
 import { listLocalVersions, readManifest } from "../zarr-download/versions.js";
 import { checkHost } from "../zarr-engine/http.js";
+import { versionDirOf, zarrDirOf } from "./layout.js";
 
 export interface UsableCopy {
   kind: "usable";

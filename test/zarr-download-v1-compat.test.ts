@@ -107,7 +107,8 @@ describe("the post-sync parsers read them as the pre-sync ones did", () => {
     parsed.objects.forEach((object, i) => {
       const was = before.objects[i] as Record<string, unknown>;
       expect(Object.keys(object).sort()).toEqual(Object.keys(was).sort());
-      for (const key of Object.keys(was)) expect(object[key as keyof typeof object], key).toBe(was[key]);
+      for (const key of Object.keys(was))
+        expect(object[key as keyof typeof object], key).toBe(was[key]);
     });
   });
 });
@@ -185,9 +186,11 @@ describe("a lock written by the pre-sync CLI", () => {
     try {
       expect(lock.owner.pid).toBe(process.pid);
       expect(
-        (JSON.parse(readFileSync(join(lockPathFor(root, ID), "owner.json"), "utf8")) as {
-          token: string;
-        }).token,
+        (
+          JSON.parse(readFileSync(join(lockPathFor(root, ID), "owner.json"), "utf8")) as {
+            token: string;
+          }
+        ).token,
       ).toBe(lock.owner.token);
     } finally {
       lock.release();

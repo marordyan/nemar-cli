@@ -21,14 +21,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createMcpRoutes } from "../backend/src/routes/mcp";
+import { ABSENT_DATASET_ID } from "../backend/src/services/datasetId";
+import type { Bindings } from "../backend/src/types/bindings";
 import { serveCatalogApi } from "../backend/test/helpers/catalog-api";
 import { freshDb, realD1 } from "../backend/test/helpers/d1";
 import { type FixtureServer, startFixtureServer } from "../backend/test/helpers/fixture-server";
 import { RECIPE_SANITY_MAX_CHANNELS } from "../shared/contract/mcp";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../shared/mcp/limits";
-import { createMcpRoutes } from "../backend/src/routes/mcp";
-import { ABSENT_DATASET_ID } from "../backend/src/services/datasetId";
-import type { Bindings } from "../backend/src/types/bindings";
 import { assertLoopbackApi } from "./helpers/loopback-api";
 
 const ROOT = join(import.meta.dir, "..");

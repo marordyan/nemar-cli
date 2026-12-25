@@ -200,6 +200,11 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
     };
     process.stdin.once("end", () => void stop(true));
     process.stdin.once("close", () => void stop(true));
+    // The pipe does not forward a read error, and an unheard one is an uncaught exception.
+    process.stdin.on("error", (err) => {
+      console.error(`[nemar mcp] stdin: ${err.message}`);
+      void stop(true);
+    });
     process.on("SIGINT", () => void stop(false));
     process.on("SIGTERM", () => void stop(false));
   });

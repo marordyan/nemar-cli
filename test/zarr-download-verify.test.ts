@@ -7,7 +7,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { storeRecordsPath } from "../shared/contract/zarr-download";
 import { Gate } from "./helpers/s3-standin";
@@ -57,15 +67,33 @@ describe.skipIf(!ready)("--verify-local", () => {
       ),
     ).toBe(false);
 
-    const before = inodeOf(file);
-    const r = await h.run({ selection: only(S1), verifyLocal: true });
-    expect(r).toMatchObject({ outcome: "complete", filesFetched: 1 });
-    expect(r.verification.local).toMatchObject({ requested: true, filesBad: 1 });
-    expect(r.verification.local.filesChecked).toBeGreaterThan(5);
-    h.expectIdenticalToServer(r.versionDir);
-    expect(inodeOf(file)).not.toBe(before); // repaired by rename
-    expect(statSync(file).mode & 0o777).toBe(0o444);
-    expect(h.tmpLeft(r.versionDir)).toEqual([]);
+    // The repair unlinks the bad file before it fetches the replacement, so with a link count of 1
+    // the filesystem may give the freed inode number to the new file. An open descriptor keeps the
+    // old inode allocated, so its number cannot be reused, and still reads the old file's bytes.
+    const damaged = readFileSync(file);
+    const held = openSync(file, "r");
+    try {
+      const before = inodeOf(file);
+      const r = await h.run({ selection: only(S1), verifyLocal: true });
+      expect(r).toMatchObject({ outcome: "complete", filesFetched: 1 });
+      expect(r.verification.local).toMatchObject({ requested: true, filesBad: 1 });
+      expect(r.verification.local.filesChecked).toBeGreaterThan(5);
+      h.expectIdenticalToServer(r.versionDir);
+      expect(inodeOf(file)).not.toBe(before); // repaired by rename
+      // The old file was replaced, not rewritten in place: it still holds the damaged bytes.
+      const old = Buffer.alloc(damaged.length);
+      expect(readSync(held, old, 0, old.length, 0)).toBe(damaged.length);
+      expect(old.equals(damaged)).toBe(true);
+      expect(
+        old.equals(
+          Buffer.from(h.stand.files.get(served(S1.zarr, h.level0Chunk(S1.zarr))) as Uint8Array),
+        ),
+      ).toBe(false);
+      expect(statSync(file).mode & 0o777).toBe(0o444);
+      expect(h.tmpLeft(r.versionDir)).toEqual([]);
+    } finally {
+      closeSync(held);
+    }
   });
 
   test("a bad level-0 chunk clears both flags before it is fetched again, and both are set after", async () => {

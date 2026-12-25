@@ -1,16 +1,19 @@
 /**
  * Capture the "written by the pre-sync CLI" fixtures of the zod 4 compatibility test
- * (phase 5.1), with the real downloader against the S3 stand-in. Run ONCE, at the epic tip
- * before the upstream merge (8bc3007a), where zod 3 parses the contracts:
+ * (phase 5.1), with the real downloader against the S3 stand-in. Run ONCE, against the epic
+ * tip before the upstream merge (8bc3007a), where zod 3 parses the contracts.
  *
- *   bun run test/helpers/capture-download-v1-fixtures.ts
+ * After the capture this script was moved here from `scripts/zarr/capture_download_v1_fixtures.ts`
+ * and changed (the lock placeholders below were added). It is kept as a record of how the
+ * fixtures were made, and is not to be re-run as is: the point of the fixtures is that the old
+ * code wrote them.
  *
  * Writes `test/fixtures/zarr-download-v1/`: the `.nemar/` documents (manifest, store records)
  * of three data roots, a lock `owner.json` written by `acquireDownloadLock`, and
  * `expected.json`, what `parseDownloadManifest`, `parseStoreRecords` and `inspectLock` read from
  * each of them. The lock owner's `host`, `machine_id` and `boot_id` are written as placeholders
- * in both `owner.json` and `expected.json`, so no machine's identity is committed. Needs `uv`. Not part of the test suite; do not re-run it after the sync, the
- * point of the fixtures is that the old code wrote them.
+ * in both `owner.json` and `expected.json`, so no machine's identity is committed.
+ * Needs `uv`. Not part of the test suite.
  */
 
 import { spawn } from "node:child_process";

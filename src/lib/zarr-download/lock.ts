@@ -445,7 +445,7 @@ async function recoverLock(lock: string, options: AcquireOptions): Promise<void>
  */
 export async function acquireDownloadLock(options: AcquireOptions): Promise<DownloadLock> {
   const lock = lockPathFor(options.root, options.datasetId);
-  mkdirSync(join(options.root, options.datasetId, ".nemar"), { recursive: true });
+  mkdirSync(join(datasetDirOf(options.root, options.datasetId), ".nemar"), { recursive: true });
   const mine = currentOwner(options.command, options.owner);
   for (let round = 0; round < 8; round++) {
     try {

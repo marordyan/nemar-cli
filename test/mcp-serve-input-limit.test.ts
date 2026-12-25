@@ -37,7 +37,7 @@ const PROTOCOL_VERSION = "2026-07-28";
 const RECORDING_ARGS = { dataset_id: ABSENT_DATASET_ID, recording: "recording.zarr" };
 const CATALOG_MISS = `Dataset "${ABSENT_DATASET_ID}" was not found in the public catalog`;
 const ELEMENT_LIMIT = `arguments contain more than the maximum of ${MCP_MAX_TOOL_INPUT_ELEMENTS} elements`;
-const TWO_ABOVE = MCP_MAX_TOOL_INPUT_ELEMENTS + 1;
+const LIMIT_PLUS_ONE = MCP_MAX_TOOL_INPUT_ELEMENTS + 1;
 
 let db: Database;
 let fixture: FixtureServer;
@@ -139,14 +139,38 @@ describe("nemar mcp serve input size limit", () => {
     expect(answered.text).not.toContain("more than the maximum");
   });
 
-  test("a call one element over the limit is refused, naming the limit, before any fetch", async () => {
+  test("an array of limit + 1 entries is refused, naming the limit, before any fetch", async () => {
     const apiBefore = apiRequests;
     const dataBefore = fixture.requestLog.length;
     const refused = await callText("get_events", {
       ...RECORDING_ARGS,
       // The input schema passes unknown fields through, so this reaches the SDK's limit.
-      extra: Array.from({ length: TWO_ABOVE }, (_, index) => index),
+      extra: Array.from({ length: LIMIT_PLUS_ONE }, (_, index) => index),
     });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(ELEMENT_LIMIT);
+    expect(apiRequests).toBe(apiBefore);
+    expect(fixture.requestLog.length).toBe(dataBefore);
+  });
+
+  // SDK 2.3.1 counts every object key and array element of the arguments, nested ones too.
+  // RECORDING_ARGS and `extra` are three keys, so an `extra` of n entries counts n + 3.
+  const argsCounting = (elements: number) => ({
+    ...RECORDING_ARGS,
+    extra: Array.from({ length: elements - Object.keys(RECORDING_ARGS).length - 1 }, () => 0),
+  });
+
+  test("a call counting exactly the limit passes the size check", async () => {
+    const answered = await callText("get_events", argsCounting(MCP_MAX_TOOL_INPUT_ELEMENTS));
+    expect(answered.threw).toBe(false);
+    expect(answered.text).toContain(CATALOG_MISS);
+    expect(answered.text).not.toContain("more than the maximum");
+  });
+
+  test("a call counting limit + 1 is refused before any fetch", async () => {
+    const apiBefore = apiRequests;
+    const dataBefore = fixture.requestLog.length;
+    const refused = await callText("get_events", argsCounting(MCP_MAX_TOOL_INPUT_ELEMENTS + 1));
     expect(refused.isError).toBe(true);
     expect(refused.text).toContain(ELEMENT_LIMIT);
     expect(apiRequests).toBe(apiBefore);
@@ -156,7 +180,7 @@ describe("nemar mcp serve input size limit", () => {
   test("the limit is the Worker's: both refuse the same call with the same words", async () => {
     const args = {
       ...RECORDING_ARGS,
-      extra: Array.from({ length: TWO_ABOVE }, (_, index) => index),
+      extra: Array.from({ length: LIMIT_PLUS_ONE }, (_, index) => index),
     };
     const local = await callText("get_events", args);
 

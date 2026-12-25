@@ -8,6 +8,12 @@
 
 import { join } from "node:path";
 
+/**
+ * A dataset's folder inside a data root. With `-o X` the dataset folder is X itself, so a caller
+ * holding that folder does not come through here.
+ */
+export const datasetDirOf = (root: string, datasetId: string): string => join(root, datasetId);
+
 /** The folder that holds every version of a dataset's copy. */
 export const zarrDirOf = (datasetDir: string): string => join(datasetDir, "zarr");
 

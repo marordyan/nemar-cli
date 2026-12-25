@@ -21,7 +21,7 @@ import type { DataRootSource } from "../zarr-data-root.js";
 import { loopbackIndexSchema } from "../zarr-download/index-schema.js";
 import { listLocalVersions, readManifest } from "../zarr-download/versions.js";
 import { checkHost } from "../zarr-engine/http.js";
-import { versionDirOf, zarrDirOf } from "./layout.js";
+import { datasetDirOf, versionDirOf, zarrDirOf } from "./layout.js";
 
 export interface UsableCopy {
   kind: "usable";
@@ -80,7 +80,7 @@ export function localVersionsOf(
 export function chooseCopy(options: ChooseCopyOptions): CopyChoice {
   const { root, rootSource, datasetId, live } = options;
   if (!DATASET_ID_RE.test(datasetId)) return { kind: "none" };
-  const datasetDir = join(root, datasetId);
+  const datasetDir = datasetDirOf(root, datasetId);
   const warn = options.warn ?? console.warn;
   const versions = localVersionsOf(datasetDir, warn);
   const dirOf = (version: string): string => versionDirOf(datasetDir, version);

@@ -45,6 +45,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { version as nemarVersion } from "../version.js";
+import { datasetDirOf } from "../zarr-copy/layout.js";
 
 export const LOCK_DIR_NAME = "download.lock";
 
@@ -80,7 +81,7 @@ export class ZarrLockError extends Error {
 }
 
 export const lockPathFor = (root: string, datasetId: string): string =>
-  join(root, datasetId, ".nemar", LOCK_DIR_NAME);
+  join(datasetDirOf(root, datasetId), ".nemar", LOCK_DIR_NAME);
 
 // ---------------------------------------------------------------------------
 // What this machine and process are

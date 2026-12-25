@@ -54,7 +54,7 @@ import {
   zarrIndexSchema,
 } from "../../../shared/contract/zarr-index.js";
 import { MAX_CONCURRENCY, isRetryableStatus } from "../file-download.js";
-import { versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
+import { datasetDirOf, versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
 import { DataRootError, ensureWritableDataRoot } from "../zarr-data-root.js";
 import {
   checkHost,
@@ -839,7 +839,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   const zarrBase = options.zarrBase ?? resolveBases().zarrBase;
   const indexUrl = `${zarrBase.replace(/\/+$/, "")}/${datasetId}/zarr/index.json`;
   // With a dataset folder (`-o`), that folder is the dataset folder; the data root is not used.
-  const datasetDir = options.datasetDir ?? join(root, datasetId);
+  const datasetDir = options.datasetDir ?? datasetDirOf(root, datasetId);
   const localVersions = (): string[] => listLocalVersions(datasetDir);
   let index: FetchedIndex;
   try {

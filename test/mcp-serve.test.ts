@@ -1060,6 +1060,14 @@ describe("nemar mcp serve: shutdown", () => {
       const session = rawSession(worldC, { stdinFd: fd });
       peer.write(`${JSON.stringify(INITIALIZE)}\n`);
       await session.reply(1);
+      // The child has its own descriptor for the connection. Close this process's one: a reset
+      // socket reports its error to one reader only, and if that were this process the child
+      // would see a plain end of stdin.
+      accepted.destroy();
+      await once(accepted, "close");
+      // Closing it must not have shut the connection down: the child still reads and answers.
+      peer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+      expect((await session.reply(2)).result).toBeDefined();
       peer.resetAndDestroy();
       expect(await exitedWithin(session.child, 10_000)).toBe(0);
       expect(await session.stderr()).toContain("[nemar mcp] stdin: ECONNRESET");

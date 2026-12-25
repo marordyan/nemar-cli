@@ -58,7 +58,8 @@ const HAND_BUILT: readonly RegExp[] = [
 
 const DATA_PLANE = "a zarr.nemar.org URL, which names a dataset and not where it is stored";
 const LOCAL_LAYOUT = "a path in the user's data root, not a storage key";
-const LINK_HELP = "help text listing the link forms the user may pass, not a key the code builds";
+const LINK_HELP =
+  "help or error text naming the link forms the user may pass, not a key the code builds";
 const CAPTURE_SCRIPT =
   "a hand-run script that captures test fixtures from the public `<id>/` prefix (where ADR 0194 keeps published datasets), never used by the CLI";
 
@@ -162,7 +163,7 @@ const ALLOWED: ReadonlyArray<{ file: string; expression: string; why: string }> 
     file: "shared/contract/zarr-links.ts",
     expression:
       '`"${shown(url)}" does not point into <dataset id>/zarr/ (like s3://${ZARR_BUCKET}/nm000104/zarr/sub-01).`',
-    why: DATA_PLANE,
+    why: LINK_HELP,
   },
   {
     file: "scripts/zarr/capture_download_fixture.ts",

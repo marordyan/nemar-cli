@@ -28,14 +28,20 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { parse } from "yaml";
-import { SEPARATED_RECIPES } from "../shared/contract/derivative-public-view";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
 type Tier = "unit-pure" | "integration" | "process";
 
 interface Job {
-  steps?: { run?: string }[];
+  steps?: {
+    id?: string;
+    run?: string;
+    uses?: string;
+    with?: { filters?: string; repository?: string; ref?: string };
+  }[];
+  outputs?: Record<string, string>;
+  if?: string;
   strategy?: unknown;
 }
 
@@ -184,6 +190,14 @@ describe("the workflow's routing can be read", () => {
 });
 
 describe("a header's tier claim is the tier the workflow gives the file", () => {
+  test("unit-pure files declare no live hosts", () => {
+    const call = /\b(?:allowLiveHosts|allowPublicReadHosts)\s*\(/;
+    const offending = files
+      .filter(({ text }) => claimedBy(text) === "unit-pure" && call.test(text))
+      .map(({ path }) => path);
+    expect(offending).toEqual([]);
+  });
+
   test("the guard reads claims from files at all, in every tier", () => {
     // A guard whose scan found nothing would pass for ever.
     expect(claimants.some((f) => f.claim === "unit-pure")).toBe(true);
@@ -237,6 +251,20 @@ describe("the process tier is its own job and no unit-pure shard runs a process 
     expect(UNIT_PURE_LISTER).toMatch(/grep -Fxq -- "\$f" <<<"\$process_files"; then continue/);
   });
 
+  test.each(["scripts/identifier-screen-ci*.ts", "scripts/identifier-fleet-*.ts"])(
+    "%s changes trigger the process tier",
+    (glob) => {
+      const changes = workflow.jobs.changes;
+      const filter = changes.steps?.find((step) => step.id === "filter");
+      const filters = parse(filter?.with?.filters ?? "") as Record<string, string[]>;
+      expect(filters.cli).toContain(glob);
+      expect(changes.outputs?.unit_pure_due).toContain("steps.filter.outputs.cli == 'true'");
+      expect(workflow.jobs["process-tier"].if).toBe(
+        "needs.changes.outputs.unit_pure_due == 'true'",
+      );
+    },
+  );
+
   test("the process-tier job runs the lister and refuses an empty list", () => {
     const scripts = scriptsOf("process-tier").join("\n");
     expect(scripts).toContain("scripts/ci/process-files.sh");
@@ -256,6 +284,26 @@ describe("the process tier is its own job and no unit-pure shard runs a process 
     expect(runners.length).toBe(1);
     expect(runners[0]).toMatch(/\$\{#files\[@\]\}" -gt 0/);
     expect(runners[0]).toMatch(/bun test "\$\{files\[@\]\}"/);
+  });
+
+  test("both jobs that run the process list install git-annex before it", () => {
+    // A spawned `dataset` command runs git-annex; without it the deploy gate failed every
+    // dev deploy from 2026-12-17 on "git: 'annex' is not a git command".
+    const deploy = parse(readFileSync(`${ROOT}.github/workflows/deploy-backend.yml`, "utf8")) as {
+      jobs: Record<string, Job>;
+    };
+    const cases: [string, Job | undefined][] = [
+      ["test.yml process-tier", workflow.jobs["process-tier"]],
+      ["deploy-backend.yml test-gate-static", deploy.jobs["test-gate-static"]],
+    ];
+    for (const [label, job] of cases) {
+      const steps = job?.steps ?? [];
+      const install = steps.findIndex((s) => s.uses === "./.github/actions/install-git-annex");
+      const runner = steps.findIndex((s) => s.run?.includes("scripts/ci/process-files.sh"));
+      expect(runner, label).toBeGreaterThanOrEqual(0);
+      expect(install, label).toBeGreaterThanOrEqual(0);
+      expect(install, label).toBeLessThan(runner);
+    }
   });
 
   test("no unit-pure shard runs the process lister, and the process job is not a shard", () => {
@@ -460,36 +508,14 @@ describe("every scrub suite has a measured duration in test/scrub/timings.json",
   });
 });
 
-/**
- * Card B6: the drift tests' nemar-process checkout is pinned to a commit on `feature/recipes-b6` while the registry is
- * at 1.0.0-b6 and nemar-process `dev` is not. The pin must not outlive the move: once SEPARATED_RECIPES lists
- * nemar-floor 1.0.0-b6 (card B6's PR 2, after the image release), the checkout reads nemar-process `dev` again.
- */
-describe("the nemar-process checkout reads dev again once floor b6 is separated (card B6)", () => {
-  const STEP = "Check out nemar-process's observation schema and fixtures";
-  const steps = (
-    workflow.jobs as Record<string, { steps?: { name?: string; with?: { ref?: string } }[] }>
-  )["unit-pure-shard"]?.steps;
+test("the nemar-process checkout uses the pinned ref", () => {
+  const steps = workflow.jobs["unit-pure-shard"]?.steps;
+  const pinStepIndex = steps?.findIndex((step) => step.id === "nemar-process-pin") ?? -1;
+  const checkoutIndex =
+    steps?.findIndex((step) => step.with?.repository === "nemarOrg/nemar-process") ?? -1;
 
-  /** Whether the step pins a ref that is not `dev` while the given list separates nemar-floor 1.0.0-b6. */
-  const stale = (separated: readonly { recipe: string; recipe_version: string }[], ref: string) =>
-    separated.some((s) => s.recipe === "nemar-floor" && s.recipe_version === "1.0.0-b6") &&
-    ref !== "dev";
-
-  test("the step is there and names its ref", () => {
-    const step = steps?.find((s) => s.name === STEP);
-    expect(typeof step?.with?.ref).toBe("string");
-  });
-
-  test("SEPARATED_RECIPES does not list nemar-floor 1.0.0-b6 while the checkout's ref is not dev (MUTATION: add floor b6 to SEPARATED_RECIPES)", () => {
-    const ref = steps?.find((s) => s.name === STEP)?.with?.ref as string;
-    expect([ref, stale(SEPARATED_RECIPES, ref)]).toEqual([ref, false]);
-  });
-
-  test("the rule itself: floor b6 with a pinned ref is stale, with dev or without b6 it is not", () => {
-    const b6 = [{ recipe: "nemar-floor", recipe_version: "1.0.0-b6" }];
-    expect(stale(b6, "0".repeat(40))).toBe(true);
-    expect(stale(b6, "dev")).toBe(false);
-    expect(stale([], "0".repeat(40))).toBe(false);
-  });
+  expect(pinStepIndex).toBeGreaterThanOrEqual(0);
+  expect(checkoutIndex).toBeGreaterThan(pinStepIndex);
+  expect(steps?.[pinStepIndex]?.run).toContain("test/fixtures/nemar-process-pin.json");
+  expect(steps?.[checkoutIndex]?.with?.ref).toBe("${{ steps.nemar-process-pin.outputs.ref }}");
 });

@@ -63,7 +63,7 @@ The band table, the fixture gate and the fixtures: [`.rules/datasets-and-fixture
 
 ### Dev D1 shares production users and the GitHub org
 
-Dev D1 `users` still holds roughly 609 real email addresses behind a live `RESEND_API_KEY`, and the `nemarDatasets` org is shared between prod and dev:
+Dev D1 `users` still holds roughly 609 real email addresses behind a live `send_email` binding (`EMAIL`, which restricts the senders to `test.nemar.org` but not the recipients), and the `nemarDatasets` org is shared between prod and dev:
 a dev job that selects users by a generic predicate can email real people, and a cascade delete can destroy a real repo.
 
 - Do not re-seed production `nm`/`ds` rows into dev D1 (ADR 0009).
@@ -108,15 +108,23 @@ Detail: [`.rules/release-and-repull.md`](.rules/release-and-repull.md).
 
 `VECTORIZE_VISIBILITY_FILTER = "1"` is set in production `[vars]` and staging `[env.dev.vars]`, by the owner (ADR 0126); `backend/test/vectorize-switch-flag.test.ts` fails a change that sets it anywhere else or changes its value.
 
+### The prepublish switches are the owner's
+
+`PREPUBLISH_DEPOSITS_ENABLED` (new deposits stored under `prepublish/<id>/`) and `PREPUBLISH_CLEANUP_ENABLED` (the daily delete of the staged copy of a dataset published 14 days ago) are in no table of `backend/wrangler-sccn.toml` (`backend/test/prepublish-switch-flag.test.ts` fails a change that adds one).
+Only the owner adds one: the first after promotion has passed its test on Amazon, because a dataset stored there cannot be published before that; the second after reading what the job says it would delete (ADR 0194).
+No agent runs `scripts/prepublish-purge.ts` against a real bucket.
+
 ### The compute switches are the owner's
 
-`COMPUTE_ENABLED`, `COMPUTE_PIPELINES_DISPATCH_ENABLED` and `COMPUTE_RUNNERS_ENABLED` (registered runners; it also needs `COMPUTE_ENABLED`) are the owner's switches:
-`COMPUTE_ENABLED` and `COMPUTE_RUNNERS_ENABLED` are on in production's `[vars]` from release 0.10.67, as decided by the owner on 2026-11-30 (runner jobs only, no Tapis credential), `COMPUTE_PIPELINES_DISPATCH_ENABLED` stays out of `backend/wrangler-sccn.toml`, and `backend/test/compute-switches-flag.test.ts` fails any other change;
+`COMPUTE_ENABLED`, `COMPUTE_PIPELINES_DISPATCH_ENABLED`, `COMPUTE_RUNNERS_ENABLED` (registered runners; it also needs `COMPUTE_ENABLED`) and `COMPUTE_RUNNER_FEED_ENABLED` (the production runner feed; it also needs both runner switches) are the owner's switches:
+`COMPUTE_ENABLED` and `COMPUTE_RUNNERS_ENABLED` are on in production's `[vars]` from release 0.10.67, as decided by the owner on 2026-11-30 (runner jobs only, no Tapis credential), `COMPUTE_PIPELINES_DISPATCH_ENABLED` and `COMPUTE_RUNNER_FEED_ENABLED` (ADR 0121) stay out of `backend/wrangler-sccn.toml`, and `backend/test/compute-switches-flag.test.ts` fails any other change;
 only the owner changes one, in a reviewed pull request that edits that test.
 The derivative store's two switches, `COMPUTE_DERIVATIVES_CRON` (automatic keying and copying) and `COMPUTE_PRODUCT_DIRECT` (a pipeline product uploaded straight into the public S3 store, ADR 0175), are the owner's too: they stay out of every table of `backend/wrangler-sccn.toml` (`backend/test/compute-derivatives-cron-switch-flag.test.ts`, `backend/test/compute-product-direct-flag.test.ts`).
 Compute crons are production-only (ADR 0118).
 
 `CENTRAL_CHECK_DISPATCH` is the owner's switch. `backend/test/central-check-dispatch-flag.test.ts` fails any other change.
+
+`PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED` is the owner's; `backend/test/pr-merge-tag-sweep-switch-flag.test.ts` fails a change that sets it.
 
 ### Account copy and the profile-gap matrix are declared once
 

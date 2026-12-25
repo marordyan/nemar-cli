@@ -4,8 +4,14 @@
  * (ADR 0086). A thin CLI over `scripts/identifier-screen-ci-lib.ts`, which holds the logic and its
  * tests.
  *
+ * The `nemarDatasets/.github` workflow `run-identifier-screen.yml` uses `bun run --no-install`,
+ * so the import graph allows only local modules and Bun and Node built-ins, as enforced by
+ * `identifier-screen-bootstrap.test.ts` and `identifier-screen-imports.unit.test.ts`.
+ *
  * Environment:
  *   DATASET_ID          nm or on id; an xx (sandbox) dataset is refused
+ *   STORAGE_ROOT        where the dataset is stored, <id>/ or prepublish/<id>/, as the Worker's
+ *                       GET /webhooks/storage-location/<id> answered; required, never assumed
  *   REF                 branch, tag or commit to screen (default main)
  *   REQUEST_ID          publication_requests.id echoed in the callback (default 0)
  *   CALLBACK_URL        where to POST the report; empty means a manual run, no callback

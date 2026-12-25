@@ -28,9 +28,9 @@ import {
   listDispatches,
 } from "../src/services/upstream-repull-dispatch";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { NONCE_MARK, seedDispatch } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "rpd-admin-key-0123456789abcdef0123456789abcdef01";
 const MEMBER_KEY = "rpd-member-key-0123456789abcdef0123456789abcdef0";
@@ -41,7 +41,7 @@ type App = Hono<{ Bindings: Bindings; Variables: Variables }>;
 
 let db: Database;
 let app: App;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -72,7 +72,7 @@ beforeEach(async () => {
     );
   }
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;

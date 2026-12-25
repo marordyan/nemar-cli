@@ -8,9 +8,6 @@
  * for the "latest" lookup.
  */
 
-// Single source of truth for the version canonicalizer + neuroschema version
-// (epic #896, #898). toVersionTag is re-exported below so existing importers
-// (routes/data.ts) keep working.
 import { formatBytesCompact, formatBytesDetailed } from "../../../shared/bytes.js";
 import {
   type BidsIndexSubjectWire,
@@ -31,6 +28,15 @@ import type {
   StructuredKeyword,
 } from "../../../shared/datacite-constants.js";
 import { mirrorFlagOf } from "../../../shared/source-snapshot.js";
+// Single source of truth for the version canonicalizer + neuroschema version
+// (epic #896, #898). toVersionTag is re-exported below so existing importers
+// (routes/data.ts) keep working.
+import {
+  type StorageRoot,
+  objectKey,
+  qaPrefix,
+  storageRootDatasetId,
+} from "../../../shared/storage-location.js";
 import { escapeHtml } from "../lib/escape";
 import { VERSION_DOI_SQL } from "./anonymity";
 import { isArchiveStaleForLatestVersion } from "./archive-policy";
@@ -101,7 +107,7 @@ export async function resolveVersion(
       .bind(datasetId)
       .first<{ version: string }>();
     if (!row) return { ok: false, reason: "no_published_versions" };
-    const v = row.version.startsWith("v") ? row.version : `v${row.version}`;
+    const v = toVersionTag(row.version);
     return { ok: true, version: v };
   }
   if (!VERSION_TAG_RE.test(versionParam)) return { ok: false, reason: "invalid_version" };
@@ -306,17 +312,17 @@ export function buildContentDisposition(filename: string): string {
  * with a git: key throws rather than silently rebuilding the old redirect.
  */
 export async function buildRedirectUrl(args: {
-  datasetId: string;
+  root: StorageRoot;
   version: string;
   bidsPath: string;
   file: ManifestFile;
   s3Options: PresignedUrlOptions;
   expiresIn?: number;
 }): Promise<string> {
-  const { datasetId, version, bidsPath, file, s3Options, expiresIn } = args;
+  const { root, bidsPath, file, s3Options, expiresIn } = args;
   if (file.key.startsWith("git:")) {
     throw new Error(
-      `git-tracked files are streamed by the Worker, not redirected: ${datasetId} ${bidsPath}`,
+      `git-tracked files are streamed by the Worker, not redirected: ${storageRootDatasetId(root)} ${bidsPath}`,
     );
   }
   if (!ANNEX_KEY_RE.test(file.key)) {
@@ -328,7 +334,7 @@ export async function buildRedirectUrl(args: {
   const basename = bidsPath.split("/").filter(Boolean).pop() ?? bidsPath;
   return generatePresignedGetUrl(
     s3Options,
-    `${datasetId}/objects/${file.key}`,
+    objectKey(root, file.key),
     expiresIn ?? 3600,
     buildContentDisposition(basename),
   );
@@ -347,18 +353,20 @@ export async function buildRedirectUrl(args: {
  * filename.
  */
 export function buildAnnexPublicUrl(args: {
-  datasetId: string;
+  root: StorageRoot;
   file: ManifestFile;
   s3Options: PresignedUrlOptions;
 }): string {
-  const { datasetId, file, s3Options } = args;
+  const { root, file, s3Options } = args;
   if (file.key.startsWith("git:")) {
-    throw new Error(`git-tracked files are streamed by the Worker, not linked to S3: ${datasetId}`);
+    throw new Error(
+      `git-tracked files are streamed by the Worker, not linked to S3: ${storageRootDatasetId(root)}`,
+    );
   }
   if (!ANNEX_KEY_RE.test(file.key)) {
     throw new Error(`Unrecognized manifest key format: ${file.key}`);
   }
-  return buildPublicObjectUrl(s3Options, `${datasetId}/objects/${file.key}`);
+  return buildPublicObjectUrl(s3Options, objectKey(root, file.key));
 }
 
 /**
@@ -483,14 +491,15 @@ export type ResolvedQaPath =
  */
 export async function resolveQaPath(args: {
   s3Options: PresignedUrlOptions;
-  datasetId: string;
+  root: StorageRoot;
   rawPath: string;
 }): Promise<ResolvedQaPath> {
-  const { s3Options, datasetId, rawPath } = args;
+  const { s3Options, root, rawPath } = args;
+  const datasetId = storageRootDatasetId(root);
   const normalized = normalizeBidsPath(rawPath);
   if (normalized === null) return { kind: "not_found" };
 
-  const rootPrefix = `${datasetId}/qa/`;
+  const rootPrefix = qaPrefix(root);
 
   // Empty path -> directly list the root of the QA tree.
   if (normalized === "") {
@@ -1895,7 +1904,7 @@ export function buildLandingPayload(args: {
 }): LandingPayload {
   const { datasetId, versionRows } = args;
   const versions: LandingVersion[] = versionRows.map((row) => {
-    const tag = row.version.startsWith("v") ? row.version : `v${row.version}`;
+    const tag = toVersionTag(row.version);
     return {
       version: tag,
       doi: row.doi ?? null,

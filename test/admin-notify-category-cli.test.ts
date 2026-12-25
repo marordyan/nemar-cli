@@ -318,7 +318,7 @@ describe("a recall", () => {
         recall_reference: "nm000104@v1.0.0",
         confirm_recall: "nm000104@v1.0.0",
       });
-      expect(r.stdout).toContain("RECALL: reaches every account");
+      expect(r.stderr).toContain("RECALL: reaches every account");
       expect(r.stdout).toContain("Site notice #42 published");
       expect(r.stdout).toContain("nemar admin notice clear 42");
     } finally {

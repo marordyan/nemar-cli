@@ -58,7 +58,7 @@ export function registerDraftDeleteRoutes(datasetRoutes: DatasetsRouter): void {
    * Returns 403 not_deletable (+ reason) when a guard trips, 204 on success.
    */
   datasetRoutes.delete("/:id", authMiddleware, async (c) => {
-    const datasetId = c.req.param("id");
+    const datasetId = c.req.param("id") as string;
     const currentUser = c.get("user");
     const db = c.env.DB;
 

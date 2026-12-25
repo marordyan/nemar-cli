@@ -1,12 +1,13 @@
 /**
  * Admin routes: publication workflow (list/deny/approve publication requests,
- * S3 Object Lock). The approve route is a thin adapter over the 16-step
+ * S3 Object Lock). The approve route is a thin adapter over the
  * state machine in services/publication-orchestrator.ts (#904, epic #902);
  * list/deny/s3-lock handlers moved verbatim from routes/admin.ts in #903.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { zValidator } from "../../middleware/validator";
+import { type StorageLocationRow, storageRootOf } from "../../services/storage-root.js";
 
 import {
   APPROVAL_DISPATCH_TOKEN_HEADER,
@@ -26,6 +27,7 @@ import {
   substringLikePattern,
 } from "../../../../shared/publish-list-search.js";
 import { auditLogStatement } from "../../db/audit-log";
+import { refuseOldCli } from "../../middleware/cliVersion";
 import {
   ACTIVE_REQUEST_TAIL_SQL,
   approvalInFlightSql,
@@ -47,6 +49,7 @@ import {
   screenView,
   startIdentifierScreen,
 } from "../../services/identifier-screen";
+import { PREPUBLISH_MIN_CLI_VERSION, refuseUnpromoted } from "../../services/prepublish";
 import { restorePublicationRequest } from "../../services/publication-auto-deny";
 import { denyPublicationRequest } from "../../services/publication-deny";
 import {
@@ -138,6 +141,62 @@ function parseListFilters(
   return { statuses: [...new Set(statuses)], search };
 }
 
+/** The list names its columns so new columns stay off the wire until added here.
+ * A stored `previous_request_id` can name another dataset's request. The review detail names
+ * the resolved denial (ADR "A confirmed review fail denies a publication request automatically,
+ * and says so").
+ * `prescreen_nonce` and `identifier_screen_nonce` are absent because each is a credential that
+ * verifies a workflow's callback (epic #1610 phase 4).
+ */
+const PUBLISH_LIST_COLUMNS = [
+  "id",
+  "dataset_id",
+  "status",
+  "requested_at",
+  "requested_by",
+  "approved_at",
+  "approved_by",
+  "denied_at",
+  "denied_by",
+  "denied_reason",
+  "block_reason",
+  "steps_completed",
+  "current_step",
+  "last_error",
+  "updated_at",
+  "prescreen_status",
+  "prescreen_issue_url",
+  "prescreen_at",
+  "prescreen_reasons",
+  "min_requirements_reasons",
+  "anonymous",
+  "approval_requested_by",
+  "approval_dispatched_at",
+  "identifier_screen_status",
+  "identifier_screen_dispatched_at",
+  "identifier_screen_at",
+  "identifier_screen_report",
+  "identifier_screen_emailed_at",
+  "identifier_screen_mail_claimed_at",
+  "identifier_screen_ack_by",
+  "identifier_screen_ack_reason",
+  "identifier_screen_ack_at",
+  "withdrawn_at",
+  "unpublished_at",
+  "identifier_screen_batch_id",
+  "identifier_screen_batch_settled_at",
+  "resubmission_note",
+  "auto_denied",
+  "closed_outcome",
+  "auto_release_tried_at",
+  "held_cause",
+  "held_detail",
+  "held_at",
+  "held_since",
+  "identifier_screen_ack_automated",
+] as const;
+const PUBLISH_LIST_SELECT = PUBLISH_LIST_COLUMNS.map((column) => `pr.${column}`).join(", ");
+
 export function registerPublishRoutes(admin: AdminRouter): void {
   // ============================================================================
   // Publication Workflow (Admin)
@@ -150,7 +209,7 @@ export function registerPublishRoutes(admin: AdminRouter): void {
    * dispatch route claims with (services/approval-dispatch.ts), so a client
    * never offers an action the route would refuse and never hard-codes the
    * lease. The new columns `approval_requested_by` and `approval_dispatched_at`
-   * ride along in `pr.*`.
+   * are among the named columns.
    *
    * `publication_review` (ADR 0102) is the review of each request, re-derived now from its stored
    * report and the live facts: the outcome, the headline and the reason codes in the shared
@@ -164,7 +223,7 @@ export function registerPublishRoutes(admin: AdminRouter): void {
     const { statuses, search } = parsed;
 
     let query = `
-    SELECT pr.*, u.username as requested_by_username, u.email as requested_by_email,
+    SELECT ${PUBLISH_LIST_SELECT}, u.username as requested_by_username, u.email as requested_by_email,
            d.name AS dataset_name,
            ${approvalInFlightSql("pr.")} AS approval_in_flight,
            d.dataset_id AS review_ds_id, d.source AS review_ds_source,
@@ -222,11 +281,9 @@ export function registerPublishRoutes(admin: AdminRouter): void {
         approval_requested_by: number | null;
         approval_dispatched_at: string | null;
         approval_in_flight: number;
-        prescreen_nonce?: string | null;
         block_reason: string | null;
         anonymous: number | null;
         identifier_screen_status: string | null;
-        identifier_screen_nonce?: string | null;
         identifier_screen_report?: string | null;
         identifier_screen_ack_by: number | null;
         identifier_screen_ack_at: string | null;
@@ -273,17 +330,8 @@ export function registerPublishRoutes(admin: AdminRouter): void {
       nowMs,
     );
     const rows = requests.results.map((r, index) => {
-      // `pr.*` puts every column on the wire without naming it. The two
-      // callback nonces are credentials (each one verifies a workflow's
-      // callback), and the stored screen report is shown ONLY through
-      // describeScreen's words below, so all three are withheld here, from
-      // everyone (epic #1610 phase 4). The dataset columns the review reads
-      // were joined in for it and are not part of the contract either; the
-      // dataset's `name` is, as `dataset_name` (the list's `search` matches it
-      // and the terminal prints it, #1775).
+      // From the named select, withhold the stored screen report and dataset columns joined for review.
       const {
-        prescreen_nonce: _prescreenNonce,
-        identifier_screen_nonce: _screenNonce,
         identifier_screen_report: screenReport,
         review_ds_id: _dsId,
         review_ds_source: _dsSource,
@@ -368,7 +416,6 @@ export function registerPublishRoutes(admin: AdminRouter): void {
           user.username,
           datasetId,
           reason,
-          c.env.RESEND_API_KEY,
           fromEmail,
           replyTo,
           isDev,
@@ -429,7 +476,7 @@ export function registerPublishRoutes(admin: AdminRouter): void {
 
   /**
    * POST /admin/publish/:id/approve - Approve and run the publication
-   * orchestrator. The 16-step state machine lives in
+   * orchestrator. The state machine lives in
    * services/publication-orchestrator.ts (#904); this route is a thin adapter.
    *
    * The body carries `resume`, `skip_ci_check` and the S3 lock fields as before, and two fields
@@ -473,6 +520,25 @@ export function registerPublishRoutes(admin: AdminRouter): void {
    *                         recorded under anybody (the sandbox is refused, never recorded)
    *   409 request_changed   the request was denied, blocked or withdrawn while the approval was checked:
    *                         nothing ran, and the request is read again
+   *   409 bucket_policy_full  the read-only S3 policy size preflight (or `s3_public_read` itself)
+   *                         projected a candidate bucket policy over AWS's 20,480-byte cap (#3187,
+   *                         ADR 0145). Non-retryable: nothing was written, the request did not enter
+   *                         `approving` (when caught by preflight), and admins were alerted. Body is
+   *                         `{ error: <sentence>, code: "bucket_policy_full", projected_bytes,
+   *                         current_bytes?, max_bytes }`.
+   *   426 CLI version too old  the dataset's data is under `prepublish/` and the CLI is older than
+   *                         `PREPUBLISH_MIN_CLI_VERSION`: it would read `hasMore` of a promotion (ADR
+   *                         0194) as the end of the run. Nothing was changed.
+   *   409, or 503 when trying again may help  the promotion did not begin, and nothing was changed.
+   *                         Body `{ error: <sentence>, code, promotion?: { key } }`, `code` one of
+   *                         prepublish_not_private, promotion_unknown_files,
+   *                         promotion_destination_not_empty, promotion_not_checked,
+   *                         bucket_policy_full.
+   *   409 promotion_stopped, or 500 when trying again may help  the promotion stopped under way. Body
+   *                         `{ error: <sentence>, code, promotion: { phase, key } }`; the same
+   *                         approval with `resume` goes on. The key is only in that field. 409 also when
+   *                         what may help was tried by the lanes until they gave up (ADR 0195), as for
+   *                         promotion_not_checked above: a person asks again, and not a client by itself.
    *   409 approval_closed_during_run  the request was closed (denied, blocked again or filed
    *                         again) while the run ran, or when a resumed run whose steps are all
    *                         done found a request that is not `approving`: the steps HAVE run, the
@@ -504,6 +570,15 @@ export function registerPublishRoutes(admin: AdminRouter): void {
         },
         403,
       );
+    }
+    const staged = await c.env.DB.prepare(
+      "SELECT dataset_id, storage_location FROM datasets WHERE dataset_id = ?",
+    )
+      .bind(c.req.param("id"))
+      .first<StorageLocationRow>();
+    if (staged && refuseUnpromoted(staged)) {
+      const tooOld = refuseOldCli(c, PREPUBLISH_MIN_CLI_VERSION);
+      if (tooOld) return tooOld;
     }
     const result = await runPublicationApproval({
       db: c.env.DB,
@@ -540,10 +615,10 @@ export function registerPublishRoutes(admin: AdminRouter): void {
    * is the contract for every executor, a terminal included: it also takes the review's override
    * in its body, and answers 403 origin_not_allowed for an override sent with a cookie, and the
    * 409s `request_blocked`, `request_changed`, `approval_closed_during_run`,
-   * `dispatch_superseded`, `dispatch_expired`, `decision_with_dispatch_token` and
-   * `publication_review_not_clear`, besides the identifier screen's own (see its docblock). The
-   * executor sends no override: its run rides on the clicker's, recorded here before the
-   * dispatch. The token is never logged, audited, listed or answered.
+   * `dispatch_superseded`, `dispatch_expired`, `decision_with_dispatch_token`,
+   * `publication_review_not_clear` and `bucket_policy_full`, besides the identifier screen's own
+   * (see its docblock). The executor sends no override: its run rides on the clicker's,
+   * recorded here before the dispatch. The token is never logged, audited, listed or answered.
    *
    * A cookie request must come from a NEMAR origin and a bearer key is not asked: the admin
    * router's `cookieOriginGuard` decides that for every write, before this handler runs.
@@ -1016,6 +1091,8 @@ export function registerPublishRoutes(admin: AdminRouter): void {
    * (`lockObjectKeys`): an upstream re-pull's release locks what its copy and uploads wrote, not
    * the whole prefix (ADR 0111, decision 8). Either way a 403 counts as locked only when the
    * object's retention, read back, is a lock this route sets.
+   *
+   * A dataset stored under `prepublish/` is refused: nothing there is ever locked.
    */
   admin.post("/datasets/:id/s3-lock", async (c) => {
     const datasetId = c.req.param("id");
@@ -1026,9 +1103,9 @@ export function registerPublishRoutes(admin: AdminRouter): void {
     };
 
     const dataset = await db
-      .prepare("SELECT dataset_id FROM datasets WHERE dataset_id = ?")
+      .prepare("SELECT dataset_id, storage_location FROM datasets WHERE dataset_id = ?")
       .bind(datasetId)
-      .first<{ dataset_id: string }>();
+      .first<StorageLocationRow>();
 
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
@@ -1051,7 +1128,11 @@ export function registerPublishRoutes(admin: AdminRouter): void {
         );
       }
       try {
-        const result = await lockObjectKeys(getS3Config(c.env), datasetId, objects as string[]);
+        const result = await lockObjectKeys(
+          getS3Config(c.env),
+          storageRootOf(dataset),
+          objects as string[],
+        );
         return c.json({
           message: result.failed.length === 0 ? "Objects locked" : "Some objects failed",
           dataset_id: datasetId,
@@ -1068,7 +1149,7 @@ export function registerPublishRoutes(admin: AdminRouter): void {
     try {
       const result = await applyObjectLockBatch(
         getS3Config(c.env),
-        datasetId,
+        storageRootOf(dataset),
         body.continuation_token,
       );
 

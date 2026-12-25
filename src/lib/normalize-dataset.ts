@@ -23,6 +23,11 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  objectsPrefix,
+  objectsWirePrefix,
+  publicStorageRoot,
+} from "../../shared/storage-location.js";
 import { requestUploadCredentials } from "./api/data.js";
 import { headS3Objects, probeS3PrefixAccess } from "./aws-cli.js";
 import { cloneDataset, pushToGitHub } from "./git-annex/clone-push.js";
@@ -369,19 +374,32 @@ export async function normalizeDatasetRepo(
         `${datasetId} has no ${remoteName} remote recorded in its git-annex branch, so there is no UUID to register keys against. Was this dataset ever uploaded?`,
       );
     }
-    upload = awsCliUpload({
+    // This path writes to the public root with this machine's own keys, which no session policy
+    // confines, so the server has to say that is where the dataset is stored.
+    const place = (await requestUploadCredentials(datasetId)).s3;
+    const writesTo = {
       bucket: "nemar",
-      datasetId,
       region: "us-east-2",
+      prefix: objectsWirePrefix(publicStorageRoot(datasetId)),
+    };
+    if (
+      place.bucket !== writesTo.bucket ||
+      place.region !== writesTo.region ||
+      place.prefix !== writesTo.prefix
+    ) {
+      throw new Error(
+        `${datasetId} is stored at s3://${place.bucket}/${place.prefix}/ in ${place.region}, and --via-aws-cli writes only to s3://${writesTo.bucket}/${writesTo.prefix}/ in ${writesTo.region}, which is public. Nothing was uploaded. Run it without --via-aws-cli.`,
+      );
+    }
+    upload = awsCliUpload({
+      bucket: writesTo.bucket,
+      datasetId,
+      region: writesTo.region,
       remoteUuid,
       workDir: join(datasetPath, ".."),
     });
     // No credentials passed: the same ambient AWS configuration that did the sync.
-    verify = s3HeadVerifier({
-      bucket: "nemar",
-      region: "us-east-2",
-      prefix: `${datasetId}/objects`,
-    });
+    verify = s3HeadVerifier(writesTo);
   } else {
     const creds = await requestUploadCredentials(datasetId);
     // Ask S3 what these credentials can do before annexing anything. A refusal here
@@ -710,7 +728,7 @@ export function awsCliUpload(options: {
         }
       }
 
-      const destination = `s3://${options.bucket}/${options.datasetId}/objects/`;
+      const destination = `s3://${options.bucket}/${objectsPrefix(publicStorageRoot(options.datasetId))}`;
       const sync = await runCommand(
         [
           "aws",
@@ -748,7 +766,7 @@ export function awsCliUpload(options: {
       try {
         existing = await listExistingObjects(
           options.bucket,
-          `${options.datasetId}/objects/`,
+          objectsPrefix(publicStorageRoot(options.datasetId)),
           options.region,
         );
       } catch (err) {

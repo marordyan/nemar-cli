@@ -10,12 +10,34 @@
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { findRecipe, recipeQualityPlugins } from "../../../shared/compute-recipes";
+import { recipeQualityPlugins } from "../../../shared/compute-recipes";
+import { frozenCheckpointMap } from "../../../test/helpers/frozen-recipes";
 
 export const QUALITY_FIXTURE = join(import.meta.dir, "../../../test/fixtures/quality/ica-views");
 export const QUALITY_PRODUCT = join(QUALITY_FIXTURE, "product");
 
-export const ICA = findRecipe("nemar-ica") as NonNullable<ReturnType<typeof findRecipe>>;
+const { recipe, engine } = (
+  JSON.parse(readFileSync(join(QUALITY_PRODUCT, "desc-nemarica_signalJourney.json"), "utf8")) as {
+    extensions: {
+      nemar: {
+        recipe: { id: string; version: string };
+        engine: { package: string; version: string };
+      };
+    };
+  }
+).extensions.nemar;
+const checkpoints = frozenCheckpointMap(recipe.id, recipe.version);
+if (checkpoints === null) {
+  throw new Error(`No checkpoint map for the quality fixture's ${recipe.id} ${recipe.version}`);
+}
+
+/** The fixture run's recipe and its version's checkpoint map. */
+export const ICA = {
+  name: recipe.id,
+  version: recipe.version,
+  engine: `${engine.package}@${engine.version}`,
+  checkpoints,
+};
 
 /** Every file of the product, by its path under `product/`, as bytes. */
 export function productFiles(): Map<string, Uint8Array> {
@@ -98,9 +120,9 @@ export async function seedDerivative(
     supersededAt?: string | null;
     /** Its date; by default a canary's far future and none for any other class. */
     expiresAt?: string | null;
-    /** Its recipe version; the registry's by default. */
+    /** Its recipe version; the fixture's by default. */
     recipeVersion?: string;
-    /** The quality plugins the row recorded, as JSON; by default the registry's for nemar-ica. */
+    /** The quality plugins the row recorded, as JSON; by default the fixture's. */
     qualityPlugins?: string | null;
     /**
      * Where its files are: d/{key}/ by default (a row copied to the derivative bucket), or null for a row whose

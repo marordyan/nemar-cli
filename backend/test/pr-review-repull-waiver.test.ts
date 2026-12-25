@@ -12,7 +12,7 @@
  * Real engine: bun:sqlite behind realD1 with every migration applied, the real admin and webhook
  * routers, a hashed admin key, and a `Bun.serve()` stand-in for api.github.com
  * (NEMAR_GITHUB_API_URL) that serves the pull request, the permission and naming reads, and records
- * every dispatch, check run and comment write. Resend is redirected to a capture that must stay
+ * every dispatch, check run and comment write. The EMAIL binding capture must stay
  * empty.
  */
 
@@ -34,12 +34,12 @@ import {
 import { hashApiKey } from "../src/services/token";
 import { recordedHeadOf } from "../src/services/upstream-repull";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { isNamingPath, namingResponse } from "./helpers/github-naming";
 import { isPermissionPath, permissionResponse } from "./helpers/github-permission";
 import { goodReport } from "./helpers/pr-queue-fixtures";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const DS = "on098861";
 const SYNTH = "1111111111111111111111111111111111111111";
@@ -127,7 +127,7 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 let adminId = 0;
 let repullId = 0;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -140,7 +140,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     PRESCREEN_CALLBACK_SECRET: CALLBACK_SECRET,
     PR_REVIEW_ENABLED: "1",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;
@@ -183,7 +183,7 @@ beforeEach(async () => {
   pulls[`${DS}#7`] = pull();
   __resetRateLimitStateForTests();
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (captured) =>
         new Promise<void>((done) => {
           mail = captured;

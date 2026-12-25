@@ -12,7 +12,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { TEST_ACCOUNT_SWEEP_BATCH, sweepCiTestAccounts } from "../src/services/test-account-sweep";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
 
 /**
@@ -22,7 +22,6 @@ const pool = d1PoolForFile(3);
 
 async function freshD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   return d1;
 }
 

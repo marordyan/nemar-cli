@@ -73,6 +73,7 @@
  */
 
 import { z } from "zod";
+import { toBareVersion } from "../../../shared/contract/version.js";
 import {
   isOpenNeuroTag,
   normalizeUpstreamTag,
@@ -113,6 +114,7 @@ import {
   pullRequestOfGatesStatus,
 } from "../../../shared/repull-state.js";
 import { AUDIT_IF_PREVIOUS_CHANGED_SQL, auditLogParams } from "../db/audit-log.js";
+import { SYSTEM_USER_ID } from "../lib/constants.js";
 import type { Bindings } from "../types/bindings.js";
 import { isValidDatasetId } from "./datasetId.js";
 import { isScreenExempt, readStoredReport } from "./identifier-screen-stored.js";
@@ -605,8 +607,6 @@ interface VersionFactRow {
   source_version_basis: string | null;
 }
 
-const bare = (version: string) => (version.startsWith("v") ? version.slice(1) : version);
-
 function compareVersions(a: string, b: string): number {
   const pa = a.split(".").map((p) => Number.parseInt(p, 10));
   const pb = b.split(".").map((p) => Number.parseInt(p, 10));
@@ -629,14 +629,15 @@ export function versionFactsProblem(
   fromTag: string,
   lineageRecordable: boolean,
 ): string | null {
-  const versions = rows.filter((r) => NEMAR_VERSION_RE.test(bare(r.version)));
+  const versions = rows.filter((r) => NEMAR_VERSION_RE.test(toBareVersion(r.version)));
   if (versions.length === 0) return "the dataset has no version row";
-  let top = bare((versions[0] as VersionFactRow).version);
-  for (const r of versions) if (compareVersions(bare(r.version), top) > 0) top = bare(r.version);
+  let top = toBareVersion((versions[0] as VersionFactRow).version);
+  for (const r of versions)
+    if (compareVersions(toBareVersion(r.version), top) > 0) top = toBareVersion(r.version);
   if (top !== fromVersion) {
     return `the highest version is ${top}, and the plan starts from ${fromVersion}`;
   }
-  for (const r of versions.filter((v) => bare(v.version) === top)) {
+  for (const r of versions.filter((v) => toBareVersion(v.version) === top)) {
     const basis = r.source_version_basis;
     if (r.source_version === null && basis === null) {
       if (!lineageRecordable) {
@@ -866,7 +867,7 @@ async function createOnce(
     ...(dispatch ? { dispatch_id: dispatch.id } : {}),
     // The basis the from-version row(s) held before any upgrade: the upgrade is one way.
     prior_basis: versionRows
-      .filter((r) => bare(r.version) === body.from_version)
+      .filter((r) => toBareVersion(r.version) === body.from_version)
       .map((r) => r.source_version_basis ?? "unexamined"),
   });
   const statements = [
@@ -1567,7 +1568,10 @@ export async function acknowledgeRepullScreen(
     return {
       status: 409,
       code: "already-acknowledged",
-      message: `This screen was acknowledged by administrator #${screen.ack_by} at ${screen.ack_at}; an acknowledgment is recorded once, and it counts only for that administrator.`,
+      message:
+        screen.ack_by === SYSTEM_USER_ID
+          ? `This screen was acknowledged by the server (attested FIF keys) at ${screen.ack_at}.`
+          : `This screen was acknowledged by administrator #${screen.ack_by} at ${screen.ack_at}; an acknowledgment is recorded once, and it counts only for that administrator.`,
       row,
       screen: view,
     };
@@ -1596,7 +1600,7 @@ export async function acknowledgeRepullScreen(
       return {
         status: 409,
         code: "already-acknowledged",
-        message: `This screen was acknowledged by administrator #${after.ack_by} at ${after.ack_at} while this request was checked.`,
+        message: `This screen was acknowledged by ${after.ack_by === SYSTEM_USER_ID ? "the server (attested FIF keys)" : `administrator #${after.ack_by}`} at ${after.ack_at} while this request was checked.`,
         row,
         screen: repullScreenView(after),
       };

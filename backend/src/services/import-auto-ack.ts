@@ -44,7 +44,7 @@
  * verdict is never drawn from an infrastructure failure (ADR 0053).
  */
 
-import { OPENNEURO_MIRROR_ID_RE } from "../../../shared/content-recovery-report.js";
+import { type KeySet, OPENNEURO_MIRROR_ID_RE } from "../../../shared/content-recovery-report.js";
 import {
   CI_PENDING_BLOCK_REASONS,
   type PublicationBlockReason,
@@ -69,11 +69,14 @@ import {
   ACK_ELIGIBLE_KINDS,
   type CreditedNeed,
   type D2Exclusions,
+  type ImportAttestationRow,
   type NotEligibleReason,
   UPSTREAM_ACK_ANCHOR,
   UPSTREAM_ACK_DOCS_URL,
+  attestedKeySetOf,
   buildAckReason,
   exclusionsOf,
+  isAttestedFifReason,
   lineageEligibility,
   needsCredit,
   reasonEligibility,
@@ -195,14 +198,15 @@ export const IMPORTER_HELD_IN_ATTEMPT_SQL = `pr.status = 'denied'
 
 /**
  * Did the importer hold this dataset's publication in its current attempt? A request denied with
- * one of the importer's hold reasons, filed at or after the job's `attempt_started_at`.
+ * one of the importer's hold reasons, filed at or after the job's `attempt_started_at`. `+pr.status` keeps
+ * SQLite on the dataset's index: by status it reads every denied request.
  */
 export async function importerHeld(db: D1Database, datasetId: string): Promise<boolean> {
   const row = await db
     .prepare(
       `SELECT 1 AS held FROM publication_requests pr
          JOIN import_jobs j ON j.dataset_id = pr.dataset_id
-        WHERE pr.dataset_id = ? AND pr.status = 'denied'
+        WHERE pr.dataset_id = ? AND +pr.status = 'denied'
           AND substr(pr.denied_reason, 1, ${IMPORTER_HOLD_PREFIX.length}) = ?
           AND j.attempt_started_at IS NOT NULL AND pr.requested_at >= j.attempt_started_at
         LIMIT 1`,
@@ -755,6 +759,29 @@ export async function evaluateMirrorAck(
   if (!MIRROR_ID_RE.test(datasetId))
     return { kind: "held", cause: "no-rule", detail: "not a mirror" };
   const report = readStoredReport(row.identifier_screen_report);
+  let attestedFif: KeySet | undefined;
+  try {
+    const job = await env.DB.prepare(
+      `SELECT status, scrub_unchecked_keys, scrub_unchecked_digest, scrub_unchecked, scrub_unchecked_total
+       FROM import_jobs WHERE dataset_id = ? AND source = 'openneuro'`,
+    )
+      .bind(datasetId)
+      .first<ImportAttestationRow>();
+    const attestation = await attestedKeySetOf(job);
+    if (
+      attestation.kind === "malformed" &&
+      report?.scan?.incomplete_reasons.some(isAttestedFifReason)
+    ) {
+      return {
+        kind: "held",
+        cause: "no-rule",
+        detail: `import attestation malformed: ${attestation.why}`,
+      };
+    }
+    if (attestation.kind === "set") attestedFif = attestation.keySet;
+  } catch {
+    return retry("screen-missing", "import attestation unread");
+  }
   const screen = screenEligibility({
     datasetId,
     exempt: isScreenExempt(datasetId),
@@ -765,6 +792,7 @@ export async function evaluateMirrorAck(
     exclusions: mirrorExclusions(datasetId),
     // Let through so every other check decides first: no workflow run on a mirror held anyway.
     rereadable: MIRROR_RESCREEN_REASONS,
+    ...(attestedFif ? { attestedFif } : {}),
   });
   const held = (
     why: NotEligibleReason,
@@ -895,7 +923,7 @@ export async function evaluateMirrorAck(
     return { kind: "transient", cause, detail: "screen_incomplete", reasons: rereadable };
   }
   const reason = reasonEligibility(
-    buildAckReason(report, lineage.source, lineage.others, credited),
+    buildAckReason(report, lineage.source, lineage.others, credited, screen.fifUnchecked),
   );
   if (!reason.eligible) return held(reason.reason);
   const details = {
@@ -907,6 +935,9 @@ export async function evaluateMirrorAck(
     lineage: read.result,
     request_id: row.id,
     screen_state: row.identifier_screen_status,
+    ...(screen.fifUnchecked !== undefined && attestedFif
+      ? { fif_unchecked: { keys: screen.fifUnchecked, digest: attestedFif.digest } }
+      : {}),
     reason: reason.reason,
   };
   // The audit row keeps the whole lineage or nothing is recorded (the batch's rule): a payload

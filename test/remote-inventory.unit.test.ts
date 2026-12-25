@@ -11,13 +11,8 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import {
-  DATASET_OBJECTS_SUFFIX,
-  checkSizes,
-  datasetObjectsPrefix,
-  listS3Inventory,
-  s3Inventory,
-} from "../src/lib/upload/remote-inventory";
+import { objectsPrefix, publicStorageRoot } from "../shared/storage-location";
+import { checkSizes, listS3Inventory, s3Inventory } from "../src/lib/upload/remote-inventory";
 import { type S3Standin, startS3Standin } from "./scrub/helpers/s3-standin";
 
 const REGION = "us-east-2";
@@ -48,7 +43,7 @@ const list = (id: string, extra: Partial<Parameters<typeof listS3Inventory>[0]> 
   listS3Inventory({
     bucket: BUCKET,
     region: REGION,
-    prefix: datasetObjectsPrefix(id),
+    prefix: objectsPrefix(publicStorageRoot(id)),
     credentials: CREDS,
     testEndpoint: standin.url,
     retryWaitsMs: [1, 1],
@@ -59,13 +54,6 @@ const listingsOf = (id: string) =>
   standin.calls("ListObjectsV2").filter((c) => c.key === `${id}/objects/`).length;
 const answered = (status: number) =>
   standin.calls("ListObjectsV2").filter((c) => c.status === status).length;
-
-describe("the prefix every listing sends", () => {
-  test("is <id>/objects/, declared once", () => {
-    expect(DATASET_OBJECTS_SUFFIX).toBe("/objects/");
-    expect(datasetObjectsPrefix("nm099960")).toBe("nm099960/objects/");
-  });
-});
 
 describe("listS3Inventory against the S3 stand-in", () => {
   test("lists every object under the prefix with its size, and nothing outside it", async () => {
@@ -231,15 +219,7 @@ describe("listS3Inventory against the S3 stand-in", () => {
     }
     expect(await list(id, { prefix: "" })).toMatchObject({ status: "unavailable" });
     expect(await list(id, { prefix: "/" })).toMatchObject({ status: "unavailable" });
-    const other = await list(id, { expectedPrefix: "nm099974/objects" });
-    expect(other).toEqual({
-      status: "unavailable",
-      reason:
-        "the backend names the prefix nm099973/objects/ and the remote is configured for nm099974/objects/",
-    });
-    expect(await list(id, { expectedPrefix: "nm099973/objects" })).toMatchObject({
-      status: "listed",
-    });
+    expect(await list(id)).toMatchObject({ status: "listed" });
     expect(standin.calls("ListObjectsV2").length - before).toBe(1);
   });
 
@@ -253,7 +233,7 @@ describe("listS3Inventory against the S3 stand-in", () => {
       const none = await s3Inventory({
         bucket: BUCKET,
         region: REGION,
-        prefix: datasetObjectsPrefix(id),
+        prefix: objectsPrefix(publicStorageRoot(id)),
         testEndpoint: standin.url,
       })(undefined);
       expect(none.status).toBe("unavailable");

@@ -89,9 +89,7 @@ class DrainAgainstPeersCase(unittest.TestCase):
                 child.kill()
             child.wait()
 
-    def peer(
-        self, ram=0, scratch=0, paths=(), track_dir=None, waiting_since=None, blocked_by=None
-    ):
+    def peer(self, ram=0, scratch=0, paths=(), track_dir=None, waiting_since=None, blocked_by=None):
         """A live peer driver that holds one reservation (when ``ram`` or ``scratch``)."""
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         self._children.append(child)
@@ -117,10 +115,17 @@ class DrainAgainstPeersCase(unittest.TestCase):
         own = Ledger(self.root) if ledger == "own" else ledger
         try:
             _drain_with_admission(
-                primaries, dict.fromkeys(primaries, self.RESERVE), 3, 10**12, ctx or {},
-                lambda r, i: results.append(r), worker=_timed_worker,
-                ceiling=lambda running_peak, track_dir: fixed, ledger=own,
-                deferred=deferred, **kwargs,
+                primaries,
+                dict.fromkeys(primaries, self.RESERVE),
+                3,
+                10**12,
+                ctx or {},
+                lambda r, i: results.append(r),
+                worker=_timed_worker,
+                ceiling=lambda running_peak, track_dir: fixed,
+                ledger=own,
+                deferred=deferred,
+                **kwargs,
             )
         finally:
             if own is not None:
@@ -174,10 +179,17 @@ class TestPeersReservesComeOffTheBudget(DrainAgainstPeersCase):
         results = []
         own = Ledger(self.root)
         _drain_with_admission(
-            primaries, dict.fromkeys(primaries, 1), 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
-            ceiling=lambda running_peak, track_dir: 10**12, ledger=own,
-            scratch_peaks=peaks, scratch_budget=lambda in_flight: 1000,
+            primaries,
+            dict.fromkeys(primaries, 1),
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            ceiling=lambda running_peak, track_dir: 10**12,
+            ledger=own,
+            scratch_peaks=peaks,
+            scratch_budget=lambda in_flight: 1000,
         )
         close_ledger(own)
         spans = sorted(r["span"] for r in results)
@@ -197,10 +209,17 @@ class TestPeersReservesComeOffTheBudget(DrainAgainstPeersCase):
         results = []
         own = Ledger(self.root)
         _drain_with_admission(
-            primaries, dict.fromkeys(primaries, 1), 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
-            ceiling=lambda running_peak, track_dir: 10**12, ledger=own,
-            scratch_peaks=dict.fromkeys(primaries, 400), scratch_budget=lambda f: 1000,
+            primaries,
+            dict.fromkeys(primaries, 1),
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            ceiling=lambda running_peak, track_dir: 10**12,
+            ledger=own,
+            scratch_peaks=dict.fromkeys(primaries, 400),
+            scratch_budget=lambda f: 1000,
         )
         close_ledger(own)
         self.assertEqual(self.overlapping(sorted(r["span"] for r in results)), 2)
@@ -230,9 +249,16 @@ class TestRunAloneNeedsTheWholeNodeToBeIdle(DrainAgainstPeersCase):
         own = Ledger(self.root)
         began = time.monotonic()
         _drain_with_admission(
-            primaries, {primaries[0]: self.BIG}, 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
-            ceiling=lambda running_peak, track_dir: self.CEILING, ledger=own, **kwargs,
+            primaries,
+            {primaries[0]: self.BIG},
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            ceiling=lambda running_peak, track_dir: self.CEILING,
+            ledger=own,
+            **kwargs,
         )
         close_ledger(own)
         return began, results
@@ -351,10 +377,17 @@ class TestAloneMeansWithoutThePeersDisk(DrainAgainstPeersCase):
         deferred: dict = {}
         own = Ledger(self.root)
         _drain_with_admission(
-            primaries, dict.fromkeys(primaries, 1), 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
-            ceiling=lambda running_peak, track_dir: 10**12, ledger=own,
-            scratch_peaks={primaries[0]: 5 * self.MIB}, scratch_budget=free_now,
+            primaries,
+            dict.fromkeys(primaries, 1),
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            ceiling=lambda running_peak, track_dir: 10**12,
+            ledger=own,
+            scratch_peaks={primaries[0]: 5 * self.MIB},
+            scratch_budget=free_now,
             deferred=deferred,
         )
         close_ledger(own)
@@ -368,10 +401,18 @@ class TestAloneMeansWithoutThePeersDisk(DrainAgainstPeersCase):
         own = Ledger(self.root)
         self.peer(ram=1, scratch=1, paths=[])
         _drain_with_admission(
-            primaries, dict.fromkeys(primaries, 1), 3, 10**12, {}, lambda r, i: None,
-            worker=_timed_worker, ceiling=lambda running_peak, track_dir: 10**12,
-            ledger=own, scratch_peaks={primaries[0]: 5 * self.MIB},
-            scratch_budget=lambda in_flight: self.MIB, deferred=deferred,
+            primaries,
+            dict.fromkeys(primaries, 1),
+            3,
+            10**12,
+            {},
+            lambda r, i: None,
+            worker=_timed_worker,
+            ceiling=lambda running_peak, track_dir: 10**12,
+            ledger=own,
+            scratch_peaks={primaries[0]: 5 * self.MIB},
+            scratch_budget=lambda in_flight: self.MIB,
+            deferred=deferred,
         )
         close_ledger(own)
         self.assertEqual(set(deferred), set(primaries))
@@ -424,7 +465,8 @@ class TestALedgerThatCannotBeUsed(DrainAgainstPeersCase):
         )
         holder = subprocess.Popen(
             [sys.executable, "-c", code, os.path.join(self.root, ".lock")],
-            stdout=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE,
+            text=True,
         )
         self._children.append(holder)
         self.assertEqual(holder.stdout.readline().strip(), "held")
@@ -446,17 +488,17 @@ class TestWhatTheLedgerCatchesIsTheLedgers(DrainAgainstPeersCase):
             n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "admit_round"
         )
         guarded = [
-            t for t in ast.walk(admit_round)
+            t
+            for t in ast.walk(admit_round)
             if isinstance(t, ast.Try)
             and any(
                 isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "admit"
-                for b in t.body for c in ast.walk(b)
+                for b in t.body
+                for c in ast.walk(b)
             )
         ]
         self.assertEqual(len(guarded), 1)
-        caught = [
-            ast.unparse(h.type) for h in guarded[0].handlers if h.type is not None
-        ]
+        caught = [ast.unparse(h.type) for h in guarded[0].handlers if h.type is not None]
         self.assertEqual(caught, ["LedgerBusy"])  # not OSError
 
     def test_a_peers_document_that_cannot_be_read_stops_the_round_with_the_reason(self):
@@ -493,9 +535,16 @@ class TestWhatTheLedgerCatchesIsTheLedgers(DrainAgainstPeersCase):
         captured = io.StringIO()
         with contextlib.redirect_stdout(captured):
             _drain_with_admission(
-                primaries, dict.fromkeys(primaries, self.RESERVE), 3, 10**12, {},
-                lambda r, i: results.append(r), worker=_timed_worker, ceiling=ceiling,
-                ledger=own, deferred=deferred,
+                primaries,
+                dict.fromkeys(primaries, self.RESERVE),
+                3,
+                10**12,
+                {},
+                lambda r, i: results.append(r),
+                worker=_timed_worker,
+                ceiling=ceiling,
+                ledger=own,
+                deferred=deferred,
             )
         close_ledger(own)
         # Without the stop all three would have been admitted into a ledger nobody can
@@ -511,7 +560,8 @@ class TestScratchGateReportsTheBudgetBeforeItIsRaisedToZero(unittest.TestCase):
 
         usage = namedtuple("usage", "total used free")
         gate = generate_zarr.ScratchGate(
-            tempfile.gettempdir(), headroom=10 * 1024**3,
+            tempfile.gettempdir(),
+            headroom=10 * 1024**3,
             usage=lambda _root: usage(100 * 1024**3, 98 * 1024**3, 2 * 1024**3),
         )
         self.assertEqual(gate([]), 0)  # nothing is admitted into it
@@ -522,7 +572,8 @@ class TestScratchGateReportsTheBudgetBeforeItIsRaisedToZero(unittest.TestCase):
 
         usage = namedtuple("usage", "total used free")
         gate = generate_zarr.ScratchGate(
-            tempfile.gettempdir(), headroom=10 * 1024**3,
+            tempfile.gettempdir(),
+            headroom=10 * 1024**3,
             usage=lambda _root: usage(100 * 1024**3, 20 * 1024**3, 80 * 1024**3),
         )
         self.assertEqual(gate([]), 70 * 1024**3)
@@ -594,9 +645,7 @@ class TestEveryAdmissionIsVisibleToPeers(DrainAgainstPeersCase):
         stop = threading.Event()
         thread = threading.Thread(target=self.watch, args=(observer, seen, stop))
         thread.start()
-        timer = threading.Timer(
-            1.0, lambda: TestRunAloneNeedsTheWholeNodeToBeIdle._release(peer)
-        )
+        timer = threading.Timer(1.0, lambda: TestRunAloneNeedsTheWholeNodeToBeIdle._release(peer))
         timer.start()
         self.addCleanup(timer.cancel)
         try:
@@ -624,7 +673,11 @@ class TestDefaultsAreWhatTheDecisionRecordSays(unittest.TestCase):
                     " a.LOCK_TIMEOUT_SECONDS, g.ADMISSION_RECHECK_SECONDS)"
                 ),
             ],
-            cwd=HERE, env=env, capture_output=True, text=True, check=True,
+            cwd=HERE,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
         ).stdout.split()
         starvation, wait, lock_timeout, recheck = (float(x) for x in out)
         self.assertEqual(starvation, 1800.0)  # 30 minutes before a waiter goes first
@@ -751,7 +804,9 @@ class TestTwoDriversShareTheNode(unittest.TestCase):
         go = os.path.join(self._tmp.name, f"go-{use_ledger}-{mode}")
         os.makedirs(out)
         env = {
-            **os.environ, "LEDGER_TEST_OUT": out, "LEDGER_TEST_GO": go,
+            **os.environ,
+            "LEDGER_TEST_OUT": out,
+            "LEDGER_TEST_GO": go,
             "LEDGER_TEST_MODE": mode,
         }
         procs = [

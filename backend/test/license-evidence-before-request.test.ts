@@ -7,7 +7,7 @@
  * What is real: the routes behind their real key checks, the one shared lineage resolver over the
  * registries' RECORDED responses (`test/fixtures/license-lineage/`, served by its stand-in), the
  * permission rule, the ticket visibility predicate and the mail behind the real delivery fence
- * (Resend moved to a local server by `helpers/resend.ts`). GitHub is the harness's stand-in, which
+ * (captured through the recording EMAIL binding). GitHub is the harness's stand-in, which
  * answers this file's `dataset_description.json`. The registry hosts are routed to the recordings
  * by origin, and any other host is refused and noted, so a test that reached the real network
  * fails here. The one HTTP condition set is the stand-in's delay, past the request's deadline.
@@ -24,6 +24,7 @@ import {
   startStandIn,
 } from "../../test/fixtures/license-lineage/stand-in";
 import { previousDenialOf } from "../src/services/publication-review-inputs";
+import { withMailCapture } from "./helpers/cloudflare-email";
 import { realD1 } from "./helpers/d1";
 import {
   SCREENED_HEAD,
@@ -34,7 +35,6 @@ import {
   textOf,
 } from "./helpers/publication-review";
 import { PROD_DATASET, createHarness, hookedD1 } from "./helpers/publication-review-harness";
-import { asSend, withFakeResend } from "./helpers/resend";
 
 const h = createHarness();
 
@@ -150,7 +150,7 @@ async function reviewThrough(
   );
   expect(inputs.status).toBe(200);
   const basisOutcome = JSON.parse(String(h.review(reviewId).lineage_basis)).outcome as string;
-  return withFakeResend(async (calls) => {
+  return withMailCapture(async (calls) => {
     const res = await h.result(reviewId, {
       outcome: "reported",
       report: goodPublicationReport({
@@ -171,10 +171,9 @@ async function reviewThrough(
       }),
     });
     expect(res.status).toBe(200);
-    const closeMails = calls
-      .filter((c) => c.path === "/emails")
-      .map(asSend)
-      .filter((m) => m.subject.startsWith("Publication request closed")).length;
+    const closeMails = calls.filter((m) =>
+      m.subject.startsWith("Publication request closed"),
+    ).length;
     return { basisOutcome, closeMails };
   });
 }
@@ -234,7 +233,7 @@ describe("a request whose lineage needs evidence is refused, and nothing is writ
   for (const [doi, outcome, fromWhom] of cases) {
     test(`${outcome}: refused with the outcome's message, no row, no review, no mail`, async () => {
       declares(doi);
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const { status, body } = await requestPublication();
         expect(status).toBe(422);
         expect(body.error).toBe("license_evidence_needed");
@@ -254,14 +253,14 @@ describe("a request whose lineage needs evidence is refused, and nothing is writ
         expect(requestRows()).toHaveLength(0);
         expect(h.reviews()).toHaveLength(0);
         expect(h.dispatches()).toHaveLength(0);
-        expect(calls.filter((c) => c.path.startsWith("/emails"))).toHaveLength(0);
+        expect(calls).toHaveLength(0);
       });
     });
   }
 
   test("a lineage that needs no evidence goes through as before", async () => {
     declares(ZENODO_BY);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { status, body } = await requestPublication();
       expect(status).toBe(200);
       expect(body.status).toBe("requested");
@@ -273,7 +272,7 @@ describe("a request whose lineage needs evidence is refused, and nothing is writ
 describe("never refused on a failure: an administrator decides", () => {
   test("unresolved (no registry holds the source) lets the request through", async () => {
     declares(UNRECORDED);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { status } = await requestPublication();
       expect(status).toBe(200);
       expect(requestRows()).toHaveLength(1);
@@ -285,7 +284,7 @@ describe("never refused on a failure: an administrator decides", () => {
     // The registry answers well after the request's deadline.
     registries.override("zenodo.22967622", { delayMs: 3_000 });
     h.envOverrides = { ...h.envOverrides, LICENSE_GATE_DEADLINE_MS: "300" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const started = Date.now();
       const { status } = await requestPublication();
       expect(status).toBe(200);
@@ -307,7 +306,7 @@ describe("never refused on a failure: an administrator decides", () => {
       }
       return answer?.(req, path) ?? null;
     };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { status } = await requestPublication();
       expect(reads).toBeGreaterThan(3);
       expect(status).toBe(200);
@@ -335,16 +334,13 @@ describe("evidence recorded with no open request covers the next request", () =>
     expect((dry.body.sources as { id: string }[]).map((s) => s.id)).toEqual([ZENODO_NC]);
     expect(dry.text).not.toContain("EVIDENCE-SENTINEL");
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const applied = await record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true });
       expect(applied.status).toBe(200);
       expect(applied.body.applied).toBe(true);
       expect(applied.body.mail).toEqual({ administrators: "not_ready", depositor: "sent" });
-      const told = calls
-        .filter((c) => c.path === "/emails")
-        .map(asSend)
-        .filter((m) => m.subject === `License evidence recorded: ${PROD_DATASET}`);
-      expect(told.map((m) => m.to)).toEqual([[DEPOSITOR_EMAIL]]);
+      const told = calls.filter((m) => m.subject === `License evidence recorded: ${PROD_DATASET}`);
+      expect(told.map((m) => m.to)).toEqual([DEPOSITOR_EMAIL]);
       expect(textOf(told[0]?.html ?? "")).toContain(
         `Request publication again: nemar dataset publish request ${PROD_DATASET}`,
       );
@@ -361,7 +357,7 @@ describe("evidence recorded with no open request covers the next request", () =>
     );
 
     // The request now goes through.
-    const accepted = await withFakeResend(() => requestPublication());
+    const accepted = await withMailCapture(() => requestPublication());
     expect(accepted.status).toBe(200);
     const [row] = requestRows();
     const requestId = Number(row?.id);
@@ -396,8 +392,11 @@ describe("evidence recorded with no open request covers the next request", () =>
     declares(ZENODO_NC);
     const ticketId = ticket();
     expect(
-      (await withFakeResend(() => record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true })))
-        .status,
+      (
+        await withMailCapture(() =>
+          record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }),
+        )
+      ).status,
     ).toBe(200);
     declares(ZENODO_SA);
     const res = await requestPublication();
@@ -409,7 +408,7 @@ describe("evidence recorded with no open request covers the next request", () =>
 describe("review of #2523: an unresolved co-source never refuses or closes a covered request", () => {
   test("a registry 5xx alone lets the request through", async () => {
     declares(FAILING);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const { status } = await requestPublication();
       expect(status).toBe(200);
       expect(requestRows()).toHaveLength(1);
@@ -420,12 +419,15 @@ describe("review of #2523: an unresolved co-source never refuses or closes a cov
     declares(ZENODO_NC);
     const ticketId = ticket();
     expect(
-      (await withFakeResend(() => record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true })))
-        .status,
+      (
+        await withMailCapture(() =>
+          record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }),
+        )
+      ).status,
     ).toBe(200);
     // The same blocker, and a second source whose registry answers 503 this time.
     declares([ZENODO_NC, FAILING]);
-    const accepted = await withFakeResend(() => requestPublication());
+    const accepted = await withMailCapture(() => requestPublication());
     expect(accepted.status).toBe(200);
     const requestId = Number(requestRows()[0]?.id);
     const review = await reviewThrough(requestId);
@@ -448,12 +450,12 @@ describe("review of #2523: an open request with no reviewed lineage is recorded 
     // A request recorded before the gate existed (or while it was off), not yet reviewed.
     declares(ZENODO_NC);
     h.envOverrides = {};
-    const recorded = await withFakeResend(() => requestPublication());
+    const recorded = await withMailCapture(() => requestPublication());
     expect(recorded.status).toBe(200);
     h.envOverrides = { LICENSE_EVIDENCE_GATE: "on" };
     const requestId = Number(requestRows()[0]?.id);
     const ticketId = ticket();
-    const applied = await withFakeResend(() =>
+    const applied = await withMailCapture(() =>
       record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }),
     );
     expect(applied.status).toBe(200);
@@ -476,7 +478,7 @@ describe("review of #2523: a closed request is not a denial for a resubmission",
   test("the next request does not link to it, and its review is told of no previous denial", async () => {
     declares(ZENODO_NC);
     h.envOverrides = {};
-    await withFakeResend(() => requestPublication());
+    await withMailCapture(() => requestPublication());
     h.envOverrides = { LICENSE_EVIDENCE_GATE: "on" };
     const first = Number(requestRows()[0]?.id);
     const closed = await reviewThrough(first);
@@ -493,8 +495,8 @@ describe("review of #2523: a closed request is not a denial for a resubmission",
     expect(((await status.json()) as Record<string, unknown>).denied_by_kind).toBeNull();
     // Evidence recorded, the depositor requests again: not a resubmission of a denial.
     const ticketId = ticket();
-    await withFakeResend(() => record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }));
-    expect((await withFakeResend(() => requestPublication())).status).toBe(200);
+    await withMailCapture(() => record({ ticket_id: ticketId, evidence: EVIDENCE, apply: true }));
+    expect((await withMailCapture(() => requestPublication())).status).toBe(200);
     const second = requestRows()[1];
     expect(second?.previous_request_id).toBeNull();
     // Even a link set by hand is no previous denial for the review.
@@ -510,7 +512,7 @@ describe("review of #2523: a permission recorded during the close prevents it", 
   test("recorded between the coverage read and the guarded write: not closed, no mail", async () => {
     declares(ZENODO_NC);
     h.envOverrides = {};
-    await withFakeResend(() => requestPublication());
+    await withMailCapture(() => requestPublication());
     const requestId = Number(requestRows()[0]?.id);
     // The permission lands inside the close's batch, just before it runs.
     let landed = false;

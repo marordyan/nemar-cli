@@ -43,6 +43,7 @@ import {
   PROVENANCE_NOTE_KEY,
   PROVENANCE_PATH,
   PROVENANCE_README_PATH,
+  PROVENANCE_UNCHECKED_KEY,
   type ProvenanceChange,
   provenanceReadmeNote,
 } from "../../../shared/privacy-correction-text.js";
@@ -67,6 +68,7 @@ import {
   MAX_SCANS_TABLE_BYTES,
   RECORDING_PATH,
   SCANS_TABLE_PATH,
+  setTopLevelString,
 } from "../import-scrub.js";
 
 // ---------------------------------------------------------------------------------------
@@ -296,6 +298,8 @@ export type EditName =
   | "changes-ledger-sentence"
   | "json-blanked"
   | "provenance-note"
+  | "provenance-unchecked-note"
+  | "readme-attestation-note"
   | "provenance-readme-note"
   | "scans-dates"
   | "participants-generated"
@@ -366,6 +370,15 @@ function parseObject(bytes: Buffer): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** The attestation carried by a readable provenance blob. */
+export function provenanceUncheckedNote(side: Side): string | null {
+  const value =
+    side.kind === "git" && side.mode !== "120000" && side.bytes
+      ? parseObject(side.bytes)?.[PROVENANCE_UNCHECKED_KEY]
+      : null;
+  return typeof value === "string" ? value : null;
 }
 
 /** Order-insensitive JSON equality on parsed values (object keys sorted). */
@@ -545,10 +558,11 @@ export async function explainEdit(
   if (path === PROVENANCE_PATH) {
     const theirs = [parseObject(xb), parseObject(blankOf(xb))];
     const mine = parseObject(ob);
-    if (mine && PROVENANCE_NOTE_KEY in mine) {
-      const { [PROVENANCE_NOTE_KEY]: _note, ...rest } = mine;
-      if (theirs.some((t) => t && canonicalValue(t) === canonicalValue(rest)))
-        return "provenance-note";
+    if (mine && (PROVENANCE_NOTE_KEY in mine || PROVENANCE_UNCHECKED_KEY in mine)) {
+      const { [PROVENANCE_NOTE_KEY]: _note, [PROVENANCE_UNCHECKED_KEY]: unchecked, ...rest } = mine;
+      if (theirs.some((t) => t && canonicalValue(t) === canonicalValue(rest))) {
+        return unchecked === undefined ? "provenance-note" : "provenance-unchecked-note";
+      }
     }
   }
   if (path === PROVENANCE_README_PATH) {
@@ -616,6 +630,7 @@ export function targetOf(
     sentences: string[];
     oursHasBidsignore: boolean;
     generatedParticipants?: Buffer | null;
+    uncheckedNote?: string;
     /**
      * Given only when NEMAR's LICENSE is the publication's: the LICENSE of `x`'s own description,
      * so an upstream without a license file gets the one its License names (null: the file goes).
@@ -647,6 +662,17 @@ export function targetOf(
       return computed("100644", opts.sentences.join(""), "changes-ledger-sentence");
     }
     return { kind: "absent" };
+  }
+  if (path === PROVENANCE_PATH && opts.uncheckedNote !== undefined) {
+    if (x.kind !== "git" || x.mode === "120000" || !x.bytes || !parseObject(x.bytes)) {
+      return { kind: "unknown", reason: "provenance-unread" };
+    }
+    const text = x.bytes.toString("utf8");
+    const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+    const next = setTopLevelString(stripBom(text), PROVENANCE_UNCHECKED_KEY, opts.uncheckedNote);
+    return next === null
+      ? { kind: "unknown", reason: "provenance-unread" }
+      : computed(x.mode, bom + next, "provenance-unchecked-note");
   }
   if (x.kind === "annex") {
     if (root && isNeverAnnexedMetadata(name)) {

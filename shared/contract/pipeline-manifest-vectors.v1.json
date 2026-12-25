@@ -1,0 +1,152 @@
+{
+  "valid": [
+    {
+      "name": "minimal_cpu",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}"
+    },
+    {
+      "name": "v0.1.12_two_recipes",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cuda\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\", \"signal_channels\"]}, {\"checkpoint\": \"preprocess\", \"steps\": [\"flatline\", \"drift\", \"line_noise_measure\", \"line_noise\", \"qc_amplitude\", \"bad_channels\", \"bad_windows\"]}, {\"checkpoint\": \"quality\", \"steps\": [\"qc\", \"signal\"]}], \"engine\": \"eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\", \"zarr\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}, {\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\", \"signal_channels\"]}, {\"checkpoint\": \"preprocess\", \"steps\": [\"floor_decisions\", \"flatline\", \"drift\", \"line_noise_measure\", \"line_noise\", \"qc_amplitude\", \"bad_channels\", \"bad_windows\", \"qc\", \"ica_eligibility\", \"iclabel_locations\", \"asr\", \"reref\"]}, {\"checkpoint\": \"ica\", \"steps\": [\"ica\"]}, {\"checkpoint\": \"iclabel\", \"steps\": [\"iclabel\"]}, {\"checkpoint\": \"quality\", \"steps\": [\"nemar-quality\", \"nemar-spectrum\"]}], \"engine\": \"eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51\", \"id\": \"nemar-ica\", \"inputs\": [\"bids\", \"zarr\"], \"terminal_exits\": {\"17\": \"ica_data_gated\", \"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}"
+    },
+    {
+      "name": "every_optional_block",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"outputs\": {\"files_per_recording\": 6, \"private_suffixes\": [\"_runner.json\"], \"runner_facts\": \"separated\", \"signals\": true}, \"plugins\": [{\"name\": \"nemar-quality\", \"version\": \"1.0.0-b1\"}], \"pre_checks\": [\"qc_amplitude\"], \"presentation\": {\"order\": 20, \"show\": [\"quality_summary\", \"views\"], \"title\": \"Preprocessing floor\"}, \"resources\": {\"memory\": {\"base_mib\": 256, \"bytes_per_channel_sample\": 88, \"cpu_percent\": 31, \"margin\": 1.25, \"max_width\": 8, \"rule\": \"nemar.width-memory.v1\"}}, \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}"
+    },
+    {
+      "name": "third_party_id_at_length_limit",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"lab-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-edge\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"255\": \"pipeline_failed\", \"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"lab\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unknown_top_level_key",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"image_digest\": \"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "unexpected_key"
+    },
+    {
+      "name": "missing_terminal_exits",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "terminal_exits"
+    },
+    {
+      "name": "stored_checkpoint",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"stored\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "checkpoint"
+    },
+    {
+      "name": "checkpoints_out_of_order",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"quality\", \"steps\": [\"qc\"]}, {\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "checkpoint_order"
+    },
+    {
+      "name": "step_in_two_checkpoints",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}, {\"checkpoint\": \"quality\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "step_in_two_checkpoints"
+    },
+    {
+      "name": "launcher_exit_12",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"12\": \"not_a_recipe_exit\", \"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "launcher_exit"
+    },
+    {
+      "name": "non_numeric_exit_key",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\", \"oops\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "terminal_exits"
+    },
+    {
+      "name": "bad_exit_reason_word",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"unexpected punctuation!\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "terminal_exits"
+    },
+    {
+      "name": "exit_0",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"0\": \"nothing_to_process\", \"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "exit_zero"
+    },
+    {
+      "name": "duplicate_pipeline_id",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}, {\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"2.0.0\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "duplicate_pipeline"
+    },
+    {
+      "name": "engine_65_characters",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@111111111111111111111111111111111111111111111111111111111\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "engine"
+    },
+    {
+      "name": "gpu_flavor",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"gpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "flavor"
+    },
+    {
+      "name": "commit_39_characters",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "commit"
+    },
+    {
+      "name": "duplicate_input",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\", \"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "inputs"
+    },
+    {
+      "name": "bad_step_id",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load/input\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "steps"
+    },
+    {
+      "name": "unknown_memory_key",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"outputs\": {\"files_per_recording\": 6, \"private_suffixes\": [\"_runner.json\"], \"runner_facts\": \"separated\", \"signals\": true}, \"plugins\": [{\"name\": \"nemar-quality\", \"version\": \"1.0.0-b1\"}], \"pre_checks\": [\"qc_amplitude\"], \"presentation\": {\"order\": 20, \"show\": [\"quality_summary\", \"views\"], \"title\": \"Preprocessing floor\"}, \"resources\": {\"memory\": {\"base_mib\": 256, \"bytes_per_channel_sample\": 88, \"cpu_percent\": 31, \"margin\": 1.25, \"max_width\": 8, \"rule\": \"nemar.width-memory.v1\", \"swap\": true}}, \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "unexpected_key"
+    },
+    {
+      "name": "cpu_percent_out_of_bounds",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"outputs\": {\"files_per_recording\": 6, \"private_suffixes\": [\"_runner.json\"], \"runner_facts\": \"separated\", \"signals\": true}, \"plugins\": [{\"name\": \"nemar-quality\", \"version\": \"1.0.0-b1\"}], \"pre_checks\": [\"qc_amplitude\"], \"presentation\": {\"order\": 20, \"show\": [\"quality_summary\", \"views\"], \"title\": \"Preprocessing floor\"}, \"resources\": {\"memory\": {\"base_mib\": 256, \"bytes_per_channel_sample\": 88, \"cpu_percent\": 101, \"margin\": 1.25, \"max_width\": 8, \"rule\": \"nemar.width-memory.v1\"}}, \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "cpu_percent"
+    },
+    {
+      "name": "presentation_title_over_cap",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"outputs\": {\"files_per_recording\": 6, \"private_suffixes\": [\"_runner.json\"], \"runner_facts\": \"separated\", \"signals\": true}, \"plugins\": [{\"name\": \"nemar-quality\", \"version\": \"1.0.0-b1\"}], \"pre_checks\": [\"qc_amplitude\"], \"presentation\": {\"order\": 20, \"show\": [\"quality_summary\", \"views\"], \"title\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}, \"resources\": {\"memory\": {\"base_mib\": 256, \"bytes_per_channel_sample\": 88, \"cpu_percent\": 31, \"margin\": 1.25, \"max_width\": 8, \"rule\": \"nemar.width-memory.v1\"}}, \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "title"
+    },
+    {
+      "name": "provider_with_hyphen",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"ne-mar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "provider"
+    },
+    {
+      "name": "id_without_provider_token",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "id"
+    },
+    {
+      "name": "id_names_another_provider",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"other-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "pipeline_provider_differs"
+    },
+    {
+      "name": "id_65_characters",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"lab-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-edges\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\", \"255\": \"pipeline_failed\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"lab\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "id"
+    },
+    {
+      "name": "zero_padded_exit_key",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"07\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "terminal_exits"
+    },
+    {
+      "name": "exit_256",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1}, \"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"256\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "terminal_exits"
+    },
+    {
+      "name": "multi_line_manifest",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1},\n\"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "manifest"
+    },
+    {
+      "name": "manifest_with_carriage_return",
+      "text": "{\"contract\": {\"launch_spec\": 3, \"progress\": 1},\r\"flavor\": \"cpu\", \"format\": \"nemar.pipeline-manifest.v1\", \"pipelines\": [{\"checkpoints\": [{\"checkpoint\": \"import\", \"steps\": [\"load\"]}], \"engine\": \"eegprep@0.6.0\", \"id\": \"nemar-floor\", \"inputs\": [\"bids\"], \"terminal_exits\": {\"3\": \"nothing_to_process\", \"7\": \"nothing_to_process\"}, \"version\": \"1.0.0-b6\"}], \"provider\": \"nemar\", \"release\": \"0.1.12\", \"source\": {\"commit\": \"1111111111111111111111111111111111111111\", \"repository\": \"nemarOrg/nemar-process\"}}",
+      "reason": "manifest"
+    }
+  ]
+}

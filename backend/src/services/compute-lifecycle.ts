@@ -860,9 +860,7 @@ export async function launcherDocumentLimit(
 ): Promise<number> {
   try {
     const { policy } = await getPolicy(env.DB);
-    return outputsBodyLimitBytes(
-      await resultMaxFilesFor(env.DB, job, policy.resultLimits.maxFiles),
-    );
+    return outputsBodyLimitBytes(await resultMaxFilesFor(env, job, policy.resultLimits.maxFiles));
   } catch {
     return OUTPUTS_BODY_CEILING_BYTES;
   }

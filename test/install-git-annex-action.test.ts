@@ -56,14 +56,30 @@ afterAll(() => {
   for (const dir of created) rmSync(dir, { recursive: true, force: true });
 });
 
+const APT_HAS_UBUNTU = `
+has_ubuntu() {
+  [ -f "$STUB_LOG/tee.out" ] || {
+    [ "$APT_NO_UBUNTU" != 1 ] && { [ "$APT_LISTS_MISSING" != 1 ] || [ -f "$STUB_LOG/updated" ]; }
+  }
+}
+`;
+
 const STUBS: Record<string, string> = {
-  sudo: `#!/bin/bash\nexec "$@"\n`,
+  sudo: `#!/bin/bash
+if [ "$1" = tee ]; then
+  printf '%s\\n' "$2" > "$STUB_LOG/tee.path"
+  exec cat > "$STUB_LOG/tee.out"
+fi
+exec "$@"
+`,
   timeout: `#!/bin/bash\nshift\nexec "$@"\n`,
   git: "#!/bin/bash\nexit 0\n",
+  lsb_release: `#!/bin/bash\n[ "$1" = -cs ] && echo resolute\n`,
   // Answers the architecture query; logs every other call one argument per line, so the test
   // sees exactly which files reached dpkg.
   dpkg: `#!/bin/bash
 [ "$1" = --print-architecture ] && { echo amd64; exit 0; }
+printf '%s\\n' 'dpkg -i' >> "$STUB_LOG/operations.log"
 for a in "$@"; do printf '%s\\n' "$a"; done >> "$STUB_LOG/dpkg.log"
 `,
   // The real cp; with RACE_CP it then rewrites the source, as an attacker swapping a cached file
@@ -73,12 +89,38 @@ for a in "$@"; do printf '%s\\n' "$a"; done >> "$STUB_LOG/dpkg.log"
 [ -n "$RACE_CP" ] && printf 'swapped after the copy\\n' > "\${@: -2:1}"
 exit 0
 `,
-  "apt-get": `#!/bin/bash\nprintf '%s\\n' "$*" >> "$STUB_LOG/apt-get.log"\n`,
+  "apt-get": `#!/bin/bash
+${APT_HAS_UBUNTU}
+printf '%s\\n' "$*" >> "$STUB_LOG/apt-get.log"
+case "$3" in
+  update)
+    printf '%s\\n' 'update' >> "$STUB_LOG/operations.log"
+    if [ "$APT_UPDATE_FAIL" = 1 ]; then
+      echo 'E: The repository http://archive.ubuntu.com/ubuntu resolute Release is not signed' >&2
+      exit 100
+    fi
+    touch "$STUB_LOG/updated"
+    ;;
+  install)
+    has_ubuntu || { echo 'E: Unable to locate package git-annex' >&2; exit 100; }
+    ;;
+esac
+`,
   // Prints one record per index line "name=version arch sha256", as apt-cache show does, and
   // fails with apt's exit code when the version is unknown; with APT_CACHE_BROKEN it fails outright.
   "apt-cache": `#!/bin/bash
+${APT_HAS_UBUNTU}
+if [ "$1" = policy ]; then
+  if has_ubuntu; then
+    echo ' release v=26.04,o=Ubuntu,a=resolute,n=resolute,l=Ubuntu,c=universe,b=amd64'
+  else
+    echo '500 https://packages.microsoft.com/ubuntu/26.04/prod resolute/main amd64 Packages'
+  fi
+  exit 0
+fi
 [ -n "$APT_CACHE_BROKEN" ] && exit 1
 [ "$1" = show ] || exit 2
+has_ubuntu || exit 100
 found=0
 while read -r key arch sha; do
   if [ "$key" = "$2" ]; then
@@ -95,6 +137,8 @@ type Run = {
   output: string;
   dpkg: string[];
   aptGet: string[];
+  operations: string[];
+  log: string;
   cacheDir: string;
   tmp: string;
 };
@@ -133,6 +177,7 @@ function runInstall(files: Record<string, Entry>, index: Ref[], extraEnv = {}): 
   writeFileSync(join(log, "apt-index"), index.map((r) => `${r.key} ${r.arch} ${r.sha}\n`).join(""));
   writeFileSync(join(log, "dpkg.log"), "");
   writeFileSync(join(log, "apt-get.log"), "");
+  writeFileSync(join(log, "operations.log"), "");
   const script = join(dir, "install.sh");
   writeFileSync(script, INSTALL_SCRIPT);
   const proc = Bun.spawnSync(["bash", "--noprofile", "--norc", "-eo", "pipefail", script], {
@@ -154,6 +199,8 @@ function runInstall(files: Record<string, Entry>, index: Ref[], extraEnv = {}): 
     output: proc.stdout.toString() + proc.stderr.toString(),
     dpkg: logLines("dpkg.log"),
     aptGet: logLines("apt-get.log"),
+    operations: logLines("operations.log"),
+    log,
     cacheDir,
     tmp,
   };
@@ -213,6 +260,57 @@ function expectRefused(r: Run, named: string) {
 }
 
 describe("install-git-annex verifies cached packages before dpkg -i", () => {
+  test("an image with no Ubuntu archive gets the signed archive source and installs from the verified cache", () => {
+    const r = runInstall(GENUINE, genuineIndex(), { APT_NO_UBUNTU: "1" });
+    expect(r.exitCode).toBe(0);
+    expect(readFileSync(join(r.log, "tee.path"), "utf8")).toBe(
+      "/etc/apt/sources.list.d/nemar-ubuntu-archive.sources\n",
+    );
+    const source = readFileSync(join(r.log, "tee.out"), "utf8");
+    expect(source).toBe(
+      "Types: deb\n" +
+        "URIs: http://archive.ubuntu.com/ubuntu\n" +
+        "Suites: resolute resolute-updates resolute-security\n" +
+        "Components: main universe\n" +
+        "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n",
+    );
+    expect(source).not.toContain("Trusted");
+    expect(source).not.toContain("trusted=");
+    expect(r.output.match(/^::warning::.*$/gm)).toEqual([
+      "::warning::the runner image lists no Ubuntu archive in apt's sources; added archive.ubuntu.com for resolute, signed by the Ubuntu archive keyring",
+    ]);
+    expect(r.aptGet).toEqual([
+      "-o DPkg::Lock::Timeout=60 update",
+      "-o DPkg::Lock::Timeout=60 update",
+    ]);
+    expect(r.operations).toEqual(["update", "update", "dpkg -i"]);
+    expectInstalledCopies(r, [GCRYPT, GIT_ANNEX, NOCACHE]);
+  });
+
+  test("a signature failure after writing the archive source fails the install step", () => {
+    const r = runInstall(GENUINE, genuineIndex(), { APT_NO_UBUNTU: "1", APT_UPDATE_FAIL: "1" });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.dpkg).toEqual([]);
+    expect(existsSync(join(r.log, "tee.path"))).toBe(true);
+  });
+
+  test("lists that are only missing come back with one update, and no source is written", () => {
+    const r = runInstall(GENUINE, genuineIndex(), { APT_LISTS_MISSING: "1" });
+    expect(r.exitCode).toBe(0);
+    expect(existsSync(join(r.log, "tee.path"))).toBe(false);
+    expect(r.aptGet).toEqual(["-o DPkg::Lock::Timeout=60 update"]);
+    expect(r.operations).toEqual(["update", "dpkg -i"]);
+    expectInstalledCopies(r, [GCRYPT, GIT_ANNEX, NOCACHE]);
+  });
+
+  test("a healthy image changes nothing", () => {
+    const r = runInstall(GENUINE, genuineIndex());
+    expect(r.exitCode).toBe(0);
+    expect(r.aptGet).toEqual([]);
+    expect(existsSync(join(r.log, "tee.path"))).toBe(false);
+    expectInstalledCopies(r, [GCRYPT, GIT_ANNEX, NOCACHE]);
+  });
+
   test("packages matching apt's SHA256 are copied and installed, without the mirror", () => {
     const r = runInstall(GENUINE, genuineIndex());
     expect(r.exitCode).toBe(0);

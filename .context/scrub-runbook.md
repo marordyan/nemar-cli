@@ -132,6 +132,18 @@ A file that exists and cannot be read is `<name>-unreadable` (exit 1); `<name>-m
 
 **Files from an older version of the tools are refused.**
 A `plan.json` made before `patchesSha256` existed (the read-only plans of 2026-10-04 are such files) is refused by `assemble`, `verify` and the hash stage as `patches-stale` (exit 3): plan again, which is read-only.
+The plan is refused while anything is stored under `prepublish/D/` (`staged-copy-exists`, exit 3): every tool here, `hash_stage.py` included, works under `D/` only, so a dataset that is not published, or whose staged copy is still kept after its publication, would be left with unscrubbed bytes there.
+A delete marker does not clear it: the check lists versions, and only a listing with no version and no marker passes (ADR 0085).
+What to do depends on the dataset's `storage_location`:
+
+- `public`, with a row in `dataset_promotions`: the staged copy is only the kept copy of a finished promotion.
+  The owner ends its grace period early for this dataset with `scripts/prepublish-purge.ts`, which removes every version and marker under `prepublish/D/` by version id ([section 14 of the prepublish runbook](sts-policy-canary-runbook.md)); then plan again.
+  A clone that has not yet fetched the new `fileprefix` loses its source for the annexed files.
+- `public`, with a `rolled_back_at` in `dataset_migrations` and no promotion: it is what a move that was taken back left there.
+  `prepublish-purge.ts` refuses it; settle it with the last look of `nemar admin storage migrate <id> --rollback` ([section 16](sts-policy-canary-runbook.md)), then plan again.
+- `prepublish`, `promoting`, `migrating` or `returning`: do not delete anything, because `prepublish/D/` is the source copy, and may be the only one.
+  These tools cannot scrub such a dataset; take it to the owner.
+
 A re-plan is refused over an existing `assembled.json` (`assembled-exists`), because it would orphan an assembly; abandon the assembly first (see "Abort points and rollback").
 A `zarr-verified.json` from the older Zarr stage has no `stores` or `allowedMembers` and does not parse: `drop-archives` and `delete-old` refuse it (`zarr-not-scrubbed`) and `zarr-public` refuses it (`zarr-verified.json-invalid`); run the zarr stage again.
 A `before.json` or a switch snapshot without `originTips` is refused (`before-invalid` by `switch.ts snapshot`, `snapshot-invalid` by `switch.ts switch`, `refused: contract` by `git-scrub verify`), and a before file cannot be taken after the rewrite (`snapshot-after-rewrite`), so a clone the older tool rewrote is cloned again and rewritten again, with `original.bundle` as the way back.

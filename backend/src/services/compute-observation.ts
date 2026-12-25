@@ -130,7 +130,7 @@ const DECLARED_FIELDS: ReadonlySet<string> = new Set([
 export const OBSERVATION_FIELDS_MAX = 5;
 
 /** Whether `path[i]` is a key the sender chose: a record's key, by where records are in the document. */
-function isSenderKey(path: ReadonlyArray<string | number>, i: number): boolean {
+function isSenderKey(path: ReadonlyArray<PropertyKey>, i: number): boolean {
   if (path[0] === "partitions") {
     // partitions.<name>.<jobs|nodes|pending_reasons>.<state or reason>
     return i === 1 || (i === 3 && ["jobs", "nodes", "pending_reasons"].includes(String(path[2])));
@@ -141,12 +141,13 @@ function isSenderKey(path: ReadonlyArray<string | number>, i: number): boolean {
 
 /** `path: code` for the first issues of a failed parse, with every sender-chosen key replaced by `<key>`. */
 export function observationIssueFields(
-  issues: ReadonlyArray<{ path: ReadonlyArray<string | number>; code: string }>,
+  issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; code: string }>,
 ): string[] {
   return issues.slice(0, OBSERVATION_FIELDS_MAX).map((issue) => {
     const path = issue.path
       .map((segment, i) => {
         if (typeof segment === "number") return String(segment);
+        if (typeof segment !== "string") return "<key>";
         return DECLARED_FIELDS.has(segment) && !isSenderKey(issue.path, i) ? segment : "<key>";
       })
       .join(".");

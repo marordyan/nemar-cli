@@ -5,8 +5,9 @@
  * intentional changes are import paths and `adminRoutes` -> `admin`.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
+import { isoDateTime } from "../../../../shared/contract/iso-datetime.js";
+import { zValidator } from "../../middleware/validator";
 
 import {
   type NoticeLevel,
@@ -21,8 +22,9 @@ import type { AdminRouter } from "./shared";
 /**
  * True when an RFC3339 string's UTC offset is one that actually exists.
  *
- * zod's `.datetime({ offset: true })` validates the offset's digit *count*,
- * not its range, so `+15:00` — no such offset — passes. SQLite's
+ * `isoDateTime({ offset: true })` (shared/contract/iso-datetime.ts) checks an
+ * offset's shape (hours 00-23, minutes 00-59), not its range, so `+15:00` —
+ * no such offset — passes. SQLite's
  * `datetime()` is stricter and returns NULL for it, and because
  * `notices.expires_at` is nullable that NULL would be stored as "never
  * expires": a permanent banner created from a 201, with nothing logged.
@@ -92,9 +94,7 @@ export function registerNoticeRoutes(admin: AdminRouter): void {
       .enum(["tip", "announcement", "maintenance", "warning", "critical", "info"])
       .default("tip"),
     scope: z.enum(["all", "admins", "members"]).default("all"),
-    expires_at: z
-      .string()
-      .datetime({ offset: true })
+    expires_at: isoDateTime({ offset: true })
       .refine(hasRealUtcOffset, {
         message: "expires_at has an out-of-range UTC offset (valid offsets are -12:00 to +14:00)",
       })

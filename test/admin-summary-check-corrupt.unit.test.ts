@@ -68,7 +68,7 @@ describe("admin fleet summary check, corrupt rows (#631)", () => {
     const r = await cli.run(["admin", "fleet", "summary", "check"]);
     expect(r.stdout).toContain("corrupt=1");
     expect(r.stdout).toContain("error=1");
-    expect(r.stdout).toContain("--apply does not dispatch these");
+    expect(r.stderr).toContain("--apply does not dispatch these");
   });
 
   test("--match recomputes a corrupt total from the filtered rows", async () => {

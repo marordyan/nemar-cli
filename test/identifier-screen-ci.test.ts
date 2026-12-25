@@ -56,6 +56,7 @@ import {
   runScreen,
   walkHistory,
 } from "../scripts/identifier-screen-ci-lib";
+import { keySetDigestWeb } from "../shared/content-recovery-report";
 import {
   EDF_READER,
   type ReaderResult,
@@ -562,7 +563,9 @@ async function runScript(repo: Repo | null, over: RunOver = {}): Promise<RunResu
   const env: Record<string, string | undefined> = {
     PATH: process.env.PATH,
     HOME: process.env.HOME,
+    TMPDIR: process.env.TMPDIR,
     DATASET_ID: ID,
+    STORAGE_ROOT: `${ID}/`,
     REF: "main",
     REQUEST_ID: "42",
     CALLBACK_URL: callback.url,
@@ -641,6 +644,81 @@ function cleanDataset(): Repo {
 // ---------------------------------------------------------------------------------------
 
 describe("the screen: what a run reports", () => {
+  test.each(["annex", "git"] as const)(
+    "reports only the digest and count for a corrupt FIF held by %s",
+    async (storage) => {
+      fresh();
+      const repo = new Repo().file("dataset_description.json", '{"Name":"FIF coverage"}');
+      const readablePath = "sub-01/meg/sub-01_task-rest_meg.fif";
+      const readable = new Uint8Array(
+        readFileSync(join(import.meta.dir, "fixtures/fif/sub-01_task-audiovisual_run-01_meg.fif")),
+      );
+      const readableKey = repo.annexed(readablePath, readable, s3);
+      const corruptPath = "sub-02/meg/sub-02_task-rest_meg.fif";
+      const corrupt = new Uint8Array([1, 2, 3, 4, 5]);
+      let corruptKey: string | undefined;
+      if (storage === "annex") corruptKey = repo.annexed(corruptPath, corrupt, s3);
+      else repo.file(corruptPath, corrupt);
+      repo.commit("Two FIF recordings");
+
+      const result = await runScript(repo);
+      const scan = scanOf(result);
+      expect(scan.read_by_format?.fif).toEqual({ files: 2, read: 1, partial: 1, failed: 0 });
+      expect(scan.incomplete_reasons).toContain("corrupt");
+      expect(scan.fif_short_keys).toEqual({
+        count: corruptKey ? 1 : 0,
+        digest: await keySetDigestWeb(corruptKey ? [corruptKey] : []),
+        unkeyed: corruptKey ? 0 : 1,
+        entries: 1,
+      });
+      const output = [
+        result.stdout,
+        result.stderr,
+        JSON.stringify(result.report),
+        JSON.stringify(result.posted),
+      ].join("\n");
+      for (const value of [readablePath, readableKey, corruptPath, corruptKey]) {
+        if (value) expect(output).not.toContain(value);
+      }
+    },
+    T,
+  );
+
+  test(
+    "an unpublished dataset's objects are read under the root the job was given, and nowhere else",
+    async () => {
+      fresh();
+      const repo = cleanDataset();
+      const stored = [...s3.objects.entries()];
+      s3.objects.clear();
+      for (const [key, object] of stored) s3.objects.set(`prepublish/${key}`, object);
+      const staged = await runScript(repo, { env: { STORAGE_ROOT: `prepublish/${ID}/` } });
+      expect(staged.code).toBe(0);
+      expect(scanOf(staged).status).toBe("clean");
+      expect(s3.requests).toHaveLength(3);
+
+      // The public root holds nothing of it, so a job that assumed `<id>/` cannot say "clean".
+      s3.requests.length = 0;
+      callback.reset();
+      const wrong = scanOf(await runScript(repo));
+      expect(wrong.status).toBe("unchecked");
+    },
+    T,
+  );
+
+  test(
+    "a missing storage root is a usage error: nothing is cloned, read or posted",
+    async () => {
+      fresh();
+      const result = await runScript(cleanDataset(), { env: { STORAGE_ROOT: undefined } });
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("bad configuration (storage-root)");
+      expect(s3.requests).toHaveLength(0);
+      expect(result.posted).toHaveLength(0);
+    },
+    T,
+  );
+
   test(
     "a clean dataset in every storage form is clean, and the callback carries the contract",
     async () => {
@@ -2268,6 +2346,7 @@ function inProcessConfig(repo: Repo, over: Partial<ScreenConfig> = {}): ScreenCo
   return {
     ...parseScreenConfig(["--clone-origin", repo.origin, "--s3-endpoint", s3.url], {
       DATASET_ID: ID,
+      STORAGE_ROOT: `${ID}/`,
       AWS_ACCESS_KEY_ID: ACCESS_KEY,
       AWS_SECRET_ACCESS_KEY: SECRET_KEY,
     }),
@@ -2535,7 +2614,7 @@ describe("foldOddFailures keeps the contract's pattern and the failure counted",
 });
 
 describe("configuration is checked before anything runs, and never echoed", () => {
-  const base = { DATASET_ID: "nm000186" };
+  const base = { DATASET_ID: "nm000186", STORAGE_ROOT: "nm000186/" };
   const code = (env: Record<string, string>, argv: string[] = []): string => {
     try {
       parseScreenConfig(argv, env);
@@ -2548,7 +2627,9 @@ describe("configuration is checked before anything runs, and never echoed", () =
 
   test("only nm and on datasets are screened; a sandbox dataset is refused by name", () => {
     expect(parseScreenConfig([], base).datasetId).toBe("nm000186");
-    expect(parseScreenConfig([], { DATASET_ID: "on005207" }).datasetId).toBe("on005207");
+    expect(
+      parseScreenConfig([], { DATASET_ID: "on005207", STORAGE_ROOT: "on005207/" }).datasetId,
+    ).toBe("on005207");
     expect(code({ DATASET_ID: "xx099999" })).toBe("dataset-id-sandbox");
     for (const bad of [
       "",
@@ -2560,6 +2641,18 @@ describe("configuration is checked before anything runs, and never echoed", () =
       "../nm000186",
     ]) {
       expect(code({ DATASET_ID: bad })).toBe("dataset-id");
+    }
+  });
+
+  test("the storage root is required, and is one of this dataset's own two", () => {
+    for (const root of ["nm000186/", "prepublish/nm000186/"]) {
+      expect(parseScreenConfig([], { ...base, STORAGE_ROOT: root }).storageRoot as string).toBe(
+        root,
+      );
+    }
+    expect(code({ DATASET_ID: "nm000186" })).toBe("storage-root");
+    for (const bad of ["", "nm000186", "nm000187/", "prepublish/nm000187/", "prepublish/", "/"]) {
+      expect(code({ ...base, STORAGE_ROOT: bad })).toBe("storage-root");
     }
   });
 

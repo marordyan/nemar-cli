@@ -275,9 +275,22 @@ export const PUBLIC_GENERATED_BY = Object.freeze([
   "job_id",
 ] as const);
 
+export const PUBLIC_GENERATED_BY_OPTIONAL = Object.freeze(["release"] as const);
+
+// Keep this vendored module import-free. The contract test checks both source patterns.
+export const DERIVATIVE_RELEASE_PROVIDER_RE = /^[a-z0-9]{1,32}$/;
+export const DERIVATIVE_RELEASE_LABEL_RE = /^[0-9A-Za-z._+-]{1,64}$/;
+
+export interface DerivativeRelease {
+  provider: string;
+  release: string;
+  manifest_sha256: string;
+}
+
 export type PublicDerivativeDescription = Record<string, unknown> & {
   format: typeof PUBLIC_DESCRIPTION_FORMAT;
-  GeneratedBy: Record<(typeof PUBLIC_GENERATED_BY)[number], unknown>;
+  GeneratedBy: Record<(typeof PUBLIC_GENERATED_BY)[number], unknown> &
+    Partial<Record<(typeof PUBLIC_GENERATED_BY_OPTIONAL)[number], DerivativeRelease>>;
   files: PublicDerivativeFile[];
 };
 
@@ -287,6 +300,24 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+/** Release provenance is a closed object, with the version-label grammar of the pipeline contract. */
+export function readDerivativeRelease(value: unknown): DerivativeRelease | null {
+  const entry = asRecord(value);
+  if (entry === null || Object.keys(entry).length !== 3) return null;
+  const { provider, release, manifest_sha256 } = entry;
+  if (
+    typeof provider !== "string" ||
+    !DERIVATIVE_RELEASE_PROVIDER_RE.test(provider) ||
+    typeof release !== "string" ||
+    !DERIVATIVE_RELEASE_LABEL_RE.test(release) ||
+    typeof manifest_sha256 !== "string" ||
+    !SHA256.test(manifest_sha256)
+  ) {
+    return null;
+  }
+  return { provider, release, manifest_sha256 };
 }
 
 function fileEntry(value: unknown, index: number): PublicDerivativeFile {
@@ -310,7 +341,7 @@ function fileEntry(value: unknown, index: number): PublicDerivativeFile {
 
 /**
  * The public description from the full one (`nemar.derivative.v1`): its members in their order,
- * `format` replaced, `GeneratedBy` cut to `PUBLIC_GENERATED_BY`, and `files` the full description's
+ * `format` replaced, `GeneratedBy` cut to its required and optional public members, and `files` the full description's
  * own entries without the private files, each size and digest unchanged (the public bucket holds the
  * runner's bytes).
  * Throws `PublicViewError` for a full description it cannot read or that lists a path twice.
@@ -340,7 +371,14 @@ export function publicDescription(full: unknown): PublicDerivativeDescription {
   for (const [name, value] of Object.entries(description)) {
     if (name === "format") out.format = PUBLIC_DESCRIPTION_FORMAT;
     else if (name === "GeneratedBy") {
-      out.GeneratedBy = Object.fromEntries(PUBLIC_GENERATED_BY.map((n) => [n, generatedBy[n]]));
+      const fields = Object.fromEntries(PUBLIC_GENERATED_BY.map((n) => [n, generatedBy[n]]));
+      for (const optional of PUBLIC_GENERATED_BY_OPTIONAL) {
+        if (!Object.hasOwn(generatedBy, optional)) continue;
+        const release = readDerivativeRelease(generatedBy[optional]);
+        if (release === null) throw new PublicViewError("GeneratedBy.release is invalid");
+        fields[optional] = release;
+      }
+      out.GeneratedBy = fields;
     } else if (name === "files") out.files = files.filter((f) => !isPrivate(f.path));
     else out[name] = structuredClone(value);
   }

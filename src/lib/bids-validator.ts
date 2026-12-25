@@ -20,6 +20,19 @@ import { formatBytesTrimmed } from "../../shared/bytes.js";
 import validatorPin from "../../validator-version.json" with { type: "json" };
 
 export const VALIDATOR_VERSION = validatorPin.version;
+/**
+ * Shared validator arguments from validator-version.json.
+ * @bids/validator defaults to 1,000 rows per TSV, which truncates
+ * participants.tsv on large cohorts and causes false PARTICIPANT_ID_MISMATCH (#2952).
+ * bids-validator-args-parity.unit.test.ts checks the vendored copy of
+ * nemarDatasets/.github's run-bids-validation.yml on every PR, and
+ * validation-filter-drift.integration.test.ts (nightly) checks the deployed copy.
+ * The workflow keeps literal flags because deployed per-repository shims send a fixed payload,
+ * so payload-carried flags would still need a workflow default until the shims are removed
+ * and would add an injection surface to a public workflow.
+ */
+export const VALIDATOR_ARGS: readonly string[] = validatorPin.args;
+
 const VALIDATOR_JSR_SPECIFIER = `${validatorPin.specifier}@${VALIDATOR_VERSION}`;
 const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000; // 1 day — pin changes monthly via bump-validator.yml
 
@@ -196,7 +209,7 @@ export async function getValidatorVersion(): Promise<string | null> {
  * Build the deno + bids-validator argument list from common options.
  * When forceReload is true, adds --reload to fetch the latest validator from JSR.
  */
-function buildValidatorArgs(
+export function buildValidatorArgs(
   datasetPath: string,
   options: ValidateOptions & { json?: boolean; extraArgs?: string[]; forceReload?: boolean } = {},
 ): string[] {
@@ -231,13 +244,14 @@ function buildValidatorArgs(
   if (options.verbose) {
     args.push("--verbose");
   }
-  const hasMaxRows = options.extraArgs?.some(
-    (arg) => arg === "--max-rows" || arg.startsWith("--max-rows="),
-  );
-  if (!hasMaxRows) {
-    // @bids/validator defaults to 1,000 rows per TSV, which truncates
-    // participants.tsv on large cohorts and causes false PARTICIPANT_ID_MISMATCH (#2952).
-    args.push("--max-rows", "-1");
+  for (let index = 0; index < VALIDATOR_ARGS.length; ) {
+    const flag = VALIDATOR_ARGS[index];
+    const next = VALIDATOR_ARGS[index + 1];
+    const end = index + (next !== undefined && !next.startsWith("--") ? 2 : 1);
+    if (!options.extraArgs?.some((arg) => arg === flag || arg.startsWith(`${flag}=`))) {
+      args.push(...VALIDATOR_ARGS.slice(index, end));
+    }
+    index = end;
   }
   if (options.extraArgs?.length) {
     args.push(...options.extraArgs);

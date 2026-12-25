@@ -21,7 +21,7 @@
  * of `deny` or `screen` turns the mistyped-id rows red.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 
@@ -456,7 +456,7 @@ describe("whether a 5xx may be a bug: the Worker's closed word makes it an answe
     seedGolden(h.db);
     const r = await h.cli(["admin", "dataset", "publish", "next"], {
       input: "c\nCould you check the README?\n",
-      resend: { status: 422 },
+      mail: { code: "E_VALIDATION_ERROR" },
     });
     expect(r.exitCode).toBe(1);
     expect(h.requests.filter((c) => c.path.endsWith("/comment")).map((c) => c.status)).toEqual([

@@ -1,0 +1,1 @@
+{"token":"38f2d97f-e83a-4789-acee-73becd6bea88","host":"fixture-host","machine_id":"00000000000000000000000000000000","boot_id":"00000000-0000-0000-0000-000000000000","pid_namespace":"pid:[4026531836]","pid":3122142,"start_time":"linux-ticks:58523897","nemar_version":"0.10.77-dev0","command":"nemar zarr download nm000001 (hold)","started_utc":"2026-12-24T21:12:41.880Z"}

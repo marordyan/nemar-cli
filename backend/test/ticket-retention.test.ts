@@ -55,9 +55,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     FROM_EMAIL: "NEMAR Archive <noreply@nemar.org>",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding.binding,
-    RESEND_API_KEY: "resend-key",
     MAIL_INBOUND: bucket,
     MAIL_RETENTION_DAYS: retention,
   } as Bindings;

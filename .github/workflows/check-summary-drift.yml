@@ -22,6 +22,8 @@ env:
 
 jobs:
   check:
+    # Read the admin key from the main-only environment (owner decision, 2026-12-15).
+    environment: production
     runs-on: ubuntu-latest
     # No green run on record to measure (see the GH_REPO note below); 10 was the floor. The
     # re-probe step sleeps 15 minutes before its second fetch, so 30 covers that sleep plus the

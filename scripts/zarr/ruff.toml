@@ -1,0 +1,12 @@
+# Pinned for nemarOrg/nemar-cli#2980: the formatter's style moves between ruff releases, and an
+# unpinned run reformats the converter differently on every machine. Bump the version and
+# reformat in one reviewed change.
+required-version = "==0.17.7"
+line-length = 100
+# The lowest Python any script here declares (engine_frame_fixtures.py); Hallu's venv is not pinned.
+target-version = "py310"
+
+[lint]
+# Ruff's classic defaults plus import order, bugbear and pyupgrade, as scripts/mcp and
+# scripts/ieeg_geometry use. E501 is left to the formatter.
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

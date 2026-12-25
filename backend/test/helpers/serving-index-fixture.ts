@@ -11,6 +11,63 @@
  * 256 MiB, 17,581 MiB, past the 16384 MB cap), and a job's signal bytes are 3 * 8 * 6,500,000 * 2 = 312,000,000.
  */
 
+import type { CompareFile, GithubCompareStandin } from "./github-compare-standin";
+
+export const ANNEX_LARGEFILES_LINE = "* annex.largefiles=nothing";
+
+type DeltaFile = CompareFile & { patch?: string };
+const changed = (filename: string): DeltaFile => ({ filename, status: "modified" });
+
+export const SIGNAL_NEUTRAL_DELTA_CASES: { files: DeltaFile[]; refused?: string }[] = [
+  { files: ["dataset_description.json", ".nemar/x"].map(changed) },
+  { files: [changed(".bidsignore")] },
+  { files: [changed(".datalad/config")] },
+  { files: ["README.md", "CHANGES"].map(changed) },
+  { files: ["README", "README.rst", "README.txt", "LICENSE"].map(changed) },
+  {
+    files: [
+      ".gitattributes",
+      ".datalad/.gitattributes",
+      ".nemar/.gitattributes",
+      ".github/.gitattributes",
+    ].map((filename) => ({
+      ...changed(filename),
+      patch: `@@ -0,0 +1 @@\n+${ANNEX_LARGEFILES_LINE}`,
+    })),
+  },
+  ...[
+    "participants.tsv",
+    "sub-01/eeg/sub-01_task-x_eeg.json",
+    "sub-01/README",
+    "derivatives/README",
+    "readme",
+  ].map((path) => ({ files: [changed(".nemar/x"), changed(path)], refused: path })),
+  {
+    files: [
+      changed(".nemar/x"),
+      { filename: ".nemar/a.edf", previous_filename: "sub-01/eeg/a.edf", status: "renamed" },
+    ],
+    refused: "sub-01/eeg/a.edf",
+  },
+];
+
+export function seedSignalNeutralDelta(
+  github: GithubCompareStandin,
+  datasetId: string,
+  tagCommit: string,
+  sourceCommit: string,
+  files: DeltaFile[],
+): string[] {
+  github.compare(datasetId, tagCommit, sourceCommit, { status: "ahead", behind_by: 0, files });
+  const paths = files.filter((file) => file.patch !== undefined).map((file) => file.filename);
+  if (paths.length > 0) {
+    github.tree(datasetId, sourceCommit, { paths });
+    for (const path of paths)
+      github.contents(datasetId, sourceCommit, path, `${ANNEX_LARGEFILES_LINE}\n`);
+  }
+  return paths;
+}
+
 export interface SizedIndexOptions {
   /** The stores the index lists, three by default. */
   stores?: number;

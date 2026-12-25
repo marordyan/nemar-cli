@@ -17,33 +17,35 @@
  * The CLI is this checkout's source packaged with explicit versions (`release-cli.ts`): an automatic
  * run requires the release its dispatch names, which a test below checks with a development copy.
  *
- * The properties, each with a test that fails when its line is changed:
+ * Each property was mutated at the line that carries it and failed by a test below (audit of
+ * #2666). The refusal, token budget, and resume claims name the CLI effects verified here. The
+ * settle claim names a rejected token only: no test reads an unreadable branch with a valid one.
  *  - a clean plan reaches `pr_open` with the App's token, the record is the automatic path's, and
  *    the dispatch ends `opened` with its run's page; the run prints only the fixed lines, and none
  *    of the fixture's paths, keys, file names, subject labels or secrets;
- *  - a plan with a correction is refused before anything is written, by `plan` and by `execute`,
- *    and so is a record taken up past `prepared` whose plan has one;
+ *  - `plan` and `execute` refuse a plan with a correction before creating a record or copying or
+ *    pushing data. A record taken up past `prepared` stays where it is when its plan has one;
  *  - `execute` plans nothing again: it takes the plan step's plan and clones, and refuses
  *    (`not-planned`) without them;
- *  - a copy the estimate puts past the App token's hour is refused at plan time; a run whose
- *    token has too little of its usable hour left is refused at the plan, at the execute before
- *    its record, and before a push, without writing what it could not finish; a run that outlived
- *    its token is reported `token-expired`, refused and final for the tag once its record exists;
+ *  - a copy estimated to exceed the App token's usable time is refused at plan time. Too little
+ *    time left is refused before handing off the plan, creating the record, or pushing. An expired
+ *    token after the record exists is reported `token-expired` and ends dispatches for that tag;
  *  - the token on the command line is reported as itself, with no probe of the token first;
  *  - the quiet line says how long the token was held and how long each step took, in seconds;
  *  - the token on the command line (checked before the plan file is read), no App token, a
  *    development build, a finish dispatch fed to `plan`, another dataset and other tags are each
- *    refused and reported (the token's report ends the dispatch); a tenth key, no event file, an
- *    unknown option and an API that is not production's are refused and NOT reported by the CLI,
- *    which ends with the failed result line (the workflow's backstop may report a shape-valid one);
- *  - a rerun finds its dispatch started and goes on, and a resume of a record left at `prepared`
- *    before its copy plans to the record's digest and opens its pull request;
+ *    refused and reported (the token's report ends the dispatch). For a tenth key, a missing event
+ *    file, an unknown option, or a non-production API outside loopback, the CLI ends with a failed
+ *    result line and sends no report;
+ *  - a rerun continues its already-started dispatch. Executing the same plan again for a record
+ *    left at `prepared` opens the pull request on that record;
  *  - an administrator's record of the same plan is never taken up by a run, and a create that
  *    answers with an administrator's or another record is refused;
  *  - an enrichment-shaped commit on the release branch while the run settles is recorded, and any
  *    other is `head-foreign`, recorded on the row and reported `failed`; the settle waits for the
  *    branch to be quiet by what was read, and a branch that cannot be read is `head-unreadable`,
- *    whatever the token's state; the token's hour ends the settle, which is then `head-unreadable`;
+ *    even when GitHub rejects the token. An unsettled head is `head-unreadable` at the usable token
+ *    deadline, and a timer wake-up past that deadline starts no Git read;
  *  - a finish takes a merged re-pull to `complete` and reports `finished` (again, after it
  *    completed), and refuses one that has not merged, another record or an administrator's,
  *    without touching it.
@@ -666,6 +668,61 @@ describe.skipIf(!awsInstalled)("an automatic run opens its pull request", () => 
     expect(readFileSync(join(runner, "repull-reported"), "utf8")).toBe("opened\n");
   });
 
+  test("a successful execute discards human-facing output without placeholder lines", async () => {
+    const c = await claimOpen();
+    writeEvent(c);
+    expect((await auto(planArgs(c))).exitCode).toBe(0);
+
+    const exec = await auto(executeArgs(c));
+
+    expect(exec.exitCode, exec.all).toBe(0);
+    expectQuiet(exec, c, "opened");
+    expect(exec.all.split("\n")).not.toContain("repull-auto: unprintable-line");
+  });
+
+  test("the quiet line measures token age and elapsed time in whole seconds", async () => {
+    const c = await claimOpen();
+    writeEvent(c);
+    const since = mintedAgo(2);
+    const tokenEnv = { NEMAR_REPULL_TOKEN_SINCE: since };
+    const seconds = (output: string, field: string) => {
+      const line = output.split("\n").find((entry) => entry.startsWith("repull-auto: quiet "));
+      return Number(line?.match(new RegExp(`\\b${field}=(\\d+)\\b`))?.[1]);
+    };
+
+    const planStarted = Date.now();
+    const plan = await auto(planArgs(c), tokenEnv);
+    const planEnded = Date.now();
+    expect(plan.exitCode, plan.all).toBe(0);
+    const age = seconds(plan.all, "token_age_s");
+    expect(age).toBeGreaterThanOrEqual(Math.floor(planStarted / 1000) - Number(since));
+    expect(age).toBeLessThanOrEqual(Math.ceil(planEnded / 1000) - Number(since));
+    const planSeconds = seconds(plan.all, "plan_s");
+    const planRunSeconds = seconds(plan.all, "run_s");
+    expect(planSeconds).toBeGreaterThanOrEqual(0);
+    expect(planRunSeconds).toBeGreaterThanOrEqual(planSeconds);
+    expect(planRunSeconds).toBeLessThanOrEqual(Math.ceil((planEnded - planStarted) / 1000));
+
+    // Make the prepare and copy timers observe at least one second at the fixture boundary.
+    w.setApiHook(async (req) => {
+      if (req.method !== "POST" || !/\/admin\/repulls\/\d+\/transition$/.test(req.url)) return;
+      const { from, to } = (await req.json()) as { from?: string; to?: string };
+      if (from === "planned" && to === "prepared") {
+        w.s3.stallNext("PUT", 1_100);
+        await Bun.sleep(1_100);
+      }
+    });
+    const execStarted = Date.now();
+    const exec = await auto(executeArgs(c), tokenEnv);
+    const execBound = Math.ceil((Date.now() - execStarted) / 1000);
+    expect(exec.exitCode, exec.all).toBe(0);
+    for (const field of ["prepare_s", "copy_s"]) {
+      const elapsed = seconds(exec.all, field);
+      expect(elapsed).toBeGreaterThanOrEqual(1);
+      expect(elapsed).toBeLessThanOrEqual(execBound);
+    }
+  });
+
   test("a plan with one correction is refused by plan before anything is written", async () => {
     // A NEMAR edit of a path upstream did not change: a correction.
     await w.commitOnto("refs/heads/main", PATHS.sidecar, '{"TaskName":"rest","edited":true}\n');
@@ -704,7 +761,7 @@ describe.skipIf(!awsInstalled)("an automatic run opens its pull request", () => 
     expect(s3Writes()).toEqual([]);
   });
 
-  test("a resume of a record left at prepared, before its copy, plans to its digest and opens", async () => {
+  async function claimPreparedRun(): Promise<{ resume: Claim; row: RecordRow }> {
     const c = await claimOpen();
     writeEvent(c);
     expect((await auto(planArgs(c))).exitCode).toBe(0);
@@ -724,23 +781,45 @@ describe.skipIf(!awsInstalled)("an automatic run opens its pull request", () => 
       [c.id],
     );
     const [row] = repullRows();
-    expect(row?.status).toBe("prepared");
+    if (!row) throw new Error("the preparation did not leave a record");
+    expect(row.status).toBe("prepared");
     const resume = await claimOpenDispatch(w.bindings(), {
       datasetId: w.fx.datasetId,
       upstreamDs: UPSTREAM_ID,
       fromTag: TAG_A,
       toTag: TAG_B,
-      repullId: row?.id ?? 0,
+      repullId: row.id,
     });
     if (!("id" in resume)) throw new Error(`nothing was claimed: ${JSON.stringify(resume)}`);
-    writeEvent(resume, { repullId: row?.id ?? 0 });
+    writeEvent(resume, { repullId: row.id });
     expect((await auto(planArgs(resume))).exitCode).toBe(0);
     expect(JSON.parse(readFileSync(join(runner, "plan.json"), "utf8")).digest).toBe(first);
+    return { resume, row };
+  }
+
+  test("a resume of a record left at prepared, before its copy, plans to its digest and opens", async () => {
+    const { resume, row } = await claimPreparedRun();
     const exec = await auto(executeArgs(resume));
     expect(exec.exitCode, exec.all).toBe(0);
     expectQuiet(exec, resume, "opened");
-    expect(repullRows()).toMatchObject([{ id: row?.id, status: "pr_open" }]);
-    expect(dispatchRow(resume.id)).toMatchObject({ status: "opened", repull_id: row?.id });
+    expect(repullRows()).toMatchObject([{ id: row.id, status: "pr_open" }]);
+    expect(dispatchRow(resume.id)).toMatchObject({ status: "opened", repull_id: row.id });
+  });
+
+  test("an unchanged prepared record resumes without rewriting the preparation", async () => {
+    const { resume, row } = await claimPreparedRun();
+
+    let rewritten = false;
+    w.setApiHook(async (req) => {
+      if (req.method !== "POST" || !new URL(req.url).pathname.endsWith("/transition")) return;
+      const { from, to } = (await req.json()) as { from?: string; to?: string };
+      if (from === "prepared" && to === "prepared") rewritten = true;
+    });
+    const exec = await auto(executeArgs(resume));
+
+    expect(exec.exitCode, exec.all).toBe(0);
+    expect(rewritten).toBe(false);
+    expect(repullRows()).toMatchObject([{ id: row.id, status: "pr_open" }]);
   });
 
   test("execute plans nothing again: OpenNeuro unanswered, it opens from the plan step's plan and clones", async () => {
@@ -1385,8 +1464,9 @@ describe.skipIf(!awsInstalled)("the release head settles before the run reports"
       settle: (
         row: RepullRow,
         opts: SettleOptions,
-        onTick?: (t: number) => Promise<void>,
+        onTick?: (t: number) => Promise<number | undefined>,
         deadlineAfterMs?: number,
+        onNow?: (call: number, elapsed: number) => number,
       ) => Promise<{ result: Settled; took: number }>;
     }) => Promise<void>,
     scratchEnv: Record<string, string> = w.fx.env,
@@ -1409,19 +1489,24 @@ describe.skipIf(!awsInstalled)("the release head settles before the run reports"
       await fn({
         live,
         scratch,
-        async settle(r, opts, onTick, deadlineAfterMs) {
+        async settle(r, opts, onTick, deadlineAfterMs, onNow) {
           let t = 1_000_000;
           const start = t;
+          let calls = 0;
           const result = await settleReleaseHead({
             scratch,
             row: r,
             opts,
             out: () => {},
             ...(deadlineAfterMs === undefined ? {} : { deadlineMs: start + deadlineAfterMs }),
-            now: () => t,
+            now: () => {
+              calls++;
+              t += onNow?.(calls, t - start) ?? 0;
+              return t;
+            },
             sleep: async (ms) => {
               t += ms;
-              await onTick?.(t - start);
+              t += (await onTick?.(t - start)) ?? 0;
             },
           });
           return { result, took: t - start };
@@ -1535,15 +1620,68 @@ describe.skipIf(!awsInstalled)("the release head settles before the run reports"
     });
   });
 
+  test("the settle never starts a Git read past the usable token deadline", async () => {
+    await withSettle(async ({ live, settle }) => {
+      const { result, took } = await settle(
+        live,
+        { maxWaitMs: 30 * 60_000, quietMs: QUIET, pollMs: POLL },
+        async (elapsed) => (elapsed === QUIET ? 1 : 0),
+        QUIET,
+      );
+      expect({ took, outcome: result.outcome, reads: result.reads, cause: result.cause }).toEqual({
+        took: QUIET + 1,
+        outcome: "unreadable",
+        reads: QUIET / POLL,
+        cause: "token-hour",
+      });
+    });
+  });
+
   test("a token whose hour is over reads nothing, and a later end leaves the settle as it was", async () => {
     await withSettle(async ({ live, settle }) => {
       const opts = { maxWaitMs: 30 * 60_000, quietMs: QUIET, pollMs: POLL };
-      const over = await settle(live, opts, undefined, 0);
+      const over = await settle(live, opts, undefined, -1);
       expect(over.result).toMatchObject({ outcome: "unreadable", cause: "token-hour", reads: 0 });
       expect(over.took).toBe(0);
+      // A read may start at the deadline itself: one read, then the cut settle is token-hour.
+      const at = await settle(live, opts, undefined, 0);
+      expect(at.result).toMatchObject({ outcome: "unreadable", cause: "token-hour", reads: 1 });
+      expect(at.took).toBe(0);
       const later = await settle(live, opts, undefined, 10 * 60_000);
       expect(later.result).toMatchObject({ outcome: "settled", cause: null });
       expect(later.took).toBe(QUIET);
+    });
+  });
+
+  test("a moved head read as the token's hour ends is not judged or recorded", async () => {
+    await withSettle(async ({ live, settle }) => {
+      await w.commitOnto(
+        RELEASE_REF,
+        ".nemar/metadata.json",
+        await enrichedMetadata(w.fx.originRepo, RELEASE_REF, "2026-10-25T01:00:00Z"),
+      );
+      const moved = await releaseHead();
+      expect(moved).not.toBe(live.head_sha);
+      // Clock reads: 1 the start, 2 the pass's guard, 3 the first after its read, which the
+      // clock puts 1 ms past the deadline: the move is read but must not be judged.
+      const { result } = await settle(
+        live,
+        { maxWaitMs: 30 * 60_000, quietMs: QUIET, pollMs: POLL },
+        undefined,
+        QUIET,
+        (call, elapsed) => (call === 3 ? QUIET + 1 - elapsed : 0),
+      );
+      expect(result).toMatchObject({
+        outcome: "unreadable",
+        cause: "token-hour",
+        reads: 1,
+        moves: 0,
+      });
+      expect(result.row.head_sha).toBe(live.head_sha);
+      const [row] = repullRows();
+      expect(row?.head_sha).toBe(live.head_sha);
+      expect(row?.last_error).toStartWith("[auto:head-unreadable]");
+      expect(row?.last_error).toContain("(token-hour)");
     });
   });
 

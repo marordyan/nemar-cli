@@ -76,6 +76,7 @@ import { UNPUBLISH_CACHE_NOTE } from "../../shared/contract/publication.js";
 import { weeklyAttention } from "../../shared/contract/weekly-attention.js";
 import { DATASET_ID_RE } from "../../shared/contract/zarr-index.js";
 import { isOpenNeuroTag } from "../../shared/openneuro-tag.js";
+import { attestedKeySetOf } from "../../shared/upstream-ack.js";
 import {
   checkedAfterDatasetId,
   checkedDatasetId,
@@ -163,6 +164,7 @@ import {
   dataIntegritySweep,
   dataIntegritySweepReset,
   deleteDataset,
+  deleteVersionTag,
   dispatchCooldown,
   dispatchManifest,
   doctorFix,
@@ -267,6 +269,7 @@ import {
 } from "../lib/git-annex/clone-push.js";
 import { checkDownloadPrerequisites } from "../lib/git-annex/prereq.js";
 import { getVersionCommit, listDatasetVersions } from "../lib/git-annex/repo-state.js";
+import { writeJson } from "../lib/json-output.js";
 import { registerMovedCommands } from "../lib/moved-commands.js";
 import {
   type RecoverDatasetEntry,
@@ -294,6 +297,7 @@ import { publishCommand } from "./admin-publish.js";
 import { repullCommand } from "./admin-repull.js";
 import { storageCommand } from "./admin-storage.js";
 import { upstreamStatusCommand } from "./admin-upstream-status.js";
+import { formatSharedKeyNameMarker } from "./auth.js";
 
 /**
  * Fetch a file from a GitHub repo via the gh CLI, returning its decoded content.
@@ -1280,7 +1284,7 @@ adminUsersCommand
     // this guard.
     const config = getConfig();
     if (username && config.username === username) {
-      console.log(chalk.red("Error: Cannot revoke your own access"));
+      console.error(chalk.red("Error: Cannot revoke your own access"));
       return;
     }
 
@@ -1290,8 +1294,8 @@ adminUsersCommand
     const confirmToken = username ?? String(userId);
 
     // Confirmation with warning
-    console.log(chalk.red(`\nRevoking access for: ${label}\n`));
-    console.log(chalk.yellow("This will:"));
+    console.error(chalk.red(`\nRevoking access for: ${label}\n`));
+    console.error(chalk.yellow("This will:"));
     console.log("  1. Invalidate all API keys for this user");
     console.log("  2. Remove them from datasets they have access to");
     console.log("  3. Revoke upload access, if they hold it");
@@ -1686,7 +1690,10 @@ adminKeysCommand
       }
       console.log(`\n${chalk.cyan(`Keys for ${username}`)} (${result.keys.length} total)\n`);
       for (const key of result.keys) {
-        console.log(`  ${chalk.cyan(`#${key.id}`)} ${key.name ?? chalk.dim("(unnamed)")}`);
+        const name = key.name ?? chalk.dim("(unnamed)");
+        console.log(
+          `  ${chalk.cyan(`#${key.id}`)} ${name}${formatSharedKeyNameMarker(key.name_live_count)}`,
+        );
         console.log(`    Prefix:  ${key.prefix}`);
         console.log(`    Created: ${new Date(key.created_at).toLocaleDateString()}`);
         console.log(
@@ -1949,7 +1956,7 @@ Examples:
       creds = await requestUploadCredentials(datasetId);
     } catch (error) {
       mintSpinner.fail(`Could not mint upload credentials for ${datasetId}`);
-      console.log(chalk.dim(`  ${errorDetail(error)}`));
+      console.error(chalk.dim(`  ${errorDetail(error)}`));
       process.exit(1);
     }
     const temporary = creds.credentials.access_key_id.startsWith("ASIA");
@@ -2010,6 +2017,7 @@ Examples:
         console.log(
           "  3. the identity the token is federated from no longer covers the bucket, so the intersection is empty",
         );
+        // stdout report: a non-zero exit here signals findings
         process.exit(1);
     }
   });
@@ -2518,8 +2526,8 @@ doiCommand
       }
 
       // Confirmation
-      console.log(chalk.red("WARNING: DOIs are PERMANENT and cannot be deleted!"));
-      console.log(
+      console.error(chalk.red("WARNING: DOIs are PERMANENT and cannot be deleted!"));
+      console.error(
         chalk.dim(
           "The DOI will be pre-reserved but not published until the first version release.",
         ),
@@ -2712,7 +2720,7 @@ doiCommand
       if (!requireAuth()) return;
 
       if (options.makePublic && options.unavailable) {
-        console.log(chalk.red("Use --make-public or --unavailable, not both."));
+        console.error(chalk.red("Use --make-public or --unavailable, not both."));
         return;
       }
 
@@ -2724,8 +2732,8 @@ doiCommand
       }
 
       if (options.makePublic) {
-        console.log(chalk.red("WARNING: Making a DOI public is PERMANENT!"));
-        console.log(chalk.dim("  The DOI will be findable in DataCite and cannot be reverted."));
+        console.error(chalk.red("WARNING: Making a DOI public is PERMANENT!"));
+        console.error(chalk.dim("  The DOI will be findable in DataCite and cannot be reverted."));
         console.log();
 
         const confirmResult = await confirm(
@@ -3176,7 +3184,7 @@ doiCommand
       // --- Review ---
       console.log();
       console.log(chalk.cyan("--- Review ---"));
-      console.log(JSON.stringify(enrichment, null, 2));
+      await writeJson(enrichment, 2);
       console.log();
 
       const confirmResult = await confirm("Commit to repo and refresh DOI?", options, true);
@@ -3259,9 +3267,9 @@ reworkCommand
       // Verify prerequisites
       const prereqs = await checkDownloadPrerequisites();
       if (!prereqs.allPassed) {
-        console.log(chalk.red("Error: Missing prerequisites"));
+        console.error(chalk.red("Error: Missing prerequisites"));
         for (const error of prereqs.errors) {
-          console.log(chalk.dim(`  - ${error}`));
+          console.error(chalk.dim(`  - ${error}`));
         }
         return;
       }
@@ -3272,7 +3280,7 @@ reworkCommand
 
       if (options.dir) {
         if (!existsSync(options.dir)) {
-          console.log(chalk.red(`Error: Directory not found: ${options.dir}`));
+          console.error(chalk.red(`Error: Directory not found: ${options.dir}`));
           return;
         }
         workDir = options.dir;
@@ -3295,22 +3303,22 @@ reworkCommand
         if (error instanceof ApiError) {
           spinner.fail(error.message);
           if (error.statusCode === 404 || error.statusCode === 400) {
-            console.log(chalk.red(`Error: Dataset ${datasetId} not found`));
-            console.log(chalk.dim(`  ${error.message}`));
+            console.error(chalk.red(`Error: Dataset ${datasetId} not found`));
+            console.error(chalk.dim(`  ${error.message}`));
           } else {
-            console.log(chalk.red(`Error: ${error.message}`));
+            console.error(chalk.red(`Error: ${error.message}`));
           }
         } else {
           spinner.fail("Failed to fetch dataset");
           const msg = error instanceof Error ? error.message : String(error);
-          console.log(chalk.red(`Error: Could not load dataset ${datasetId}: ${msg}`));
+          console.error(chalk.red(`Error: Could not load dataset ${datasetId}: ${msg}`));
         }
         return;
       }
 
       // Check if dataset has GitHub repo
       if (!dataset.github_repo) {
-        console.log(chalk.red("Error: Dataset has no GitHub repository"));
+        console.error(chalk.red("Error: Dataset has no GitHub repository"));
         return;
       }
 
@@ -3372,8 +3380,8 @@ reworkCommand
       // Verify version exists
       const commitHash = await getVersionCommit(workDir, selectedVersion);
       if (!commitHash) {
-        console.log(chalk.red(`Error: Version ${selectedVersion} not found`));
-        console.log(chalk.dim("  Use --list to see available versions"));
+        console.error(chalk.red(`Error: Version ${selectedVersion} not found`));
+        console.error(chalk.dim("  Use --list to see available versions"));
         return;
       }
 
@@ -3391,8 +3399,8 @@ reworkCommand
       console.log();
 
       if (options.force) {
-        console.log(chalk.red("WARNING: --force will push directly to main without PR review!"));
-        console.log(chalk.red("This should only be used in emergencies."));
+        console.error(chalk.red("WARNING: --force will push directly to main without PR review!"));
+        console.error(chalk.red("This should only be used in emergencies."));
         console.log();
       }
 
@@ -3504,9 +3512,9 @@ reworkCommand
         // Force mode: merge directly (emergency only)
         console.log(chalk.yellow("Force mode: Merging directly to main..."));
         // Note: We'd need to checkout main, merge, and push. For safety, just inform user.
-        console.log(chalk.red("Direct merge not implemented for safety."));
-        console.log(chalk.dim("To force-merge, manually merge the branch on GitHub:"));
-        console.log(chalk.dim(`  git checkout main && git merge ${branchName} && git push`));
+        console.error(chalk.red("Direct merge not implemented for safety."));
+        console.error(chalk.dim("To force-merge, manually merge the branch on GitHub:"));
+        console.error(chalk.dim(`  git checkout main && git merge ${branchName} && git push`));
       }
 
       // Cleanup info
@@ -3541,11 +3549,11 @@ datasetGroupCommand
       console.log(`  Visibility: ${dataset.visibility}`);
       if (dataset.concept_doi) {
         console.log(`  DOI: ${dataset.concept_doi}`);
-        console.log(
+        console.error(
           chalk.yellow("\n  WARNING: This dataset has a DOI. Only the NEMAR owner can delete it."),
         );
         if (!options.force) {
-          console.log(chalk.dim("  Use --force to confirm deletion of published datasets."));
+          console.error(chalk.dim("  Use --force to confirm deletion of published datasets."));
           process.exit(1);
         }
       }
@@ -3636,7 +3644,7 @@ datasetGroupCommand
       .filter(Boolean);
 
     if (datasetIds.length === 0) {
-      console.log(chalk.red("No dataset IDs provided."));
+      console.error(chalk.red("No dataset IDs provided."));
       process.exit(1);
     }
 
@@ -3721,14 +3729,14 @@ function printTransitionResult(
   const vColor = result.visibility.status === "failed" ? chalk.red : chalk.green;
   console.log(`    visibility: ${vColor(result.visibility.status)}`);
   if (result.visibility.status === "failed") {
-    console.log(chalk.red(`      stage=${result.visibility.stage}: ${result.visibility.error}`));
+    console.error(chalk.red(`      stage=${result.visibility.stage}: ${result.visibility.error}`));
     if ("githubReverted" in result.visibility) {
       const s3Bit =
         "s3Reverted" in result.visibility ? ` s3Reverted=${result.visibility.s3Reverted}` : "";
       const revertBit = result.visibility.revertError
         ? ` revertError=${result.visibility.revertError}`
         : "";
-      console.log(
+      console.error(
         chalk.dim(`      githubReverted=${result.visibility.githubReverted}${s3Bit}${revertBit}`),
       );
     }
@@ -3739,14 +3747,14 @@ function printTransitionResult(
       d.status === "failed" ? chalk.red : d.status === "planned" ? chalk.yellow : chalk.green;
     const label = d.kind === "version" ? `version ${d.version}` : "concept";
     console.log(`    ${color(d.status.padEnd(8))} ${label} -> ${d.action}  ${chalk.dim(d.doi)}`);
-    if (d.error) console.log(chalk.red(`      ${d.error}`));
+    if (d.error) console.error(chalk.red(`      ${d.error}`));
   }
 
   if (result.warning) {
     console.log(chalk.yellow(`    warning: ${result.warning}`));
   }
   if (result.gate_purge_error) {
-    console.log(chalk.red(`    ${result.gate_purge_error}`));
+    console.error(chalk.red(`    ${result.gate_purge_error}`));
   }
 }
 
@@ -3768,10 +3776,10 @@ function printUnpublishResult(tag: string, result: UnpublishResponse): void {
     `    visibility: ${v.status === "failed" ? chalk.red(v.status) : chalk.green(v.status)}`,
   );
   if (v.status === "failed") {
-    console.log(chalk.red(`      stage=${v.stage}: ${v.error}`));
+    console.error(chalk.red(`      stage=${v.stage}: ${v.error}`));
     if ("githubReverted" in v) {
       const s3Bit = "s3Reverted" in v ? ` s3Reverted=${v.s3Reverted}` : "";
-      console.log(chalk.dim(`      githubReverted=${v.githubReverted}${s3Bit}`));
+      console.error(chalk.dim(`      githubReverted=${v.githubReverted}${s3Bit}`));
     }
   }
   console.log(`    publication requests reset: ${result.publication_requests_reset}`);
@@ -3779,8 +3787,8 @@ function printUnpublishResult(tag: string, result: UnpublishResponse): void {
     `    DOIs left untouched: concept ${result.dois_untouched.concept ?? "none"}, ${result.dois_untouched.versions} version(s)`,
   );
   if (result.warning) console.log(chalk.yellow(`    warning: ${result.warning}`));
-  if (result.record_error) console.log(chalk.red(`    ${result.record_error}`));
-  if (result.gate_purge_error) console.log(chalk.red(`    ${result.gate_purge_error}`));
+  if (result.record_error) console.error(chalk.red(`    ${result.record_error}`));
+  if (result.gate_purge_error) console.error(chalk.red(`    ${result.gate_purge_error}`));
   // Only an execute changed anything: a dry run has nothing to wait for.
   if (!tag && result.visibility.status !== "failed")
     console.log(chalk.dim(`    ${UNPUBLISH_CACHE_NOTE}`));
@@ -3826,7 +3834,7 @@ Examples:
 
       const dryRun = !options.apply;
       if (!dryRun && !options.reason) {
-        console.log(chalk.red("Error: --reason is required with --apply"));
+        console.error(chalk.red("Error: --reason is required with --apply"));
         process.exit(1);
       }
 
@@ -3854,7 +3862,7 @@ Examples:
       }
 
       if (options.json) {
-        console.log(JSON.stringify(result, null, 2));
+        await writeJson(result, 2);
       } else {
         console.log();
         printUnpublishResult(dryRun ? "[dry-run] " : "", result);
@@ -3865,6 +3873,105 @@ Examples:
       if (!("skipped" in result) && result.visibility.status === "failed") process.exit(1);
       // The unpublish stands, but the data plane may keep serving the dataset (ADR 0173).
       if (!("skipped" in result) && result.gate_purge_error) process.exit(1);
+    },
+  );
+
+addApplyOption(
+  reworkCommand
+    .command("delete-version-tag")
+    .description(
+      "Remove a tag, release and archive created before first publication. Dry run by default.",
+    )
+    .argument("<dataset-id>", "Dataset id (e.g., nm001234)")
+    .argument("[tag]", "Version tag (e.g., v1.0.0)")
+    .option("--reason <reason>", "Why the tag is being deleted (required with --apply)"),
+  "Actually delete (default is a dry run)",
+  ["--execute"],
+)
+  .option(YES_OPTION, YES_DESCRIPTION)
+  .option(NO_OPTION, NO_DESCRIPTION)
+  .option("--json", "Output raw JSON")
+  .addHelpText(
+    "after",
+    `
+Use this when a Version-bump merge tagged a never-published dataset and its
+publication request reports version_already_released. The command refuses
+datasets with publication evidence or a DOI. DOIs and published versions
+are never touched. Run without a tag to list candidates.
+
+  $ nemar admin rework delete-version-tag nm001234`,
+  )
+  .action(
+    async (
+      datasetId: string,
+      tag: string | undefined,
+      options: { reason?: string; apply?: boolean; json?: boolean } & ConfirmOptions,
+    ) => {
+      const dryRun = !options.apply;
+      if (!dryRun && !tag) {
+        console.error("A tag is required with --apply");
+        process.exitCode = 1;
+        return;
+      }
+      if (!dryRun && !options.reason) {
+        console.error("--reason is required with --apply");
+        process.exitCode = 1;
+        return;
+      }
+      if (!requireAuth()) return;
+      if (!dryRun) {
+        const decision = await confirm(
+          `Delete ${datasetId} ${tag}, its release and archive?`,
+          options,
+        );
+        if (decision !== "confirmed") return;
+      }
+
+      try {
+        const result = await deleteVersionTag(datasetId, { tag, reason: options.reason, dryRun });
+        if (options.json) {
+          await writeJson(result, 2);
+          return;
+        }
+        for (const item of result.tags) {
+          const commit = item.commit?.slice(0, 12) ?? "no tag ref";
+          const release = item.release_id === null ? "no release" : `release ${item.release_id}`;
+          console.log(`${item.tag}  ${commit}  ${release}`);
+        }
+        if (result.archive) {
+          console.log(`${result.archive.key}  ${result.archive.present ? "present" : "absent"}`);
+        }
+        if (result.dry_run) {
+          console.log("Nothing was changed. Re-run with --apply --reason <why>.");
+        }
+        for (const [stage, status] of Object.entries(result.stages ?? {})) {
+          console.log(`${stage}: ${status}`);
+        }
+        if (result.warning) console.error(result.warning);
+      } catch (error) {
+        const body = error instanceof ApiError ? error.rawBody : undefined;
+        if (typeof body === "object" && body !== null) {
+          const {
+            error: code,
+            evidence,
+            stages,
+            warning,
+            detail,
+          } = body as Record<string, unknown>;
+          console.error(typeof code === "string" ? code : errorDetail(error));
+          if (Array.isArray(evidence)) console.error(evidence.join(", "));
+          if (typeof stages === "object" && stages !== null) {
+            for (const [stage, status] of Object.entries(stages)) {
+              console.error(`${stage}: ${status}`);
+            }
+          }
+          if (typeof detail === "string") console.error(detail);
+          if (typeof warning === "string") console.error(warning);
+        } else {
+          console.error(errorDetail(error));
+        }
+        process.exitCode = 1;
+      }
     },
   );
 
@@ -3903,11 +4010,11 @@ addApplyOption(
       if (!requireAuth()) return;
 
       if (ids.length === 0 && !options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) or use --all"));
+        console.error(chalk.red("Error: provide dataset id(s) or use --all"));
         process.exit(1);
       }
       if (ids.length > 0 && options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) OR --all, not both"));
+        console.error(chalk.red("Error: provide dataset id(s) OR --all, not both"));
         process.exit(1);
       }
 
@@ -3943,7 +4050,7 @@ addApplyOption(
       const tag = dryRun ? "[dry-run] " : "";
 
       if (!dryRun) {
-        console.log(
+        console.error(
           chalk.red(
             `\nWARNING: this makes ${targets.length} dataset(s) private and tombstones their EZID DOIs (concept + every version).`,
           ),
@@ -3981,7 +4088,7 @@ addApplyOption(
       }
 
       if (options.json) {
-        console.log(JSON.stringify(results, null, 2));
+        await writeJson(results, 2);
         return;
       }
 
@@ -4023,11 +4130,11 @@ addApplyOption(
       if (!requireAuth()) return;
 
       if (ids.length === 0 && !options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) or use --all"));
+        console.error(chalk.red("Error: provide dataset id(s) or use --all"));
         process.exit(1);
       }
       if (ids.length > 0 && options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) OR --all, not both"));
+        console.error(chalk.red("Error: provide dataset id(s) OR --all, not both"));
         process.exit(1);
       }
 
@@ -4080,7 +4187,7 @@ addApplyOption(
       }
 
       if (options.json) {
-        console.log(JSON.stringify(results, null, 2));
+        await writeJson(results, 2);
         return;
       }
 
@@ -4787,7 +4894,7 @@ Examples:
       const time = chalk.dim(`(${step.duration_ms}ms)`);
       console.log(`  ${icon} ${step.name} ${time}`);
       if (step.error) {
-        console.log(chalk.red(`      ${step.error}`));
+        console.error(chalk.red(`      ${step.error}`));
       }
     }
 
@@ -4797,7 +4904,7 @@ Examples:
       console.log(chalk.green(`All ${result.steps.length} steps passed (${totalSec}s)`));
     } else {
       const failed = result.steps.filter((s) => !s.passed).length;
-      console.log(chalk.red(`${failed}/${result.steps.length} steps failed (${totalSec}s)`));
+      console.error(chalk.red(`${failed}/${result.steps.length} steps failed (${totalSec}s)`));
     }
 
     if (result.upload_dir) {
@@ -4874,13 +4981,48 @@ importCommand
           console.log(
             `  ${r.dataset_id.padEnd(12)} ${(r.source_id || "-").padEnd(12)} ${r.stage.padEnd(10)} ${color(r.status.padEnd(12))} ${updated}`,
           );
-          if (r.last_error) console.log(chalk.red(`    ${r.last_error}`));
-          if (r.scrub_unchecked && r.scrub_unchecked_total != null) {
+          if (r.last_error) console.error(chalk.red(`    ${r.last_error}`));
+          if (Array.isArray(r.scrub_unchecked) && r.scrub_unchecked_total != null) {
             console.log(
               `    unchecked recordings (${r.scrub_unchecked.length} of ${r.scrub_unchecked_total}):`,
             );
-            for (const { path, key, word } of r.scrub_unchecked) {
-              console.log(`      ${plain(path)}  ${plain(key ?? "-")}  ${plain(word)}`);
+            for (const entry of r.scrub_unchecked) {
+              if (typeof entry?.path === "string" && typeof entry.word === "string") {
+                const key = typeof entry.key === "string" ? entry.key : "-";
+                console.log(`      ${plain(entry.path)}  ${plain(key)}  ${plain(entry.word)}`);
+              }
+            }
+          }
+          if (
+            r.scrub_unchecked != null ||
+            r.scrub_unchecked_keys != null ||
+            r.scrub_unchecked_digest != null
+          ) {
+            const attested = await attestedKeySetOf(
+              r.source === "openneuro"
+                ? {
+                    status: r.status,
+                    scrub_unchecked:
+                      r.scrub_unchecked == null
+                        ? null
+                        : typeof r.scrub_unchecked === "string"
+                          ? r.scrub_unchecked
+                          : JSON.stringify(r.scrub_unchecked),
+                    scrub_unchecked_total: r.scrub_unchecked_total ?? null,
+                    scrub_unchecked_keys: r.scrub_unchecked_keys ?? null,
+                    scrub_unchecked_digest: r.scrub_unchecked_digest ?? null,
+                  }
+                : null,
+              { includeUnfinishedPair: true },
+            );
+            if (attested.kind === "set") {
+              console.log(`    attested key set: ${attested.keySet.count} key(s)`);
+            } else if (attested.kind === "malformed") {
+              console.log(`    import attestation malformed: ${attested.why}`);
+            } else {
+              console.log(
+                "    no attested key set: the server will not acknowledge this mirror by itself",
+              );
             }
           }
           if (r.workflow_run_url) console.log(chalk.dim(`    run: ${r.workflow_run_url}`));
@@ -4934,7 +5076,7 @@ importCommand
         spinner.fail(
           `Rollback incomplete for ${datasetId} (kept quarantined); retry after fixing:`,
         );
-        for (const w of result.warnings) console.log(chalk.red(`  - ${w}`));
+        for (const w of result.warnings) console.error(chalk.red(`  - ${w}`));
       } else if (result.warnings.length > 0) {
         spinner.warn(`Rolled back ${datasetId} with warnings`);
         for (const w of result.warnings) console.log(chalk.yellow(`  - ${w}`));
@@ -5095,11 +5237,11 @@ Description:
       if (!requireAuth()) return;
 
       if (ids.length === 0 && !options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) or use --all"));
+        console.error(chalk.red("Error: provide dataset id(s) or use --all"));
         process.exit(1);
       }
       if (ids.length > 0 && options.all) {
-        console.log(chalk.red("Error: provide dataset id(s) OR --all, not both"));
+        console.error(chalk.red("Error: provide dataset id(s) OR --all, not both"));
         process.exit(1);
       }
 
@@ -5126,7 +5268,7 @@ Description:
         // JSON first and exclusive: `recover --all --json | jq` must see pure
         // JSON on stdout, nothing else.
         if (options.json) {
-          console.log(JSON.stringify({ dry_run: true, targets }, null, 2));
+          await writeJson({ dry_run: true, targets }, 2);
           return;
         }
         console.log(chalk.cyan(`\n[dry-run] Would recover ${targets.length} dataset(s):\n`));
@@ -5300,17 +5442,14 @@ Description:
 
         if (failedTargets.length > 0) {
           console.log(chalk.yellow(`\n${failedTargets.length} target(s) skipped (verify failed):`));
-          for (const f of failedTargets) console.log(chalk.red(`  ${f.dataset_id}: ${f.error}`));
+          for (const f of failedTargets) console.error(chalk.red(`  ${f.dataset_id}: ${f.error}`));
         }
       }
 
       if (options.json) {
-        console.log(
-          JSON.stringify(
-            { dispatched: verifiedTargets, skipped: failedTargets, dispatch, cooldown },
-            null,
-            2,
-          ),
+        await writeJson(
+          { dispatched: verifiedTargets, skipped: failedTargets, dispatch, cooldown },
+          2,
         );
       }
 
@@ -5350,11 +5489,11 @@ recoverStatusCommand.action(async (ids: string[]) => {
   if (!requireAuth()) return;
 
   if (ids.length === 0 && !options.all) {
-    console.log(chalk.red("Error: provide dataset id(s) or use --all"));
+    console.error(chalk.red("Error: provide dataset id(s) or use --all"));
     process.exit(1);
   }
   if (ids.length > 0 && options.all) {
-    console.log(chalk.red("Error: provide dataset id(s) OR --all, not both"));
+    console.error(chalk.red("Error: provide dataset id(s) OR --all, not both"));
     process.exit(1);
   }
 
@@ -5396,7 +5535,7 @@ recoverStatusCommand.action(async (ids: string[]) => {
   }
 
   if (options.json) {
-    console.log(JSON.stringify(results, null, 2));
+    await writeJson(results, 2);
     return;
   }
 
@@ -5717,7 +5856,7 @@ fleetCommand
   .action(async (options) => {
     if (!requireAuth()) return;
     if (options.visibility && !["public", "private"].includes(options.visibility)) {
-      console.log(chalk.red("Error: --visibility must be public or private"));
+      console.error(chalk.red("Error: --visibility must be public or private"));
       process.exit(1);
     }
     const spinner = ora("Scanning fleet for drift...").start();
@@ -5729,7 +5868,7 @@ fleetCommand
       });
       spinner.stop();
       if (options.json) {
-        console.log(JSON.stringify(r, null, 2));
+        await writeJson(r, 2);
         return;
       }
       console.log();
@@ -5766,7 +5905,7 @@ fleetCommand
       if (error instanceof ApiError) spinner.fail(error.message);
       else {
         spinner.fail("Failed to scan fleet");
-        console.log(chalk.red(`  ${(error as Error).message}`));
+        console.error(chalk.red(`  ${(error as Error).message}`));
       }
       process.exit(1);
     }
@@ -5820,7 +5959,7 @@ fleetCommand
       }
 
       if (options.json) {
-        console.log(JSON.stringify(options.apply ? { ...page, applied } : page, null, 2));
+        await writeJson(options.apply ? { ...page, applied } : page, 2);
       } else {
         console.log(
           `Scanned ${page.scanned}: ${page.present} present, ${page.missing.length} missing, ${page.unknown.length} unknown`,
@@ -5853,18 +5992,23 @@ fleetCommand
   .argument("[dataset-id]", "Dataset to enforce (omit when using --all)")
   .option("--all", "Bulk enforce across a filtered set (owner-only)")
   .option("--apply", "Actually apply changes (default is a dry run)")
+  .option("--force", "Act on nm000103 to nm000107 too (refused otherwise)")
   .option("--prefix <prefix>", "Bulk: filter by id prefix")
   .option("--visibility <vis>", "Bulk: filter by visibility (public|private)")
   .option("--limit <n>", "Bulk: max repos (default 25, max 50)", "25")
   .option("--json", "Output raw JSON")
   .action(async (datasetId, options) => {
+    if (options.all && options.force) {
+      console.error(chalk.red("Error: --force applies to a single dataset"));
+      process.exit(1);
+    }
     if (!requireAuth()) return;
     if (!datasetId && !options.all) {
-      console.log(chalk.red("Error: provide a dataset-id or use --all"));
+      console.error(chalk.red("Error: provide a dataset-id or use --all"));
       process.exit(1);
     }
     if (datasetId && options.all) {
-      console.log(chalk.red("Error: provide a dataset-id OR --all, not both"));
+      console.error(chalk.red("Error: provide a dataset-id OR --all, not both"));
       process.exit(1);
     }
     const dryRun = !options.apply;
@@ -5872,10 +6016,10 @@ fleetCommand
     const spinner = ora(`${tag}Enforcing spec...`).start();
     try {
       if (datasetId) {
-        const r = await enforceDataset(datasetId, dryRun);
+        const r = await enforceDataset(datasetId, dryRun, options.force === true);
         spinner.succeed(`${tag}${datasetId} (${r.result.visibility})`);
         if (options.json) {
-          console.log(JSON.stringify(r, null, 2));
+          await writeJson(r, 2);
           return;
         }
         for (const [step, s] of Object.entries(r.result.steps)) {
@@ -5894,7 +6038,7 @@ fleetCommand
         });
         spinner.succeed(`${tag}processed ${r.count} repo(s)`);
         if (options.json) {
-          console.log(JSON.stringify(r, null, 2));
+          await writeJson(r, 2);
           return;
         }
         for (const res of r.results) {
@@ -5915,7 +6059,7 @@ fleetCommand
       if (error instanceof ApiError) spinner.fail(error.message);
       else {
         spinner.fail("Enforcement failed");
-        console.log(chalk.red(`  ${(error as Error).message}`));
+        console.error(chalk.red(`  ${(error as Error).message}`));
       }
       process.exit(1);
     }
@@ -6112,7 +6256,7 @@ Examples:
         if (id) {
           const r = await reviewRuleset(id, { dryRun, remove });
           if (json) {
-            console.log(JSON.stringify(r, null, 2));
+            await writeJson(r, 2);
             return;
           }
           spinner?.stop();
@@ -6163,7 +6307,7 @@ Examples:
           remove,
         });
         if (json) {
-          console.log(JSON.stringify(r, null, 2));
+          await writeJson(r, 2);
           if (r.results.some((x) => x.error)) process.exitCode = 1;
           return;
         }
@@ -6274,14 +6418,17 @@ fleetCommand
   .option("--prefix <prefix>", "Filter by id prefix (with --all), e.g. nm000 / on")
   .option("--enforce", "After a dataset goes green, run enforce (dry-run unless --apply)")
   .option("--apply", "With --enforce, actually apply the ruleset (default is a dry run)")
-  .option("--force", "Override the live-dataset guard (nm000103-107)")
+  .option(
+    "--force",
+    "Also act on nm000103 to nm000107 and on a repository that already has its branch ruleset, the --enforce --apply step included (skipped or refused otherwise)",
+  )
   .option("--limit <n>", "Max repos for --all/--prefix (default 25)", "25")
   .option("--json", "Output raw JSON")
   .action(async (datasetId, options) => {
     if (!requireAuth()) return;
     const isBulk = Boolean(options.all || (!datasetId && options.prefix));
     if (!datasetId && !isBulk) {
-      console.log(chalk.red("Error: provide a dataset-id, or --all/--prefix"));
+      console.error(chalk.red("Error: provide a dataset-id, or --all/--prefix"));
       process.exit(1);
     }
 
@@ -6362,7 +6509,7 @@ fleetCommand
           if (!doApply) {
             sp.succeed(`${id}: green (would lock; pass --apply)`);
           } else {
-            const en = await enforceDataset(id, false);
+            const en = await enforceDataset(id, false, options.force === true);
             if (en.result?.steps?.branch_ruleset?.status === "ok") {
               sp.succeed(`${id}: LOCKED`);
               tally.locked++;
@@ -6385,7 +6532,7 @@ fleetCommand
             }
             tally.green++;
             if (doApply) {
-              const en = await enforceDataset(id, false);
+              const en = await enforceDataset(id, false, options.force === true);
               if (en.result?.steps?.branch_ruleset?.status === "ok") tally.locked++;
             }
           } catch {
@@ -6397,7 +6544,7 @@ fleetCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify({ tally, raw }, null, 2));
+      await writeJson({ tally, raw }, 2);
       return;
     }
     console.log();
@@ -6424,7 +6571,7 @@ reworkAnnexCommand
   .option("--keep-clones", "Do not delete each clone after its dataset is done")
   .option("--concurrency <n>", "Parallel GitHub reads during the scan (default 4)", "4")
   .option("--json <path>", "Write the full report as JSON")
-  .option("--force", "Include the live datasets (nm000103-107)")
+  .option("--force", "Act on nm000103 to nm000107 too (refused otherwise)")
   .option(YES_OPTION, YES_DESCRIPTION)
   .option(NO_OPTION, NO_DESCRIPTION)
   .addHelpText(
@@ -6482,7 +6629,7 @@ Examples:
 
       const limit = options.limit ? Number.parseInt(options.limit, 10) : undefined;
       if (options.limit && (!Number.isFinite(limit) || (limit ?? 0) <= 0)) {
-        console.log(chalk.red(`Error: --limit must be a positive number (got ${options.limit})`));
+        console.error(chalk.red(`Error: --limit must be a positive number (got ${options.limit})`));
         process.exit(1);
       }
       const concurrency = Number.parseInt(options.concurrency, 10) || 4;
@@ -6491,7 +6638,7 @@ Examples:
       try {
         reader = await createGitHubReader();
       } catch (error) {
-        console.log(chalk.red(errorDetail(error)));
+        console.error(chalk.red(errorDetail(error)));
         process.exit(1);
       }
 
@@ -6539,7 +6686,7 @@ Examples:
       // pushes straight to GitHub -- so this is the only fence there is.
       const live = targets.filter((id) => CLI_LIVE_DATASETS.has(id));
       if (live.length > 0 && !options.force) {
-        console.log(
+        console.error(
           chalk.red(
             `Refusing to touch live dataset(s): ${live.join(", ")}. These hold real data and are not to be modified during development (AGENTS.md). Pass --force if that is genuinely what you mean.`,
           ),
@@ -6640,9 +6787,9 @@ Examples:
         );
       }
       if (summary.failed.length > 0) {
-        console.log(chalk.red(`  unreadable          ${summary.failed.length}`));
+        console.error(chalk.red(`  unreadable          ${summary.failed.length}`));
         for (const f of summary.failed.slice(0, 5)) {
-          console.log(chalk.dim(`    ${f.datasetId}: ${f.error}`));
+          console.error(chalk.dim(`    ${f.datasetId}: ${f.error}`));
         }
       }
       console.log();
@@ -6732,7 +6879,7 @@ Examples:
           const { GitHubReadError } = await import("../lib/fleet-annex-policy.js");
           if (error instanceof GitHubReadError && error.fatal) {
             console.log();
-            console.log(
+            console.error(
               chalk.red(
                 `Stopped at ${datasetId} (${error.message}). ${index - 1} dataset(s) were already acted on; their outcomes follow.`,
               ),
@@ -6816,7 +6963,7 @@ reworkAnnexCommand
   .option("--dir <path>", "Where clones go while a dataset is being repaired (default: a temp dir)")
   .option("--concurrency <n>", "Datasets in flight at once (default 4)", "4")
   .option("--json <path>", "Write the full report as JSON")
-  .option("--force", "Include the live datasets (nm000103-107)")
+  .option("--force", "Act on nm000103 to nm000107 too (skipped otherwise)")
   .option("-y, --yes", "Skip confirmation and proceed")
   .addHelpText(
     "after",
@@ -6965,7 +7112,7 @@ reworkAnnexCommand
   .option("--concurrency <n>", "Copies in flight per dataset (default 8)", "8")
   .option("--dir <path>", "Where clones go while a dataset is worked on (default: a temp dir)")
   .option("--json <path>", "Write the full report as JSON")
-  .option("--force", "Include the live datasets (nm000103-107)")
+  .option("--force", "Act on nm000103 to nm000107 too (refused otherwise)")
   .option("-y, --yes", "Skip confirmation and proceed")
   .addHelpText(
     "after",
@@ -7079,13 +7226,13 @@ Examples:
 
     const targets = datasetIds;
     if (targets.length === 0) {
-      console.log(chalk.yellow("Name the datasets to act on."));
+      console.error(chalk.yellow("Name the datasets to act on."));
       return;
     }
     const live = targets.filter((id) => CLI_LIVE_DATASETS.has(id));
     if (live.length > 0 && !options.force) {
-      console.log(chalk.red(`Refusing to touch live dataset(s): ${live.join(", ")}`));
-      console.log(chalk.dim("  --force to override."));
+      console.error(chalk.red(`Refusing to touch live dataset(s): ${live.join(", ")}`));
+      console.error(chalk.dim("  --force to override."));
       process.exit(1);
     }
 
@@ -7107,7 +7254,9 @@ Examples:
     if (options.limit !== undefined) {
       limit = Number(options.limit);
       if (!Number.isInteger(limit) || limit < 1) {
-        console.log(chalk.red(`Error: --limit must be a positive integer (got ${options.limit})`));
+        console.error(
+          chalk.red(`Error: --limit must be a positive integer (got ${options.limit})`),
+        );
         process.exit(1);
       }
     }
@@ -7186,35 +7335,35 @@ Examples:
       );
     }
     if (locksLeft.length > 0) {
-      console.log(
+      console.error(
         chalk.red(
           `\n  ${locksLeft.length} recovery lock(s) could NOT be removed. The next recovery of each dataset refuses until its lock is removed:`,
         ),
       );
       for (const left of locksLeft) {
-        console.log(chalk.red(`    ${left.datasetId}  (${left.detail})`));
-        console.log(chalk.red(`      ${left.remove}`));
+        console.error(chalk.red(`    ${left.datasetId}  (${left.detail})`));
+        console.error(chalk.red(`      ${left.remove}`));
       }
     }
     if (leftInBucket.length > 0) {
       // Loud, and with the command to fix it. These objects carry a real key's
       // name at its declared size, so the next `key-registration --apply` would
       // advertise content that is not the content (ADR 0063).
-      console.log(
+      console.error(
         chalk.red(
           `\n  ${leftInBucket.length} object(s) FAILED verification and could not be deleted.`,
         ),
       );
-      console.log(
+      console.error(
         chalk.red("  They will be advertised as real content by the next registration sweep."),
       );
       for (const { datasetId, key } of leftInBucket.slice(0, 20)) {
-        console.log(chalk.red(`    ${datasetId}  ${key}`));
+        console.error(chalk.red(`    ${datasetId}  ${key}`));
       }
       if (leftInBucket.length > 20) {
-        console.log(chalk.red(`    ... and ${leftInBucket.length - 20} more (see --json)`));
+        console.error(chalk.red(`    ... and ${leftInBucket.length - 20} more (see --json)`));
       }
-      console.log(
+      console.error(
         chalk.dim("  Remove each with: aws s3api delete-object --bucket nemar --key ..."),
       );
     }
@@ -7352,7 +7501,7 @@ reindexCommand
           const ok = result.enrichment.status !== "failed" && result.sync.status !== "failed";
           if (options.json) {
             spinner.stop();
-            console.log(JSON.stringify(result, null, 2));
+            await writeJson(result, 2);
             if (!ok) process.exit(1);
             return;
           }
@@ -7418,7 +7567,7 @@ reindexCommand
         }
         if (options.json) {
           spinner.stop();
-          console.log(JSON.stringify(response, null, 2));
+          await writeJson(response, 2);
           return;
         }
         spinner.succeed(`${response.total} datasets match filter=${filter} (dry run, no changes)`);
@@ -7489,19 +7638,16 @@ reindexCommand
       const failed = results.length - okCount;
 
       if (options.json) {
-        console.log(
-          JSON.stringify(
-            {
-              filter,
-              total: results.length,
-              results,
-              llm_usage_total: usageTotal,
-              elapsed_ms: elapsedMs,
-              ...(stopped && { error: stopped.error, resume_after: stopped.resumeAfter }),
-            },
-            null,
-            2,
-          ),
+        await writeJson(
+          {
+            filter,
+            total: results.length,
+            results,
+            llm_usage_total: usageTotal,
+            elapsed_ms: elapsedMs,
+            ...(stopped && { error: stopped.error, resume_after: stopped.resumeAfter }),
+          },
+          2,
         );
         if (stopped || failed > 0) process.exit(1);
         return;
@@ -7627,7 +7773,7 @@ const availabilityReportCommand = addApplyOption(
         );
 
         if (options.json) {
-          console.log(JSON.stringify(result, null, 2));
+          await writeJson(result, 2);
           return;
         }
 
@@ -7700,7 +7846,7 @@ const availabilityReportCommand = addApplyOption(
           process.exit(1);
         }
         if (options.json) {
-          console.log(JSON.stringify({ ...totals, remaining }, null, 2));
+          await writeJson({ ...totals, remaining }, 2);
         } else {
           console.log(
             chalk.cyan(
@@ -7720,7 +7866,7 @@ const availabilityReportCommand = addApplyOption(
           spinner.succeed(
             `Cleared ${r.reset} stamped row(s); eligible datasets are candidates again`,
           );
-          if (options.json) console.log(JSON.stringify(r, null, 2));
+          if (options.json) await writeJson(r, 2);
         } catch (err) {
           spinner.fail("Reset failed");
           console.error(chalk.red(errorDetail(err)));
@@ -7778,7 +7924,7 @@ const availabilityReportCommand = addApplyOption(
       }
 
       if (options.json) {
-        console.log(JSON.stringify({ ...totals, batches: batch, remaining }, null, 2));
+        await writeJson({ ...totals, batches: batch, remaining }, 2);
       } else {
         console.log();
         if (remaining === null) {
@@ -7874,7 +8020,7 @@ hedSweepCommand
           spinner.succeed(
             `Cleared ${r.reset} probed HED row(s); eligible datasets are candidates again`,
           );
-          if (options.json) console.log(JSON.stringify(r, null, 2));
+          if (options.json) await writeJson(r, 2);
         } catch (err) {
           spinner.fail("Reset failed");
           console.error(chalk.red(errorDetail(err)));
@@ -7912,7 +8058,7 @@ hedSweepCommand
       );
 
       if (options.json) {
-        console.log(JSON.stringify({ ...totals, batches: batch, remaining }, null, 2));
+        await writeJson({ ...totals, batches: batch, remaining }, 2);
       } else {
         console.log();
         if (remaining === null) {
@@ -7956,7 +8102,7 @@ recordingStatsSweepCommand
           spinner.succeed(
             `Cleared ${r.reset} stamped recording-stats row(s); eligible datasets are candidates again`,
           );
-          if (options.json) console.log(JSON.stringify(r, null, 2));
+          if (options.json) await writeJson(r, 2);
         } catch (err) {
           spinner.fail("Reset failed");
           console.error(chalk.red(errorDetail(err)));
@@ -7994,7 +8140,7 @@ recordingStatsSweepCommand
         );
 
       if (options.json) {
-        console.log(JSON.stringify({ ...totals, batches: batch, remaining }, null, 2));
+        await writeJson({ ...totals, batches: batch, remaining }, 2);
       } else {
         console.log();
         if (remaining === null) {
@@ -8038,7 +8184,7 @@ signalDefaultsSweepCommand
           spinner.succeed(
             `Cleared ${r.reset} stamped signal-defaults row(s); eligible datasets are candidates again`,
           );
-          if (options.json) console.log(JSON.stringify(r, null, 2));
+          if (options.json) await writeJson(r, 2);
         } catch (err) {
           spinner.fail("Reset failed");
           console.error(chalk.red(errorDetail(err)));
@@ -8076,7 +8222,7 @@ signalDefaultsSweepCommand
         );
 
       if (options.json) {
-        console.log(JSON.stringify({ ...totals, batches: batch, remaining }, null, 2));
+        await writeJson({ ...totals, batches: batch, remaining }, 2);
       } else {
         console.log();
         if (remaining === null) {
@@ -8225,7 +8371,7 @@ dataIntegritySweepCommand
           spinner.succeed(
             `Cleared ${r.reset} audited row(s); eligible datasets are candidates again`,
           );
-          if (options.json) console.log(JSON.stringify(r, null, 2));
+          if (options.json) await writeJson(r, 2);
         } catch (err) {
           spinner.fail("Reset failed");
           console.error(chalk.red(errorDetail(err)));
@@ -8291,7 +8437,7 @@ dataIntegritySweepCommand
       const { batches, totals, remaining } = loopResult;
 
       if (options.json) {
-        console.log(JSON.stringify({ ...totals, batches, remaining }, null, 2));
+        await writeJson({ ...totals, batches, remaining }, 2);
       } else {
         console.log();
         if (remaining === null) {
@@ -8351,7 +8497,7 @@ zarrFidelitySweepCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
     } else {
       console.log();
       console.log(
@@ -8498,21 +8644,18 @@ addApplyOption(upstreamBackfillCommand, "Write the results; without it nothing i
       const resumeCursor = done ? null : (cursor ?? null);
 
       if (options.json) {
-        console.log(
-          JSON.stringify(
-            {
-              execute,
-              done,
-              failure,
-              suspect_credential: suspectCredential,
-              ...total,
-              errors,
-              next_cursor: resumeCursor,
-              counts: last?.counts ?? null,
-            },
-            null,
-            2,
-          ),
+        await writeJson(
+          {
+            execute,
+            done,
+            failure,
+            suspect_credential: suspectCredential,
+            ...total,
+            errors,
+            next_cursor: resumeCursor,
+            counts: last?.counts ?? null,
+          },
+          2,
         );
       } else {
         if (failure) console.error(chalk.red(`Stopped: ${failure}`));
@@ -8606,7 +8749,7 @@ anonymitySweepCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
     } else {
       console.log();
       console.log(
@@ -8699,7 +8842,7 @@ datasetDoctorCommand
       const res = await doctorScan({ check: options.check, datasetId });
       spinner.stop();
       if (options.json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       const total = printScanResults(res);
@@ -8748,7 +8891,7 @@ addApplyOption(
           const res = await doctorFix({ check, datasetId, dryRun: true });
           spinner.stop();
           if (options.json) {
-            console.log(JSON.stringify(res, null, 2));
+            await writeJson(res, 2);
             return;
           }
           console.log(`Would fix ${res.would_fix} finding(s) for ${chalk.bold(check)}:`);
@@ -8778,18 +8921,31 @@ addApplyOption(
         const scan = await doctorScan({ check, datasetId });
         findings = scan.results[check]?.findings ?? [];
       } catch (err) {
-        spinner.fail("Doctor scan failed");
-        console.error(chalk.red(errorDetail(err)));
+        const message = errorDetail(err);
+        if (options.json) {
+          spinner.stop();
+          await writeJson({ error: message }, 2);
+        } else {
+          spinner.fail("Doctor scan failed");
+          console.error(chalk.red(message));
+        }
         process.exit(1);
         return;
       }
       if (findings.length === 0) {
         spinner.succeed(`${check}: nothing to fix`);
-        if (options.json) console.log(JSON.stringify({ check, total: 0, results: [] }, null, 2));
+        if (options.json) {
+          await writeJson(
+            { check, total: 0, fixed: 0, skipped: 0, failed: 0, resolved: 0, results: [] },
+            2,
+          );
+        }
         return;
       }
       spinner.stop();
-      console.log(`${chalk.bold(check)}: ${findings.length} finding(s) to fix`);
+      if (!options.json) {
+        console.log(`${chalk.bold(check)}: ${findings.length} finding(s) to fix`);
+      }
 
       const datasetIds = [...new Set(findings.map((f) => f.dataset_id))];
       spinner.start();
@@ -8806,17 +8962,21 @@ addApplyOption(
         {
           onDataset: (id, perDataset) => {
             spinner.stop();
-            if (perDataset.length === 0) {
-              console.log(`  resolved ${id}: healed between the scan and its fix turn`);
-            }
-            for (const r of perDataset) {
-              const label = `${r.dataset_id}${r.version ? `@v${r.version}` : ""}`;
-              if (r.status === "fixed") {
-                console.log(`  ${chalk.green("fixed")}   ${label}`);
-              } else if (r.status === "skipped") {
-                console.log(`  skipped ${label}: ${r.message ?? "already healthy"}`);
-              } else {
-                console.log(`  ${chalk.red("FAILED")}  ${label}: ${r.message ?? "unknown error"}`);
+            if (!options.json) {
+              if (perDataset.length === 0) {
+                console.log(`  resolved ${id}: healed between the scan and its fix turn`);
+              }
+              for (const r of perDataset) {
+                const label = `${r.dataset_id}${r.version ? `@v${r.version}` : ""}`;
+                if (r.status === "fixed") {
+                  console.log(`  ${chalk.green("fixed")}   ${label}`);
+                } else if (r.status === "skipped") {
+                  console.log(`  skipped ${label}: ${r.message ?? "already healthy"}`);
+                } else {
+                  console.log(
+                    `  ${chalk.red("FAILED")}  ${label}: ${r.message ?? "unknown error"}`,
+                  );
+                }
               }
             }
             spinner.start();
@@ -8826,7 +8986,7 @@ addApplyOption(
       spinner.stop();
 
       if (options.json) {
-        console.log(JSON.stringify({ check, total: findings.length, ...totals, results }, null, 2));
+        await writeJson({ check, total: findings.length, ...totals, results }, 2);
       } else {
         const resolvedNote = totals.resolved > 0 ? `, ${totals.resolved} already resolved` : "";
         console.log(
@@ -8929,7 +9089,7 @@ adminUsersCommand
       if (present === 0) {
         // Every lookup answered 404: the API is almost certainly the wrong one, not a
         // deployment that lacks every operational account.
-        console.log(chalk.red("\nNo operational account found; check the API URL."));
+        console.error(chalk.red("\nNo operational account found; check the API URL."));
         process.exitCode = 1;
         return;
       }
@@ -8949,6 +9109,7 @@ adminUsersCommand
         ),
       );
       // A mismatch is a real finding: exit 1, through exitCode so the output still flushes.
+      // stdout report: a non-zero exit here signals findings
       process.exitCode = 1;
     } catch (err) {
       spinner.fail("Account kind check failed");
@@ -8985,7 +9146,7 @@ a public one only pays one catalog read on its next request. Exits 1 when the pu
       return;
     }
     if (options.json) {
-      console.log(JSON.stringify(result, null, 2));
+      await writeJson(result, 2);
       return;
     }
     const outcome = result.gate_purge;
@@ -9160,18 +9321,18 @@ emailPrefsCommand
 
         if (Object.values(chosen).every((value) => value === undefined)) {
           console.error(chalk.red("No preferences specified."));
-          console.log("  --user-approval <bool>        User approval notifications");
-          console.log("  --publication-request <bool>   Publication request notifications");
-          console.log("  --news <bool>                  News emails");
-          console.log("  --rfcs <bool>                  Requests-for-comments emails");
-          console.log("  --maintenance <bool>           Maintenance emails");
-          console.log("  --dataset-anonymity <bool>     Anonymity sweep findings");
-          console.log("  --identifier-sweep <bool>      Identifier sweep weekly report");
-          console.log("  --support-tickets <bool>       Support ticket notifications");
-          console.log("  --compute-requests <bool>      Compute access request notifications");
-          console.log("  --storage-alerts <bool>        Storage policy alerts");
-          console.log("  --mesh-alerts <bool>           MeSH mirror alerts");
-          console.log("  --all <bool>                   All notifications");
+          console.error("  --user-approval <bool>        User approval notifications");
+          console.error("  --publication-request <bool>   Publication request notifications");
+          console.error("  --news <bool>                  News emails");
+          console.error("  --rfcs <bool>                  Requests-for-comments emails");
+          console.error("  --maintenance <bool>           Maintenance emails");
+          console.error("  --dataset-anonymity <bool>     Anonymity sweep findings");
+          console.error("  --identifier-sweep <bool>      Identifier sweep weekly report");
+          console.error("  --support-tickets <bool>       Support ticket notifications");
+          console.error("  --compute-requests <bool>      Compute access request notifications");
+          console.error("  --storage-alerts <bool>        Storage policy alerts");
+          console.error("  --mesh-alerts <bool>           MeSH mirror alerts");
+          console.error("  --all <bool>                   All notifications");
           process.exit(1);
         }
 
@@ -9559,7 +9720,7 @@ adminCommand
         try {
           const status = await getBroadcastStatus(id);
           if (options.json) {
-            console.log(JSON.stringify(status, null, 2));
+            await writeJson(status, 2);
             return;
           }
           spinner?.stop();
@@ -9691,7 +9852,7 @@ adminCommand
       console.log(chalk.bold("Email preview:"));
       console.log(`  To: ${chalk.cyan(target)}`);
       if (isRecall) {
-        console.log(
+        console.error(
           chalk.red.bold(
             "  RECALL: reaches every account in this group, ignores email preferences, cannot be unsubscribed from.",
           ),
@@ -9746,7 +9907,7 @@ adminCommand
               `Email send: ${result.recipient_count} delivered, ${result.failure_count} failed`,
             );
             for (const email of result.failed_recipients) {
-              console.log(chalk.red(`  Failed: ${email}`));
+              console.error(chalk.red(`  Failed: ${email}`));
             }
           } else {
             const label = options.user
@@ -9908,12 +10069,9 @@ addApplyOption(
       if (options.json) {
         // Re-emit with the same totals so the JSON consumer (cron workflow)
         // doesn't have to re-aggregate.
-        console.log(
-          JSON.stringify(
-            filterLabel ? { ...report, versions: rows, totals: recomputeTotals(rows) } : report,
-            null,
-            2,
-          ),
+        await writeJson(
+          filterLabel ? { ...report, versions: rows, totals: recomputeTotals(rows) } : report,
+          2,
         );
         return;
       }
@@ -9941,7 +10099,7 @@ addApplyOption(
           `${chalk.red.bold(`corrupt=${totals.corrupt ?? 0}`)}  ${chalk.red(`error=${totals.error}`)}`,
       );
       if ((totals.corrupt ?? 0) > 0) {
-        console.log(
+        console.error(
           chalk.red(
             `  ${totals.corrupt} corrupt summary.json (unparseable JSON): --apply does not dispatch these, a re-run will not clear them; investigate the writer.`,
           ),
@@ -10137,13 +10295,7 @@ importIssueTriageCommand
       if (options.json) {
         // A scripted caller must still get parseable stdout on the interesting
         // outcome; without this the --json contract holds only on success.
-        console.log(
-          JSON.stringify(
-            err instanceof ApiError ? (err.rawBody ?? { errors }) : { errors },
-            null,
-            2,
-          ),
-        );
+        await writeJson(err instanceof ApiError ? (err.rawBody ?? { errors }) : { errors }, 2);
       } else {
         for (const e of errors) {
           console.error(
@@ -10162,7 +10314,7 @@ importIssueTriageCommand
     if (res.errors.length > 0) process.exitCode = 1;
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
 
@@ -10361,13 +10513,7 @@ importCoverageCommand
       const details = err instanceof ApiError ? err.details : undefined;
       const errors = isCoverageErrorList(details) ? details.errors : [];
       if (options.json) {
-        console.log(
-          JSON.stringify(
-            err instanceof ApiError ? (err.rawBody ?? { errors }) : { errors },
-            null,
-            2,
-          ),
-        );
+        await writeJson(err instanceof ApiError ? (err.rawBody ?? { errors }) : { errors }, 2);
       } else {
         for (const e of errors) {
           console.error(`${chalk.red("ERROR".padEnd(12))} ${e.stage}: ${e.error}`);
@@ -10388,7 +10534,7 @@ importCoverageCommand
     if (process.exitCode !== 0) markReportedExit();
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
 
@@ -10571,7 +10717,7 @@ importWeeklyCommand
     if (process.exitCode !== 0) markReportedExit();
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
 
@@ -10831,7 +10977,7 @@ backfillUsernamesCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
 
@@ -10954,7 +11100,7 @@ duplicatesCommand
         const res = await clearIdentityConflict(id);
         spinner.stop();
         if (options.json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         console.log(
@@ -10989,7 +11135,7 @@ duplicatesCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify(report, null, 2));
+      await writeJson(report, 2);
       return;
     }
 
@@ -11028,6 +11174,7 @@ duplicatesCommand
     );
     // Exit non-zero so a scheduled run surfaces a duplicate instead of
     // scrolling past as a successful command.
+    // stdout report: a non-zero exit here signals findings
     process.exitCode = 1;
   });
 
@@ -11042,7 +11189,7 @@ adminUsersCommand.addCommand(duplicatesCommand);
  * `nemar admin users collaborations USERNAME` reads GitHub for every dataset the account is a
  * collaborator of (through `POST /admin/collaborators/reconcile`) and prints what it shows.
  *
- * A dry run by default. `--apply` stamps the states; `--reinvite` alone only says what would be
+ * A dry run by default. `--apply` stamps states and updates GitHub roles; `--reinvite` alone only says what would be
  * renewed; `--reinvite --apply` re-creates the `expired` and `absent` invitations, each of which
  * makes GitHub mail the invitee, at most the server's renewal cap per call. The scope is always the
  * one named account, never a predicate over accounts.
@@ -11069,29 +11216,29 @@ const collaborationsCommand = new Command("collaborations")
   .option("--json", "Output the server's answer as JSON instead of the table");
 addApplyOption(
   collaborationsCommand,
-  "Record the state GitHub shows for every collaborator of the datasets read; with --reinvite, also re-invite this account (GitHub mails it)",
+  "Record grant states and update this account's GitHub role on eligible dataset repositories; with --reinvite, also renew invitations (GitHub mails the account)",
 );
 collaborationsCommand.addHelpText(
   "after",
   `
 A dry run is the default: without --apply nothing is written and nothing is sent.
 
-  (no flag)            read GitHub and print each grant's state; writes nothing
-  --apply              also record the state GitHub shows, for every
-                       collaborator of each dataset read
+  (no flag)            show grant states and planned GitHub role changes
+  --apply              record grant states and update this account's GitHub
+                       role on eligible dataset repositories
   --reinvite           print what would be re-invited; sends nothing
   --reinvite --apply   re-invite this account's expired and absent grants;
                        GitHub mails the account once per invitation
 
 Datasets are read in dataset id order, --limit per call. While 'remaining' is
 above zero the command prints the next one to run, with --after; the pass is
-over when it prints none.
+over when it prints none. A full --apply pass for the account covers any
+owed direct role changes in the selected scope.
 
 The exit code speaks for this batch only: 0 when nothing remains after it,
 every repository it read could be read, and every grant is settled (nothing
-left to send). Datasets an earlier batch could not read are named in that
-batch's output, to repair with --dataset. A plain read without --reinvite
-reports states; its exit code does not judge them.
+left to send). The next batch retries transient GitHub failures. For a
+repository whose read failed permanently, repair it and rerun with --dataset.
 
 Examples:
   $ nemar admin users collaborations lovelace
@@ -11130,7 +11277,7 @@ function printCollaborations(res: CollaboratorReconcileResponse, next: string | 
       chalk.yellow(
         res.reinvite
           ? "DRY RUN: nothing was written and no invitation was sent. Add --apply to send them."
-          : "DRY RUN: nothing was written. Add --apply to record the states.",
+          : "DRY RUN: nothing was written. Add --apply to record states and apply eligible role changes.",
       ),
     );
   }
@@ -11165,16 +11312,30 @@ function printCollaborations(res: CollaboratorReconcileResponse, next: string | 
     : `would_renew=${res.would_renew}`;
   console.log(chalk.cyan(`${renewal} remaining=${res.remaining} stopped=${res.stopped ?? "none"}`));
   if (res.unavailable.length > 0) {
-    console.log(
-      chalk.red(`GitHub could not be read for: ${res.unavailable.join(", ")} (nothing recorded)`),
+    const unavailable = res.unavailable.map((id) => {
+      const reason = res.unavailable_reasons?.[id];
+      return reason ? `${id} (${reason})` : id;
+    });
+    console.error(
+      chalk.red(`GitHub could not be read for: ${unavailable.join(", ")} (nothing recorded)`),
     );
   }
-  if (res.accepted_without_push.count > 0) {
-    console.log(
-      chalk.yellow(
-        `Accepted without push access: ${res.accepted_without_push.dataset_ids.join(", ")}`,
-      ),
-    );
+  const demoteLabel = res.apply ? "demoted" : "would_demote";
+  const promoteLabel = res.apply ? "promoted" : "would_promote";
+  console.log(
+    chalk.cyan(
+      `${demoteLabel}=${res.demoted ?? 0} ${promoteLabel}=${res.promoted ?? 0} untouched=${res.untouched ?? 0} role_errors=${res.role_errors ?? 0}`,
+    ),
+  );
+  for (const { dataset_id, demoted, promoted } of res.role_changes ?? []) {
+    const changes = [];
+    if (demoted.length) changes.push(`${demoteLabel}=${demoted.join(",")}`);
+    if (promoted.length) changes.push(`${promoteLabel}=${promoted.join(",")}`);
+    console.log(`  ${dataset_id} ${changes.join(" ")}`);
+  }
+  const belowTier = res.accepted_below_tier ?? res.accepted_without_push;
+  if (belowTier?.count) {
+    console.log(chalk.yellow(`Accepted below tier: ${belowTier.dataset_ids.join(", ")}`));
   }
   if (res.stray_invitations > 0) {
     console.log(chalk.dim(`Invitations matching no collaborator record: ${res.stray_invitations}`));
@@ -11308,7 +11469,7 @@ collaborationsCommand.action(
       markReportedExit();
     }
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
     printCollaborations(res, nextCollaborationsCommand(username, options, limit, res));
@@ -11434,7 +11595,7 @@ iamCleanupCommand.action(
       try {
         const res = await resolveIamCleanup(id);
         if (options.json) {
-          console.log(JSON.stringify(res, null, 2));
+          await writeJson(res, 2);
           return;
         }
         console.log(chalk.green(`Resolved IAM cleanup record ${res.record.id}.`));
@@ -11453,7 +11614,7 @@ iamCleanupCommand.action(
     try {
       const res = await listIamCleanup({ all });
       if (options.json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       console.log();
@@ -11533,7 +11694,7 @@ function printNeurobagelRun(res: NeurobagelRunResult): void {
         : res.status === "store_unconfigured"
           ? "no NEUROBAGEL bucket is bound"
           : (res.error ?? "the run failed");
-    console.log(chalk.red(`status=${res.status}: ${why}`));
+    console.error(chalk.red(`status=${res.status}: ${why}`));
   }
   console.log(
     chalk.cyan(
@@ -11585,16 +11746,16 @@ function printNeurobagelRun(res: NeurobagelRunResult): void {
     );
   }
   if (res.index.contended) {
-    console.log(
+    console.error(
       chalk.red("  the index was replaced by another run during this one; re-run to settle it"),
     );
   }
   for (const problem of res.index.problems ?? []) {
-    console.log(chalk.red(`  index not written: ${problem}`));
+    console.error(chalk.red(`  index not written: ${problem}`));
   }
   for (const w of res.warnings) console.log(chalk.yellow(`  warning: ${w}`));
   if (res.anonymity_findings > 0) {
-    console.log(
+    console.error(
       chalk.red(
         `  ${res.anonymity_findings} dataset(s) were refused because their data says anonymous. They are in the audit log (neurobagel_anonymity_finding); nothing was filed or mailed.`,
       ),
@@ -11674,7 +11835,7 @@ addApplyOption(
         return;
       }
 
-      if (options.json) console.log(JSON.stringify(res, null, 2));
+      if (options.json) await writeJson(res, 2);
       else printNeurobagelRun(res);
 
       // Non-zero means the RUN was partial or uncertain, or that something needs a
@@ -11714,7 +11875,7 @@ neurobagelCommand
     }
 
     if (options.json) {
-      console.log(JSON.stringify(s, null, 2));
+      await writeJson(s, 2);
       return;
     }
 
@@ -11821,7 +11982,7 @@ neurobagelCommand
       return;
     }
 
-    if (options.json) console.log(JSON.stringify(res, null, 2));
+    if (options.json) await writeJson(res, 2);
     else {
       console.log();
       printNeurobagelVerification(res);

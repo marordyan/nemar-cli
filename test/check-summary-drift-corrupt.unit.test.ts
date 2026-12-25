@@ -258,14 +258,19 @@ describe("check-summary-drift: error kinds and the re-probe (#632)", () => {
     expect(minority.majority_permission).toBe("false");
   });
 
-  test("P1 fires only on a permission majority that the re-probe confirms", () => {
+  test("the drift check uses the production environment and confirms a permission majority", () => {
     const doc = parse(readFileSync(WORKFLOW, "utf8")) as {
       jobs: Record<
         string,
-        { "timeout-minutes"?: number; steps: (Step & { name: string; if?: string })[] }
+        {
+          environment?: string;
+          "timeout-minutes"?: number;
+          steps: (Step & { name: string; if?: string })[];
+        }
       >;
     };
-    const [job] = Object.values(doc.jobs);
+    const job = doc.jobs.check;
+    expect(job.environment).toBe("production");
     const step = (name: string) => {
       const found = job.steps.find((s) => s.name === name);
       expect(found, `no step ${name}`).toBeDefined();

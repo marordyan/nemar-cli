@@ -76,8 +76,8 @@ const ZENODO_BY_KEY = "datacite /dois/10.5281/zenodo.24539621";
 const count = (part: string) => standIn.requests.filter((k) => k.includes(part)).length;
 
 describe("resolver version", () => {
-  test("is 8", () => {
-    expect(RESOLVER_VERSION).toBe("license-lineage/8");
+  test("is 9", () => {
+    expect(RESOLVER_VERSION).toBe("license-lineage/9");
   });
 });
 

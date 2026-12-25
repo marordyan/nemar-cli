@@ -63,7 +63,6 @@ function setup(options: { failure?: (m: BindingMessage) => unknown; db?: Databas
     DB: realD1(db),
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
     FROM_EMAIL: "NEMAR Staging <noreply@staging.nemar.test>",
     ANALYTICS_ERRORS: errors.binding,

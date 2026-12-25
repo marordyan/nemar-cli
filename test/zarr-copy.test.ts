@@ -1,5 +1,5 @@
 /**
- * The downloaded copy as a source (epic #20, phase 4.1, ADR 0185 decision 7): which version is
+ * The downloaded copy as a source (epic #20, phase 4.1, ADR 0196 decision 7): which version is
  * read, what its manifest covers, the re-check after a read, and the file-backed fetcher. Every
  * copy is made by the real downloader from a real S3 stand-in; where a state the downloader
  * cannot be driven into is needed, the manifest it wrote is rewritten.

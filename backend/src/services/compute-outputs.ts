@@ -17,8 +17,13 @@
  *     share and the platform's total (`results_quota_exceeded`): the two sums are read INSIDE the
  *     statement that writes, so two jobs racing for the last bytes cannot both win. (Reading a sum in
  *     one query and writing in another is the mistake that statement exists to prevent.) A job with no
- *     account has no person's share, and the platform total still applies. The quota counts a job's bytes
- *     until its results have expired (the job ended longer ago than the policy's results retention).
+ *     account has no person's share. The quota counts a job's bytes until its results have expired
+ *     (the job ended longer ago than the policy's results retention).
+ *
+ *     FIRST-PARTY JOBS ARE ACCOUNTED, NEVER CAPPED (The compute gateway records every tenant job and
+ *     keeps the ledger in Expanse service units, amendment of 2026-12-16): a job whose row says
+ *     `source = 'pipeline'` claims its bytes like any other and is held to neither sum. Its bytes are
+ *     in neither sum that holds another job. Every file-count, per-file and per-job limit still applies.
  * `limits.max_total_bytes` of the launch specification bounds the dataset selection and is NOT this
  * limit: the per-job results limit is the policy's own, and the two numbers are never one.
  *
@@ -64,6 +69,7 @@ import {
 } from "../../../shared/compute-recipes.js";
 import {
   COMPUTE_REFUSAL_STATUS,
+  type ComputeSource,
   TERMINAL_COMPUTE_STATES,
   resultRefusalOf,
 } from "../../../shared/compute-state.js";
@@ -89,6 +95,7 @@ import {
   derivativePublicPrefix,
   derivativeRecordsPrefix,
 } from "../../../shared/contract/derivatives.js";
+import { toSqlDatetime } from "../lib/sql-time.js";
 import type { Bindings } from "../types/bindings.js";
 import { isDerivativesPrivate } from "./bucket-policy.js";
 import { type ComputeJobRow, TERMINAL_STATES_SQL, getJob } from "./compute-jobs.js";
@@ -116,18 +123,28 @@ import { declaredKey, declaredText, firstIncomplete, readDeclared } from "./comp
 import { derivativeKeyProblem, getBucketPolicy, presignDerivativePut } from "./s3.js";
 
 /**
+ * NEMAR's own pipeline jobs are accounted for their result bytes and exempt from both storage quotas.
+ * Only `dispatchPipelineJob` writes this source. The claim reads it from the row inside the statement,
+ * so the request and its SQL binds cannot choose which quota rules apply.
+ */
+export const FIRST_PARTY_SOURCE = "pipeline" as const satisfies ComputeSource;
+
+/**
  * Claim the declared bytes: `?1` the job, `?2` the bytes the results bucket will hold (a direct product's files are
- * not among them), `?3` 1 to skip the quotas (the launcher's own
+ * not among them), `?3` 1 to skip the person's share (the launcher's own
  * files after a refusal), `?4` the window as a SQLite modifier (`-30 days`), `?5` the person's share,
  * `?6` the platform's total. ONE statement: the person's other unexpired totals and every other job's
  * unexpired totals are read inside it, so D1 serialises two claims and the second sees the first.
  * `meta.changes` is the winner test, and a refused claim writes nothing.
  *
  * `?3 = 1` (the launcher's follow-up, its own four files after a refusal) skips only the PERSON'S share:
- * those files are small and the person did not choose them. The platform's total is NEVER skipped
- * (round 1 of #2041): a follow-up claim is bytes in the bucket like any other, and a launcher that could
- * declare any size there would not be held to the platform's limit at all. Each launcher file is also
- * capped on its own (`launcherFileCap`).
+ * those files are small and the person did not choose them. The platform's total still applies to the
+ * follow-up. Each launcher file is also capped on its own (`launcherFileCap`).
+ *
+ * FIRST-PARTY JOBS ARE ACCOUNTED, NEVER CAPPED (The compute gateway records every tenant job and
+ * keeps the ledger in Expanse service units, amendment of 2026-12-16): a job whose row says
+ * `source = 'pipeline'` claims its bytes like any other and is held to neither sum. Its bytes are
+ * in neither sum that holds another job. Every file-count, per-file and per-job limit still applies.
  *
  * `?7` and `?8` are the LEASE a runner job's caller proved (ADR 0121, at most once acceptance): `?7` is 1 for
  * a job that is not a Tapis job and `?8` the lease id the route checked against the header; the row must
@@ -137,13 +154,21 @@ import { derivativeKeyProblem, getBucketPolicy, presignDerivativePut } from "./s
 export const CLAIM_RESULTS_BYTES_SQL = `UPDATE compute_jobs SET results_bytes = ?2
   WHERE id = ?1 AND results_bytes IS NULL AND outputs_completed_at IS NULL
     AND state NOT IN (${TERMINAL_STATES_SQL}) AND (?7 = 0 OR lease_id IS ?8)
-    AND (?3 = 1 OR account_id IS NULL OR (SELECT COALESCE(SUM(o.results_bytes), 0) FROM compute_jobs o
+    AND (compute_jobs.source = '${FIRST_PARTY_SOURCE}' OR (
+      (?3 = 1 OR account_id IS NULL OR (SELECT COALESCE(SUM(o.results_bytes), 0) FROM compute_jobs o
          WHERE o.account_id = compute_jobs.account_id AND o.id <> compute_jobs.id
-           AND o.results_bytes IS NOT NULL
+           AND o.results_bytes IS NOT NULL AND o.source <> '${FIRST_PARTY_SOURCE}'
            AND (o.ended_at IS NULL OR o.ended_at > datetime('now', ?4))) + ?2 <= ?5)
-    AND (SELECT COALESCE(SUM(o.results_bytes), 0) FROM compute_jobs o
-          WHERE o.id <> compute_jobs.id AND o.results_bytes IS NOT NULL
-            AND (o.ended_at IS NULL OR o.ended_at > datetime('now', ?4))) + ?2 <= ?6`;
+      AND (SELECT COALESCE(SUM(o.results_bytes), 0) FROM compute_jobs o
+           WHERE o.id <> compute_jobs.id AND o.results_bytes IS NOT NULL AND o.source <> '${FIRST_PARTY_SOURCE}'
+             AND (o.ended_at IS NULL OR o.ended_at > datetime('now', ?4))) + ?2 <= ?6))`;
+
+/** Report the unexpired bytes by source, with the same retention modifier as the claim at `?1`. */
+export const STORED_RESULTS_SQL = `SELECT
+    COALESCE(SUM(CASE WHEN source = '${FIRST_PARTY_SOURCE}' THEN results_bytes END), 0) AS first_party,
+    COALESCE(SUM(CASE WHEN source <> '${FIRST_PARTY_SOURCE}' THEN results_bytes END), 0) AS others
+  FROM compute_jobs
+  WHERE results_bytes IS NOT NULL AND (ended_at IS NULL OR ended_at > datetime('now', ?1))`;
 
 /**
  * A refusal records itself as the job's `failure_detail`, once: `?1` the job, `?2` the word, `?3` and `?4` the
@@ -344,9 +369,6 @@ async function decideProduct(
   return { product_location, product_records, product_rule: rule };
 }
 
-/** `YYYY-MM-DD HH:MM:SS`, the form SQLite's `datetime('now')` writes, of a time. */
-const sqliteTime = (when: Date): string => when.toISOString().slice(0, 19).replace("T", " ");
-
 export type OutputsResult =
   | { ok: true; status: 200; uploads: Upload[]; expires_at: string }
   | {
@@ -417,7 +439,7 @@ export async function handleOutputs(
   let maxJobBytes: number;
   try {
     policy = (await getPolicy(env.DB)).policy;
-    maxFiles = await resultMaxFilesFor(env.DB, job, policy.resultLimits.maxFiles);
+    maxFiles = await resultMaxFilesFor(env, job, policy.resultLimits.maxFiles);
     maxJobBytes = jobByteBound(policy.resultLimits.maxJobBytes, await jobSignalBytes(env.DB, job));
   } catch {
     return refuse("compute_disabled");
@@ -563,7 +585,7 @@ export async function handleOutputs(
     // The stamp is raised to the addresses' expiry BEFORE any is signed (card D2 decision 3): the store keys a
     // direct job only once no address it was handed can still write.
     if (publicOptions === null || !env.COMPUTE_RECORDS) return refuse("compute_disabled");
-    const until = sqliteTime(new Date(signedAt.getTime() + COMPUTE_UPLOAD_SECONDS * 1000));
+    const until = toSqlDatetime(signedAt.getTime() + COMPUTE_UPLOAD_SECONDS * 1000);
     const raised = await env.DB.prepare(RAISE_PRODUCT_SIGNED_SQL).bind(job.id, until).run();
     if ((raised.meta?.changes ?? 0) < 1) return refuse("bad_state");
   }
@@ -653,5 +675,5 @@ export async function outputsBodyCap(
   job: { id: string; source: string },
 ): Promise<number> {
   const { policy } = await getPolicy(env.DB);
-  return outputsBodyLimitBytes(await resultMaxFilesFor(env.DB, job, policy.resultLimits.maxFiles));
+  return outputsBodyLimitBytes(await resultMaxFilesFor(env, job, policy.resultLimits.maxFiles));
 }

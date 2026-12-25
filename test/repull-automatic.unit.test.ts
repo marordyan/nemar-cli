@@ -1,7 +1,7 @@
 /**
- * The unattended run's rules (`src/lib/repull/execute/automatic.ts`; epic #1046 phase 7, #1913;
- * ADR 0111, decision 6 and the Phase 7d amendment), each with a test that fails when its line is
- * changed:
+ * The unattended run's rules (`src/lib/repull/execute/automatic.ts`, “An upstream re-pull is a
+ * reviewed delta on a release branch”). Each property was mutated at the line that carries it and
+ * failed by a test below (audit of #2666). The grammar claim covers formatting and crash output.
  *  - the dispatch is exactly the nine keys the Worker's own builder writes, `repull_id` absent on
  *    a first dispatch, each of the shape the builder checks: a tenth key, a missing one, another
  *    type or another shape is `dispatch-invalid`, and no message carries a value;
@@ -9,7 +9,8 @@
  *  - the token on the command line, a CLI that is not the release the dispatch names, verbose or
  *    debug output, another kind of run or another dataset, and no App token each refuse, the token
  *    first;
- *  - every line the run prints has the fixed grammar, and a value off it is never printed;
+ *  - the line formatter rejects values outside its grammar, and the crash handler emits fixed
+ *    lines without the thrown message;
  *  - the automatic path takes only an executable plan of the current planner with zero
  *    unexplained paths, conflicts and corrections, each stated, and a copy of known size within the
  *    bound;
@@ -183,6 +184,26 @@ describe("the dispatch is the nine keys the Worker sends", () => {
     for (const notObject of [null, "x", 1, [sent()]]) {
       expect(refusalOf(() => parseDispatchPayload(notObject)).code).toBe("dispatch-invalid");
     }
+  });
+
+  test("an array is a malformed payload and an absent required field is a malformed key set", () => {
+    const { cli_version: _omitted, ...missingVersion } = sent();
+    for (const [payload, description] of [
+      [[sent()], "payload"],
+      [missingVersion, "set of keys"],
+    ] as const) {
+      const error = refusalOf(() => parseDispatchPayload(payload));
+      expect(error.code).toBe("dispatch-invalid");
+      expect(error.message).toStartWith(
+        `The dispatch's ${description} is not what the Worker sends`,
+      );
+    }
+  });
+
+  test("an upstream dataset ID with five digits is refused", () => {
+    const error = refusalOf(() => parseDispatchPayload({ ...sent(), upstream_ds: "ds09999" }));
+    expect(error.code).toBe("dispatch-invalid");
+    expect(error.message).toContain("upstream_ds");
   });
 
   test("every value the builder would refuse to send is refused here, naming no value", () => {
@@ -497,6 +518,19 @@ describe("a crash prints only the fixed lines", () => {
     // A run that exits without its result line after a stored report ends with that report too.
     const exited = await crash("process.exit(0);", 'sink.stored("finished");');
     expect(exited.lines.at(-1)).toBe("repull-auto: result phase=finished");
+  });
+
+  test("a crash supersedes an earlier result when the stored terminal phase differs", async () => {
+    const result = await crash(
+      THROW,
+      'sink.emit("result", { phase: "opened" }); sink.stored("failed", "head-unreadable");',
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr).toBe("");
+    expect(result.lines.slice(-2)).toEqual([
+      "repull-auto: report-stands phase=failed",
+      "repull-auto: result phase=failed code=head-unreadable",
+    ]);
   });
 
   test("a crash whose last lines cannot be written still exits 1, and prints nothing of its own", async () => {

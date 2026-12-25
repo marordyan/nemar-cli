@@ -46,6 +46,11 @@ export const storagePolicyRewriteResponseSchema = z.object({
    * private) in place of the exact ones, because they did not fit beside the dataset carve-outs.
    */
   closed: z.boolean(),
+  /**
+   * Whether the rewrite adds the static entry that keeps all of `prepublish/` private (ADR 0194),
+   * because the live policy lacks it. Absent from a Worker older than that entry.
+   */
+  adds_prepublish: z.boolean().optional(),
   /** The live policy's size in bytes (a bucket with no policy is refused, `no_bucket_policy`). */
   bytes_before: z.number().int().nonnegative(),
   /** The size in bytes of the policy the rewrite writes, or would write. */

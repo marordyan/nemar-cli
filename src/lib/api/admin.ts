@@ -98,7 +98,6 @@ import type {
   RfcWeekFacts,
   TicketWeekFacts,
 } from "../../../shared/contract/weekly-attention.js";
-import type { ScrubUncheckedRecording } from "../../../shared/import-scrub-unchecked.js";
 import type { LineageResult } from "../../../shared/license-lineage.js";
 import type { RepullWeekFacts } from "../../../shared/repull-observability.js";
 import type {
@@ -710,7 +709,11 @@ export interface DoiStepResult {
 export type VisibilityStepResult =
   | { status: "planned" }
   | { status: "ok" }
-  | { status: "failed"; stage: "not_found" | "no_repo" | "invalid_repo" | "github"; error: string }
+  | {
+      status: "failed";
+      stage: "not_found" | "no_repo" | "invalid_repo" | "not_promotable" | "github";
+      error: string;
+    }
   | { status: "failed"; stage: "s3"; error: string; githubReverted: boolean; revertError?: string }
   | {
       status: "failed";
@@ -813,6 +816,29 @@ export async function unpublishDataset(
   );
 }
 
+export interface DeleteVersionTagResponse {
+  dataset_id: string;
+  dry_run: boolean;
+  tags: { tag: string; commit: string | null; release_id: number | null }[];
+  archive: { key: string; present: boolean } | null;
+  stages?: Record<"release" | "tag" | "archive", "deleted" | "absent" | "failed" | "not_run">;
+  warning?: string;
+}
+
+export async function deleteVersionTag(
+  datasetId: string,
+  opts: { tag?: string; reason?: string; dryRun: boolean },
+): Promise<DeleteVersionTagResponse> {
+  return request<DeleteVersionTagResponse>(
+    `/admin/datasets/${encodeURIComponent(datasetId)}/version-tag/delete`,
+    {
+      method: "POST",
+      body: JSON.stringify({ tag: opts.tag, dry_run: opts.dryRun, reason: opts.reason }),
+    },
+    true,
+  );
+}
+
 /** Mirrors backend/src/services/public-gate.ts's GatePurgeOutcome. */
 export type GatePurgeOutcome =
   | { status: "purged"; attempts: number }
@@ -863,7 +889,7 @@ export interface ResetTestDatasetResponse {
   message: string;
   success: boolean;
   github_ssh_url: string;
-  steps: { s3_deleted: number; github_recreated: boolean; d1_cleaned: boolean };
+  steps: { s3_deleted: number; s3_failed?: number; github_recreated: boolean; d1_cleaned: boolean };
 }
 
 /**
@@ -1006,8 +1032,10 @@ export interface ImportJobRow {
   stage: string;
   status: string;
   last_error: string | null;
-  scrub_unchecked?: ScrubUncheckedRecording[] | null;
+  scrub_unchecked?: unknown;
   scrub_unchecked_total?: number | null;
+  scrub_unchecked_keys?: number | null;
+  scrub_unchecked_digest?: string | null;
   workflow_run_url: string | null;
   created_at: string;
   updated_at: string;
@@ -1585,9 +1613,14 @@ export interface EnforceResponse {
   };
 }
 
-export async function enforceDataset(datasetId: string, dryRun: boolean): Promise<EnforceResponse> {
+export async function enforceDataset(
+  datasetId: string,
+  dryRun: boolean,
+  force = false,
+): Promise<EnforceResponse> {
+  const qs = force ? "?force=true" : "";
   return request<EnforceResponse>(
-    `/admin/datasets/${datasetId}/enforce`,
+    `/admin/datasets/${datasetId}/enforce${qs}`,
     { method: "POST", body: JSON.stringify({ dry_run: dryRun }) },
     true,
   );
@@ -2718,10 +2751,9 @@ export async function clearIdentityConflict(id: number): Promise<ClearIdentityCo
 // ============================================================================
 
 /**
- * Read, and on command stamp or renew, one account's or one dataset's collaborator grants. Without
- * `apply` it is a dry run that writes nothing; `reinvite` sends invitations only together with
- * `apply`, and each one makes GitHub mail a person. The body is sent as given: no field is defaulted
- * here, so what the caller did not ask for is never asked for.
+ * Read one account's or one dataset's grants and plan role changes. With `apply`, record the grant
+ * states and update direct collaborator roles on eligible dataset repositories. `reinvite` and
+ * `apply` together also renew expired or absent invitations, which makes GitHub mail the invitee.
  */
 export async function reconcileCollaborators(
   body: CollaboratorReconcileRequest,

@@ -9,8 +9,7 @@
  *
  * What is a stand-in, and only at the boundary of a service this repository does not run: GitHub
  * (a `Bun.serve()` answering what the approval's gates read and recording every call, reached
- * through `NEMAR_GITHUB_API_URL`) and Resend (`withFakeResend`, which redirects api.resend.com to a
- * local server for the duration of each command). No NEMAR answer is ever canned, so a refusal a
+ * through `NEMAR_GITHUB_API_URL`) and the recording EMAIL binding (`withMailCapture`). No NEMAR answer is ever canned, so a refusal a
  * test sees is a refusal the Worker made.
  *
  * Usage, once per test file:
@@ -29,7 +28,7 @@
  *
  * Nothing here reaches a real user, host or credential: the keys are seeded into the in-memory
  * database, every depositor and administrator is an example.org address, and a mail sent by the
- * Worker lands in the stand-in, never at Resend.
+ * Worker lands in the binding recorder.
  */
 
 import type { Database } from "bun:sqlite";
@@ -38,16 +37,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
 import type { Bindings } from "../../backend/src/types/bindings";
+import {
+  CAPTURE_EMAIL,
+  type MailCaptureOptions,
+  type SentMail,
+  withMailCapture,
+} from "../../backend/test/helpers/cloudflare-email";
 import { freshDb, realD1 } from "../../backend/test/helpers/d1";
 import { SCREENED_HEAD, mainRefAnswer } from "../../backend/test/helpers/identifier-screen";
 import { seedUser } from "../../backend/test/helpers/publication-review";
 import { makePublicationReviewApp } from "../../backend/test/helpers/publication-review-app";
 import { type D1Hooks, hookedD1 } from "../../backend/test/helpers/publication-review-harness";
-import {
-  type CapturedEmail,
-  type FakeResendOptions,
-  withFakeResend,
-} from "../../backend/test/helpers/resend";
 import { assertLoopbackApi } from "./loopback-api";
 
 /** How long a command driven on a terminal may keep running once its driver has finished. */
@@ -133,8 +133,8 @@ export interface CliOptions {
   as?: string;
   /** Run with no account signed in. */
   signedOut?: boolean;
-  /** How the Resend stand-in answers for this run (a refusal, a lost answer). */
-  resend?: FakeResendOptions;
+  /** How the recording binding answers for this run (a refusal, a lost answer). */
+  mail?: MailCaptureOptions;
   /**
    * Point the command at another API address than the real backend's (`PublishCli.apiUrl`): how a
    * test runs it against a Worker of another version that sits in front of the real one
@@ -187,8 +187,8 @@ export interface PublishCli {
   dispatchTokenValues: string[];
   /** The command's configuration directory, where `--debug` writes its `logs/` (a test reads them back). */
   readonly configDir: string;
-  /** Every mail the Worker sent through Resend during a command; cleared in place by `reset()`. */
-  mail: CapturedEmail[];
+  /** Every mail the Worker sent through the binding during a command; cleared in place by `reset()`. */
+  mail: SentMail[];
   /** A fresh database, no accounts, and every knob above back at its default. Call it before each test. */
   reset(): void;
   /** Seed an account with `role` and an API key, and make it a signed-in account; returns its id. */
@@ -274,7 +274,7 @@ export function startPublishCli(): PublishCli {
   const requests: ApiCall[] = [];
   const posted: PublishCli["posted"] = [];
   const dispatchTokenValues: string[] = [];
-  const mail: CapturedEmail[] = [];
+  const mail: SentMail[] = [];
 
   const githubServer = Bun.serve({
     port: 0,
@@ -313,7 +313,7 @@ export function startPublishCli(): PublishCli {
       GITHUB_ADMIN_PAT: WORKER_GITHUB_TOKEN,
       PRESCREEN_CALLBACK_SECRET: CALLBACK_SECRET,
       API_BASE_URL: "https://api.test.nemar.org",
-      RESEND_API_KEY: "re_publish_cli_test",
+      EMAIL: CAPTURE_EMAIL,
       FROM_EMAIL: "NEMAR <noreply@nemar.org>",
       ...envOver,
     } as Bindings;
@@ -572,7 +572,7 @@ export function startPublishCli(): PublishCli {
       return h.user(username, "admin", key);
     },
     async cli(args, opts = {}) {
-      // `withFakeResend` swaps the process-wide fetch for the length of a run, so two runs at once
+      // `withMailCapture` swaps the process-wide fetch for the length of a run, so two runs at once
       // would restore each other's. A test that needs two commands awaits one before the other.
       if (running) throw new Error("h.cli() runs one command at a time");
       const as = opts.signedOut ? null : (opts.as ?? active);
@@ -582,7 +582,7 @@ export function startPublishCli(): PublishCli {
       writeConfig(as);
       running = true;
       try {
-        return await withFakeResend(async (calls) => {
+        return await withMailCapture(async (calls) => {
           try {
             const result = await run(args, opts);
             await app.settled();
@@ -590,7 +590,7 @@ export function startPublishCli(): PublishCli {
           } finally {
             mail.push(...calls);
           }
-        }, opts.resend);
+        }, opts.mail);
       } finally {
         running = false;
       }

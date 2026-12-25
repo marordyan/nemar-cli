@@ -23,11 +23,10 @@ export interface ArchiveSizeInput {
   totalFiles?: number | null;
 }
 
-export interface ArchiveSkipDecision {
-  skip: boolean;
-  /** Human-readable reason when skip is true; undefined otherwise. */
-  reason?: string;
-}
+/** A skip always says why. A build carries no reason. */
+export type ArchiveSkipDecision =
+  | { readonly skip: false }
+  | { readonly skip: true; readonly reason: string };
 
 /** Format bytes as a compact GiB string for the skip reason. The divisor is
  *  1024^3, so the unit is the binary gibibyte, never the decimal "GB". */
@@ -107,7 +106,7 @@ export function decideArchiveSweepOutcome(
 ): ArchiveSweepOutcome {
   const policy = shouldSkipArchive({ totalBytes: row.file_size, totalFiles: row.total_files });
   if (policy.skip) {
-    return { action: "skip", reason: policy.reason ?? "archive skipped (size policy)" };
+    return { action: "skip", reason: policy.reason };
   }
   if (s3Size > 0) {
     return { action: "ready", size: s3Size };

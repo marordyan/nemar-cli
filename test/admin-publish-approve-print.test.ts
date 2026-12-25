@@ -412,6 +412,89 @@ describe("runApproval against a Worker that answers with hostile text", () => {
     });
   }
 
+  test("how far a promotion is, and that a later pass looks for late files", async () => {
+    const page = (pass: number, done: object, total: unknown) => ({
+      status: 200,
+      body: {
+        step: "s3_promote",
+        hasMore: true,
+        s3_promote_continuation_token: "t",
+        s3_promote_pass: pass,
+        s3_promote_done: done,
+        s3_promote_total: total,
+      },
+    });
+    for (const [answer, line] of [
+      [
+        page(1, { objects: "3\u2028", bytes: 1024 }, { objects: 5, bytes: 2048 }),
+        /Step 3\/18: s3 promote \| Moving to public storage: 3 files, 1\.0 KB of 5 files, 2\.0 KB$/m,
+      ],
+      [page(1, { objects: 3, bytes: 1024 }, null), /Moving to public storage: 3 files, 1\.0 KB$/m],
+      [
+        page(0, { objects: 4, bytes: 2048 }, null),
+        /Checking the staged files before they move: 4 files, 2\.0 KB$/m,
+      ],
+      [
+        page(2, { objects: 5, bytes: 2048 }, null),
+        /Checking for files that arrived meanwhile \(5 files, 2\.0 KB moved\)$/m,
+      ],
+    ] as const) {
+      scripted = [
+        answer,
+        { status: 500, body: { error: "a transient fault" } },
+        { status: 200, body: { message: "Published", dataset_id: ID, status: "published" } },
+      ];
+      const { value, text } = await printed(() => runApproval(ID, options));
+      expect(value).toEqual({ ok: true });
+      expect(plainText(text)).toMatch(line);
+      expectCleanText(text);
+    }
+  });
+
+  test("the file a promotion stopped at is named to a person, and never in a workflow's log", async () => {
+    const saved = { CI: process.env.CI, GITHUB_ACTIONS: process.env.GITHUB_ACTIONS };
+    const stop = () => {
+      scripted = [
+        {
+          status: 409,
+          body: {
+            error: "Moving it stopped",
+            code: "promotion_stopped",
+            step: "s3_promote",
+            promotion: { phase: "objects", key: `prepublish/${ID}/objects/KEY${HOSTILE}` },
+          },
+        },
+      ];
+    };
+    try {
+      Reflect.deleteProperty(process.env, "CI");
+      Reflect.deleteProperty(process.env, "GITHUB_ACTIONS");
+      stop();
+      const atTerminal = await printed(() => runApproval(ID, options));
+      expect(atTerminal.value).toEqual({ ok: false });
+      expect(plainText(atTerminal.text)).toContain(`File: prepublish/${ID}/objects/KEY`);
+      expectCleanText(atTerminal.text);
+      // The web's approval, by its token; and any workflow, by GitHub's variable.
+      stop();
+      const web = await printed(() =>
+        runApproval(ID, { ...options, dispatchToken: "0".repeat(32) }),
+      );
+      expect(web.text).toContain("Moving it stopped");
+      expect(web.text).not.toContain("KEY");
+      process.env.GITHUB_ACTIONS = "true";
+      stop();
+      const workflow = await printed(() => runApproval(ID, options));
+      expect(workflow.text).toContain("Moving it stopped");
+      expect(workflow.text).not.toContain("KEY");
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, name);
+        else process.env[name] = value;
+      }
+      process.exitCode = 0;
+    }
+  });
+
   test("a refusal whose message and reasons are hostile", async () => {
     scripted = [
       {

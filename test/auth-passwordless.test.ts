@@ -74,11 +74,8 @@ afterAll(async () => {
 function freshEmail(label: string): string {
   // Unique per run so per-email rate limits and code rotation can't
   // leak between tests. The `.test` TLD stays out of the real email
-  // reachable space; the dev Workers' Resend config delivers test
-  // addresses through Resend's test mode. NOTE: `/code/request` does
-  // propagate Resend failures — on a hard send error it rolls back
-  // the `auth_codes` row and returns 503, so tests against a
-  // mis-configured RESEND_API_KEY will see 503 here, not silent ok.
+  // reachable space. `/code/request` propagates EMAIL binding failures and rolls back
+  // on a hard send error. A Worker whose EMAIL binding fails will return 503 here.
   return `pl-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@nemar.test`;
 }
 

@@ -7,9 +7,9 @@
  * audit-log INSERTs routed through auditLogStatement().
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { adminMiddleware, authMiddleware } from "../../middleware/auth";
+import { zValidator } from "../../middleware/validator";
 
 import type {
   PublishMetricsResponse,
@@ -37,6 +37,7 @@ import {
 import { deferFromContext } from "../../services/public-gate";
 import { backfillSnapshotTimes, computePublishMetrics } from "../../services/publish-metrics";
 import { isS3ReadRefusal } from "../../services/s3";
+import { DatasetRowMissingError } from "../../services/storage-root";
 import { hasRole } from "../../types/bindings";
 import { manifestUnavailable } from "../data";
 import type { AdminRouter } from "./shared";
@@ -377,7 +378,7 @@ export function registerImportRoutes(admin: AdminRouter): void {
       return c.json({ error: "`dataset` must be a dataset id" }, 400);
     }
     let query = `SELECT dataset_id, source, source_id, stage, status, last_error,
-                      scrub_unchecked, scrub_unchecked_total,
+                      scrub_unchecked, scrub_unchecked_total, scrub_unchecked_keys, scrub_unchecked_digest,
                       workflow_run_url, created_at, updated_at, completed_at,
                       recovery_attempts, first_incomplete_at, next_retry_at,
                       blocklisted, blocklist_reason, maintainer_notified_at,
@@ -411,10 +412,15 @@ export function registerImportRoutes(admin: AdminRouter): void {
       .prepare(query)
       .bind(...params)
       .all<{ status: string; scrub_unchecked: string | null }>();
-    const results = (rows.results ?? []).map((row) => ({
-      ...row,
-      scrub_unchecked: row.scrub_unchecked === null ? null : JSON.parse(row.scrub_unchecked),
-    }));
+    const results = (rows.results ?? []).map((row) => {
+      if (row.scrub_unchecked === null) return row;
+      try {
+        const scrubUnchecked: unknown = JSON.parse(row.scrub_unchecked);
+        return { ...row, scrub_unchecked: scrubUnchecked };
+      } catch {
+        return row;
+      }
+    });
     // by_status is always a FLEET-WIDE count (independent of the ?status=/
     // ?blocklisted= filters) so the CLI summary line isn't misleading when a
     // filter is applied.
@@ -581,6 +587,9 @@ export function registerImportRoutes(admin: AdminRouter): void {
    * result: a stamp failure must not 500 the response or skip the
    * `import_verify_forced` audit-log write below, so it's caught and logged
    * rather than left to propagate.
+   *
+   * An import job outlives its dataset row (a rolled-back import). Such a job has nothing to verify:
+   * 404, the job left as it is, and the attempt audited.
    */
   admin.post("/imports/:id/verify", async (c) => {
     const datasetId = c.req.param("id");
@@ -594,6 +603,20 @@ export function registerImportRoutes(admin: AdminRouter): void {
       verified = await verifyDatasetVersionS3(c.env, datasetId);
     } catch (err) {
       if (isS3ReadRefusal(err)) return manifestUnavailable();
+      if (err instanceof DatasetRowMissingError) {
+        await auditLogStatement(c.env.DB, {
+          userId: c.get("user").id,
+          action: "import_verify_forced",
+          resourceId: datasetId,
+          details: JSON.stringify({ outcome: "no_dataset_row" }),
+        }).run();
+        return c.json(
+          {
+            error: `The import job for ${datasetId} has no dataset row, so there is nothing to verify. Import the dataset again to create it.`,
+          },
+          404,
+        );
+      }
       throw err;
     }
 

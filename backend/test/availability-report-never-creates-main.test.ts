@@ -46,10 +46,13 @@ import type { Server } from "bun";
 import { Hono } from "hono";
 import { adminRoutes } from "../src/routes/admin";
 import {
+  AVAILABILITY_REPORT_MAX_BYTES,
   AvailabilityReportError,
   SUMMARY_READ_MAX_BYTES,
+  availabilityReportSweepCandidateQuery,
   writeAvailabilityReport,
 } from "../src/services/availability-report";
+import { SCHEDULED_MANIFEST_MAX_BYTES } from "../src/services/import-integrity";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
@@ -95,6 +98,9 @@ const rawReports = new Map<string, string>();
 const OVERSIZED = "\u0000oversized";
 const repoVisible = new Map<string, boolean>();
 let previousGithubUrl: string | undefined;
+let onManifestRead: (() => void) | undefined;
+/** When set, what the version manifest GET answers instead of the one-file manifest (#3300). */
+let manifestOverride: (() => Response) | undefined;
 
 /** One complete object, so a successful report has something real to compare. */
 const ANNEX_KEY = "SHA256E-s5--abc.edf";
@@ -202,7 +208,11 @@ beforeAll(() => {
           { status: 200 },
         );
       }
-      if (/^\/[^/]+\/version\/v1\.0\.0\.json$/.test(url.pathname)) {
+      if (/^\/[^/]+\/version\/v[12]\.0\.0\.json$/.test(url.pathname)) {
+        const hook = onManifestRead;
+        onManifestRead = undefined;
+        hook?.();
+        if (manifestOverride) return manifestOverride();
         return Response.json({ files: { "sub-01/eeg/a.edf": { key: ANNEX_KEY, size: 5 } } });
       }
       return new Response("<Error><Code>NoSuchKey</Code></Error>", { status: 404 });
@@ -296,6 +306,7 @@ function stamp(id: string): string | null {
 beforeEach(async () => {
   db = freshDb();
   events = [];
+  manifestOverride = undefined;
   refState.clear();
   repoVisible.clear();
   rawReports.clear();
@@ -764,31 +775,62 @@ describe("sweep candidacy through the route", () => {
     expect(events).toEqual([]);
   });
 
-  // Characterizes the KNOWN LIMITATION documented on
-  // AVAILABILITY_REPORT_SWEEP_BASE_WHERE (tracked as a follow-up to #1643), so
-  // it is a decision and not an accident. If this test fails because refused
-  // rows are now stamped, skipped or ordered last, that is the fix landing:
-  // update it, that doc, and the `remaining` doc on AvailabilityReportSweepResult.
-  test("KNOWN LIMITATION: a refused row sorted first holds the only LIMIT slot, so the valid row behind it is never reached", async () => {
+  // Was the KNOWN LIMITATION on AVAILABILITY_REPORT_SWEEP_BASE_WHERE (a follow-up to #1643): the
+  // refused row, sorted first by dataset_id, held the only LIMIT slot on every pass. The attempt
+  // stamp (#3300) moves it behind the rows not yet tried.
+  test("a refused row tried first moves behind the others, so the next pass reaches the valid row", async () => {
     seedDataset("nm000358"); // sorts first, main absent: refused every pass
     seedDataset("nm000360"); // valid
     refState.set("nm000358", "absent");
     refState.set("nm000360", "present");
 
     const first = await sweep("?limit=1");
-    const second = await sweep("?limit=1");
+    expect(first.processed).toBe(1);
+    expect(first.written).toBe(0);
+    expect(first.errors.map((e) => e.dataset_id)).toEqual(["nm000358"]);
+    expect(first.remaining).toBe(2);
 
-    for (const pass of [first, second]) {
-      expect(pass.processed).toBe(1);
-      expect(pass.written).toBe(0);
-      expect(pass.errors.map((e) => e.dataset_id)).toEqual(["nm000358"]);
-      // Both rows are still unstamped, so both still count as remaining.
-      expect(pass.remaining).toBe(2);
-    }
-    expect(puts()).toEqual([]);
-    expect(stamp("nm000360")).toBeNull();
-    // The valid row was never even looked at.
-    expect(githubEvents().some((e) => e.path.includes("/nm000360/"))).toBe(false);
+    const second = await sweep("?limit=1");
+    expect(second.processed).toBe(1);
+    expect(second.written).toBe(1);
+    expect(second.errors).toEqual([]);
+    // The refused row is still unstamped, so it still counts as remaining.
+    expect(second.remaining).toBe(1);
+    expect(stamp("nm000358")).toBeNull();
+    expect(stamp("nm000360")).not.toBeNull();
+  });
+
+  // #3300: the daily invocation can be ended by the platform in the middle of a dataset. Stamped
+  // after the reads, that dataset would be tried first again on every pass; stamped before, it
+  // moves behind the rows not yet tried.
+  test("the attempt is stamped before the S3 reads, and orders the next pass", async () => {
+    seedDataset("nm000358");
+    seedDataset("nm000360");
+    refState.set("nm000358", "present");
+    refState.set("nm000360", "present");
+    const attempted = (id: string) =>
+      (
+        db
+          .query(
+            "SELECT json_extract(sweep_stamps, '$.availability_report_attempted_at') AS at FROM datasets WHERE dataset_id = ?",
+          )
+          .get(id) as { at: string | null }
+      ).at;
+    let atManifestRead: { first: string | null; order: string[] } | null = null;
+    onManifestRead = () => {
+      const order = (
+        db.query(availabilityReportSweepCandidateQuery(false)).all(30) as { dataset_id: string }[]
+      ).map((r) => r.dataset_id);
+      atManifestRead = { first: attempted("nm000358"), order };
+    };
+
+    const pass = await sweep("?limit=1");
+
+    expect(pass.processed).toBe(1);
+    // At its first S3 read, nm000358 already carried its attempt stamp and sorted behind nm000360.
+    expect(atManifestRead).not.toBeNull();
+    expect(atManifestRead?.first).not.toBeNull();
+    expect(atManifestRead?.order).toEqual(["nm000360", "nm000358"]);
   });
 });
 
@@ -830,7 +872,7 @@ describe("S3_ENDPOINT_URL is honored outside production only", () => {
 
   // The positive control: without it, "never addressed the stand-in" could be
   // true because the probe saw nothing at all.
-  test("development: the LIST and both manifest reads address the stand-in directly", async () => {
+  test("development: the LIST and the one manifest read address the stand-in directly", async () => {
     seedDataset("nm000360");
 
     const res = await post("/admin/datasets/nm000360/availability-report?dry_run=1");
@@ -838,7 +880,8 @@ describe("S3_ENDPOINT_URL is honored outside production only", () => {
     expect(res.status).toBe(200);
     expect(aws).toEqual([]);
     expect(direct.filter((p) => p.includes("list-type=2"))).toHaveLength(1);
-    expect(direct.filter((p) => p.includes("/version/v1.0.0.json"))).toHaveLength(2);
+    // One manifest read, not two: the integrity check hands the report the files it parsed (#3300).
+    expect(direct.filter((p) => p.includes("/version/v1.0.0.json"))).toHaveLength(1);
   });
 
   test("production with S3_ENDPOINT_URL set: every S3 read addresses the AWS host, none the override", async () => {
@@ -849,10 +892,9 @@ describe("S3_ENDPOINT_URL is honored outside production only", () => {
     });
 
     expect(res.status).toBe(200);
-    // LIST + manifest in verifyDatasetVersionS3, and the report's own manifest
-    // read: three reads, at the two sites the override is fenced at.
+    // LIST + manifest in verifyDatasetVersionS3, the report's only reads (#3300).
     expect(direct).toEqual([]);
-    expect(aws).toHaveLength(3);
+    expect(aws).toHaveLength(2);
     expect(new Set(aws)).toEqual(new Set(["nemar.s3.us-east-2.amazonaws.com"]));
   });
 });
@@ -868,7 +910,7 @@ describe("the dataset_availability summary", () => {
       .all();
   const markStamped = (id: string) =>
     db.run(
-      `UPDATE datasets SET sweep_stamps = json_object('availability_report_at', '2026-10-01 00:00:00') WHERE dataset_id = '${id}'`,
+      `UPDATE datasets SET sweep_stamps = json_object('availability_report_at', '2026-10-01 00:00:00', 'availability_report_version_source', json_array(latest_version_doi, NULL)) WHERE dataset_id = '${id}'`,
     );
   const committed = (id: string, over: Record<string, unknown> = {}) =>
     JSON.stringify({
@@ -990,5 +1032,211 @@ describe("the dataset_availability summary", () => {
     const second = (await sweep()) as SweepBody & { summaries: { examined: number } };
     expect(second.summaries.examined).toBe(2);
     expect(db.query("SELECT COUNT(*) AS n FROM dataset_availability").get()).toEqual({ n: 52 });
+  });
+});
+
+describe("availability reports are stamped for the version they judged", () => {
+  test("a changed version is swept once, even though stamping bumps updated_at", async () => {
+    seedDataset("nm000360");
+    refState.set("nm000360", "present");
+    expect((await sweep()).written).toBe(1);
+    db.run(
+      "UPDATE datasets SET latest_version_doi = '10.82901/nemar.nm000360.v2.0.0', updated_at = '2000-01-01' WHERE dataset_id = 'nm000360'",
+    );
+    events = [];
+    const changed = await sweep();
+    expect(changed.processed).toBe(1);
+    expect(changed.written).toBe(1);
+    expect(changed.remaining).toBe(0);
+    expect(puts()).toHaveLength(1);
+    expect(JSON.parse(atob(puts()[0]?.body?.content ?? "")).version).toBe("2.0.0");
+    expect(
+      db
+        .query<{ version: string }, []>(
+          "SELECT json_extract(sweep_stamps, '$.availability_report_version') AS version FROM datasets WHERE dataset_id = 'nm000360'",
+        )
+        .get()?.version,
+    ).toBe("2.0.0");
+    db.run("UPDATE datasets SET updated_at = '2099-01-01' WHERE dataset_id = 'nm000360'");
+    events = [];
+    expect((await sweep()).processed).toBe(0);
+    expect(puts()).toHaveLength(0);
+  });
+
+  test("anonymous versions without a DOI are refreshed once too", async () => {
+    seedDataset("nm000360", { version: "none" });
+    refState.set("nm000360", "present");
+    db.run(
+      "INSERT INTO dataset_versions (dataset_id, version, doi, created_at) VALUES ('nm000360', '1.0.0', 'anonymous-v1', '2026-01-01')",
+    );
+    expect((await sweep()).written).toBe(1);
+    db.run(
+      "INSERT INTO dataset_versions (dataset_id, version, doi, created_at) VALUES ('nm000360', '2.0.0', 'anonymous-v2', '2026-02-01')",
+    );
+    expect((await sweep()).written).toBe(1);
+    expect((await sweep()).processed).toBe(0);
+  });
+});
+
+test("a version arriving during the report remains a candidate after the old report is stamped", async () => {
+  seedDataset("nm000360");
+  refState.set("nm000360", "present");
+  onManifestRead = () =>
+    db.run(
+      "UPDATE datasets SET latest_version_doi = '10.82901/nemar.nm000360.v2.0.0' WHERE dataset_id = 'nm000360'",
+    );
+  const first = await sweep();
+  expect(first.written).toBe(1);
+  expect(first.remaining).toBe(1);
+  expect(JSON.parse(atob(puts()[0]?.body?.content ?? "")).version).toBe("1.0.0");
+  expect((await sweep()).written).toBe(1);
+  expect((await sweep()).processed).toBe(0);
+});
+
+test("a timestamp change cannot reselect the same judged version", async () => {
+  seedDataset("nm000360");
+  refState.set("nm000360", "present");
+  expect((await sweep()).written).toBe(1);
+  // Keep the version stamp but age its timestamp. The real update trigger sets
+  // updated_at to now, proving that updated_at is strictly after the report.
+  db.run(
+    "UPDATE datasets SET sweep_stamps = json_set(sweep_stamps, '$.availability_report_at', '2000-01-01 00:00:00') WHERE dataset_id = 'nm000360'",
+  );
+  expect(
+    db
+      .query<{ newer: number }, []>(
+        "SELECT datetime(updated_at) > datetime(json_extract(sweep_stamps, '$.availability_report_at')) AS newer FROM datasets WHERE dataset_id = 'nm000360'",
+      )
+      .get()?.newer,
+  ).toBe(1);
+  events = [];
+  expect((await sweep()).processed).toBe(0);
+  expect(puts()).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------------------
+// #3300: a manifest over the cap is never read whole, never parsed, and never reported
+// ---------------------------------------------------------------------------
+
+describe("a version manifest over SCHEDULED_MANIFEST_MAX_BYTES", () => {
+  /** A VALID manifest (whitespace pads it) one byte over the cap: were it parsed, the report would
+   *  find its one file present and be written. */
+  const overCap = () =>
+    `{"files":{"sub-01/eeg/a.edf":{"key":"${ANNEX_KEY}","size":5}}}`.padEnd(
+      SCHEDULED_MANIFEST_MAX_BYTES + 1,
+      " ",
+    );
+  const attempted = (id: string) =>
+    (
+      db
+        .query(
+          "SELECT json_extract(sweep_stamps, '$.availability_report_attempted_at') AS at FROM datasets WHERE dataset_id = ?",
+        )
+        .get(id) as { at: string | null }
+    ).at;
+
+  test("the sweep refuses it unread as manifest_too_large (413), stamps only the attempt, and moves on", async () => {
+    seedDataset("nm000358"); // over the cap
+    seedDataset("nm000360"); // ordinary
+    refState.set("nm000358", "present");
+    refState.set("nm000360", "present");
+    let served = 0;
+    manifestOverride = () => {
+      // Only the first manifest read (nm000358, first by id) is oversized.
+      if (served++ > 0) {
+        return Response.json({ files: { "sub-01/eeg/a.edf": { key: ANNEX_KEY, size: 5 } } });
+      }
+      const body = overCap();
+      return new Response(body, { headers: { "content-length": String(body.length) } });
+    };
+
+    const pass = await sweep();
+
+    expect(pass.processed).toBe(2);
+    expect(pass.written).toBe(1);
+    expect(pass.errors).toEqual([
+      {
+        dataset_id: "nm000358",
+        error: `manifest_too_large: nm000358@1.0.0 manifest is ${SCHEDULED_MANIFEST_MAX_BYTES + 1} bytes, over the ${SCHEDULED_MANIFEST_MAX_BYTES}-byte cap; not read`,
+        status: 413,
+      },
+    ]);
+    expect(stamp("nm000358")).toBeNull();
+    expect(attempted("nm000358")).not.toBeNull();
+    expect(stamp("nm000360")).not.toBeNull();
+    // Nothing was listed for the refused dataset: its listing is not worth reading without a report.
+    const listed = (id: string) =>
+      events.filter((e) => e.source === "s3" && e.search.includes(`prefix=${id}%2Fobjects`));
+    expect(listed("nm000358")).toEqual([]);
+    expect(listed("nm000360")).toHaveLength(1);
+  });
+
+  test("with no Content-Length the read stops at the cap: the single-dataset route answers 413", async () => {
+    seedDataset("nm000360");
+    manifestOverride = () => {
+      const body = new TextEncoder().encode(overCap());
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            for (let at = 0; at < body.length; at += 1 << 20) {
+              controller.enqueue(body.subarray(at, at + (1 << 20)));
+            }
+            controller.close();
+          },
+        }),
+      );
+    };
+
+    const res = await post("/admin/datasets/nm000360/availability-report?dry_run=1");
+
+    expect(res.status).toBe(413);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      `manifest_too_large: nm000360@1.0.0 manifest is over the ${SCHEDULED_MANIFEST_MAX_BYTES}-byte cap; not read`,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #3300: a report over AVAILABILITY_REPORT_MAX_BYTES is never written
+// ---------------------------------------------------------------------------
+
+describe("a report over AVAILABILITY_REPORT_MAX_BYTES", () => {
+  test("the sweep refuses it unwritten as report_too_large (413), with its size, and never stamps it reported", async () => {
+    seedDataset("nm000361");
+    refState.set("nm000361", "present");
+    // Every file missing, with long paths: the report outgrows the bound while the manifest stays
+    // under the manifest cap.
+    const pad = "x".repeat(1800);
+    const n = Math.ceil(AVAILABILITY_REPORT_MAX_BYTES / 1900) + 50;
+    const files: Record<string, { key: string; size: number }> = {};
+    for (let i = 0; i < n; i++) {
+      files[`sub-${i}/${pad}.edf`] = { key: `SHA256E-s5--missing${i}.edf`, size: 5 };
+    }
+    const body = JSON.stringify({ files });
+    expect(body.length).toBeLessThan(SCHEDULED_MANIFEST_MAX_BYTES);
+    manifestOverride = () => new Response(body);
+
+    const pass = await sweep();
+
+    expect(pass.processed).toBe(1);
+    expect(pass.written).toBe(0);
+    expect(pass.errors).toHaveLength(1);
+    const [error] = pass.errors;
+    expect(error?.status).toBe(413);
+    const match =
+      /^report_too_large: nm000361@1\.0\.0 report is (\d+) bytes, over the (\d+)-byte bound; not written$/.exec(
+        error?.error ?? "",
+      );
+    expect(match).not.toBeNull();
+    expect(Number(match?.[1])).toBeGreaterThan(AVAILABILITY_REPORT_MAX_BYTES);
+    expect(Number(match?.[2])).toBe(AVAILABILITY_REPORT_MAX_BYTES);
+    expect(puts()).toHaveLength(0);
+    expect(stamp("nm000361")).toBeNull();
+    const attempted = db
+      .query(
+        "SELECT json_extract(sweep_stamps, '$.availability_report_attempted_at') AS at FROM datasets WHERE dataset_id = 'nm000361'",
+      )
+      .get() as { at: string | null };
+    expect(attempted.at).not.toBeNull();
   });
 });

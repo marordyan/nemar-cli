@@ -7,7 +7,7 @@
  *
  * Real engine only: bun:sqlite behind realD1 with every migration applied. The cap's UTC day is
  * D1's clock, so "yesterday" and "nine hours ago" are seeded as past `dispatched_at` values,
- * never by moving a clock. The Resend capture is armed around every test and must stay empty:
+ * never by moving a clock. The binding capture is armed around every test and must stay empty:
  * nothing about a dispatch mails anyone. No dataset id here is a real mirror's.
  *
  * The properties, each one mutated at the line that carries it, and failed by a test below (audit
@@ -56,9 +56,9 @@ import {
   sweepUnreportedDispatches,
 } from "../src/services/upstream-repull-dispatch";
 import type { Bindings } from "../src/types/bindings";
+import { type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1, wrapD1, yieldingD1 } from "./helpers/d1";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 import { insideOneUtcDay } from "./helpers/utc-day";
 
 const SECRET = "repull-dispatch-test-secret";
@@ -71,7 +71,7 @@ type Json = Record<string, any>;
 
 let db: Database;
 let app: Hono<{ Bindings: Bindings }>;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -82,7 +82,7 @@ beforeEach(async () => {
   app = new Hono<{ Bindings: Bindings }>();
   app.route("/webhooks", webhooks);
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;
@@ -150,7 +150,7 @@ function automaticRow(status: Parameters<typeof rowAt>[0], over: Row = {}): numb
       dataset_id: DS,
       upstream_ds: "ds099991",
       origin: "automatic",
-      planner: 4,
+      planner: 5,
       ...over,
     }),
   );

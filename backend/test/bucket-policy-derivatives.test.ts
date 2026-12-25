@@ -10,7 +10,7 @@
  *
  * The writers run unchanged against the local S3 stand-in (reached through `endpointUrl` and
  * `S3_ENDPOINT_URL`), so every assertion reads the policy the stand-in actually stored; D1 is bun:sqlite
- * with every migration behind realD1, and admin mail goes to the local Resend stand-in.
+ * with every migration behind realD1, and admin mail goes to the recording EMAIL binding.
  */
 
 import type { Database } from "bun:sqlite";
@@ -59,9 +59,9 @@ import {
 } from "../src/services/storage-policy-alert";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { makePrQueueApp } from "./helpers/pr-queue-app";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 import { type S3ManifestStandin, startS3ManifestStandin } from "./helpers/s3-manifest-standin";
 
 const BUCKET = "nemar";
@@ -96,7 +96,7 @@ function env(): Bindings {
     S3_ENDPOINT_URL: s3.url,
     DEV_ADMIN_NOTIFICATIONS: "1",
     DEV_EMAIL_ALLOWLIST: ADMIN,
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -169,6 +169,15 @@ function seedDataset(id: string, tier: string, visibility: "public" | "private")
   );
 }
 
+/** A publication under way: its request is `approving` until every step is done. */
+function seedApproval(id: string, status = "approving", steps = '["s3_public_read"]'): void {
+  db.run(
+    `INSERT INTO publication_requests (dataset_id, requested_by, status, steps_completed)
+     VALUES (?, ?, ?, ?)`,
+    [id, ownerId, status, steps],
+  );
+}
+
 function seedAdmin(): void {
   db.run(
     `INSERT INTO users (username, email, password_hash, status, role, email_verified)
@@ -201,6 +210,7 @@ describe("the policy algebra", () => {
     const next = withDerivativeCarveOuts(base, BUCKET, ["nm000202", "nm000201", "nm000203"]);
     expect(notResource(next)).toEqual([
       prefixArn(BUCKET, STAGING_PREFIX),
+      "arn:aws:s3:::nemar/prepublish/*",
       prefixArn(BUCKET, "nm000201"),
       derivativesArn(BUCKET, "nm000202"),
       derivativesArn(BUCKET, "nm000203"),
@@ -348,7 +358,7 @@ describe("every policy write rebuilds the entries from D1", () => {
     ).toBeLessThanOrEqual(MAX_BUCKET_POLICY_BYTES);
     s3.setBucketPolicy(live);
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const errors = await errorsDuring(() =>
         markDatasetPublic(opts(), "nm000201", policyWriteContext(env())),
       );
@@ -493,6 +503,7 @@ describe("a license-tier change rewrites the policy", () => {
   test("a change rewrites whatever D1 says of visibility: a dataset the policy already shows gets its entry", async () => {
     // Mid-publication: the policy was written public, the D1 row not yet flipped.
     seedDataset("nm000206", "attribution", "private");
+    seedApproval("nm000206");
     s3.setBucketPolicy(buildPublicAccessPolicy(BUCKET, []));
     await writeDatasetCatalogFields(env().DB, "nm000206", { license: "CC-BY-ND-4.0" }, env());
     expect(puts()).toBe(1);
@@ -505,7 +516,7 @@ describe("a license-tier change rewrites the policy", () => {
     s3.setBucketPolicy(buildPublicAccessPolicy(BUCKET, []));
     s3.stop();
     try {
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const errors = await errorsDuring(() =>
           writeDatasetCatalogFields(env().DB, "nm000201", { license: "CC-BY-ND-4.0" }, env()),
         );
@@ -542,7 +553,7 @@ describe("a license-tier change rewrites the policy", () => {
         MAX_BUCKET_POLICY_BYTES,
     );
     s3.setBucketPolicy(live);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await writeDatasetCatalogFields(env().DB, "nm000201", { license: "CC-BY-ND-4.0" }, env());
       // The closed alert, beside the near-cap one the written size earns.
       expect(sendsTo(calls, ADMIN).map((m) => m.subject)).toContain(CLOSED_SUBJECT);
@@ -562,7 +573,7 @@ describe("a license-tier change rewrites the policy", () => {
     const live = paddedUntil([], (p) => policyByteSize(closedOf(p)) > MAX_BUCKET_POLICY_BYTES);
     s3.setBucketPolicy(live);
     const before = JSON.stringify(stored());
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const changed = await writeDatasetCatalogFields(
         env().DB,
         "nm000201",
@@ -584,6 +595,29 @@ describe("a license-tier change rewrites the policy", () => {
 });
 
 describe("the administrator's rewrite", () => {
+  test("a policy that lacks only the static prepublish entry gets it, once", async () => {
+    const live = buildPublicAccessPolicy(BUCKET, ["nm000204"]);
+    const entry = "arn:aws:s3:::nemar/prepublish/*";
+    const stmt = live.Statement[0] as { NotResource: string[] };
+    stmt.NotResource = stmt.NotResource.filter((arn) => arn !== entry);
+    s3.setBucketPolicy(live);
+
+    const plan = await rewriteDerivativeCarveOuts(opts(), policyWriteContext(env()), {
+      dryRun: true,
+    });
+    expect(plan).toMatchObject({ added: [], removed: [], addsPrepublish: true, written: false });
+    expect(puts()).toBe(0);
+
+    const done = await rewriteDerivativeCarveOuts(opts(), policyWriteContext(env()));
+    expect(done).toMatchObject({ addsPrepublish: true, written: true });
+    expect(notResource(s3.getBucketPolicy() as BucketPolicy)).toContain(entry);
+    expect(listPrivateDatasets(s3.getBucketPolicy() as BucketPolicy, BUCKET)).toEqual(["nm000204"]);
+
+    const again = await rewriteDerivativeCarveOuts(opts(), policyWriteContext(env()));
+    expect(again).toMatchObject({ addsPrepublish: false, written: false });
+    expect(puts()).toBe(1);
+  });
+
   test("a dry run answers what it would add and remove and the size, and writes nothing", async () => {
     seedDataset("nm000201", "unknown", "public");
     seedDataset("nm000202", "noderiv", "public");
@@ -600,6 +634,7 @@ describe("the administrator's rewrite", () => {
       removed: ["nm000209"],
       entries: 2,
       closed: false,
+      addsPrepublish: false,
       bytesBefore: policyByteSize(live),
       bytesAfter: policyByteSize(withDerivativeCarveOuts(live, BUCKET, ["nm000201", "nm000202"])),
       fits: true,
@@ -655,6 +690,105 @@ describe("the administrator's rewrite", () => {
   });
 });
 
+describe("a rewrite that overlaps another policy write", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  /** Run `other` once, right after the first policy request with `method` was answered. */
+  function overlapAfter(method: "GET" | "PUT", other: () => Promise<unknown>): void {
+    let armed = true;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = input instanceof Request ? input : new Request(String(input), init);
+      const isPolicy = new URL(req.url).searchParams.has("policy") && req.method === method;
+      const res = await realFetch(req);
+      if (!isPolicy || !armed) return res;
+      armed = false;
+      const answered = new Response(res.body === null ? null : await res.text(), res);
+      await other();
+      return answered;
+    }) as typeof fetch;
+  }
+
+  const rewrite = () => rewriteDerivativeCarveOuts(opts(), policyWriteContext(env()));
+  const markPrivate = (id: string) => markDatasetPrivate(opts(), id, policyWriteContext(env()));
+  const markPublic = (id: string) => markDatasetPublic(opts(), id, policyWriteContext(env()));
+  const priv = () => listPrivateDatasets(stored(), BUCKET);
+  /** Not a dataset the rewrite would take for a new one. */
+  const age = (id: string) =>
+    db.run("UPDATE datasets SET created_at = datetime('now', '-1 day') WHERE dataset_id = ?", [id]);
+
+  beforeEach(() => {
+    seedDataset("nm000201", "noderiv", "public");
+    seedDataset("nm000204", "attribution", "private");
+    age("nm000204");
+    s3.setBucketPolicy(buildPublicAccessPolicy(BUCKET, ["nm000204"]));
+  });
+
+  test("a create that wrote its entry between the read and the write keeps it", async () => {
+    overlapAfter("GET", async () => {
+      seedDataset("nm000222", "attribution", "private");
+      await markPrivate("nm000222");
+    });
+    const done = await rewrite();
+    expect(done).toMatchObject({ written: true, added: ["nm000201"] });
+    expect(priv()).toEqual(["nm000204", "nm000222"]);
+    expect(done.bytesAfter).toBe(policyByteSize(stored()));
+  });
+
+  test("a create that landed after the write is kept, and the answer says what was written", async () => {
+    overlapAfter("PUT", async () => {
+      seedDataset("nm000222", "attribution", "private");
+      await markPrivate("nm000222");
+    });
+    const done = await rewrite();
+    expect(done).toMatchObject({ written: true, added: ["nm000201"] });
+    expect(priv()).toEqual(["nm000204", "nm000222"]);
+    expect(done.bytesAfter).toBe(policyByteSize(stored()));
+  });
+
+  test("a stale write that drops an older private dataset's entry is put right", async () => {
+    overlapAfter("PUT", async () => {
+      const stale = withDerivativeCarveOuts(buildPublicAccessPolicy(BUCKET, []), BUCKET, [
+        "nm000201",
+      ]);
+      s3.setBucketPolicy(stale);
+    });
+    await rewrite();
+    expect(priv()).toEqual(["nm000204"]);
+  });
+
+  // Either sign of a publication is enough: a request being approved, or its S3 step already done.
+  for (const [status, steps] of [
+    ["approving", "[]"],
+    ["blocked", '["s3_public_read"]'],
+  ]) {
+    test(`a publication that landed after the write is not undone (${status}, ${steps})`, async () => {
+      seedApproval("nm000204", status, steps);
+      overlapAfter("PUT", () => markPublic("nm000204"));
+      await rewrite();
+      expect(priv()).toEqual([]);
+      expect(listDerivativeCarveOuts(stored(), BUCKET)).toEqual(["nm000201"]);
+    });
+  }
+
+  test("a direct publish, which has no request, ends public when its row changes during the restore", async () => {
+    overlapAfter("PUT", async () => {
+      await markPublic("nm000204");
+      // The next policy write is the rewrite putting the entry back; the row turns public right after.
+      overlapAfter("PUT", async () => {
+        expect(priv()).toEqual(["nm000204"]);
+        db.run("UPDATE datasets SET visibility = 'public' WHERE dataset_id = 'nm000204'");
+      });
+    });
+    const done = await rewrite();
+    expect(priv()).toEqual([]);
+    expect(listDerivativeCarveOuts(stored(), BUCKET)).toEqual(["nm000201"]);
+    expect(done.bytesAfter).toBe(policyByteSize(stored()));
+  });
+});
+
 describe("the closed alert's daily stamp is its own", () => {
   /** A policy whose exact entries for nm000202 and nm000203 do not fit, with nm000201 private. */
   function closingPolicy(): BucketPolicy {
@@ -672,7 +806,7 @@ describe("the closed alert's daily stamp is its own", () => {
   test("a full alert sent today does not silence the closed alert", async () => {
     seedAdmin();
     s3.setBucketPolicy(closingPolicy());
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await notifyStoragePolicyAlert(env(), {
         condition: "full",
         bytes: 20_500,
@@ -686,7 +820,7 @@ describe("the closed alert's daily stamp is its own", () => {
   test("a closed alert sent today does not silence the full alert", async () => {
     seedAdmin();
     s3.setBucketPolicy(closingPolicy());
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await rewriteDerivativeCarveOuts(opts(), policyWriteContext(env()));
       await notifyStoragePolicyAlert(env(), {
         condition: "full",
@@ -701,7 +835,7 @@ describe("the closed alert's daily stamp is its own", () => {
     seedAdmin();
     const refused = new BucketPolicyFullError("refused", 20_600, "derivatives");
     const dataset = new BucketPolicyFullError("refused", 20_600);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await alertIfPolicyFull(env(), dataset);
       await alertIfPolicyFull(env(), refused);
       await alertIfPolicyFull(env(), refused);
@@ -770,7 +904,7 @@ describe("POST /admin/storage/policy/rewrite", () => {
     s3.setBucketPolicy(
       paddedUntil([], (p) => policyByteSize(closedOf(p)) > MAX_BUCKET_POLICY_BYTES),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await post("");
       expect(res.status).toBe(503);
       expect(((await res.json()) as { code: string }).code).toBe("policy_full");
@@ -790,7 +924,7 @@ describe("POST /admin/storage/policy/rewrite", () => {
           MAX_BUCKET_POLICY_BYTES * 0.85,
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await post("");
       expect(res.status).toBe(200);
       const answer = (await res.json()) as { written: boolean; audit_written: boolean | null };

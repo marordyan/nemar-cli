@@ -93,8 +93,12 @@ class TestSampleBytesFromSidecar(unittest.TestCase):
     def infer(self, sidecar, *, size=None, channels=CHANNELS, primary=None, sidecar_path=None):
         head, files = self.commit(sidecar, sidecar_path)
         return gz.sample_bytes_from_sidecar(
-            self.repo, primary or self.PRIMARY, files, head,
-            self.SIZE if size is None else size, channels,
+            self.repo,
+            primary or self.PRIMARY,
+            files,
+            head,
+            self.SIZE if size is None else size,
+            channels,
         )
 
     def doc(self, **overrides):
@@ -178,9 +182,7 @@ class TestStreamingProjectionUsesTheSampleWidth(unittest.TestCase):
                 self.assertLessEqual(gz.streaming_peak_bytes(self.SIZE, self.CHANNELS, width), base)
 
     def test_the_floor_still_applies(self):
-        self.assertEqual(
-            gz.streaming_peak_bytes(GIB, 64, 4), gz.STREAM_PEAK_BYTES
-        )
+        self.assertEqual(gz.streaming_peak_bytes(GIB, 64, 4), gz.STREAM_PEAK_BYTES)
 
     def test_unknown_channels_ignore_the_width(self):
         self.assertEqual(gz.streaming_peak_bytes(self.SIZE, None, 4), gz.STREAM_PEAK_BYTES)
@@ -205,7 +207,8 @@ class TestNoteMeasurementPrefersAnonymousMemory(unittest.TestCase):
     def test_file_backed_pages_do_not_make_a_recording_look_under_reserved(self):
         measured: dict = {}
         result = {
-            "primary": "a.vhdr", "ok": True,
+            "primary": "a.vhdr",
+            "ok": True,
             "peak_rss": 48 * GIB,  # resident, memmap pages included
             "peak_anon": 6 * GIB,  # what it actually took
         }
@@ -354,7 +357,8 @@ class TestTheConverterIsWiredToTheseParts(unittest.TestCase):
         return [
             {k.arg for k in call.keywords}
             for call in ast.walk(function)
-            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+            if isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
             and call.func.id == callee
         ]
 
@@ -366,7 +370,8 @@ class TestTheConverterIsWiredToTheseParts(unittest.TestCase):
     def test_main_builds_the_ledger_from_the_environment_and_withdraws_from_it(self):
         main = self.function("main")
         callees = {
-            c.func.id for c in ast.walk(main)
+            c.func.id
+            for c in ast.walk(main)
             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
         }
         self.assertTrue({"ledger_from_env", "close_ledger", "converts_in_process"} <= callees)
@@ -377,7 +382,8 @@ class TestTheConverterIsWiredToTheseParts(unittest.TestCase):
         self.assertEqual(len(projections), 1)
         self.assertIn("sample_bytes", projections[0])
         callees = {
-            c.func.id for c in ast.walk(main)
+            c.func.id
+            for c in ast.walk(main)
             if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
         }
         self.assertIn("sample_bytes_from_sidecar", callees)
@@ -385,21 +391,26 @@ class TestTheConverterIsWiredToTheseParts(unittest.TestCase):
     def test_a_worker_reports_the_anonymous_peak_on_every_outcome(self):
         convert_one = self.function("convert_one")
         reports = [
-            node for node in ast.walk(convert_one)
+            node
+            for node in ast.walk(convert_one)
             if isinstance(node, ast.Dict)
             and any(isinstance(k, ast.Constant) and k.value == "peak_anon" for k in node.keys)
         ]
         self.assertEqual(len(reports), 1)  # the success result
         calls = [
-            c for c in ast.walk(convert_one)
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            c
+            for c in ast.walk(convert_one)
+            if isinstance(c, ast.Call)
+            and isinstance(c.func, ast.Name)
             and c.func.id == "memory_failure_result"
         ]
         self.assertEqual(len(calls), 2)
         self.assertTrue(all(len(c.args) == 4 for c in calls))  # primary, exc, rss, anon
         starts = [
-            c for c in ast.walk(convert_one)
-            if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+            c
+            for c in ast.walk(convert_one)
+            if isinstance(c, ast.Call)
+            and isinstance(c.func, ast.Name)
             and c.func.id == "reset_peak_anon"
         ]
         self.assertEqual(len(starts), 1)

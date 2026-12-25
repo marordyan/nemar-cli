@@ -1,10 +1,8 @@
 /**
  * Search retrieval correctness (#1145, epic #1144 phase 1).
  *
- * Real bun:sqlite + the ACTUAL migrations 0031 (FTS5 external-content index)
- * and 0056 (has_hed columns). No mocks (.rules/testing.md); mirrors the
- * harness style of test/data-complete-filter.test.ts and
- * test/has-hed-filter.test.ts.
+ * Real bun:sqlite with the migrated schema, including the FTS5
+ * external-content index and the has_hed columns.
  *
  * Scope note: `executeDatasetSearch` is the extracted GET /datasets/search
  * orchestration (dataset-search.ts) -- the actual handler is a thin wrapper
@@ -27,19 +25,12 @@
  * regression test below drives `executeDatasetSearch` itself across `limit`,
  * not `countSearchMatches` in isolation.
  *
- * Harness gotcha (0031 is FTS5 external-content, content='datasets',
- * content_rowid='id'): the base schema must declare `datasets` with an
- * integer `id` plus all seven columns migration 0031 populates from
- * (name, description, authors, tasks, modalities, readme) BEFORE the
- * migration applies, and rows must be inserted AFTER so the AFTER INSERT
- * trigger (not the migration's one-time populate, which would see an empty
- * table) fires and keeps the index in sync.
+ * Fixtures are inserted after migration so the AFTER INSERT trigger
+ * populates the FTS5 index from the dataset rows.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { parseSearchPagination } from "../backend/src/routes/datasets/catalog";
 import { parseFacetFilters } from "../backend/src/services/dataset-facets";
 import { buildFtsMatch } from "../backend/src/services/dataset-filters";
@@ -55,49 +46,7 @@ import {
   hydrateDatasetsByIds,
   lookupDatasetById,
 } from "../backend/src/services/dataset-search";
-
-const MIG = join(import.meta.dir, "..", "backend/src/db/migrations");
-const sql = (f: string) => readFileSync(join(MIG, f), "utf8");
-
-// Base schema: everything 0031's FTS5 populate/triggers and 0056's ALTER
-// TABLE need to already exist. Columns beyond that (status/visibility/
-// is_sandbox/is_exemplar/source_id/subject_count/concept_doi) are what every
-// retrieval function's WHERE clause reads.
-const BASE_SCHEMA = `
-CREATE TABLE datasets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dataset_id TEXT NOT NULL UNIQUE,
-  source_id TEXT,
-  name TEXT NOT NULL,
-  description TEXT,
-  authors TEXT,
-  tasks TEXT,
-  modalities TEXT,
-  readme TEXT,
-  status TEXT NOT NULL DEFAULT 'active',
-  visibility TEXT NOT NULL DEFAULT 'public',
-  is_sandbox INTEGER NOT NULL DEFAULT 0,
-  is_exemplar INTEGER NOT NULL DEFAULT 0,
-  subject_count INTEGER,
-  concept_doi TEXT,
-  -- Migration 0085. The search projections withhold a concealed deposit's
-  -- reserved identifier through CONCEPT_DOI_SQL, so this hand-built schema
-  -- needs the column the real one has; NOT NULL DEFAULT 0 matches production.
-  anonymous INTEGER NOT NULL DEFAULT 0,
-  -- lookupDatasetById orders managed rows (owner != -1, the legacy-catalog
-  -- sentinel) ahead of a shadow row on a tie; every seeded row here is a
-  -- normal managed row.
-  owner_user_id INTEGER NOT NULL DEFAULT 10,
-  embedding_dirty INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE TABLE dataset_versions (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dataset_id TEXT, version TEXT, doi TEXT,
-  created_at TEXT DEFAULT (datetime('now'))
-);
-`;
+import { freshDb } from "../backend/test/helpers/d1";
 
 interface SeedRow {
   dataset_id: string;
@@ -108,18 +57,10 @@ interface SeedRow {
   source_id?: string | null;
 }
 
-function freshDb(): Database {
-  const db = new Database(":memory:");
-  db.exec(BASE_SCHEMA);
-  db.exec(sql("0031_datasets_fts.sql"));
-  db.exec(sql("0056_hed_columns.sql"));
-  return db;
-}
-
 function insertRow(db: Database, row: SeedRow): void {
   db.query(
-    `INSERT INTO datasets (dataset_id, name, description, modalities, has_hed, source_id)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO datasets (dataset_id, name, description, modalities, has_hed, source_id, visibility, owner_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, 'public', 10)`,
   ).run(
     row.dataset_id,
     row.name,
@@ -200,24 +141,18 @@ describe("setup sanity: datasets_fts is actually populated", () => {
 });
 
 describe("unavailable branch: missing datasets_fts (#1145 review C2)", () => {
-  // Deliberately skips migration 0031 (no datasets_fts table at all), so
-  // ftsSearch's query against it throws "no such table: datasets_fts" and
+  // Drop the FTS table after seeding. ftsSearch's query then throws
+  // "no such table: datasets_fts" and
   // executeDatasetSearch's outer catch degrades to `method: "unavailable"`.
   // A reviewer replaced buildEnvelope's unavailable branch with the literal
   // pre-#1145 shape ({results: [], count: 0, method: "unavailable"} --
   // dropping min_score/offset/limit/candidate_ceiling/returned/truncated)
   // and every existing test still passed, because none of them actually
   // exercised this branch.
-  function dbWithoutFtsIndex(): Database {
-    const db = new Database(":memory:");
-    db.exec(BASE_SCHEMA);
-    db.exec(sql("0056_hed_columns.sql"));
-    return db;
-  }
-
   test("executeDatasetSearch degrades to the FULL envelope shape, not the old bare literal", async () => {
-    const db = dbWithoutFtsIndex();
+    const db = freshDb();
     insertRow(db, { dataset_id: "nm000201", name: "Some dataset", modalities: "eeg" });
+    db.exec("DROP TABLE datasets_fts");
     const d1 = realD1(db);
     const envelope = await executeDatasetSearch(d1, undefined, undefined, {
       query: "eeg",
@@ -778,9 +713,12 @@ describe("exact-id tier respects filters (#1145 behaviour change)", () => {
 
   test("lookupDatasetById respects hasHed too", async () => {
     const db = freshDb();
-    db.query(
-      "INSERT INTO datasets (dataset_id, name, modalities, has_hed) VALUES (?, ?, ?, ?)",
-    ).run("nm000112", "HED-annotated study", "eeg", 1);
+    insertRow(db, {
+      dataset_id: "nm000112",
+      name: "HED-annotated study",
+      modalities: "eeg",
+      has_hed: 1,
+    });
     const d1 = realD1(db);
     expect((await lookupDatasetById(d1, "nm000112", { hasHed: true }))?.id).toBe("nm000112");
     expect(await lookupDatasetById(d1, "nm000112", { hasHed: false })).not.toBeNull();

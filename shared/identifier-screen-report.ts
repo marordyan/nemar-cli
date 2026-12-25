@@ -34,6 +34,7 @@ import {
   STATUS_COPY,
   remedyLines,
 } from "./identifier-screen-copy";
+import { KEY_SET_DIGEST_RE, type KeySet } from "./key-set-digest";
 
 /**
  * The version a screen writes. Version 2 counts recordings per format reader (`read_by_format`);
@@ -178,6 +179,11 @@ export interface DatasetRecord {
   side_reads_failed?: number;
   /** Version 2: recording files per reader, and how their reads ended. */
   read_by_format?: Partial<Record<ReaderId, ReaderTally>>;
+  /**
+   * The FIF recordings the screen read only in part or not at all, as a key set:
+   * a count and a digest, never a key (owner, 2026-12-13).
+   */
+  fif_short_keys?: KeySet & { unkeyed: number; entries: number };
   /** Version 2: companion files a recording's header needs and the dataset lacks. */
   companion_missing?: number;
   /**
@@ -499,7 +505,8 @@ const V2_SCAN_KEYS = ["read_by_format", "companion_missing", "readers"] as const
  * the screen read the history, zero included, and the zero matters: an absent count is not zero,
  * and the server's acknowledgment of a mirror refuses a screen without one (ADR 0157).
  */
-const V2_OPTIONAL_SCAN_KEYS = ["companion_name_mismatch", "bids_photo_files"] as const;
+const V2_OPTIONAL_PREFLIGHT_SCAN_KEYS = ["companion_name_mismatch", "bids_photo_files"] as const;
+const V2_OPTIONAL_SCAN_KEYS = [...V2_OPTIONAL_PREFLIGHT_SCAN_KEYS, "fif_short_keys"] as const;
 
 function parseRecord(x: unknown, version: ReportVersion): DatasetRecord {
   if (!isObject(x)) return bad("scan-shape");
@@ -552,16 +559,16 @@ const TALLY_KEYS = ["files", "read", "partial", "failed"] as const;
 
 /** The version-2 fields, validated. Absent ones stay absent; the caller refused unknown keys. */
 function parseV2Fields(x: Record<string, unknown>, out: Record<string, unknown>): void {
+  const tallies: Partial<Record<ReaderId, ReaderTally>> = {};
   if (x.read_by_format !== undefined) {
     const m = x.read_by_format;
     if (!isObject(m)) bad("scan-readers");
-    const tallies: Record<string, ReaderTally> = {};
     for (const [id, t] of Object.entries(m as Record<string, unknown>)) {
       if (!READER_SET.has(id) || !isObject(t)) bad("scan-readers");
       const tally = t as Record<string, unknown>;
       onlyKeys(tally, TALLY_KEYS, "scan-readers");
       for (const k of TALLY_KEYS) if (!isCount(tally[k])) bad("scan-readers");
-      tallies[id] = {
+      tallies[id as ReaderId] = {
         files: tally.files as number,
         read: tally.read as number,
         partial: tally.partial as number,
@@ -569,6 +576,31 @@ function parseV2Fields(x: Record<string, unknown>, out: Record<string, unknown>)
       };
     }
     out.read_by_format = tallies;
+  }
+  if (x.fif_short_keys !== undefined) {
+    const code = "scan-fif-keys";
+    if (!isObject(x.fif_short_keys)) bad(code);
+    onlyKeys(x.fif_short_keys, ["count", "digest", "unkeyed", "entries"], code);
+    const { count, digest, unkeyed, entries } = x.fif_short_keys;
+    if (
+      !isCount(count) ||
+      typeof digest !== "string" ||
+      !KEY_SET_DIGEST_RE.test(digest) ||
+      !isCount(unkeyed) ||
+      !isCount(entries)
+    ) {
+      bad(code);
+    }
+    const fif = tallies.fif;
+    if (
+      !fif ||
+      entries !== fif.partial + fif.failed ||
+      count + unkeyed > entries ||
+      (count === 0 && entries !== unkeyed)
+    ) {
+      bad(code);
+    }
+    out.fif_short_keys = { count, digest, unkeyed, entries };
   }
   if (x.companion_missing !== undefined) {
     if (!isCount(x.companion_missing)) bad("scan-count");
@@ -1262,7 +1294,7 @@ export function parsePreflightScan(
 ): PreflightScan {
   if (!isObject(x)) return bad("scan-shape");
   const keys = version === 2 ? [...PREFLIGHT_SCAN_KEYS, ...V2_SCAN_KEYS] : PREFLIGHT_SCAN_KEYS;
-  onlyKeys(x, version === 2 ? [...keys, ...V2_OPTIONAL_SCAN_KEYS] : keys, "scan-key");
+  onlyKeys(x, version === 2 ? [...keys, ...V2_OPTIONAL_PREFLIGHT_SCAN_KEYS] : keys, "scan-key");
   for (const key of keys) if (x[key] === undefined) bad("scan-missing");
   const scan = parseScanBody(x) as unknown as PreflightScan;
   // Narrower than the publication report's pattern: only names from the closed list.

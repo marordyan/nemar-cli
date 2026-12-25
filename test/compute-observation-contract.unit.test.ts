@@ -8,21 +8,12 @@
  *    expected verdict written beside it, on a corpus of valid and invalid documents (so two schemas that
  *    agree on a wrong answer still fail);
  *  - the two documents the observer itself wrote (`test/fixtures/compute-observation/`) are valid;
- *  - the DRIFT TEST: when `NEMAR_PROCESS_OBSERVATION_DIR` names a nemar-process checkout, the schema and the two
- *    fixtures are compared with that checkout's copies byte for byte. Without one the comparison skips
- *    with its reason; with `NEMAR_REQUIRE_PROCESS_OBSERVATION_DRIFT=1` a missing checkout is a failure. CI
- *    (`.github/workflows/test.yml`, the unit-pure shards) checks out nemar-process's integration branch
- *    `dev` (public, sparse, no token) and sets both variables, so the
- *    comparison runs there against that branch's HEAD (or against a pinned nemar-process commit while
- *    the two repositories' recipes are mid-release out of step). What CI does NOT
- *    check: that nemar-process's CI is green, or that its pin names this repository's current commit
- *    (that is nemar-process's own test and advisory job). nemar-process runs the mirror of this test
- *    against nemar-cli's files at a pinned commit (`tests/observer/test_observation_schema.py` there);
+ *  - the schema and observer fixture bytes are checked in nemar-process-pin.unit.test.ts.
  *  - `parseAllocTres` reads what Slurm prints and fails closed on anything else.
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020";
 import {
@@ -33,11 +24,7 @@ import {
 import observationSchema from "../shared/contract/compute-observation.schema.json";
 
 const ROOT = join(import.meta.dir, "..");
-const SCHEMA_PATH = "shared/contract/compute-observation.schema.json";
 const FIXTURE_DIR = "test/fixtures/compute-observation";
-const FIXTURES = ["quick.v1.json", "daily.v1.json"] as const;
-const PROCESS_SCHEMA_PATH = "observer/schema/observation-v1.schema.json";
-const PROCESS_FIXTURE_DIR = "tests/observer/fixtures";
 
 const readJson = (path: string): Record<string, any> =>
   JSON.parse(readFileSync(join(ROOT, path), "utf8"));
@@ -449,37 +436,6 @@ describe("the JSON Schema and the zod schema agree", () => {
     expect(DAILY.accounting.jobs[1].alloc_tres["gres/gpu"]).toBe("1");
     expect(DAILY.accounting.jobs[2].start).toBeNull();
   });
-});
-
-describe("drift against nemar-process", () => {
-  const dir = process.env.NEMAR_PROCESS_OBSERVATION_DIR;
-  const required = process.env.NEMAR_REQUIRE_PROCESS_OBSERVATION_DRIFT === "1";
-  const checkout = dir && existsSync(join(dir, PROCESS_SCHEMA_PATH)) ? dir : null;
-
-  test.skipIf(checkout !== null || !required)(
-    "NEMAR_REQUIRE_PROCESS_OBSERVATION_DRIFT=1 needs NEMAR_PROCESS_OBSERVATION_DIR to name a nemar-process checkout",
-    () => {
-      throw new Error(
-        `no ${PROCESS_SCHEMA_PATH} under NEMAR_PROCESS_OBSERVATION_DIR=${dir ?? "(unset)"}`,
-      );
-    },
-  );
-
-  test.skipIf(checkout === null)("the schema is nemar-process's copy, byte for byte", () => {
-    const ours = readFileSync(join(ROOT, SCHEMA_PATH));
-    const theirs = readFileSync(join(checkout as string, PROCESS_SCHEMA_PATH));
-    expect(Buffer.compare(ours, theirs)).toBe(0);
-  });
-
-  for (const name of FIXTURES) {
-    test.skipIf(checkout === null)(`the fixture ${name} is the observer's, byte for byte`, () => {
-      const ours = readFileSync(join(ROOT, FIXTURE_DIR, name));
-      const theirs = readFileSync(
-        join(checkout as string, PROCESS_FIXTURE_DIR, `observation-${name}`),
-      );
-      expect(Buffer.compare(ours, theirs)).toBe(0);
-    });
-  }
 });
 
 describe("parseAllocTres", () => {

@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { LIVE_JOBS_GUARD_SQL } from "../src/services/compute-jobs";
 import { ACCOUNT_POOLS_SQL } from "../src/services/compute-ledger";
+import { CLAIM_RESULTS_BYTES_SQL } from "../src/services/compute-outputs";
 import { QUEUE_WAITS_SQL } from "../src/services/compute-queue-estimates";
 import {
   ACTIVE_PEOPLE_SQL,
@@ -96,6 +97,20 @@ const CASES: Array<{ name: string; sql: string; binds: unknown[]; index: string 
 ];
 
 describe("no read route scans the jobs or the ledger", () => {
+  test("the results claim uses compute_jobs_results", () => {
+    const plan = planOf(CLAIM_RESULTS_BYTES_SQL, [
+      "job_000000000000000000000001",
+      110,
+      0,
+      "-30 days",
+      1000,
+      1000,
+      0,
+      null,
+    ]);
+    expect(plan.join(" ")).toContain("compute_jobs_results");
+  });
+
   for (const c of CASES) {
     test(`${c.name} uses ${c.index}`, () => {
       const plan = planOf(c.sql, c.binds);

@@ -69,7 +69,12 @@ export async function workerToolsList(db: Database, zarrBase: string): Promise<W
     "/mcp",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Mcp-Method": "tools/list" },
+      headers: {
+        "Content-Type": "application/json",
+        "Mcp-Method": "tools/list",
+        // The SDK requires this header for 2026-07-28 over HTTP.
+        "MCP-Protocol-Version": "2026-07-28",
+      },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,

@@ -120,6 +120,9 @@ The second and third refusals apply only when the base is `dev` or `main`, the b
 Against any other base (an epic branch) the step passes `--base-unapplied`, which allows edits, renames and deletes of the base's migrations and still enforces the numbering rule, and `--known` with the `dev` tip.
 
 An applied migration is never edited, renamed or deleted: add a new migration instead.
+The one exception is a migration that reached `dev` or `main` but that no database applied, such as 0209, whose deploy D1 refused before it applied anything.
+It is listed in `NEVER_APPLIED_MIGRATIONS` in the check script, pinned to the SHA-256 of its broken text, and an edit away from that exact text passes with a notice; once the fix is on the base, a further edit fails again.
+Add an entry only after reading `d1_migrations` in production and staging, and only in the hotfix pull request that fixes the file, reviewed like any other change to a gate.
 Numbers are assigned at the gate: a branch that waits for review may hold provisional numbers, and at the epic-to-`dev` pull request you renumber its new migrations above `dev`'s highest (`git mv`, then update every reference to the old name) before the merge.
 Merging `dev` into an epic brings `dev`'s new migrations, which may sort below the epic's provisional ones; `--known` makes a file whose name and text are on `dev` not new, so that merge passes, and the epic renumbers its own files at the gate.
 Run the strict check locally with `bun run migrations:number-check --base origin/dev`.

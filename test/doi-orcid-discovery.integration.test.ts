@@ -3,6 +3,12 @@ import {
   discoverOrcidsFromReferencedDois,
   queryDataCiteDoi,
 } from "../backend/src/services/doi-orcid-discovery.js";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(
+  ["api.crossref.org", "api.datacite.org"],
+  "Resolve real author ORCIDs from DOI records.",
+);
 
 // These tests hit the real DataCite / Crossref APIs (live outbound network),
 // so they live in a `*.integration.test.ts` file. The CI classifier keeps such

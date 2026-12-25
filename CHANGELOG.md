@@ -13,6 +13,422 @@ what merged, and this file says what it meant.
 Newest first. Dates are the tag's publication date, UTC. Backfilled from 0.9.16 onward;
 earlier releases are described only by their generated notes.
 
+## 0.10.81 - 2026-12-24
+
+Release 0.10.81 (#3338, #3343, #3346, #3347, #3349, ADR 0195).
+A publication from `prepublish/`, and the move of a private dataset there, copied one group of files after the other, which takes hours for a dataset of 100,000 files and more than a day for one of tens of terabytes.
+This release copies in many lanes at once, carried by a queue.
+No check of a copied file was given up, and CLI 0.10.80 works with it unchanged.
+
+**Publishing a dataset stored under `prepublish/`.**
+
+- The files are checked, copied and locked in up to 32 lanes at once, and closing the terminal no longer stops the copying: `nemar admin dataset publish approve <id> --resume` finds it done or joins it (#3346, migration `0215_copy_lanes.sql`).
+  A small dataset is still copied within the approval's own call.
+- `nemar dataset publish status` shows how far the copying is, and says when nobody has worked on it for some minutes (#3346).
+- A failure that does not pass by itself ends the approval with its reason at once.
+  One that may pass is tried again for some minutes before it is told, and ends the approval after three such stops without progress (#3346).
+- When the copying ended more than 10 minutes before the approval goes on, the files are looked at once more, so that what an earlier upload session changed since is published too (#3346).
+
+**Moving a private dataset.**
+
+- `nemar admin storage migrate <id>` copies in the same lanes; the lanes go on when the command is cut off, and running it again joins them (#3346).
+  Every file is still compared with its source on every pass, and nothing is locked.
+- `--rollback` asked for during the copying ends it first, which takes two minutes at the most (#3346).
+- Deleting the old files asks GitHub for the recorded place once a call and no longer for every 50 files, which used up the hourly limit that all of NEMAR shares (#3346).
+- The administrators are mailed when a lane finds `prepublish/` open to strangers (#3346).
+
+**Cost.**
+
+- Statistics and import queries read a dataset's own publication requests and no longer every published one: the largest of them read about 900,000 rows a run, nearly half of all rows read in production (#3347, #3349).
+
+**Deploy note.**
+
+- The queues `nemar-copy-lanes` and `nemar-copy-lanes-dlq`, and for staging `nemar-copy-lanes-dev` and `nemar-copy-lanes-dev-dlq`, have to exist before the deploy; they do since 2026-12-24.
+- Going back to 0.10.80 loses no data, but the lanes stop, because that Worker acknowledges their messages without doing them.
+  Run `approve --resume` or `migrate` again: it goes on from the first file, one group after the other, and skips what is there.
+  An approval that stood in its lock step has to be started again with `--resume`, because 0.10.80 does not know its continuation.
+  Turns that are at work may go on for some minutes.
+- No switch goes on with this release.
+
+## 0.10.80 - 2026-12-23
+
+Release 0.10.80 (#3318, #3334, #3335, ADR 0194).
+The bucket policy names every private dataset and AWS caps it at 20,480 bytes, so new deposits and publications were about to be refused (#2497, #3209).
+This release adds one private prefix, `prepublish/<id>/`, for data that is not published yet, and what is needed to publish from it and to move existing private datasets there.
+New deposits are stored as before until the owner sets `PREPUBLISH_DEPOSITS_ENABLED`, which this release sets nowhere.
+Until the policy has the `prepublish/*` entry, each write of it needs 34 bytes more than before: with less than 66 bytes free, creating a dataset, a sandbox one included, and taking one offline are refused.
+
+**Storage of unpublished data.**
+
+- `datasets.storage_location` records where a dataset's data is, and one helper builds every key from it (#3325, migration `0212_storage_location.sql`).
+  Every existing dataset keeps its keys.
+- With the switch on, a new deposit is stored under `prepublish/<id>/` and adds nothing to the bucket policy; its credentials list only its own prefix, and it needs CLI 0.10.80 (#3328).
+- Publishing such a dataset copies it to `<id>/`, verifies and locks each data file, and points git-annex there, in a new approval step, `s3_promote`, that can be stopped and resumed (#3329, migration `0213_dataset_promotions.sql`).
+- A daily job deletes the staged copy 14 days after publication once the owner sets `PREPUBLISH_CLEANUP_ENABLED`; until then it only counts (#3330).
+- `nemar admin storage migrate <id>` moves one existing private dataset and then drops its policy entry; it is a dry run without `--apply`, and `--rollback` takes it back (#3333, migration `0214_dataset_migrations.sql`).
+
+**Changed for everybody.**
+
+- `nemar dataset push` with data to send needs a sign-in, and a refusal of upload credentials is final: AWS keys from the environment are used only when the server gave no answer and still names the place.
+  With no data to send it pushes git only (#3328).
+- A version DOI is no longer minted for a dataset that is not public (#3328).
+- Every bucket-policy write adds the `prepublish/*` entry, and a rewrite puts back entries of private datasets that an overlapping write removed, or tells the administrators (#3328, #3333).
+- Upload access to a private dataset stored at `<id>/` is refused (`dataset_storage_not_private`) while the bucket policy has no entry for it (409) or cannot be read (503); a missing entry is mailed to the administrators (#3318).
+  While its publication is under way the answer is 503 `dataset_being_published`, without a mail.
+- `nemar dataset push` uses AWS keys from the environment for a dataset that is not public only when the server says that its storage takes uploads now (`for_upload` and `accepts_uploads` of `download-credentials`) (#3318).
+- A direct publish, and a restore, is refused before anything is changed when the bucket policy has no room for it, or none to take it back: with less than 34 bytes free while the policy lacks the `prepublish/*` entry (#3318).
+  The administrators get a mail of its own about it.
+- Deleting a dataset keeps its policy entry when some of its objects could not be deleted (#3325).
+- File names given for an upload are validated more strictly (#3331).
+
+**Deploy note.**
+
+- Before the deploy, see that the bucket policy has at least 66 bytes free, and make `nemar admin storage policy rewrite` its first write afterwards.
+- Follow "The order of everything from section 7 on" in `.context/sts-policy-canary-runbook.md`: merge nemarDatasets/.github#194 right after the Worker is live, and turn no switch on and move no dataset before that and before its other steps have passed.
+- Once any dataset's `storage_location` is not `public`, do not roll the Worker back to 0.10.79.
+- The 60-day window for unpublished data (#3324) is not in this release.
+
+## 0.10.79 - 2026-12-18
+
+Release 0.10.79 (#3269).
+The epic's changes landed through `feature/epic-0.10.79`; it carries `dev` at 0.10.79-dev2 (#3292) through the merge #3294, and the seam review's fixes.
+It adds read and write tiers and an owner attestation to dataset collaborators, a production runner feed and the untagged-merge sweep's re-dispatch, behind two new owner switches that this release sets nowhere, and moves the availability report sweep out of the daily tick that it was killing.
+
+**Collaborators.**
+
+- Adding a collaborator records the dataset owner's attestation (who, when and which text version), and a collaborator is granted read (the default) or write access; uploading needs write access and the person's own service access (#3274, migration `0211_collaborator_attestation.sql`).
+  `nemar dataset invite` and `approve` take `--access` and `--attest`, and the new `nemar dataset collaborator-access` changes a collaborator's tier; a same-tier re-invite refreshes the attestation.
+  An invite, approval or tier change without the current attestation is answered 400 `attestation_required`, so a CLI older than 0.10.79 can no longer invite, re-invite or approve collaborators (deny, remove and list still work): upgrade first.
+- A collaborator's role on the dataset's GitHub repository follows their tier: read gets `pull` and write gets `push`, on invite, approval, a tier change and the admin reconcile (#3279).
+  `nemar admin users collaborations <username> --apply` repairs direct roles and reports demotions and the elevated roles it keeps; a GitHub refusal is audited as owed.
+  Existing grants were all written with write access; converting them is an owner step after the deploy (below).
+
+**Sign-in and keys.**
+
+- Sign-in, email-change and email-verification codes and ORCID link intents expire at their stated time instead of at the next UTC midnight (#3270); migration `0209_auth_expiry_format.sql` normalizes the stored values.
+- Stored session and device sign-in address hashes are keyed (an HMAC under a key derived from the Worker's secret), and migration `0210_clear_unkeyed_ip_hashes.sql` clears the earlier, reversible hashes (#3271).
+- `nemar auth keys` flags live keys that share a name, and `nemar auth login` says so when the key a device login just stored shares its name with another live key; nothing is revoked automatically (#3275).
+
+**Data plane.**
+
+- `data.nemar.org/<id>/<version>/records.json` carries a strong content ETag, answers a conditional request with 304, and is held at the edge for an hour under the resolved version tag (#3287).
+  An S3 refusal, throttle or server error is an uncached 503 with `Retry-After`; a records file over 32 MiB streams without an ETag.
+  Cloudflare's edge compression can add a `W/` prefix to the ETag, so a client comparing hashes strips it.
+
+**Compute.**
+
+- `nemar admin compute pipeline run <recipe> --executor runner --eligible` dispatches the promoted release's eligible Zarr datasets up to the runner pool's free live slots, and the dry run lists each with its sized memory; a dataset whose serving index cannot be sized is skipped before any claim (#3272).
+- A production runner feed on its own trigger, `10,40 * * * *`, fills the runners from that eligible queue every 30 minutes, at most 10 jobs and 16 candidates a tick (#3281, ADR 0121 amended).
+  It reads and writes nothing unless `COMPUTE_RUNNER_FEED_ENABLED`, `COMPUTE_ENABLED` and `COMPUTE_RUNNERS_ENABLED` are all exactly `"1"`; `COMPUTE_RUNNER_FEED_ENABLED` is the owner's new switch, set nowhere in this release, and a cron runner dispatch with the feed off is refused as `runner_feed_off`.
+  Its computed bound, 937 D1 queries of the 1,000 one invocation allows, is for the one automatic runner recipe there is; a second needs its own budget decision.
+- A runner interruption is the platform's failure, not the dataset's (#3291, #3293): a runner service stop ends its stamp as `runner_interrupted`, other declared platform details as `platform_failure`, and after an interruption or `runner_lost` automatic dispatch waits an hour before the same tuple; five such stamps (interruptions or lost leases) hold it from the feed and `--eligible`, and an administrator can still dispatch it with `--dataset`.
+  The pipeline grid (`nemar admin compute pipeline status`) shows interrupted runs as `I` and held tuples as `H`.
+  Deploy this Worker before admitting the next runner release.
+- A Zarr source check whose `.gitattributes` tree listing GitHub truncated is unverifiable (tried again, no stamp) instead of a mismatch counted against the dataset (#3288).
+
+**Daily jobs and dataset repositories.**
+
+- A daily production sweep reports a published dataset whose merged pull request left its version untagged, one `pr_merge_untagged` audit row per untagged merge each run finds (#3228, #3296, ADR 0189 amended).
+  With the owner's new switch `PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED` exactly `"1"`, set nowhere in this release, it re-dispatches the release step at most twice per merge and five times a run, and only while the merge is still `main`'s head; every such dispatch can mint a version DOI that cannot be withdrawn.
+- No daily `0 3 * * *` invocation had finished since 2026-12-13; those of 2026-12-17 and 2026-12-18 died of `exceededMemory` (128 MB) with their last jobs in flight (#3300, #3301).
+  The availability report sweep now runs on its own trigger, `50 3 * * *`, reads each version manifest once and holds only the listed objects it compares; a manifest over 12 MiB is refused unread as `manifest_too_large`, and a report over 4 MiB is refused unwritten as `report_too_large`, both stamped only as attempted and retried after the untried datasets.
+  Every manifest read of the daily jobs is capped at 12 MiB with a 30-second timeout, the manifest integrity sweep checks presence with a `HEAD`, and the Zarr fidelity sweep stamps its attempt before its first read and bounds every fetch to 10 seconds.
+- `nemar admin dataset doctor fix --apply --json` prints only its JSON document (#3284).
+- `scripts/strip-per-repo-workflow.ts` legacy mode pages the whole catalog (it saw only the first 200 datasets) and exits with an error when the listing comes up short (#3282).
+- The identifier scanner's startup no longer depends on installed packages, so the live workflow can run it with `bun run --no-install` (#3290, #3292).
+
+**Internal.**
+
+- zod 4 everywhere, one copy, with `@asteasolutions/zod-to-openapi` 8.5.0 and `@hono/zod-validator` 0.9.1; the OpenAPI document no longer depends on module load order (#1316, #3306).
+  A validation 400 still carries `error.issues`, now with zod 4's messages and codes (`invalid_value` where zod 3 said `invalid_literal` or `invalid_enum_value`), and the CLI shows the first issue as before.
+  A date-time offset without a colon or with the hour only (`+0100`, `+01`) is refused, and `.int()` takes safe integers only.
+- Dataset versions are typed as tag (`v1.2.3`) or bare (`1.2.3`) at the shared contract, and the hand-written conversions are gone, with no behavior change (#3157, #3304).
+- CI reads nemar-process at one pinned commit (`test/fixtures/nemar-process-pin.json`) (#3260, #3278); dataset workflow parity on a pull request skips authoring files it does not change (#3154, #3273); a shared account-copy key not yet mirrored on the website is reported as pending, and fails only a pull request into `main` or a strict run (#3285).
+- The derivative store's tests are type-checked (#3244, #3277); the compute ledger race tests carry measured time budgets (#3245, #3283); eight more re-pull test headers claim only what a mutation proves, and the settle loop checks the token deadline before each read (#3286, #3295); a dead Miniflare's workerd logs how it ended (#2332, #3297); the signed v0.1.16 CUDA image's manifest is pinned against the frozen recipe table (#3251, #3276).
+- No change: the sign-in rate limit for visitors the website acts for stays keyed on each visitor's own address, with the reasons recorded in ADR 0098 (#1354, #3289).
+
+**Deploy note.**
+
+Three migrations, `0209_auth_expiry_format.sql`, `0210_clear_unkeyed_ip_hashes.sql` and `0211_collaborator_attestation.sql`, run before the Worker switches.
+`backend/wrangler-sccn.toml` adds the production triggers `10,40 * * * *` (runner feed) and `50 3 * * *` (availability report sweep) and sets no switch: `COMPUTE_RUNNER_FEED_ENABLED` and `PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED` stay out of it, pinned by `backend/test/compute-switches-flag.test.ts` and `backend/test/pr-merge-tag-sweep-switch-flag.test.ts`.
+This API reaches production before website 0.2.52, which carries the collaborator attestation and access choice and promotes right after it (owner decision of 2026-12-18), because 0.10.78 drops the new `access` and `attestation` fields and grants write.
+Until 0.2.52 is live, an invite from the nemar.org form is refused with `attestation_required`, shown as "Invite failed: " followed by the sentence "Adding or changing a collaborator needs the dataset owner's attestation, which this client did not send. Update your NEMAR client, then confirm the attestation."
+Nothing is granted.
+
+The owner's steps after the deploy:
+
+- Clear the last unkeyed address hashes: a few minutes after the deploy ends, run the two statements in the header of `0210_clear_unkeyed_ip_hashes.sql` with the time they are run (UTC) as the cutoff, since the old Worker's isolates can write unkeyed hashes after the migration.
+- Convert the existing collaborator grants: every existing grant holds write access, so the owner reviews the counts and moves them to read, keeping recent uploaders on write.
+
+## 0.10.78 - 2026-12-18
+
+Release 0.10.78, the release that decouples nemar-cli from nemar-process (#3216).
+The epic's changes landed through `feature/epic-0.10.78`, merged into `dev` as #3252; it carries 0.10.77 through #3248 and the seam review's fixes.
+After this release a new nemar-process image reaches dispatch through `nemar admin compute release admit` and `promote`, with the image placed on every runner host, and with no nemar-cli release and no hand-edited registry.
+Until the owner promotes a release, every run uses the frozen `1.0.0-b7` values and `COMPUTE_RUNTIME_IMAGE` exactly as 0.10.77 did, so dispatch changes nothing at the deploy.
+
+**Pipeline releases.**
+
+- A pipeline release is one immutable object per image digest in `COMPUTE_RECORDS` (`pipeline-releases/<64 hex>.json`), holding the image's own manifest print and its SHA-256, and the owner policy names the current one with an audited `pipelines.release` pointer (#3227, ADR 0190).
+  The new commands are `nemar admin compute release admit|show|list|candidate|canary|revoke|promote|rollback|clear`, and every write is a dry run until `--apply`.
+  `promote`, `rollback`, `clear`, `candidate` and `revoke` are the owner's, as is admitting a version 0 print; `show`, `list` and `canary` are open to administrators.
+  Every policy write is a compare-and-swap on the newest version, and `rollback` restores the newest earlier different pointer.
+- The pipeline manifest version 1 contract (schema, conformance vectors and attestation predicate) is published in `shared/contract`, mirrored from nemar-process (#3229).
+  A version 1 admission records the Singularity Image Format (SIF) digest, and a promote refuses release-class changes and asks `--accept` for owner-class ones.
+- Dispatch, a waiting runner job's rebuild, progress, derivative keying, stamp sync and result limits read the release of the job's recorded image digest through the policy history (#3232, #3238, #3246).
+  A bound digest whose object is missing, unreadable or altered is refused as `release_unavailable`, and a tuple-mismatch hold stands only while its image is promoted.
+  A missing or unverified runner image (`image_missing`, `image_unverified`) no longer costs a dataset a cooldown or an attempt.
+- The recipe registry's versions, engine and checkpoint maps are a frozen fallback, read only while no release is promoted, and nemar-cli's CI no longer compares them with nemar-process (#3238).
+  A run whose bound release does not offer its recorded recipe version is answered `release_recipe_mismatch`, a permanent refusal.
+- The owner binds a canary candidate with `release candidate`, and `release canary` runs the policy's canary datasets and recipes under it on registered runners (#3241).
+  A candidate that shares a recipe, version, engine and input tuple with the current release is refused as `release_tuple_shared`, a promote refuses an unpassed canary unless accepted, and a successful canary's derivative is public and labeled unreviewed (ADR 0178).
+- `release revoke` withdraws a candidate or an image the pointer no longer names (#3241).
+  A revoked digest is refused as `release_revoked` at promotion, rollback, dispatch and runner claim, and `release clear` drops the pointer, the canary and the revocations once no job of a revoked image waits.
+- `release promote --recompute none|new|all` (default `new`) records how much of the catalog a promotion makes eligible again (#3247).
+  The dry run shows each scope's count per recipe and input, the eligible queue and the daily dispatcher honor the scope, and an eligible run is refused as `recompute_none` while the scope is `none`.
+- A first-party recipe that the promoted release names and nemar-cli does not is admitted by the owner's promote with `--accept` (#3246, ADR 0192).
+  An administrator runs it on one named dataset or from the eligible queue, never the daily dispatcher; it takes the floor's CPU grant, and its products stay private.
+  After a rollback to a release that lacks such a recipe, a run of it is refused as `recipe_not_in_release`, and the policy reader accepts and discards the next release's `pipelines.providers` and unknown `pipelines.release` members.
+- `PUT /admin/compute/policy` (`nemar admin compute policy set`) carries the release pointer, the canary settings and the revoked digests unchanged and refuses any change to them with `release_pointer_changed`: only the release commands move them (#3241).
+- A failed job's terminal exits come from the version 1 manifest of its bound release for the recipe and version it ran; a job with no matching version 1 recipe keeps its compiled exits (#3258, ADR 0193).
+
+**The admission workflow.**
+
+- `admit-pipeline-release.yml` admits nemar-process image releases: it runs daily at 06:17 UTC on the newest image tag and by hand for a named version, and the daily poll has an entry in the heartbeat registry (#3258, ADR 0193).
+  It also accepts a `repository_dispatch` of type `nemar-process-release`, which nemar-process does not send yet.
+  A tag whose GitHub release does not exist yet, or holds no digest records, is a notice and admits nothing; any other API error fails the run.
+  Before any admission, cosign 3.1.4 verifies both images' signatures and keyless manifest attestations under the issuer and identity pinned in nemar-cli's shared contract, and the verifier checks the attested manifest's bytes, flavor and release.
+  Production admission runs only from `main`, in the `production` environment that holds `PROD_ADMIN_API_KEY` and admits only `main`, and it never promotes there.
+  Staging admits and promotes the pair (accepted, recompute `new`), so each daily poll re-promotes the newest release in staging and undoes a manual staging rollback.
+  A re-admission whose manifest hash differs from the stored object's is `release_conflict` and opens one owner issue per digest.
+  The workflow runs only from `main`, so it is inert until this release reaches it.
+
+**Derivatives.**
+
+- A derivative stored from a verified, policy-bound release names its provider, release label and manifest SHA-256 under `GeneratedBy.release` in its `derivative.json` (#3240, ADRs 0175 and 0178 amended).
+  The public derivative host's folder answer and `nemar derivatives files` name the recipe, engine, release and image that made each folder.
+  Older derivatives name their image digest alone, and relocation carries the recorded provenance forward.
+
+**Dataset repositories.**
+
+- Commits that the central workflows and the Worker write to dataset repositories no longer carry `[skip ci]`, so the BIDS and version checks report on them (#3234, refs #3228, ADR 0182 amended).
+  Writers compare content before committing, and the enrichment webhook listens only for changes to its inputs.
+  On 2026-12-17 the owner's fleet strip removed the legacy per-repository `.github/workflows/llm-enrichment.yml` from 102 dataset repositories, and the workflow half, nemarDatasets/.github#189, merged after it.
+  The `xx099903` exemplar still holds the file, pending an owner decision.
+
+**Deploy note.**
+
+No migration and no `wrangler-sccn.toml` change: the compute switches are unchanged.
+The epic was merged into `dev` with a merge commit, not a squash, because nemar-process pins nemar-cli commit `ccecfe49` (#3229) in `tests/contract/nemar-cli-manifest-pin.json`, and that commit has to stay reachable.
+Nothing dispatches from a release until the owner promotes one: with no pointer, dispatch uses the frozen `1.0.0-b7` values and `COMPUTE_RUNTIME_IMAGE` (the v0.1.15 CUDA image since 0.10.77), which stays set.
+The first scheduled run of `admit-pipeline-release.yml` after the release reaches `main` admits the newest nemar-process release in production; the admitted object is inert until a policy version binds it.
+
+The 0.10.77 Worker reads and discards `pipelines.release`, `pipelines.canary` and `pipelines.revoked`, and Workers older than it refuse a policy that holds them (ADR 0190).
+Before rolling a Worker back past 0.10.78, save the policy from `release clear`'s dry run, cancel the waiting jobs of revoked images (`nemar admin compute jobs cancel`), apply `release clear`, and suspend `run --eligible` until the next promotion; otherwise 0.10.77 can claim those waiting jobs.
+Admitted release objects and policy versions are permanent.
+
+**Owner and operator steps after the release.**
+
+- For every release, place its SIF as `$NEMAR_SIF_ROOT/<64 hex>.sif` on every runner host and confirm that the runner doctor shows its signature before a canary or a promote (ADR 0190); runners do not pull it themselves yet (#3261).
+- The first production promotion is an identity promote of a `1.0.0-b7` image: v0.1.16 once the admission workflow admits it (its SIFs are already on every runner host), or the current v0.1.15 pin (SIFs also placed), admitted from its print with `release admit`.
+  Read `release show <cuda-digest>` and the promote dry run, confirm both name the same `1.0.0-b7` tuple, then apply `nemar admin compute release promote <cuda-digest> --cpu <cpu-digest> --recompute all --accept --apply`, where `<cpu-digest>` is the CPU image of the same release, so the queue keeps 0.10.77's eligibility rules.
+  Dispatch uses the CUDA image.
+  Never promote the v0.1.12 image, which prints `1.0.0-b6`.
+  Staging likewise, until the admission workflow promotes there from `main`.
+
+**Decisions.**
+
+This release adds ADR 0190 (a pipeline release is a manifest stored under its image digest, and the owner policy names the current one), ADR 0191 (#3231; nemar-process is the pipeline and nemar-compute is whatever runs it; they meet only at the result contract), ADR 0192 (a recipe is admitted by the release that names it; its third-party provider model is proposed) and ADR 0193 (releases are admitted by a verifying workflow, promoted by the owner and verified again by runners).
+ADR 0190 amends ADRs 0118 and 0122 and carries its own amendments for the manifest contract, the frozen fallback, provenance, canary and revocation, and the recompute scope; ADR 0191 refines ADRs 0118 and 0190.
+ADRs 0175 and 0178 record release provenance, and ADR 0182 records that dataset commits carry no CI skip marker.
+
+### Changed
+
+- Internal: the nemar-process drift test compares only the floor's memory sizing and the Zarr input's delta paths, since terminal exits now come from the release (#3258), and CI checks nemar-process out at `dev` for it (#3238).
+- Internal: #3248 merges 0.10.77 into the epic, keeping `test/fixtures/nemar-recipe-version.json` as the frozen v0.1.12 CPU print and adding the signed v0.1.14 print beside it.
+- Internal: the release refusal words, with their statuses and sentences, are declared once in `shared/contract/compute-admin.ts`, and the Worker's release routes, a pipeline run's release refusals and the CLI read them from there (#3262).
+
+### Known limits
+
+- Third-party providers (ADR 0192 decisions 7 to 10) are proposed, not accepted.
+- A release-only recipe runs on the floor's CPU grant, only when an administrator runs it, and its products stay private; lifting a limit takes a later release or a compiled entry (ADR 0192).
+- The pipeline stamp does not record its job's image digest (#3259), CI still reads the observation schema and queue template from nemar-process `dev` (#3260), runners do not pull and verify a release's SIF themselves (#3261), and the recipe fixtures have no pinned CUDA print (#3251).
+- The public store's recipe-version allowlist, the floor's memory constants, and the serving-index, result-limit and signal traits are still compiled (ADR 0191).
+- The website's compute coverage view does not yet accept a recipe the promoted release does not offer (nemarOrg/website#658).
+- `backend/test/compute-derivatives.test.ts` is outside the default typecheck (#3244), and the compute pool ledger crowd test is flaky under CI load (#3245).
+
+## 0.10.77 - 2026-12-17
+
+Release 0.10.77.
+The epic's changes landed through `feature/epic-0.10.76`, merged into `dev` as #3239.
+The epic also carries the 0.10.76 hotfix through #3196, and one pull request went directly to `dev`: #3143 adds the tests for the Prepare workflow pair restored with nemarDatasets/.github#181; the authoring copy itself reached `main` in 0.10.76.
+
+**Compute and the processing image.**
+
+- The recipe registry moves `nemar-floor` and `nemar-ica` to `1.0.0-b7`, with the common package at `1.0.0-b4` and the same eegprep engine as 0.10.76 (#3206, #3235, fixes #3203).
+  The b6 checkpoint maps stay for existing runs, and every dataset's floor and ICA products re-key under `1.0.0-b7`.
+- A floor job's memory grant is sized from its largest recording, up to the largest live CPU runner registration (#3206, ADR 0163 amended).
+  A dataset whose single recording needs more than any live runner is refused at dispatch as `needs_runner_memory`, and the dispatch result and dry run state the MiB it needs.
+- Signal-neutral source deltas no longer block a Zarr serving copy or a serving index (#3212, #3243, ADR 0144 amended).
+  A change after a version's tag is admitted when every changed path is under `.nemar/`, `.github/` or `.datalad/`, is `dataset_description.json`, a README, `CHANGES`, `LICENSE` or `.bidsignore` at the dataset root, or is a `.gitattributes` edit that passes the attribute allow-list.
+  Recordings, sidecars, `participants.tsv`, events and channels files, and anything under subject, derivatives, sourcedata, phenotype, stimuli or code directories still refuse the delta.
+  This change follows 411 production floor datasets refused as `zarr_source_mismatch` `data_path`; a read-only census estimated that 377 of their 411 deltas pass the new rule.
+- NEMAR's own pipeline jobs claim their result bytes without a cap (#3208, refs #3207, ADR 0118 amended).
+  The per-person and platform quotas exclude pipeline bytes, and `nemar admin compute status` reports unexpired first-party storage beside the storage subject to the platform limit.
+- A Zarr conversion silent for 24 hours is failed and retried (#3175, fixes #2292, ADR 0187).
+  The production half-hour sweep stamps conversion starts, requests at most three consecutive retries, and lets a late terminal callback still decide the row.
+- The owner compute policy reader accepts and discards 0.10.78's release keys, so a rollback from 0.10.78 to 0.10.77 keeps the policy readable (#3201).
+
+**Bucket policy and publication.**
+
+- A fully private 10,000-ID block packs into one `nm00????` style wildcard entry and reads back as exactly those IDs (#3233, carrying #3210 by `@bruAristimunha`, closes #3187, ADR 0145 amended).
+  Incomplete blocks keep the decade and hundred rules, and a wildcard is written only when every ID it matches is private.
+  The owner chose the ten-thousand level over the thousand level proposed in #3210 because the ID space already exceeds 1,500.
+- Publication approval runs a read-only bucket policy preflight before the request enters `approving` (#3233, #3210).
+  If making the dataset public would exceed the 20,480-byte policy cap, approval stops with HTTP 409 `bucket_policy_full`, makes no policy write, leaves the dataset private, and sends the `publication_full` admin alert.
+  A concurrent write that fills the policy during the step also answers 409, and the CLI does not retry it.
+  After space is freed, resume with `nemar admin dataset publish approve <id> --resume`.
+- The publication planner checks wildcard membership on the packed carve-outs and expands each stored block once per transition (#3237, refs #3187).
+- A publication request derives a redistribution deposit's attested upstream source from `SourceDatasets` when the two disagree (#3189, fixes #3061, ADR 0024 amended).
+  The correction is audited and shown by the request CLI and the administrator review detail, and an upload's attestation write keeps a stored identifier preflight.
+- A Version-bump merge no longer tags or releases a dataset that has never been published (#3191, refs #3151, ADR 0189).
+  `nemar admin rework delete-version-tag` removes such an early tag, its release and its private archive, after checking for publication evidence; it is a dry run unless applied with a tag and a reason.
+- CI-pending publication requests are retried from the production 30-minute tick (#3095 by `@bruAristimunha`, fixes #2947).
+- A `min_requirements_failed` block is re-evaluated when `main` changes, because the verdict now records the commit it read (#3090 by `@bruAristimunha`, fixes #1656, ADR 0026 amended).
+  A legacy block without a recorded commit still needs one new publication request.
+- `nemar dataset publish status` explains automatic denial codes with the shared review sentences (#3077 by `@bruAristimunha`, fixes #2878).
+- The admin publication list (`GET /admin/publish/requests`) selects named columns and no longer carries `previous_request_id` (#3168, fixes #3149).
+  `nemar admin dataset publish show` still names the resolved denial.
+
+**Imports, mirrors and identifier screening.**
+
+- The automatic mirror acknowledgment covers an unread person field or a corrupt FIF only when the screen's short FIF reads match the import's attested annex keys by count and SHA-256 digest (#3188, fixes #3152, ADR 0188).
+  The server acknowledges a re-pull's screen the same way (#3193), and re-pull planner 5 carries the import's unchecked-FIF note into the README and provenance of each new version (#3202).
+- The FIF scrub and the identifier screen share one coverage decision for fields past the 4,096-character text limit (#3158, fixes #3112).
+- Fresh uploads and import Prepare adopt an orphaned S3 `annex-uuid` marker when no local remote and no origin git-annex branch record one (#3162, fixes #3062, fixes #3069, ADR 0185).
+- Recursive GitHub tree reads walk past truncation by subtree, and a listing that cannot be completed is reported as unchecked instead of a partial list (#3165, fixes #3101, ADR 0186 proposed).
+  An approval whose version DOI succeeds but whose inline manifest fails stays resumable.
+- A truncated tree no longer under-counts `subject_count` (#3092 by `@bruAristimunha`, fixes #1786).
+- git-annex key listings are read NUL-separated, so file names with newlines or tabs keep their own keys (#3186, fixes #3116).
+- The screen recognizes a partial clone before advising a refetch, and the refetch uses `--no-filter` (#3080 by `@bruAristimunha`, fixes #2881).
+- Publication review counts a multi-file recording once by its stem and companions (#3075 by `@bruAristimunha`, fixes #2877).
+- Figshare collections are read up to 100 members, and DataCite `rightsList` supplies a recognized license when figshare gives none (#3082 by `@bruAristimunha`, fixes #2880, fixes #2949, #3159, ADR 0139 amended).
+- Availability reports are regenerated when a dataset's versions change (#3093 by `@bruAristimunha`, fixes #2138).
+- The source drift scanner records a repository it cannot read, such as one with non-UTF-8 Git output, as `unchecked` and keeps scanning (#3172, fixes #3125).
+
+**Central checks and repository rules.**
+
+- The daily production sweep re-dispatches missing or stalled BIDS validation and version checks on open pull-request heads, at most three attempts per check and commit (#3161, fixes #3139, ADR 0182 amended).
+  Newly capped checks produce one admin email with the subject `[NEMAR] Pull-request checks stopped retrying for N check(s)`.
+  The sweep makes no calls until the owner sets `CENTRAL_CHECK_DISPATCH` to `"1"`.
+- The legacy inline BIDS repository exception is retired, so every dataset repository requires the App-pinned `Run BIDS Validation` check (#3171, fixes #3105, ADR 0182 amended).
+  Single-dataset enforcement forwards `--force`, and a forced apply on a live dataset is audited.
+- The BIDS validator arguments are declared once in `validator-version.json` for dataset validation and upload preflight (#3169, fixes #3100, nemarDatasets/.github#187).
+
+**Mail.**
+
+Mail is sent only through the Cloudflare Email Service binding (#3183, fixes #1900, ADR 0110 amended).
+The Resend fallback, `EMAIL_PROVIDER` and `EMAIL_FALLBACK` are removed, and no code reads `RESEND_API_KEY`.
+A Cloudflare refusal is final, including a rate or daily limit, so a sign-in code is never sent twice.
+Who receives mail, and when, is unchanged.
+
+**CLI.**
+
+- `nemar dataset get --all` fetches historical annexed keys, so a private multi-commit dataset can satisfy `screen --committed` (#3078 by `@bruAristimunha`, fixes #3070).
+- Every `--json` output goes through one awaited writer, so large documents are no longer truncated at a pipe boundary (#3076 by `@bruAristimunha`, fixes #2879).
+- A 429 whose `Retry-After` is at most 30 seconds is retried up to twice, writes included; a longer or missing wait fails at once and prints the server's wait (#3106 by `@bruAristimunha`, fixes #2950, #3160, ADR 0153 amended).
+- `nemar dataset push` recognizes GitHub's GH013 ruleset rejection and points to the pull-request and `nemar dataset update` remedy (#3087 by `@bruAristimunha`, fixes #2115, fixes #3102).
+- `nemar admin` prints its errors, refusals, warnings and failure lines on standard error (#3192, fixes #3123, fixes #3138).
+  The `users kind-check`, `users duplicates` and `dataset s3 credential-check` findings reports stay on standard output, and the `--force` help of `fleet revalidate` and three `rework annex` commands says what the flag does.
+
+**Public contract.**
+
+The Model Context Protocol (MCP) server (`mcp.nemar.org`) refuses a request body over 256 KiB with 413 and a tool call whose arguments hold more than 4,160 array elements and object keys (#3164, fixes #2129).
+A 2026-07-28 protocol request without the `MCP-Protocol-Version` header is refused, following the specification.
+It runs `@modelcontextprotocol/server` 2.3.1, zod 4.6.7 and hono 4.13.27.
+Readers to tell: MCP client authors.
+
+**Deploy note.**
+
+Migration `0205_pr_check_redispatches.sql` creates the `pr_check_redispatches` table.
+Migration `0206_compute_stamp_merge_drop.sql` drops the ten `compute_stamp_merge_*` triggers and the three tables merged into the pipeline stamp in 0.10.75: `compute_pipeline_progress_runs`, `compute_quality_documents` and `compute_derivative_skips` (#3176, fixes #3038, ADR 0177); the owner's production row-parity read of 2026-12-15 found no disagreement.
+It runs at the release deploy and removes rollback compatibility for Workers at 0.10.74 and earlier; Workers at 0.10.75 already use the stamp.
+Migration `0207_publication_minimums_head.sql` adds nullable `min_requirements_head` to `publication_requests`.
+Migration `0208_import_scrub_unchecked_key_set.sql` adds nullable `scrub_unchecked_keys` and `scrub_unchecked_digest` to `import_jobs`.
+Only migration 0206 changes existing data, and the D1 time-travel bookmark taken before the release merge is the rollback point for it.
+
+Right after the Worker deploy, the owner repins production `COMPUTE_RUNTIME_IMAGE` to the signed nemar-process v0.1.15 CUDA image by digest only, `ghcr.io/nemarorg/nemar-python@sha256:fb0d89c9be3b6fd0e574cfe85824a8deca10f1e806b7b3eb1372af4f5604516c` (nemarOrg/nemar-process#214); `readRuntimeImage` refuses a `:tag@sha256` reference, and repinning before the deploy holds the `1.0.0-b6` tuple the same way.
+Its SIF, `sha256:aa67aed13bf6fe4807cccc1533f340c7ce62fe56940295b357b547c4f5dec0f0`, is placed on both runner hosts before the deploy.
+v0.1.15 changes no recipe output from v0.1.14 and prints the same `1.0.0-b7` tuple; it exists because the v0.1.14 CUDA image was never signed.
+Dispatch no `nemar-floor` or `nemar-ica` job between the Worker deploy and the repin: keep administrator `queue` runs and registered-runner dispatch out of that interval.
+The production 03:00 UTC daily pipeline dispatch cannot run in it, because `COMPUTE_PIPELINES_DISPATCH_ENABLED` is not set in production.
+A job that finishes on the old image records a `tuple_mismatch` hold on the claimed `1.0.0-b7` tuple; the hold does not clear by time, and every later dispatch of that recipe fails with `registry_drift` until the hold's rows are deleted.
+After the repin, verify this production query returns no rows: `SELECT id, dataset_id, version, input, job_id FROM compute_pipeline_stamps WHERE refusal_code = 'tuple_mismatch' AND recipe_version = '1.0.0-b7';`.
+
+Images older than v0.1.14 fail on the widened Zarr delta paths.
+The recipe checks a source delta itself, and only from v0.1.14 does its `zarr_input.delta_path` apply the same signal-neutral rule as the Worker (ADR 0144 amended).
+An older recipe still accepts only `.nemar/` and `.github/`, so it refuses a delta the Worker now admits; v0.1.13 prints the same `1.0.0-b7` tuple but refuses the widened deltas, and v0.1.12 also reports `1.0.0-b6` (#3235).
+
+Ship the Worker's `CURRENT_PLANNER_VERSION` and the CLI's `PLANNER_VERSION` together: a Worker rolled back past this release refuses an automatic re-pull create from this CLI with `auto-planner-version`, and writes nothing (#3202).
+For a Worker rollback past this release, revert the `fifShortKeys: true` line in `scripts/identifier-screen-ci-lib.ts` on `main` at once; until then the older Worker refuses identifier screen reports for publication requests, mirror imports and re-pulls (#3188, ADR 0188).
+Between the release merge and `/health` reporting 0.10.77, dataset CI already runs the identifier screen from `main`, so a screen of a dataset with FIF files emits `fif_short_keys` and the 0.10.76 Worker refuses it;
+avoid dispatching publications, imports or re-pulls of FIF datasets in that interval and re-run any screen refused in it (#3188, ADR 0188).
+A Worker rolled back past this release treats the `nm00????` entries that cover fully private 10,000-ID blocks as opaque:
+the data stays private, but that Worker cannot publish an id in such a block until the entry is expanded by hand (#3233, ADR 0145).
+After nemarDatasets/.github#188 has merged, a Worker rollback past this release makes the Version-bump gate get 404, so merges on published datasets stop tagging until #188 is reverted (#3191, ADR 0189).
+The summary drift check now reads `PROD_ADMIN_API_KEY` from the `production` environment (#3200).
+
+**Owner and operator steps after the release.**
+
+- Once the production deploy is confirmed (`/health` reports 0.10.77), merge nemarDatasets/.github#188, the workflow half of #3191, so both Version-bump dispatch paths ask the Worker before tagging; merged earlier, the gate gets 404 and merges on published datasets stop tagging.
+  Then reconcile the private datasets that were tagged before first publication with `nemar admin rework delete-version-tag` per dataset, and close #3151.
+- After 0.10.77 has settled, delete `RESEND_API_KEY` on production and staging, and move the secrets manager's SMTP off Resend before closing the account.
+  Deleting the key changes nothing from 0.10.77 on, but a Worker rollback past 0.10.77 after the deletion stops mail from every sender that checks the key, including sign-in codes and admin notices (ADR 0110 amended).
+- After the deploy, move `nm000103`, `nm000105`, `nm000106` and `nm000107` from classic branch protection to the published ruleset with the `c2_move` function in #3171's description, one repository at a time, reading each dry run before typing `apply`; if a repository's revalidated check is not a success, stop: its classic protection stays.
+- Confirm a successful manual run of the summary drift check from `main` (#3200).
+- After the repin, the operator re-dispatches the floor runs refused before #3208 (#3207).
+
+**Decisions.**
+
+This release adds ADR 0185 (an orphaned `annex-uuid` marker is adopted, never deleted), ADR 0186 (a repository tree read is complete or unchecked, never a partial list; proposed), ADR 0187 (a Zarr conversion silent for 24 hours is failed and asked for again, and a late terminal callback still wins), ADR 0188 (the server acknowledges a mirror's unchecked FIF recordings only by their attested annex keys), and ADR 0189 (a Version-bump merge tags only a dataset that has been published, and an early tag is removed by an audited admin route).
+ADR 0144 admits signal-neutral deltas for the serving index and the Zarr input alike, marks the superseded path restrictions, and records the Worker's `.gitattributes` reads (#3212, #3243).
+ADR 0145 records ten-thousand-level compaction, the wildcard prefixes `readCarveOut` keeps, the publication size preflight, its `409 bucket_policy_full` response, and the procedure for an approval stopped at `s3_public_read` (#3233, #3243).
+ADR 0188 supersedes parts of ADRs 0086, 0111, 0157 and 0183, and ADR 0185 supersedes ruling 3's orphan-marker recovery in ADR 0111.
+ADRs 0024, 0026, 0110, 0118, 0139, 0153, 0163 and 0182 carry the amendments named above, and ADR 0093 and ADR 0111 note the early repositories' move to the App-pinned check.
+
+### Changed
+
+- Internal: unit tests never leave loopback, and the declared live hosts are listed per test file (#3166, fixes #3015).
+  Test fixtures are built from the real migrations with a guard against handwritten migrated tables (#3205, fixes #3103), and each Bun process reuses one migrated Miniflare D1 template (#3184, fixes #3128).
+- Internal: lockfile-only changes run CI (#3180, fixes #3179), the root lockfile refreshes `fast-uri` and `picomatch` for in-range advisories (#3178, refs #2129), `scripts/zarr` is Ruff clean and checked in CI (#3163, fixes #2980), and the git-annex action recovers a runner with a missing Ubuntu archive (#3174, fixes #3044).
+- Internal: a live check exercises the scoped S3 download credential (#3181, fixes #308), archive skip decisions require a reason (#3173, part of #1533), release review test gaps are covered (#3170, fixes #1056), and the Zarr admission tests order by an event log (#3177, fixes #2377).
+- Internal: #3226 corrects the 0.10.77 release references in the decisions and documents `nemar dataset get --all` in the README.
+
+### Known limits
+
+- `CENTRAL_CHECK_DISPATCH` stays `"0"`, so the pull-request head sweep is inert until the owner enables it.
+- ADR 0186 is proposed, not accepted.
+- zod 3.25.76 remains affected by GitHub Security Advisory GHSA-mrhx-c7xc-m3w5; the migration is tracked in #1316 for 0.10.79.
+- A legacy `min_requirements_failed` block without a recorded commit is not re-evaluated by the sweep.
+
+## 0.10.76 - 2026-12-16
+
+Release 0.10.76, a hotfix released from `main` through #3190.
+
+**Compute.**
+
+- `nemar-floor` and `nemar-ica` align with the released nemar-process v0.1.12 engine, `eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51` (#3190, fixes #3146).
+  Both recipes report `1.0.0-b6` and the common package reports `1.0.0-b3`.
+  The version fixture records the owner's version print of the v0.1.12 CPU image, the ICA views fixture is copied from nemar-process v0.1.12, and the recipe drift check returns to nemar-process `dev`.
+- The onboarding workflow authoring copy, carrying the Prepare workflow pair, is synced byte for byte with the deployed nemarDatasets/.github copy, because the parity check failed every pull request into `main` (#3190, refs #3154).
+  Nothing deploys this file from `main`.
+
+**Deploy note.**
+
+Immediately after the Worker deploy, repin `COMPUTE_RUNTIME_IMAGE` to the v0.1.12 CUDA image, `ghcr.io/nemarorg/nemar-python@sha256:07024ff88265a5d6433636c4bcb60d6023cba3754d83af27c222a141d7d696e3`, by digest only: `readRuntimeImage` refuses a `:tag@sha256` reference.
+Pause administrator `queue` runs, registered-runner dispatch and the production daily pipeline dispatch between the deploy and the repin.
+The new engine creates a new floor and ICA tuple for each dataset version and re-keys their products.
+
 ## 0.10.75 - 2026-12-14
 
 Release 0.10.75.

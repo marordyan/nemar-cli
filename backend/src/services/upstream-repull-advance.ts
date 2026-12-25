@@ -157,7 +157,11 @@ import {
   reconcileWorkerClaim,
   workerMergeRepull,
 } from "./upstream-repull-merge.js";
-import { startRepullScreen } from "./upstream-repull-screen.js";
+import {
+  acknowledgeAttestedRepullScreen,
+  readRepullScreen,
+  startRepullScreen,
+} from "./upstream-repull-screen.js";
 import { commitTransition, getRepull, isRefusal, prepareTransition } from "./upstream-repull.js";
 
 /** Rows of each kind (at `pr_open`, stalled before it) one tick examines at most. */
@@ -824,6 +828,20 @@ async function advanceOpenPullRequest(t: Tick, row: RepullRow): Promise<void> {
   if (await dispatchLive(env.DB, row)) {
     t.r.running++;
     return observe(t, row, null);
+  }
+  if (row.head_sha !== null && row.counts.fif_attestation_carried === 1) {
+    // The callback may have stored the report but failed to record the acknowledgment.
+    // The normal facts read below still decides the hold. Only log the fixed refusal word.
+    const screen = await readRepullScreen(env.DB, row.id, "n0", row.head_sha).catch(() => null);
+    if (screen?.status === "unchecked" && screen.ack_at === null) {
+      const acknowledgment = await acknowledgeAttestedRepullScreen(env.DB, {
+        datasetId: row.dataset_id,
+        screenId: screen.id,
+      });
+      if (acknowledgment.status === "not-covered") {
+        console.warn(`[repull-advance] ${acknowledgment.cause}`);
+      }
+    }
   }
   let facts = await gatherMachineCleanFacts(env, row, "gates");
   let verdict = machineClean(facts);

@@ -14,9 +14,11 @@
  * Pure: no network, no database. The route reads the facts and passes them in.
  */
 
-import { BIDS_PHOTO_FILE, type FindingKind } from "./identifier-scan";
-import type { ScreenReport } from "./identifier-screen-report";
+import { KEY_SET_DIGEST_RE, type KeySet, keySetDigestWeb } from "./content-recovery-report";
+import { BIDS_PHOTO_FILE, DATE_KINDS, type FindingKind } from "./identifier-scan";
+import type { DatasetRecord, ScreenReport } from "./identifier-screen-report";
 import { EXCLUDED_NAME_CLASSES, excludedImageCount } from "./image-name-class";
+import { isScrubUncheckedAnnexKey } from "./import-scrub-unchecked";
 import {
   type Copy,
   type LineageOutcome,
@@ -509,7 +511,108 @@ export interface ScreenFacts {
    * acknowledgment of a mirror, ADR 0157) re-screens instead of acknowledging. Never credited.
    */
   rereadable?: ReadonlySet<string>;
+  attestedFif?: KeySet;
 }
+
+export interface ImportAttestationRow {
+  status: string;
+  scrub_unchecked_keys: number | null;
+  scrub_unchecked_digest: string | null;
+  scrub_unchecked: string | null;
+  scrub_unchecked_total: number | null;
+}
+
+type AttestedKeySet =
+  | { kind: "none" }
+  | { kind: "malformed"; why: string }
+  | { kind: "set"; keySet: KeySet };
+
+/** Read the key set for acknowledgment, or inspect an in-progress import's stored pair in the CLI. */
+export async function attestedKeySetOf(
+  row: ImportAttestationRow | null,
+  options?: { includeUnfinishedPair: boolean },
+): Promise<AttestedKeySet> {
+  if (!row) return { kind: "none" };
+  const {
+    scrub_unchecked_keys: count,
+    scrub_unchecked_digest: digest,
+    scrub_unchecked_total: total,
+  } = row;
+  const hasPairColumns = count != null || digest != null;
+  if (row.status !== "complete" && !(options?.includeUnfinishedPair && hasPairColumns)) {
+    return { kind: "none" };
+  }
+  let stored: KeySet | undefined;
+  if (hasPairColumns) {
+    if (
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      (total != null && count > total)
+    ) {
+      return { kind: "malformed", why: "invalid key count" };
+    }
+    if (typeof digest !== "string" || !KEY_SET_DIGEST_RE.test(digest)) {
+      return { kind: "malformed", why: "invalid key digest" };
+    }
+    stored = { count, digest };
+  }
+  if (row.scrub_unchecked === null)
+    return stored ? { kind: "set", keySet: stored } : { kind: "none" };
+  let list: unknown;
+  try {
+    list = JSON.parse(row.scrub_unchecked);
+  } catch {
+    return { kind: "malformed", why: "invalid unchecked recording JSON" };
+  }
+  if (!Array.isArray(list)) return { kind: "malformed", why: "invalid unchecked recording list" };
+  const keys = new Set<string>();
+  for (const entry of list) {
+    if (isScrubUncheckedAnnexKey(entry?.key)) {
+      keys.add(entry.key);
+    } else if (entry?.key !== null || stored) {
+      return { kind: "malformed", why: "invalid unchecked recording key" };
+    }
+  }
+  if (stored) return { kind: "set", keySet: stored };
+  if (keys.size === 0 || list.length !== total || list.some((e) => e.key === null)) {
+    return { kind: "none" };
+  }
+  return { kind: "set", keySet: { count: keys.size, digest: await keySetDigestWeb(keys) } };
+}
+
+/** Every short recording must be a partial FIF read of a distinct, attested annex key. */
+export function fifAttestationCovers(
+  scan: Pick<DatasetRecord, "read_by_format" | "fif_short_keys">,
+  attested: KeySet | undefined,
+): boolean {
+  const short = scan.fif_short_keys;
+  if (
+    !attested ||
+    !Number.isSafeInteger(attested.count) ||
+    attested.count < 1 ||
+    !KEY_SET_DIGEST_RE.test(attested.digest) ||
+    !short ||
+    short.unkeyed !== 0 ||
+    short.entries !== short.count ||
+    short.count !== attested.count ||
+    short.digest !== attested.digest
+  ) {
+    return false;
+  }
+  const tallies = scan.read_by_format;
+  const fif = tallies?.fif;
+  if (!fif || fif.failed !== 0 || fif.partial !== short.count) return false;
+  return Object.entries(tallies).every(
+    ([id, t]) =>
+      t &&
+      t.read + t.partial + t.failed === t.files &&
+      (id === "fif" || t.partial + t.failed === 0),
+  );
+}
+
+export const isAttestedFifReason = (reason: string) =>
+  reason === "person-field-unread" || reason === "corrupt";
 
 export type Eligibility<T extends object = object> =
   | ({ eligible: true } & T)
@@ -521,11 +624,29 @@ function kindsOf(report: ScreenReport): FindingKind[] {
   return (Object.keys(byKind) as FindingKind[]).filter((k) => (byKind[k] ?? 0) > 0);
 }
 
+/** A re-pull's only gap is the mirror import's attested set of unread FIF recordings. */
+export function repullScreenAttested(report: ScreenReport, attested: KeySet | undefined): boolean {
+  const { scan } = report;
+  return (
+    scan?.status === "unchecked" &&
+    scan.incomplete_reasons.every(isAttestedFifReason) &&
+    fifAttestationCovers(scan, attested) &&
+    Object.keys(scan.unscreened_formats ?? {}).length === 0 &&
+    (scan.side_reads_failed ?? 0) === 0 &&
+    (scan.companion_missing ?? 0) === 0 &&
+    (scan.edf_bdf_files_flagged ?? 0) === 0 &&
+    scan.bids_photo_files === 0 &&
+    kindsOf(report).every((kind) => DATE_KINDS.has(kind))
+  );
+}
+
 /**
  * The checks that need no network: the request, the screen and D2's exclusion. The head check and
  * the lineage come after, and only for a request that passes this.
  */
-export function screenEligibility(f: ScreenFacts): Eligibility<{ credited: CreditedNeed }> {
+export function screenEligibility(
+  f: ScreenFacts,
+): Eligibility<{ credited: CreditedNeed; fifUnchecked?: number }> {
   if (f.exempt) return { eligible: false, reason: "exempt" };
   if (f.requestStatus !== "requested") return { eligible: false, reason: "not_requested" };
   if (f.acknowledged) return { eligible: false, reason: "already_acknowledged" };
@@ -553,12 +674,18 @@ export function screenEligibility(f: ScreenFacts): Eligibility<{ credited: Credi
     if (!kinds.includes(k)) kinds.push(k);
   }
   const reasons: string[] = [];
+  let fifUnchecked: number | undefined;
   if (scan.incomplete !== false) {
     const listed = scan.incomplete_reasons ?? [];
-    // A person field a date reader left unread (ADR 0157) is named on its own: no acknowledgment
-    // covers it and a re-run reads the same bytes, so "run the screen again" would mislead, and a
-    // mirror's one re-screen is not spent on it.
-    if (listed.includes("person-field-unread")) {
+    if (
+      f.attestedFif &&
+      listed.some(isAttestedFifReason) &&
+      fifAttestationCovers(scan, f.attestedFif)
+    ) {
+      fifUnchecked = f.attestedFif.count;
+    }
+    // A person field left unread needs individual review unless the mirror attested the exact FIF set.
+    if (listed.includes("person-field-unread") && fifUnchecked === undefined) {
       return { eligible: false, reason: "person_field_unread" };
     }
     // "The server acknowledges a mirror's unread formats and names every held cause":
@@ -566,7 +693,10 @@ export function screenEligibility(f: ScreenFacts): Eligibility<{ credited: Credi
     if (listed.includes("annotations-budget")) {
       return { eligible: false, reason: "annotations_budget" };
     }
-    const passes = (r: string) => ACK_CREDITED_INCOMPLETE.has(r) || f.rereadable?.has(r) === true;
+    const passes = (r: string) =>
+      ACK_CREDITED_INCOMPLETE.has(r) ||
+      f.rereadable?.has(r) === true ||
+      (fifUnchecked !== undefined && isAttestedFifReason(r));
     if (listed.length === 0 || !listed.every(passes)) {
       return { eligible: false, reason: "screen_incomplete" };
     }
@@ -592,7 +722,11 @@ export function screenEligibility(f: ScreenFacts): Eligibility<{ credited: Credi
   if ((scan.side_reads_failed ?? 0) > 0) return { eligible: false, reason: "screen_incomplete" };
   if (f.exclusions.excluded.has(f.datasetId)) return { eligible: false, reason: "excluded" };
   if (!f.exclusions.measured.has(f.datasetId)) return { eligible: false, reason: "not_measured" };
-  return { eligible: true, credited: { kinds: kinds.sort(), reasons: reasons.sort() } };
+  return {
+    eligible: true,
+    credited: { kinds: kinds.sort(), reasons: reasons.sort() },
+    ...(fifUnchecked !== undefined ? { fifUnchecked } : {}),
+  };
 }
 
 /**
@@ -699,6 +833,7 @@ export function buildAckReason(
   source: LineageSource,
   others: number,
   credited: CreditedNeed = { kinds: [], reasons: [] },
+  fifUnchecked?: number,
 ): string {
   const kinds = new Set(kindsOf(report));
   const more = others > 0 ? ` (+${others} more)` : "";
@@ -712,13 +847,18 @@ export function buildAckReason(
     head = `public-upstream: declares upstream ${id}${more} (${licenseText(source)}, open access), credited in ${where}`;
     const covered = [
       ...credited.kinds,
-      ...credited.reasons.map((r) => `partial read:${r}`),
+      ...credited.reasons
+        .filter((r) => fifUnchecked === undefined || !isAttestedFifReason(r))
+        .map((r) => `partial read:${r}`),
+      ...(fifUnchecked === undefined ? [] : [`unchecked FIF:${fifUnchecked} (attested keys)`]),
       ...(kinds.has("image-or-document-file") ? ["images/documents"] : []),
       ...(kinds.has("tooling-debris") ? ["tooling files"] : []),
     ];
     acknowledged.push(`acknowledged: ${covered.join(", ")}`);
   } else {
     head = `public-upstream: same recordings as ${id}${more} (${licenseText(source)}, read from ${source.resolver})`;
+    if (fifUnchecked !== undefined)
+      acknowledged.push(`unchecked FIF:${fifUnchecked} (attested keys)`);
     if (kinds.has("image-or-document-file")) acknowledged.push("images/documents acknowledged");
     if (kinds.has("tooling-debris")) acknowledged.push("tooling files acknowledged");
   }

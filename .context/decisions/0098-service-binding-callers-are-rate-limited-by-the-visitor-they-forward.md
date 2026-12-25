@@ -200,7 +200,7 @@ The Cloudflare account is the trust boundary, as in ADR 0078, and no secret head
 - **Fixing the window in the same change.**
   Done, in a commit of its own and with its own ADR (0099), because it changes every bucket and deserves its own review.
 - **Keying the website's strict buckets on the session cookie (#1354, option 1).**
-  Not done: the address is the key everywhere else, and a cookie-derived key needs its own forgery analysis.
+  Not done: the address is the key everywhere else, and a cookie-derived key needs its own forgery analysis (settled by the amendment of 2026-12-17 below).
 
 ## Open follow-ups, and where the verification gate stands (2026-10-12)
 
@@ -351,3 +351,23 @@ A marked internal request that carries such an address has no usable address, so
 Development needs no exception, because the development Worker bypasses the limiter.
 The text of decisions 2 and 4 above is left as written; this amendment extends them.
 The follow-up "#1717: send forwarded non-public addresses to the unattributed bucket" under "Open follow-ups" is settled by it.
+
+## Amendment (2026-12, stored address hashes are keyed)
+
+On 2026-12-17 the owner decided to key stored address hashes and clear the existing unkeyed values (#1733).
+The `hashIp` paragraph of the #1713 amendment (#1733) is settled by this amendment; its text is left as written.
+App, docs and private sessions and the `device_auth_started` audit details store an HMAC-SHA-256 under a key derived from `ENCRYPTION_KEY` with HKDF-SHA-256 and the separate label `nemar/session-ip/v1`.
+A missing address or secret stores SQL NULL in the session row and JSON null in the audit details.
+Someone holding `ENCRYPTION_KEY` can still enumerate addresses.
+The secret is the boundary, as it is for the sign-in code hashes.
+
+No lookup reads these hashes.
+The migration ending in `_clear_unkeyed_ip_hashes.sql` clears the earlier, reversible values from `web_sessions.ip_hash` and the audit details' `ip_hash` field while keeping that JSON key.
+Migrations run before the Worker deploys, and old isolates can still write briefly after deployment ends.
+The owner runs the migration header's statements a few minutes after deployment ends, using the UTC time they run them as the cutoff.
+
+## Amendment, 2026-12-17 (#1354): the strict bucket stays keyed by the visitor's address
+
+The 0.10.79 design review (lead) decided on 2026-12-17 (#1354) against keying the strict `AUTH_PATHS` buckets on the session cookie.
+Since 0.10.17, `backend/src/middleware/rateLimit.ts`'s `__readCallerIdentity` gives website-forwarded requests each visitor's forwarded `site:<ip>` identity, which the `AUTH_PATHS` branch of `__selectBucket` uses for strict buckets; visitors behind one NAT share their common address bucket, while a forward with no usable address shares the one `unattributed` strict bucket.
+A session-derived key would add a D1 read on the auth hot path and, on code-verification routes, let someone holding sessions for multiple accounts evade the per-address floor; an unvalidated cookie would also let a client mint its own bucket, while validating it costs a D1 read.

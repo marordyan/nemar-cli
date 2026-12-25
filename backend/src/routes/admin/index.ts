@@ -15,6 +15,7 @@ import { registerComputeAccessAdminRoutes } from "./compute-access";
 import { registerComputeDerivativeAdminRoutes } from "./compute-derivatives";
 import { registerComputeJobAdminRoutes } from "./compute-jobs";
 import { registerComputePipelineAdminRoutes } from "./compute-pipeline";
+import { registerComputeReleaseRoutes } from "./compute-release";
 import { registerComputeReportingRoutes } from "./compute-reporting";
 import { registerComputeRunnerAdminRoutes } from "./compute-runners";
 import { registerDatasetLifecycleRoutes } from "./datasets-lifecycle";
@@ -47,6 +48,7 @@ import { registerScreenBatchRoutes } from "./publish-screen-batch";
 import { registerPurgeGateRoutes } from "./purge-gate";
 import { registerQualityViewAdminRoutes } from "./quality-views";
 import type { AdminRouter } from "./shared";
+import { registerStorageMigrationRoutes } from "./storage-migration";
 import { registerStoragePolicyRoutes } from "./storage-policy";
 import { registerUnpublishRoutes } from "./unpublish";
 import { registerUpstreamAckRoutes } from "./upstream-ack";
@@ -59,6 +61,7 @@ import { registerUserKeyRoutes } from "./user-keys";
 import { registerUserNameRoutes } from "./user-names";
 import { registerUserUsernameRoutes } from "./user-usernames";
 import { registerUsersRoutes } from "./users";
+import { registerVersionTagRoutes } from "./version-tag";
 import { registerWithdrawRoutes } from "./withdraw";
 import { registerZarrCatalogRoutes } from "./zarr-catalog";
 import { registerZarrFidelitySweepRoutes } from "./zarr-fidelity-sweep";
@@ -115,6 +118,7 @@ registerNoticeRoutes(adminRoutes);
 registerNewsRoutes(adminRoutes);
 registerWithdrawRoutes(adminRoutes);
 registerUnpublishRoutes(adminRoutes);
+registerVersionTagRoutes(adminRoutes);
 // The operator's re-purge of one dataset's cached public gate answer (ADR 0173).
 registerPurgeGateRoutes(adminRoutes);
 registerZarrCatalogRoutes(adminRoutes);
@@ -132,6 +136,7 @@ registerMailRoutes(adminRoutes);
 // The MeSH mirror (epic #2731): its state, and one sync step per request.
 registerMeshAdminRoutes(adminRoutes);
 registerComputeAdminRoutes(adminRoutes);
+registerComputeReleaseRoutes(adminRoutes);
 registerComputeJobAdminRoutes(adminRoutes);
 registerComputePipelineAdminRoutes(adminRoutes);
 // A run's quality record and files by stamp, canaries included (epic #2324 phase B3b; ADR 0137): no
@@ -147,3 +152,4 @@ registerComputeRunnerAdminRoutes(adminRoutes);
 registerComputeDerivativeAdminRoutes(adminRoutes);
 // The bucket policy's derivative carve-outs, rewritten on demand (ADR 0145, amendment of 2026-12-10).
 registerStoragePolicyRoutes(adminRoutes);
+registerStorageMigrationRoutes(adminRoutes);

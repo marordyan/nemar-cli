@@ -18,9 +18,10 @@
  * same one the notices routes produce.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { z } from "zod";
+import { isoDateTime } from "../../../../shared/contract/iso-datetime.js";
+import { zValidator } from "../../middleware/validator";
 
 import { auditLogStatement } from "../../db/audit-log";
 import {
@@ -90,9 +91,7 @@ function hasPublishableYear(value: string): boolean {
   return year >= NEWS_PUBLISHED_YEAR_MIN && year <= NEWS_PUBLISHED_YEAR_MAX;
 }
 
-const publishedAtField = z
-  .string()
-  .datetime({ offset: true })
+const publishedAtField = isoDateTime({ offset: true })
   .refine(hasRealUtcOffset, {
     message: "published_at has an out-of-range UTC offset (valid offsets are -12:00 to +14:00)",
   })

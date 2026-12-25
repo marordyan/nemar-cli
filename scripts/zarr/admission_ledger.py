@@ -209,9 +209,7 @@ class Ledger:
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     os.close(fd)
-                    raise LedgerBusy(
-                        f"admission ledger {self.root} busy for {limit:g}s"
-                    ) from None
+                    raise LedgerBusy(f"admission ledger {self.root} busy for {limit:g}s") from None
                 time.sleep(0.02)
             except BaseException:
                 os.close(fd)
@@ -391,8 +389,10 @@ class Ledger:
         for name in sorted(names):
             if name.endswith(".json.tmp"):  # a write a killed driver never finished
                 stem = name[: -len(".json.tmp")]
-                if stem.isdigit() and int(stem) != self.pid and not driver_is_alive(
-                    int(stem), None, self.proc_root
+                if (
+                    stem.isdigit()
+                    and int(stem) != self.pid
+                    and not driver_is_alive(int(stem), None, self.proc_root)
                 ):
                     with contextlib.suppress(OSError):
                         os.remove(os.path.join(self.root, name))
@@ -445,9 +445,10 @@ class Ledger:
             if ext != "json" or not stem.isdigit():
                 continue
             start = None
-            with contextlib.suppress(OSError, ValueError, TypeError), open(
-                os.path.join(track_dir, name), encoding="utf-8"
-            ) as fh:
+            with (
+                contextlib.suppress(OSError, ValueError, TypeError),
+                open(os.path.join(track_dir, name), encoding="utf-8") as fh,
+            ):
                 start = json.load(fh).get("start")
             known = start if isinstance(start, int) else None
             if driver_is_alive(int(stem), known, self.proc_root):
@@ -513,11 +514,7 @@ class Ledger:
             # each slot starts a new process, with a new pid, for every dataset, so the
             # successor of a listed blocker would otherwise walk straight past the waiter.
             blocked_by = doc.get("blocked_by")
-            if (
-                self._reservations
-                and blocked_by is not None
-                and self.pid not in blocked_by
-            ):
+            if self._reservations and blocked_by is not None and self.pid not in blocked_by:
                 continue
             if (since, int(doc["pid"])) < mine:
                 return True

@@ -1,5 +1,5 @@
 /**
- * The CLI host's {@link IndexSource} (ADR 0185 decision 2): `index.json` from the
+ * The CLI host's {@link IndexSource} (ADR 0196 decision 2): `index.json` from the
  * Zarr serving host. At most one request per dataset is in flight: a call that finds
  * one waits for its answer, and the next call after it settles sends a fresh conditional
  * GET (`If-None-Match`).

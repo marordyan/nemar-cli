@@ -34,7 +34,8 @@ import {
   writeMeshSyncState,
 } from "../src/services/mesh/store";
 import type { Bindings } from "../src/types/bindings";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
+import { CAPTURE_EMAIL, subjects, withMailCapture } from "./helpers/cloudflare-email";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
 import {
   MINIFLARE_START_BUDGET_MS,
   keepMiniflareForFile,
@@ -44,7 +45,6 @@ import {
   type NlmMeshDownloadStandin,
   startNlmMeshDownloadStandin,
 } from "./helpers/nlm-mesh-download-standin";
-import { subjects, withFakeResend } from "./helpers/resend";
 
 const FIXTURE_XML = new Uint8Array(
   readFileSync(join(import.meta.dir, "fixtures/mesh/desc2026-excerpt.xml")),
@@ -79,18 +79,22 @@ beforeAll(() => {
  * The file's Miniflare with twelve databases. Each test takes the next one in its `beforeEach`; the
  * start resets the count, because a replacement instance has all twelve untouched.
  */
+const d1Databases = Object.fromEntries(
+  Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-cron-${i + 1}`]),
+);
 const kept = keepMiniflareForFile({
-  start: async () => {
+  start: () => {
     counter = 0;
-    return {
-      mf: new Miniflare({
-        modules: true,
-        script: "export default { fetch() { return new Response('ok'); } }",
-        d1Databases: Object.fromEntries(
-          Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-cron-${i + 1}`]),
-        ),
-      }),
-    };
+    return startMiniflareWithD1Template(
+      Object.values(d1Databases),
+      (d1Persist) =>
+        new Miniflare({
+          d1Persist,
+          modules: true,
+          script: "export default { fetch() { return new Response('ok'); } }",
+          d1Databases,
+        }),
+    );
   },
   probe: async ({ mf }) => selectOne(await mf.getD1Database("DB1")),
 });
@@ -104,7 +108,6 @@ beforeEach(async () => {
   counter += 1;
   if (counter > DB_COUNT) throw new Error("raise DB_COUNT");
   db = (await kept.current.mf.getD1Database(`DB${counter}`)) as unknown as D1Database;
-  await applyMigrations(db, migrationFiles());
   nlm.files.clear();
   nlm.headStatus.clear();
   nlm.getOverride = null;
@@ -286,11 +289,11 @@ async function seedAdmin(): Promise<void> {
     .run();
 }
 
-/** Production, with a Resend key the mail stand-in accepts and nothing else. */
+/** Production, with a recording EMAIL binding and nothing else. */
 function mailingEnv(): Bindings {
   return {
     ...env("production"),
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -316,7 +319,7 @@ describe("the run's alert", () => {
       threeDaysAgo,
     );
     nlm.getOverride = { stall: "headers" };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const run = runMeshSyncCron(mailingEnv(), { now: NOW });
       // The chunk's GET stalls, as a run the platform ends mid-load would stop there.
       for (let i = 0; i < 500 && !nlm.log.some((q) => q.method === "GET"); i++) {
@@ -338,7 +341,7 @@ describe("the run's alert", () => {
     await seedAdmin();
     nlm.headStatus.set(YEAR, 503);
     nlm.headStatus.set(YEAR + 1, 503);
-    const { r, sent } = await withFakeResend(async (calls) => {
+    const { r, sent } = await withMailCapture(async (calls) => {
       // Before the steps no check has been attempted, so only the evaluation after them mails.
       const r = await runMeshSyncCron(mailingEnv(), { now: NOW });
       return { r, sent: subjects(calls) };

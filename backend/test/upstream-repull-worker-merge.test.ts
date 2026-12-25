@@ -11,7 +11,7 @@
  * each request with the token it carried; no dataset id here is asked of the real GitHub, whose
  * organization is shared with production. The happy paths run against the stand-in too, so what
  * GitHub itself answers (the App token's reading of `mergeable_state`, a squash merge with `sha`)
- * is checked only by the first production merge, under a cap of 1. The Resend capture is armed
+ * is checked only by the first production merge, under a cap of 1. The binding capture is armed
  * around every test and must stay empty.
  *
  * The properties, each with a test of its own:
@@ -63,6 +63,7 @@ import {
 } from "../src/services/upstream-repull-merge";
 import { REPULL_SCREEN_SQL } from "../src/services/upstream-repull-screen";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { seedReview } from "./helpers/pr-queue-fixtures";
 import {
@@ -73,7 +74,6 @@ import {
   startRepullGitHub,
 } from "./helpers/repull-github-standin";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 import { insideOneUtcDay } from "./helpers/utc-day";
 
 const DS = "on098811";
@@ -85,7 +85,7 @@ const PAT = "ghp_repull_worker_merge_test";
 let gh: RepullGitHub;
 let db: Database;
 let adminId = 0;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -107,7 +107,7 @@ beforeEach(async () => {
     .id;
   __resetRateLimitStateForTests();
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (captured) =>
         new Promise<void>((done) => {
           mail = captured;
@@ -138,7 +138,7 @@ function env(over: Record<string, string | undefined> = {}, d1?: D1Database): Bi
     PRESCREEN_CALLBACK_SECRET: "repull-worker-merge-callback-secret",
     API_BASE_URL: "https://api.test.nemar.org",
     GITHUB_ADMIN_PAT: PAT,
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   };
   for (const [k, v] of Object.entries(over)) {
@@ -178,7 +178,7 @@ function seedRow(ds: string, status: RepullStatus, over: Row = {}): number {
     dataset_id: ds,
     upstream_ds: `ds${ds.slice(2)}`,
     origin: "automatic",
-    planner: 4,
+    planner: 5,
     actor_user_id: adminId,
     head_sha: HEAD,
     base_sha: BASE,

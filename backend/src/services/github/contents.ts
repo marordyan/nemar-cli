@@ -6,6 +6,7 @@
  * intentional changes are import paths.
  */
 
+import { gitBlobShaOfBytes } from "../../../../shared/neurobagel/git-blob";
 import { withBidsignoreEntry } from "../../../../shared/standard-edits/bidsignore";
 import { readResponseJson } from "../../lib/response-json";
 import { HttpError } from "../retry";
@@ -17,6 +18,36 @@ import { githubFetchWithRetry } from "./transport";
  * re-pull acceptance's ledger write (`upstream-repull-acceptance-github.ts`), not by the barrel.
  */
 export const NEMAR_COMMITTER = { name: "nemarAdmin", email: "nemarAdmin@osc.earth" };
+
+/** Bytes per `String.fromCharCode` call in {@link base64OfBytes}: well under any engine's
+ *  argument-count limit, and large enough that the per-chunk strings stay few. */
+const BASE64_CHUNK_BYTES = 0x8000;
+
+/**
+ * Standard base64 of `bytes`, as the Contents API takes a file's content. The binary string `btoa`
+ * needs is built 32 KiB at a time (#3300): one `String.fromCharCode(b)` per byte, joined, held a
+ * one-character string and an array slot for every byte at once, which for a report of a few
+ * megabytes was hundreds of megabytes of a Worker invocation's 128 MB. The output is the same.
+ */
+export function base64OfBytes(bytes: Uint8Array): string {
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += BASE64_CHUNK_BYTES) {
+    binary += String.fromCharCode.apply(
+      null,
+      bytes.subarray(at, at + BASE64_CHUNK_BYTES) as unknown as number[],
+    );
+  }
+  return btoa(binary);
+}
+
+/** A file's git blob SHA and its base64 content, from its text. A function of its own so that the
+ *  file's UTF-8 bytes are unreachable once it returns, before the request body is built. */
+async function encodeForContentsApi(
+  content: string,
+): Promise<{ blobSha: string; encoded: string }> {
+  const bytes = new TextEncoder().encode(content);
+  return { blobSha: await gitBlobShaOfBytes(bytes), encoded: base64OfBytes(bytes) };
+}
 
 /**
  * Detect a GitHub Contents-API stale-SHA conflict on an update PUT. When the
@@ -72,9 +103,7 @@ export async function createOrUpdateFile(
   branch = "main",
 ): Promise<void> {
   const branchQuery = `?ref=${encodeURIComponent(branch)}`;
-  const encoded = btoa(
-    Array.from(new TextEncoder().encode(content), (b) => String.fromCharCode(b)).join(""),
-  );
+  const { blobSha, encoded } = await encodeForContentsApi(content);
 
   // Retry on a stale-SHA conflict: a concurrent writer (e.g. another enrichment
   // run, #755) can advance the blob between our GET-sha and PUT. Refetch the
@@ -103,6 +132,7 @@ export async function createOrUpdateFile(
 
     if (getResponse.ok) {
       const existing = await readResponseJson<{ sha: string }>(getResponse);
+      if (existing.sha === blobSha) return;
       sha = existing.sha;
     } else if (getResponse.status !== 404) {
       const body = await getResponse.text().catch(() => "");
@@ -165,9 +195,7 @@ export async function createFileIfAbsent(
   pat: string,
   branch = "main",
 ): Promise<"created" | "exists"> {
-  const encoded = btoa(
-    Array.from(new TextEncoder().encode(content), (b) => String.fromCharCode(b)).join(""),
-  );
+  const encoded = base64OfBytes(new TextEncoder().encode(content));
   let response: Response;
   try {
     response = await fetch(`${GITHUB_API()}/repos/${ORG_NAME}/${repo}/contents/${path}`, {
@@ -250,71 +278,154 @@ export interface TreeEntry {
   size?: number;
 }
 
+export const TREE_WALK_MAX_REQUESTS = 200;
+
+type TreeUncheckedReason = "walk-bound" | "listing-truncated";
+
+export type TreeRead = { repo: string; ref: string; treeRequests: number } & (
+  | { status: "complete"; entries: TreeEntry[] }
+  | { status: "unchecked"; reason: TreeUncheckedReason; read: TreeEntry[] }
+);
+
+export class TreeUncheckedError extends Error {
+  constructor(
+    public readonly repo: string,
+    public readonly ref: string,
+    public readonly reason: TreeUncheckedReason,
+    public readonly treeRequests: number,
+  ) {
+    super(`the tree of ${repo}@${ref} is unchecked: ${reason} after ${treeRequests} tree requests`);
+    this.name = "TreeUncheckedError";
+  }
+}
+
+export function requireCompleteTree(tree: TreeRead): TreeEntry[] {
+  if (tree.status === "unchecked") {
+    throw new TreeUncheckedError(tree.repo, tree.ref, tree.reason, tree.treeRequests);
+  }
+  return tree.entries;
+}
+
+export function findTreeBlob(
+  tree: TreeRead,
+  ...paths: string[]
+):
+  | { kind: "found"; entry: TreeEntry }
+  | { kind: "unknown"; reason: TreeUncheckedReason }
+  | { kind: "absent" } {
+  const entries = tree.status === "complete" ? tree.entries : tree.read;
+  for (const path of paths) {
+    const entry = entries.find((candidate) => candidate.path === path);
+    if (entry) return { kind: "found", entry };
+    if (tree.status === "unchecked") return { kind: "unknown", reason: tree.reason };
+  }
+  return tree.status === "unchecked"
+    ? { kind: "unknown", reason: tree.reason }
+    : { kind: "absent" };
+}
+
+interface TreeListing {
+  tree: Array<TreeEntry | (Omit<TreeEntry, "type"> & { type: "commit" })>;
+  truncated: boolean;
+}
+
+function appendBlobs(listing: TreeListing, prefix: string, entries: TreeEntry[]): void {
+  for (const entry of listing.tree) {
+    if (entry.type === "blob") {
+      entries.push(prefix ? { ...entry, path: `${prefix}/${entry.path}` } : entry);
+    }
+  }
+}
+
 /**
- * Get the recursive git tree at a given ref (tag, branch, or commit SHA).
- * Returns all entries (blobs and trees) in the repository at that ref.
- *
- * `refreshTokenOn401` (optional): when set, a one-off 401 from GitHub
- * triggers a fresh-mint of the bearer token before the call is retried
- * exactly once. Wire from `getDatasetsTokenWithRefresher` to make this
- * call self-heal across stale App-installation-token caches. Issue #596.
+ * List every blob at a ref, or return unchecked if the walk cannot finish.
+ * See "A repository tree read is complete or unchecked, never a partial list".
+ * When supplied, refreshTokenOn401 lets the shared transport refresh a stale
+ * GitHub App installation token and retry.
  */
 export async function getTreeAtRef(
   repo: string,
   ref: string,
   pat: string,
   refreshTokenOn401?: () => Promise<string>,
-): Promise<TreeEntry[]> {
-  // First resolve the ref to a commit SHA. retryOn404: callers that pass a
-  // ref they just created (a tag we wrote, "main" right after a merge) will
-  // see GitHub briefly 404 the new ref while caches catch up; we retry those.
+): Promise<TreeRead> {
+  const headers = {
+    Authorization: `Bearer ${pat}`,
+    Accept: "application/vnd.github.v3+json",
+    "User-Agent": "NEMAR-API",
+  };
+  // A newly written ref can briefly 404 while GitHub's caches catch up.
   const refResponse = await githubFetchWithRetry(
     `${GITHUB_API()}/repos/${ORG_NAME}/${repo}/commits/${ref}`,
-    {
-      headers: {
-        Authorization: `Bearer ${pat}`,
-        Accept: "application/vnd.github.v3+json",
-        "User-Agent": "NEMAR-API",
-      },
-    },
+    { headers },
     { retryOn404: true, refreshTokenOn401 },
   );
-
   if (!refResponse.ok) {
     throw new HttpError(
       `Failed to resolve ref '${ref}': HTTP ${refResponse.status}`,
       refResponse.status,
     );
   }
+  const commit = await readResponseJson<{ commit: { tree: { sha: string } } }>(refResponse);
+  const rootSha = commit.commit.tree.sha;
 
-  const commit = await readResponseJson<{ sha: string; commit: { tree: { sha: string } } }>(
-    refResponse,
-  );
-  const treeSha = commit.commit.tree.sha;
-
-  // Get the tree recursively
-  const treeResponse = await githubFetchWithRetry(
-    `${GITHUB_API()}/repos/${ORG_NAME}/${repo}/git/trees/${treeSha}?recursive=1`,
-    {
-      headers: {
-        Authorization: `Bearer ${pat}`,
-        Accept: "application/vnd.github.v3+json",
-        "User-Agent": "NEMAR-API",
-      },
-    },
-    { refreshTokenOn401 },
-  );
-
-  if (!treeResponse.ok) {
-    throw new HttpError(`Failed to get tree: HTTP ${treeResponse.status}`, treeResponse.status);
+  let treeRequests = 0;
+  async function readTree(sha: string, recursive: boolean): Promise<TreeListing> {
+    treeRequests++;
+    const response = await githubFetchWithRetry(
+      `${GITHUB_API()}/repos/${ORG_NAME}/${repo}/git/trees/${sha}${recursive ? "?recursive=1" : ""}`,
+      { headers },
+      { refreshTokenOn401 },
+    );
+    if (!response.ok) {
+      throw new HttpError(`Failed to get tree: HTTP ${response.status}`, response.status);
+    }
+    return readResponseJson<TreeListing>(response);
   }
 
-  const tree = await readResponseJson<{ tree: TreeEntry[]; truncated: boolean }>(treeResponse);
-  if (tree.truncated) {
-    console.warn(`[manifest] Tree for ${repo}@${ref} was truncated (very large repo)`);
+  const initial = await readTree(rootSha, true);
+  const entries: TreeEntry[] = [];
+  if (!initial.truncated) {
+    appendBlobs(initial, "", entries);
+    return { status: "complete", repo, ref, entries, treeRequests };
   }
 
-  return tree.tree.filter((entry) => entry.type === "blob");
+  function unchecked(reason: TreeUncheckedReason): TreeRead {
+    console.warn(
+      `[tree] ${repo}@${ref}: recursive listing truncated; unchecked (${reason}) after ${treeRequests} tree requests`,
+    );
+    return { status: "unchecked", repo, ref, reason, read: entries, treeRequests };
+  }
+
+  const queue = [{ sha: rootSha, prefix: "" }];
+  for (let index = 0; index < queue.length; index++) {
+    const { sha, prefix } = queue[index];
+    if (treeRequests >= TREE_WALK_MAX_REQUESTS) return unchecked("walk-bound");
+    const listing = await readTree(sha, false);
+    if (listing.truncated) return unchecked("listing-truncated");
+    appendBlobs(listing, prefix, entries);
+    const subtrees = listing.tree.filter((entry) => entry.type === "tree");
+    let pending = queue.length - index - 1 + subtrees.length;
+    if (treeRequests + pending > TREE_WALK_MAX_REQUESTS) return unchecked("walk-bound");
+
+    for (const subtree of subtrees) {
+      if (treeRequests >= TREE_WALK_MAX_REQUESTS) return unchecked("walk-bound");
+      const path = prefix ? `${prefix}/${subtree.path}` : subtree.path;
+      const recursive = await readTree(subtree.sha, true);
+      pending--;
+      if (recursive.truncated) {
+        queue.push({ sha: subtree.sha, prefix: path });
+        pending++;
+        if (treeRequests + pending > TREE_WALK_MAX_REQUESTS) return unchecked("walk-bound");
+      } else {
+        appendBlobs(recursive, path, entries);
+      }
+    }
+  }
+  console.warn(
+    `[tree] ${repo}@${ref}: recursive listing truncated; complete after ${treeRequests} tree requests`,
+  );
+  return { status: "complete", repo, ref, entries, treeRequests };
 }
 
 /**
@@ -676,8 +787,7 @@ function isFastForwardConflict422(bodyText: string): boolean {
  * 422s (bad branch, signed-commit policy, missing ref) are surfaced
  * immediately — they will never succeed on retry.
  *
- * @returns SHA of the new commit. For an empty `files` array, returns the
- *   current branch head SHA without making any write calls.
+ * @returns SHA of the new commit, or the existing head if the tree is unchanged.
  */
 export async function commitFilesAsTree(
   repo: string,
@@ -686,6 +796,24 @@ export async function commitFilesAsTree(
   message: string,
   pat: string,
 ): Promise<string> {
+  const { sha } = await commitFilesAsTreeWithOutcome(repo, branch, files, message, pat);
+  return sha;
+}
+
+/**
+ * The outcome lets callers distinguish a push from an already-current head.
+ *
+ * `files` may be a function of the commit each attempt builds on, for a file whose new content depends
+ * on its old: when the branch advances between the read and the write, the next attempt computes it again
+ * from what is there then, so nobody's change to that file is written over. No files means no commit.
+ */
+export async function commitFilesAsTreeWithOutcome(
+  repo: string,
+  branch: string,
+  files: TreeFile[] | ((baseCommitSha: string) => Promise<TreeFile[]>),
+  message: string,
+  pat: string,
+): Promise<{ sha: string; committed: boolean }> {
   const authHeaders = {
     Authorization: `Bearer ${pat}`,
     Accept: "application/vnd.github.v3+json",
@@ -693,11 +821,12 @@ export async function commitFilesAsTree(
   };
   const jsonHeaders = { ...authHeaders, "Content-Type": "application/json" };
 
-  if (files.length === 0) {
-    return getMainBranchSha(repo, branch, pat);
+  if (typeof files !== "function") {
+    if (files.length === 0) {
+      return { sha: await getMainBranchSha(repo, branch, pat), committed: false };
+    }
+    validateTreeFiles(files);
   }
-
-  validateTreeFiles(files);
 
   const maxAttempts = 3;
 
@@ -721,6 +850,15 @@ export async function commitFilesAsTree(
     const baseCommitSha = branchData.commit.sha;
     const baseTreeSha = branchData.commit.commit.tree.sha;
 
+    let attemptFiles: TreeFile[];
+    if (typeof files === "function") {
+      attemptFiles = await files(baseCommitSha);
+      if (attemptFiles.length === 0) return { sha: baseCommitSha, committed: false };
+      validateTreeFiles(attemptFiles);
+    } else {
+      attemptFiles = files;
+    }
+
     const treeResp = await githubFetchWithRetry(
       `${GITHUB_API()}/repos/${ORG_NAME}/${repo}/git/trees`,
       {
@@ -728,7 +866,7 @@ export async function commitFilesAsTree(
         headers: jsonHeaders,
         body: JSON.stringify({
           base_tree: baseTreeSha,
-          tree: files.map((f) => ({
+          tree: attemptFiles.map((f) => ({
             path: f.path,
             mode: f.mode ?? "100644",
             type: "blob",
@@ -746,6 +884,7 @@ export async function commitFilesAsTree(
       );
     }
     const { sha: newTreeSha } = (await treeResp.json()) as { sha: string };
+    if (newTreeSha === baseTreeSha) return { sha: baseCommitSha, committed: false };
 
     const isoDate = new Date().toISOString();
     const commitResp = await githubFetchWithRetry(
@@ -780,7 +919,7 @@ export async function commitFilesAsTree(
         body: JSON.stringify({ sha: newCommitSha }),
       },
     );
-    if (refResp.ok) return newCommitSha;
+    if (refResp.ok) return { sha: newCommitSha, committed: true };
 
     const body = await refResp.text().catch(() => "");
     // 422 with a non-fast-forward message means the branch advanced; refetch
@@ -873,9 +1012,12 @@ export async function commitEnrichmentWithBidsignore(
   let bidsignoreReadError: string | undefined;
   try {
     const tree = await getTreeAtRef(repo, branch, pat);
-    const bidsignoreFile = tree.find((f) => f.path === ".bidsignore");
-    if (bidsignoreFile) {
-      bidsignoreContent = await getBlobContent(repo, bidsignoreFile.sha, pat);
+    const bidsignoreFile = findTreeBlob(tree, ".bidsignore");
+    if (bidsignoreFile.kind === "unknown") {
+      throw new TreeUncheckedError(tree.repo, tree.ref, bidsignoreFile.reason, tree.treeRequests);
+    }
+    if (bidsignoreFile.kind === "found") {
+      bidsignoreContent = await getBlobContent(repo, bidsignoreFile.entry.sha, pat);
     }
     for (const entry of bidsignoreEntriesToIgnore) {
       const step = withBidsignoreEntry(bidsignoreContent, entry);

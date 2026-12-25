@@ -33,6 +33,7 @@ import {
   seedStandInAppToken,
   startRulesetStandIn,
 } from "./helpers/github-rulesets";
+import { logged } from "./helpers/logs";
 
 const ADMIN_KEY = "review-ruleset-admin-key-0123456789abcdef0123456789abcdef";
 const OWNER_KEY = "review-ruleset-owner-key-0123456789abcdef0123456789abcdef";
@@ -1272,6 +1273,59 @@ describe("the enforce routes and the review", () => {
     expect(r.body.result.steps.review_ruleset).toEqual({ status: "ok", detail: "created" });
     expect(held("nm000201")).toContain(REVIEW_RULESET_NAME);
     expect(held("nm000201")).toContain(BRANCH_RULESET_NAME);
+  });
+
+  test("only a forced live apply records a fleet_enforce_forced audit row", async () => {
+    const liveId = "nm000103";
+    const regularId = "nm000201";
+    seedDataset(liveId);
+    seedDataset(regularId);
+    const forced = `/admin/datasets/${liveId}/enforce?force=true`;
+    const rows = () =>
+      db
+        .query<
+          { user_id: number; resource_type: string; resource_id: string; details: string },
+          []
+        >(
+          "SELECT user_id, resource_type, resource_id, details FROM audit_log WHERE action = 'fleet_enforce_forced'",
+        )
+        .all();
+
+    expect((await enforce(liveId, { dry_run: false })).status).toBe(403);
+    expect((await post(forced, { dry_run: true })).status).toBe(200);
+    expect((await enforce(regularId, { dry_run: false })).status).toBe(200);
+    expect(rows()).toEqual([]);
+
+    const r = await post(forced, { dry_run: false });
+    expect(r.status).toBe(200);
+    expect(r.body.result.steps.branch_ruleset.status).toBe("ok");
+    const auditRows = rows();
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]).toMatchObject({
+      user_id: adminId,
+      resource_type: "dataset",
+      resource_id: liveId,
+    });
+    expect(JSON.parse(auditRows[0].details)).toEqual({
+      by: "revadmin",
+      steps: r.body.result.steps,
+    });
+  });
+
+  test("a failed audit insert leaves a forced enforce successful", async () => {
+    const liveId = "nm000103";
+    seedDataset(liveId);
+    db.run(`CREATE TRIGGER reject_forced_enforce_audit BEFORE INSERT ON audit_log
+            WHEN NEW.action = 'fleet_enforce_forced'
+            BEGIN SELECT RAISE(ABORT, 'audit write refused'); END`);
+
+    const lines = await logged(async () => {
+      const r = await post(`/admin/datasets/${liveId}/enforce?force=true`, { dry_run: false });
+      expect(r.status).toBe(200);
+    });
+
+    expect(held(liveId)).toContain(BRANCH_RULESET_NAME);
+    expect(lines.some((line) => line.includes("Audit log write failed for enforce:"))).toBe(true);
   });
 
   test("while the review is off enforce says nothing about the review, and leaves its ruleset as it is", async () => {

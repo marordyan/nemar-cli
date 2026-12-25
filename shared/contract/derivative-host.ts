@@ -29,9 +29,10 @@
  * dataset or a derivative exists. A change reaches the host's cached rows within `DERIVATIVE_FOLDER_MAX_AGE`
  * (300 seconds), or at once where the dataset's cache tag is purged.
  *
- * Pure: it imports only the derivative contract (`./derivatives.js`), which is import-free.
+ * Pure: its dependencies are the import-free derivative and public-view contracts.
  */
 
+import { type DerivativeRelease, readDerivativeRelease } from "./derivative-public-view.js";
 import type { RetentionClass } from "./derivatives.js";
 
 /** Production's `DERIVATIVES_HOSTNAME` (ADR "The public derivative host is the Zarr host's twin, and lists only stored derivatives"). */
@@ -186,7 +187,43 @@ export interface DerivativeHostDatasetsAnswer {
   datasets: DerivativeHostDataset[];
 }
 
-/** One listed derivative: its row's facts, its folder, and the license and attribution its description states. */
+export interface DerivativeHostProvenance {
+  recipe: string;
+  recipe_version: string;
+  engine: string;
+  image_digest: string;
+  release: DerivativeRelease | null;
+}
+
+/** Checks the provenance shape of a folder answer. */
+export function readDerivativeHostProvenance(value: unknown): DerivativeHostProvenance | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { recipe, recipe_version, engine, image_digest, release } =
+    value as Partial<DerivativeHostProvenance>;
+  if (
+    typeof recipe !== "string" ||
+    typeof recipe_version !== "string" ||
+    typeof engine !== "string" ||
+    typeof image_digest !== "string" ||
+    !/^sha256:[0-9a-f]{64}$/.test(image_digest)
+  ) {
+    return null;
+  }
+  const parsedRelease = release === null ? null : readDerivativeRelease(release);
+  if (release !== null && parsedRelease === null) return null;
+  return { recipe, recipe_version, engine, image_digest, release: parsedRelease };
+}
+
+export function derivativeMadeBy(
+  generated: DerivativeHostProvenance,
+  text: (value: string) => string,
+): string {
+  const { recipe, recipe_version, engine, image_digest, release } = generated;
+  const label = release === null ? "" : ` in ${text(release.provider)} ${text(release.release)}`;
+  return `${text(recipe)} ${text(recipe_version)} (${text(engine)})${label}, image ${text(image_digest.slice(7, 19))}`;
+}
+
+/** One listed derivative and the facts its public description states. */
 export interface DerivativeHostFolder {
   folder: string;
   recipe: string;
@@ -212,6 +249,8 @@ export interface DerivativeHostFolder {
   license: string | null;
   /** The attribution sentence of the public `derivative.json`; null when it states none. */
   attribution: string | null;
+  /** As stated in public `derivative.json`. Older hosts may omit this field. */
+  generated_by?: DerivativeHostProvenance | null;
   /** The folder's listing, relative to the host. */
   href: string;
 }

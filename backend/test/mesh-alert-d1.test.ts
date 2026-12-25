@@ -1,24 +1,6 @@
 /**
  * The MeSH mirror's admin alert (`evaluateMeshAlert`) on Miniflare D1 with every migration
- * applied, seeded admin accounts and the local Resend stand-in (`helpers/resend.ts`): the real
- * mail module builds and sends each message, only `api.resend.com` is redirected to loopback.
- * Admin mail is opted in for the test environment the way the storage-policy alert's test does it
- * (`DEV_ADMIN_NOTIFICATIONS=1` plus an allowlist of the seeded addresses), except in the test that
- * proves a non-production Worker sends nothing.
- *
- * The mirror is brought into each state through the store's own writes: `loadMeshFixture` serves
- * the committed excerpt as MeSH 2026, and `writeMeshSyncState` records what the last check saw.
- *
- * Each window is tested at its boundary, matching its comparison as written: `behind_year` from
- * 4 January 00:00 UTC, `newer_release_unloaded` from exactly 3 days, `check_failing` past exactly
- * 35 days, a repeat held for 7 days at the second's resolution of `audit_log.timestamp`, and
- * `empty` quiet while a load advances (no error recorded, written to within 48 hours, started
- * within 72).
- *
- * MUTATIONS (each fails a test below): make the weekly claim's NOT EXISTS always true (the repeat
- * test); drop the 3-day grace on `newer_release_unloaded`; drop the 4 January start of
- * `behind_year`; drop the release of a claim nobody received; delete the alert's own production
- * guard (the non-production test); drop any clause of the `empty` rule.
+ * applied, seeded admin accounts and a recording EMAIL binding.
  */
 
 import { beforeEach, describe, expect, test } from "bun:test";
@@ -34,19 +16,20 @@ import {
   writeMeshSyncState,
 } from "../src/services/mesh/store";
 import type { Bindings } from "../src/types/bindings";
+import {
+  CAPTURE_EMAIL,
+  type MailCaptureOptions,
+  type SentMail,
+  subjects,
+  withMailCapture,
+} from "./helpers/cloudflare-email";
 import { MESH_SOURCE_2026, loadMeshFixture } from "./helpers/mesh-mirror";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
 import {
   MINIFLARE_START_BUDGET_MS,
   keepMiniflareForFile,
   selectOne,
 } from "./helpers/miniflare-lifecycle";
-import {
-  type CapturedEmail,
-  type FakeResendOptions,
-  subjects,
-  withFakeResend,
-} from "./helpers/resend";
 
 const ADMIN_A = "mesh-admin-a@example.org";
 const ADMIN_B = "mesh-admin-b@example.org";
@@ -67,18 +50,22 @@ let db: D1Database;
  * The file's Miniflare with twenty databases. Each test takes the next one in its `beforeEach`; the
  * start resets the count, because a replacement instance has all twenty untouched.
  */
+const d1Databases = Object.fromEntries(
+  Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-alert-${i + 1}`]),
+);
 const kept = keepMiniflareForFile({
-  start: async () => {
+  start: () => {
     counter = 0;
-    return {
-      mf: new Miniflare({
-        modules: true,
-        script: "export default { fetch() { return new Response('ok'); } }",
-        d1Databases: Object.fromEntries(
-          Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-alert-${i + 1}`]),
-        ),
-      }),
-    };
+    return startMiniflareWithD1Template(
+      Object.values(d1Databases),
+      (d1Persist) =>
+        new Miniflare({
+          d1Persist,
+          modules: true,
+          script: "export default { fetch() { return new Response('ok'); } }",
+          d1Databases,
+        }),
+    );
   },
   probe: async ({ mf }) => selectOne(await mf.getD1Database("DB1")),
 });
@@ -87,7 +74,6 @@ beforeEach(async () => {
   counter += 1;
   if (counter > DB_COUNT) throw new Error("raise DB_COUNT");
   db = (await kept.current.mf.getD1Database(`DB${counter}`)) as unknown as D1Database;
-  await applyMigrations(db, migrationFiles());
   for (const email of [ADMIN_A, ADMIN_B]) {
     await db
       .prepare(
@@ -105,21 +91,21 @@ function env(extra: Partial<Bindings> = {}): Bindings {
     ENVIRONMENT: "test",
     DEV_ADMIN_NOTIFICATIONS: "1",
     DEV_EMAIL_ALLOWLIST: `${ADMIN_A},${ADMIN_B}`,
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...extra,
   } as Bindings;
 }
 
-/** Evaluate at `now` against the Resend stand-in; the evaluation and the subjects sent. */
+/** Evaluate at `now` against the EMAIL binding recorder; the evaluation and the subjects sent. */
 async function evaluate(
   now: Date,
-  opts: { env?: Partial<Bindings>; resend?: FakeResendOptions } = {},
-): Promise<{ evaluation: MeshAlertEvaluation; sent: string[]; calls: CapturedEmail[] }> {
-  return withFakeResend(async (calls) => {
+  opts: { env?: Partial<Bindings>; mail?: MailCaptureOptions } = {},
+): Promise<{ evaluation: MeshAlertEvaluation; sent: string[]; calls: SentMail[] }> {
+  return withMailCapture(async (calls) => {
     const evaluation = await evaluateMeshAlert(env(opts.env), now);
     return { evaluation, sent: subjects(calls), calls };
-  }, opts.resend);
+  }, opts.mail);
 }
 
 async function stamps(condition?: string): Promise<number> {
@@ -227,9 +213,9 @@ describe("an empty mirror", () => {
     expect(first.evaluation).toEqual({ conditions: ["empty"], mailed: ["empty"] });
     expect(first.sent).toHaveLength(2);
     expect(first.sent[0]).toBe("[NEMAR] MeSH mirror: The MeSH mirror serves no release");
-    const to = first.calls.map((c) => (c.body as { to: string[] }).to[0]).sort();
+    const to = first.calls.map((c) => c.to).sort();
     expect(to).toEqual([ADMIN_A, ADMIN_B]);
-    const html = (first.calls[0].body as { html: string }).html;
+    const html = first.calls[0].html;
     expect(html).toContain("Condition: empty.");
     expect(html).toContain("Served release: none.");
     expect(html).toContain("nemar admin mesh status");
@@ -249,7 +235,7 @@ describe("an empty mirror", () => {
 
   test("a claim whose send reached nobody is released, so the next run mails", async () => {
     await failedCheck(NOW);
-    const failed = await evaluate(NOW, { resend: { status: 500 } });
+    const failed = await evaluate(NOW, { mail: { code: "E_INTERNAL_SERVER_ERROR" } });
     expect(failed.calls).toHaveLength(2);
     expect(failed.evaluation.mailed).toEqual([]);
     expect(await stamps()).toBe(0);
@@ -290,7 +276,7 @@ describe("a served mirror", () => {
     expect(due.sent[0]).toBe(
       "[NEMAR] MeSH mirror: The MeSH mirror serves a release from before 2027",
     );
-    const html = (due.calls[0].body as { html: string }).html;
+    const html = due.calls[0].html;
     expect(html).toContain(
       "Served release: MeSH 2026, Last-Modified Wed, 12 Aug 2026 18:33:47 GMT",
     );
@@ -310,7 +296,7 @@ describe("a served mirror", () => {
       conditions: ["newer_release_unloaded"],
       mailed: ["newer_release_unloaded"],
     });
-    expect((old.calls[0].body as { html: string }).html).toContain(
+    expect(old.calls[0].html).toContain(
       "Newest file seen: desc2026.gz, Last-Modified Mon, 01 Feb 2027 10:00:00 GMT",
     );
   });
@@ -327,9 +313,7 @@ describe("a served mirror", () => {
 
     const at36 = await evaluate(new Date(NOW.getTime() + 35 * DAY + 1));
     expect(at36.evaluation).toEqual({ conditions: ["check_failing"], mailed: ["check_failing"] });
-    expect((at36.calls[0].body as { html: string }).html).toContain(
-      "error: NLM could not be read: HTTP 503",
-    );
+    expect(at36.calls[0].html).toContain("error: NLM could not be read: HTTP 503");
   });
 
   test("load_refused: the newest file seen is the refused one", async () => {
@@ -351,6 +335,6 @@ describe("a served mirror", () => {
     expect(r.sent[0]).toBe(
       "[NEMAR] MeSH mirror: The MeSH mirror refused to load NLM's newest file",
     );
-    expect((r.calls[0].body as { html: string }).html).toContain("reason below_floor");
+    expect(r.calls[0].html).toContain("reason below_floor");
   });
 });

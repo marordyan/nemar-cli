@@ -10,7 +10,8 @@ way `scripts/zarr/generate_zarr.py` talks to S3 (no boto3 dependency). Order mat
 4. remove keys under the prefix that the new index no longer references.
 
 Every key written or removed is checked to sit under `<id>/zarr/geometry/` before the first
-call, and nothing else in the bucket is listed, written or removed. Protected ids are refused.
+call, and nothing else in the bucket is listed, written or removed. Protected ids are refused,
+and so is a dataset the public catalog does not list as public, before any call to S3.
 `plan` is pure; `upload` runs it.
 """
 
@@ -23,7 +24,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from . import pipeline
+from . import fetch, pipeline
 
 BUCKET = "nemar"
 INDEX_SCHEMA = "nemar-ieeg-geometry-index"
@@ -177,10 +178,12 @@ def upload(
     bucket: str = BUCKET,
     profile: str | None = None,
     dry_run: bool = False,
+    api_url: str = fetch.API_URL,
     out=None,
 ) -> Plan:
     out = out or sys.stdout
     pipeline.check_dataset_id(dataset_id)
+    fetch.require_public(dataset_id, api_url)
     aws = Aws(bucket, profile)
     prefix = prefix_for(dataset_id)
     todo = plan(dataset_id, surfaces, aws.keys(prefix))

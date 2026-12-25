@@ -39,6 +39,7 @@ import { isAnonymous } from "./anonymity.js";
 import { classifyExistingVersionDoi, resolveEzidAuth } from "./doi.js";
 import { isNonProductionEnv, resolveDatasetLandingBase } from "./environment.js";
 import { getIdentifier, makePublic } from "./ezid.js";
+import { refuseUnpromoted } from "./prepublish.js";
 
 /** Datasets inspected per sweep run. */
 export const DOI_RECONCILE_BATCH = 25;
@@ -52,6 +53,7 @@ interface DoiRow {
   latest_version_doi: string;
   /** Required, not optional: an absent column must not read as "not anonymous". */
   anonymous: number | null;
+  storage_location: string;
 }
 
 /** Extract the semver from a version DOI (`…NEMAR.NM000104.V1.0.0` -> `1.0.0`). */
@@ -118,7 +120,7 @@ export async function reconcileReservedVersionDois(
     if (total === 0) return;
     const offset = rotationOffset(total, nowMs);
     const res = await env.DB.prepare(
-      `SELECT dataset_id, latest_version_doi, anonymous FROM datasets
+      `SELECT dataset_id, latest_version_doi, anonymous, storage_location FROM datasets
        WHERE ${WHERE}
        ORDER BY dataset_id LIMIT ? OFFSET ?`,
     )
@@ -142,6 +144,11 @@ export async function reconcileReservedVersionDois(
     // reserved identifier is the DESIRED state, and `makePublic` is one-way.
     if (isAnonymous(row)) {
       console.log(`[doi-reconcile] skipped ${dataset_id}: anonymous deposit (reserved on purpose)`);
+      continue;
+    }
+    // Its data is still under `prepublish/`, so no identifier of it may resolve (ADR 0194).
+    if (refuseUnpromoted(row)) {
+      console.log(`[doi-reconcile] skipped ${dataset_id}: not in public storage`);
       continue;
     }
     if (!isEzidNemarDoi(doi)) continue;

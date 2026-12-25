@@ -667,6 +667,18 @@ describe("outputs refuses before it signs anything", () => {
     ).toBe(200);
   });
 
+  test("first-party results over the per-job limit are refused without claiming bytes", async () => {
+    await policyOf({ maxJobBytes: 1000 });
+    await fundPlatform(workerEnv.DB, "pipelines", 1_000_000);
+    const { job } = await makeJob(fx, { env: workerEnv, source: "pipeline" });
+    const reply = await call(job.id, "outputs", {
+      token: await tokenFor(job.id),
+      body: outputsBody([{ path: "large.txt", content: "x".repeat(1900) }]),
+    });
+    await expectRefused(reply, "results_too_large", 413, job.id);
+    expect((await reread(workerEnv, job.id)).results_bytes).toBeNull();
+  });
+
   test("an over-quota person (`results_quota_exceeded`, 409): the account's OTHER totals count, within the window", async () => {
     await policyOf({ maxStoredBytesPerPerson: 1000, maxJobBytes: 1000 });
     const first = await person();
@@ -721,12 +733,66 @@ describe("outputs refuses before it signs anything", () => {
     );
   });
 
+  test("first-party results above both quotas upload and are fully accounted for", async () => {
+    await policyOf({
+      maxStoredBytesPerPerson: 1000,
+      maxStoredBytesTotal: 1000,
+      maxJobBytes: 100_000,
+    });
+    await fundPlatform(workerEnv.DB, "pipelines", 1_000_000);
+    const firstParty = await makeJob(fx, { env: workerEnv, source: "pipeline" });
+    const holder = await person();
+    await workerEnv.DB.prepare(
+      "UPDATE compute_jobs SET account_id = ?1, results_bytes = 900 WHERE id = ?2",
+    )
+      .bind(firstParty.accountId, holder.job.id)
+      .run();
+
+    const files = [{ path: "large.txt", content: "x".repeat(1900) }];
+    const reply = await call(firstParty.job.id, "outputs", {
+      token: await tokenFor(firstParty.job.id),
+      body: outputsBody(files),
+    });
+    expect([reply.status, reply.body.code]).toEqual([200, undefined]);
+    expect(reply.body.uploads).toHaveLength(5);
+    for (const { url } of reply.body.uploads) {
+      expect(new URL(url).searchParams.has("X-Amz-Signature")).toBe(true);
+    }
+    expect(await reread(workerEnv, firstParty.job.id)).toMatchObject({
+      results_bytes: 2000,
+      failure_detail: null,
+    });
+  });
+
+  for (const sameAccount of [true, false]) {
+    test(`first-party bytes on ${sameAccount ? "the same" : "another"} account do not count against a person's job`, async () => {
+      await policyOf({
+        maxStoredBytesPerPerson: 1000,
+        maxStoredBytesTotal: 1000,
+        maxJobBytes: 100_000,
+      });
+      await fundPlatform(workerEnv.DB, "pipelines", 1_000_000);
+      const holder = await makeJob(fx, { env: workerEnv, source: "pipeline" });
+      const job = await person();
+      await workerEnv.DB.prepare(
+        "UPDATE compute_jobs SET account_id = ?1, results_bytes = 5000 WHERE id = ?2",
+      )
+        .bind(sameAccount ? job.accountId : holder.accountId, holder.job.id)
+        .run();
+      const reply = await call(job.job.id, "outputs", {
+        token: await tokenFor(job.job.id),
+        body: outputsBody([{ path: "a.txt", content: "x".repeat(10) }]),
+      });
+      expect([reply.status, reply.body.code]).toEqual([200, undefined]);
+      expect((await reread(workerEnv, job.job.id)).results_bytes).toBe(110);
+    });
+  }
+
   test("a job with no account has no person's share, and the platform total still applies", async () => {
     await policyOf({ maxStoredBytesPerPerson: 1, maxStoredBytesTotal: 1000, maxJobBytes: 1000 });
-    await fundPlatform(workerEnv.DB, "pipelines", 1_000_000);
-    const pipeline = await makeJob(fx, { env: workerEnv, source: "pipeline" });
+    const first = await person();
     await workerEnv.DB.prepare("UPDATE compute_jobs SET account_id = NULL WHERE id = ?")
-      .bind(pipeline.job.id)
+      .bind(first.job.id)
       .run();
     const body = outputsBody(
       [{ path: "a.txt", content: "x".repeat(10) }],
@@ -734,15 +800,14 @@ describe("outputs refuses before it signs anything", () => {
     );
     // A per-person share of ONE byte would refuse a person; a job with no account is not held to it.
     expect(
-      (await call(pipeline.job.id, "outputs", { token: await tokenFor(pipeline.job.id), body }))
-        .status,
+      (await call(first.job.id, "outputs", { token: await tokenFor(first.job.id), body })).status,
     ).toBe(200);
-    const heavy = await makeJob(fx, { env: workerEnv, source: "pipeline" });
+    const heavy = await person();
     await workerEnv.DB.prepare("UPDATE compute_jobs SET account_id = NULL WHERE id = ?")
       .bind(heavy.job.id)
       .run();
     await workerEnv.DB.prepare("UPDATE compute_jobs SET results_bytes = 960 WHERE id = ?")
-      .bind(pipeline.job.id)
+      .bind(first.job.id)
       .run();
     const reply = await call(heavy.job.id, "outputs", {
       token: await tokenFor(heavy.job.id),

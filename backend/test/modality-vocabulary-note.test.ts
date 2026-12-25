@@ -8,8 +8,8 @@
  * description carries the example values, generated from the one declared list.
  *
  * Driven through the registered tool against a real bun:sqlite database with
- * every migration applied; the schema checks read the zod 4 mirror the server
- * advertises, not the zod 3 contract.
+ * every migration applied; the schema checks read the registration mirror the
+ * server advertises, not the wire contract.
  */
 
 import type { Database } from "bun:sqlite";

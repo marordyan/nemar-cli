@@ -97,6 +97,18 @@ describe("ensureRepoToSpec and the required review", () => {
 
   const heldBy = (repo = REPO) => (standIn.rulesets.get(repo) ?? []).map((r) => r.name).sort();
 
+  test.each([true, false])(
+    "collaborator step includes the demotion count (dryRun=%s)",
+    async (dryRun) => {
+      const result = await ensureRepoToSpec(REPO, PAT, {
+        visibility: "private",
+        dryRun,
+        collaborators: { ownerLogin: null, approvedWriters: [] },
+      });
+      expect(result.steps.collaborators).toEqual({ status: "ok", detail: "+0 ^0 v0 -0" });
+    },
+  );
+
   test("require puts the review ruleset on a public repository, next to the branch ruleset", async () => {
     const result = await ensureRepoToSpec(REPO, PAT, {
       bidsGatesRuleset: true,

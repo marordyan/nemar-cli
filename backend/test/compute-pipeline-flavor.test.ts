@@ -5,9 +5,12 @@
  * loopback server for the two EXTERNAL services the Zarr source check reads (GitHub, and the serving copy's
  * index). Nothing of NEMAR is stood in for.
  *
- * There is ONE runtime image for every recipe, the CUDA image `COMPUTE_RUNTIME_IMAGE` pins (owner, 2026-11-27):
- * here it holds the digest-only reference of nemar-process v0.1.12's CUDA image. The recipe version fixture
- * records the CPU image's output. What is pinned, each with the mutation that kills it named in its test:
+ * There is ONE runtime image for every recipe, the CUDA image `COMPUTE_RUNTIME_IMAGE` pins (owner, 2026-11-27).
+ * `COMPUTE_RUNTIME_IMAGE` is owner-set (production pins the v0.1.15 CUDA image since 0.10.77); here it holds
+ * `CUDA_REF`, nemar-process v0.1.12's CUDA image used as an opaque test value, not the deployed pin.
+ * `test/fixtures/nemar-recipe-version.json` records the v0.1.12 CPU image's print (frozen), and
+ * `nemar-recipe-version-v0.1.14.json` the signed v0.1.14 CPU image's. What is pinned, each with the
+ * mutation that kills it named in its test:
  *  - a runner dispatch of `nemar-ica` over `zarr` records a job of that image, one GPU as a ceiling, 16384 MB, the
  *    command `nemar-recipe run nemar-ica --input zarr` and no `--ica-*` argument, so the recipe's own defaults hold;
  *  - with no image configured it is refused `runtime_unavailable` and nothing is written;

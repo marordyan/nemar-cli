@@ -47,6 +47,7 @@ import type { Bindings } from "../types/bindings.js";
 import { putServingIndexCopy, sha256Hex } from "./compute-records.js";
 import { isNonProductionEnv } from "./environment.js";
 import { getZarrIndexResponse, isS3ReadRefusal, s3OptionsFromEnv } from "./s3.js";
+import { type StorageLocationRow, storageRootOf } from "./storage-root.js";
 import {
   ZARR_SOURCE_INDEX_TIMEOUT_MS,
   ZARR_SOURCE_LOCAL_USER_AGENT,
@@ -117,8 +118,9 @@ async function readBytesBounded(res: Response, max: number): Promise<Uint8Array 
 export const ZARR_COPY_SQL =
   "SELECT zarr_status, zarr_store_count FROM datasets WHERE dataset_id = ?1";
 
-/** The exact bytes of `<id>/zarr/index.json`: over HTTP through the test seam, otherwise from the bucket. */
-async function readIndexBytes(env: Bindings, datasetId: string): Promise<IndexRead> {
+/** The exact bytes of the dataset's `zarr/index.json`: over HTTP through the test seam, otherwise from the bucket. */
+async function readIndexBytes(env: Bindings, dataset: StorageLocationRow): Promise<IndexRead> {
+  const datasetId = dataset.dataset_id;
   const signal = AbortSignal.timeout(ZARR_SOURCE_INDEX_TIMEOUT_MS);
   let res: Response | null;
   try {
@@ -150,7 +152,7 @@ async function readIndexBytes(env: Bindings, datasetId: string): Promise<IndexRe
       ) {
         return { ok: false, reason: "index_unreadable" };
       }
-      res = await getZarrIndexResponse(s3OptionsFromEnv(env), datasetId, signal);
+      res = await getZarrIndexResponse(s3OptionsFromEnv(env), storageRootOf(dataset), signal);
       if (res === null) return { ok: false, reason: "no_index" };
     }
     const bytes = await readBytesBounded(res, COMPUTE_SERVING_INDEX_MAX_BYTES);
@@ -281,18 +283,19 @@ const errorName = (err: unknown): string =>
   err instanceof Error ? err.name.replace(/[^A-Za-z0-9]/g, "") || "Error" : "unknown";
 
 /**
- * Stage the serving index of `datasetId` for a run of the archive whose version's tag is at `tagCommit` (read by the
+ * Stage the serving index of `dataset` for a run of the archive whose version's tag is at `tagCommit` (read by the
  * dispatcher, ADR 0143), or say why none is staged. Never throws: every failure is a word; a fault
  * (`isServingIndexFault`) defers the run, any other word dispatches it without an index. The copy is kept BEFORE
  * this answers `staged`, so a specification never names bytes that are not kept.
  */
 export async function stageServingIndex(
   env: Bindings,
-  datasetId: string,
+  dataset: StorageLocationRow,
   tagCommit: string,
 ): Promise<StagedServingIndex> {
+  const datasetId = dataset.dataset_id;
   try {
-    const index = await readIndexBytes(env, datasetId);
+    const index = await readIndexBytes(env, dataset);
     if (!index.ok) return absent(index.reason);
     const source = indexSourceCommit(index.bytes);
     if (!source.ok) return absent(source.reason);

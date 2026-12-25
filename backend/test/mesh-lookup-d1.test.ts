@@ -11,8 +11,8 @@ import { Miniflare } from "miniflare";
 import { lookupMeshInMirror, searchMeshDescriptors } from "../src/services/mesh/lookup";
 import { type MeshMirrorState, readMeshMirrorState } from "../src/services/mesh/store";
 import { loadMeshFixture } from "./helpers/mesh-mirror";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
 const DB_COUNT = 4;
@@ -45,7 +45,6 @@ async function freshD1(mf: Miniflare): Promise<D1Database> {
   counter += 1;
   if (counter > DB_COUNT) throw new Error("raise DB_COUNT");
   const d1 = (await mf.getD1Database(`DB${counter}`)) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   return d1;
 }
 
@@ -54,17 +53,20 @@ async function freshD1(mf: Miniflare): Promise<D1Database> {
  * the state each reads. The start runs again on a replacement; each test reads these from `current` in
  * its `beforeEach`.
  */
+const d1Databases = Object.fromEntries(
+  Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-lookup-${i + 1}`]),
+);
 const kept = keepMiniflareForFile({
   start: async () => {
     counter = 0;
-    return startMiniflare(
-      () =>
+    return startMiniflareWithD1Template(
+      Object.values(d1Databases),
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           modules: true,
           script: "export default { fetch() { return new Response('ok'); } }",
-          d1Databases: Object.fromEntries(
-            Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-lookup-${i + 1}`]),
-          ),
+          d1Databases,
         }),
       async (mf) => {
         const served = await freshD1(mf);

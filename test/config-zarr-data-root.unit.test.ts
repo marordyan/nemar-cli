@@ -1,5 +1,5 @@
 /**
- * Logging out keeps the saved Zarr data root (ADR 0185): it describes this machine's disk,
+ * Logging out keeps the saved Zarr data root (ADR 0196): it describes this machine's disk,
  * not an account. Real config file in an isolated NEMAR_CONFIG_DIR.
  */
 

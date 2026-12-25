@@ -6,6 +6,9 @@
  * verbatim.
  */
 
+import { cliUpdateCommand } from "../../../shared/cli-update.js";
+import { StorageLocationError, objectsPrefixFromServer } from "../../../shared/storage-location.js";
+import { detectInstallMethod } from "../update-check.js";
 import { request } from "./client.js";
 import { ApiError } from "./errors.js";
 
@@ -24,11 +27,39 @@ export interface UploadCredentialsResponse {
 }
 
 /**
- * Download credentials share the exact STS-credentials shape as upload (#190);
- * the alias keeps the download return type self-documenting without duplicating
- * the interface.
+ * Download credentials share the STS-credentials shape of upload (#190), and say the dataset's
+ * recorded location beside it.
  */
-export type DownloadCredentialsResponse = UploadCredentialsResponse;
+export type DownloadCredentialsResponse = UploadCredentialsResponse & {
+  storage_location?: string;
+  /** Only when asked for (`forUpload`), and only from a server that knows the question. */
+  accepts_uploads?: boolean;
+};
+
+/**
+ * A credentials answer, once its `s3.prefix` is known to be one of this dataset's own two. Every
+ * caller configures, copies to and lists the place the server names and builds none itself, so an
+ * answer without one (or with another dataset's) throws here and nothing is transferred. The
+ * prefix handed on is the one normalized form, not the raw value.
+ *
+ * Signing in or trying again does not change such an answer, so the message says what does. Every
+ * caller prints it, and a caller with advice of its own leaves that out for a StorageLocationError.
+ */
+async function withServerPrefix<T extends UploadCredentialsResponse>(
+  datasetId: string,
+  answer: Promise<T>,
+): Promise<T> {
+  const credentials = await answer;
+  try {
+    const prefix = objectsPrefixFromServer(datasetId, credentials.s3?.prefix);
+    return { ...credentials, s3: { ...credentials.s3, prefix } };
+  } catch (error) {
+    if (!(error instanceof StorageLocationError)) throw error;
+    throw new StorageLocationError(
+      `${error.message}. Update the NEMAR CLI (${cliUpdateCommand(detectInstallMethod())}); if this message comes back, write to support@nemar.org about ${datasetId}`,
+    );
+  }
+}
 
 /**
  * Request temporary STS credentials for direct S3 upload via AWS CLI.
@@ -38,15 +69,20 @@ export async function requestUploadCredentials(
   datasetId: string,
   durationSeconds?: number,
 ): Promise<UploadCredentialsResponse> {
-  return request<UploadCredentialsResponse>(
-    `/datasets/${datasetId}/upload-credentials`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        duration_seconds: durationSeconds,
-      }),
-    },
-    true,
+  return withServerPrefix(
+    datasetId,
+    request<UploadCredentialsResponse>(
+      `/datasets/${datasetId}/upload-credentials`,
+      {
+        method: "POST",
+        // Upload credential renewal owns its retry ladder; do not nest transport retries.
+        retryTransient: false,
+        body: JSON.stringify({
+          duration_seconds: durationSeconds,
+        }),
+      },
+      true,
+    ),
   );
 }
 
@@ -57,17 +93,77 @@ export async function requestUploadCredentials(
 export async function requestDownloadCredentials(
   datasetId: string,
   durationSeconds?: number,
+  options: { forUpload?: boolean } = {},
 ): Promise<DownloadCredentialsResponse> {
-  return request<DownloadCredentialsResponse>(
-    `/datasets/${datasetId}/download-credentials`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        duration_seconds: durationSeconds,
-      }),
-    },
-    true,
+  return withServerPrefix(
+    datasetId,
+    request<DownloadCredentialsResponse>(
+      `/datasets/${datasetId}/download-credentials`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          duration_seconds: durationSeconds,
+          ...(options.forUpload ? { for_upload: true } : {}),
+        }),
+      },
+      true,
+    ),
   );
+}
+
+/** Where the server says a dataset's objects are. */
+export interface ObjectsPlace {
+  place: DownloadCredentialsResponse["s3"];
+  /**
+   * The dataset's recorded location: `public` and `prepublish` take new objects, the others do not.
+   * Undefined from a server that does not say, which is not a yes.
+   */
+  storageLocation: string | undefined;
+  /**
+   * Whether the server said that objects may be added now, for a caller with AWS keys of its own. Always
+   * for a public dataset; for any other only when asked with `forUpload` and answered with an explicit yes.
+   */
+  acceptsUploads: boolean;
+}
+
+/**
+ * Where the server says a dataset's objects are, for a caller that has no upload credentials, or the
+ * error that says why it did not. The answer comes with download credentials, or for a public dataset,
+ * which needs none, with their refusal; so it is there for any signed-in person who may read the
+ * dataset. A clone's own configuration is never an answer to this: it can be older than the server's.
+ * With `forUpload` the server also looks at whether the storage takes uploads, and refuses when it does not.
+ */
+export async function askObjectsPlace(
+  datasetId: string,
+  options: { forUpload?: boolean } = {},
+): Promise<ObjectsPlace | { unknown: unknown }> {
+  try {
+    const answer = await requestDownloadCredentials(datasetId, undefined, options);
+    return {
+      place: answer.s3,
+      storageLocation: answer.storage_location,
+      acceptsUploads: answer.accepts_uploads === true,
+    };
+  } catch (error) {
+    const body =
+      error instanceof ApiError && error.statusCode === 400
+        ? (error.rawBody as
+            | (Partial<DownloadCredentialsResponse> & { code?: unknown })
+            | null
+            | undefined)
+        : undefined;
+    if (body?.code !== "dataset_public" || !body.s3) return { unknown: error };
+    try {
+      const prefix = objectsPrefixFromServer(datasetId, body.s3.prefix);
+      return {
+        place: { ...body.s3, prefix },
+        storageLocation: body.storage_location,
+        acceptsUploads: true,
+      };
+    } catch (invalid) {
+      return { unknown: invalid };
+    }
+  }
 }
 
 export interface S3LockFailure {

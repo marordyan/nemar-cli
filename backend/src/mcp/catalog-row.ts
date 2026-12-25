@@ -3,7 +3,7 @@
  * issue #1295).
  *
  * The row's shape and the not-found / not-ready wording live in
- * `shared/mcp/catalog-row.ts` (ADR 0185 phase 1); this file keeps the SQL and
+ * `shared/mcp/catalog-row.ts` (ADR 0196 phase 1); this file keeps the SQL and
  * the D1 read, and implements `CatalogSource` over them.
  *
  * `describe_dataset` (phase 2) wrote this query first; it is extracted here,

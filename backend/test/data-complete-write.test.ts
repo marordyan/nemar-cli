@@ -17,7 +17,10 @@ import {
   writeDatasetMetadataColumns,
   writeVersionSize,
 } from "../src/services/dataset-metadata-columns";
+import { refreshDatasetMetadata } from "../src/services/dataset-reindex";
+import type { Bindings } from "../src/types/bindings";
 import { freshDb, realD1 } from "./helpers/d1";
+import { githubTreeStandin, useTreeStandin, wideTree } from "./helpers/github-tree-standin";
 
 /** A full DatasetMetadataColumns with everything null except the overrides. */
 function cols(partial: Partial<DatasetMetadataColumns>): DatasetMetadataColumns {
@@ -407,5 +410,107 @@ describe("enrich-clobber regression guard (#970, epic #967 Phase 3)", () => {
     expect(row.bytes_present).toBe(12_000_000_000);
     expect(row.data_complete).toBe(1);
     db.close();
+  });
+});
+
+describe("truncated tree subject_count (#1786)", () => {
+  test("prefers participants.tsv count over partial treePaths when treeUnchecked is true", () => {
+    const cols = computeDatasetMetadataColumns({
+      treePaths: ["sub-01/eeg/sub-01_eeg.set", "sub-02/eeg/sub-02_eeg.set"],
+      treeUnchecked: true,
+      participantsTsv: "participant_id\tage\nsub-01\t25\nsub-02\t30\nsub-03\t22\n",
+      s3Stats: null,
+    });
+    expect(cols.subject_count).toBe(3);
+  });
+
+  test("returns null when treeUnchecked is true and participants.tsv is absent", () => {
+    const cols = computeDatasetMetadataColumns({
+      treePaths: ["sub-01/eeg/sub-01_eeg.set", "sub-02/eeg/sub-02_eeg.set"],
+      treeUnchecked: true,
+      participantsTsv: null,
+      s3Stats: null,
+    });
+    expect(cols.subject_count).toBeNull();
+  });
+
+  test("uses explicit subjectCount override even when treeUnchecked is true", () => {
+    const cols = computeDatasetMetadataColumns({
+      treePaths: ["sub-01/eeg/sub-01_eeg.set"],
+      treeUnchecked: true,
+      subjectCount: 607,
+      participantsTsv: "participant_id\nsub-01\n",
+      s3Stats: null,
+    });
+    expect(cols.subject_count).toBe(607);
+  });
+
+  test("reindex keeps stored tree-derived columns and refreshes independent data", async () => {
+    const datasetId = "nm099970";
+    const db = freshDb();
+    db.run(
+      "INSERT INTO users (id, username, email, status) VALUES (1, 'fixture', 'fixture@example.org', 'approved')",
+    );
+    db.run(
+      `INSERT INTO datasets (dataset_id, owner_user_id, name, github_repo, subject_count, modalities, tasks, sessions_count)
+       VALUES (?, 1, 'Fixture', ?, 37, 'meg', 'rest', 3)`,
+      [datasetId, `nemarDatasets/${datasetId}`],
+    );
+    const github = githubTreeStandin(
+      datasetId,
+      {
+        "dataset_description.json": '{"Name":"Fixture","BIDSVersion":"1.9.0"}',
+        "README.md": "Readme from GitHub",
+        ...wideTree(150),
+        "dir-0": wideTree(60),
+        derivatives: { "sub-01": { "ses-01": { func: { "sub-01_task-new_bold.nii": "data" } } } },
+      },
+      {
+        handlers: {
+          "GET /__s3/": () =>
+            new Response(
+              "<ListBucketResult><Contents><Size>128</Size></Contents></ListBucketResult>",
+            ),
+        },
+      },
+    );
+    github.recursiveTruncations.add(github.treeSha());
+    github.recursiveTruncations.add(github.treeSha("dir-0"));
+    const network = useTreeStandin(github);
+    try {
+      const result = await refreshDatasetMetadata(
+        {
+          DB: realD1(db),
+          ENVIRONMENT: "test",
+          GITHUB_ADMIN_PAT: "test-pat",
+          AWS_REGION: "us-east-2",
+          S3_BUCKET: "tree-test-bucket",
+          AWS_ACCESS_KEY_ID: "test",
+          AWS_SECRET_ACCESS_KEY: "test",
+        } as Bindings,
+        datasetId,
+      );
+      expect(result.metadata_columns_written).toBe(true);
+      expect(
+        db
+          .query(
+            "SELECT subject_count, modalities, tasks, sessions_count, bids_version, file_size, total_files, readme FROM datasets WHERE dataset_id = ?",
+          )
+          .get(datasetId),
+      ).toEqual({
+        subject_count: 37,
+        modalities: "meg",
+        tasks: "rest",
+        sessions_count: 3,
+        bids_version: "1.9.0",
+        file_size: 128,
+        total_files: 1,
+        readme: "Readme from GitHub",
+      });
+      expect(network.refused).toEqual([]);
+    } finally {
+      network.restore();
+      db.close();
+    }
   });
 });

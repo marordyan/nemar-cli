@@ -6,15 +6,17 @@
  * named in the child's environment, the real `git`, and stand-ins for GitHub and S3 only.
  * No mocks.
  *
- * The properties, each with a test that fails when its line is changed:
+ * Each property was mutated at the line that carries it and failed by a test below (audit of
+ * #2666). The unchanged-tree claim covers a main that enrichment moved only under .nemar/.
  *  - the identifier screen is dispatched for the recorded head, once, and waiting for it exits 3;
  *  - `gates_clear` is recorded with the screened head once the screen passes and GitHub says clean;
- *  - a verdict that asks for a person needs `--acknowledge-identifier-screen`, recorded as the
- *    administrator's own;
+ *  - a verdict that asks for a person needs `--acknowledge-identifier-screen`; the given reason
+ *    is recorded as the administrator's own;
  *  - an enrichment commit on the release branch is accepted and recorded; any other is
  *    `head-foreign`, recorded as an error with the head left as it was;
- *  - a `main` moved by enrichment while GitHub reports `dirty` makes the commit again on the new
- *    `main` and replaces the release branch with a lease, nothing outside `.nemar/` changing;
+ *  - when enrichment moved `main` only under `.nemar/` and GitHub reports `dirty`, resume builds
+ *    the commit again on the new `main` and replaces the release branch with a lease. The tree
+ *    outside `.nemar/` is unchanged;
  *  - a pull request merged while the row is `pr_open` is recorded through the verified route, and
  *    one closed unmerged ends the record `abandoned`;
  *  - a stuck claim expires through resume once it is old enough, and a recent one is kept;
@@ -92,6 +94,18 @@ describe.skipIf(!awsInstalled)("the identifier screen and the gates", () => {
     expect(w.row()).toMatchObject({ status: "pr_open", gates_sha: null });
   });
 
+  test("waiting for a running screen sends neither a second dispatch nor a gates transition", async () => {
+    expect((await resume()).exitCode).toBe(3);
+    expect(screenDispatches()).toHaveLength(1);
+    w.apiWrites.length = 0;
+
+    const waiting = await resume();
+
+    expect(waiting.exitCode, waiting.all).toBe(3);
+    expect(w.apiWrites).toEqual([]);
+    expect(screenDispatches()).toHaveLength(1);
+  });
+
   test("gates_clear is recorded with the screened head once the screen passes and GitHub says clean", async () => {
     const head = w.row().head_sha as string;
     expect((await resume()).exitCode).toBe(3);
@@ -126,6 +140,21 @@ describe.skipIf(!awsInstalled)("the identifier screen and the gates", () => {
     expect(w.row()).toMatchObject({ status: "gates_clear", gates_sha: head });
     const screen = w.db().query("SELECT ack_by, ack_reason FROM upstream_repull_screens").get();
     expect(screen).toMatchObject({ ack_by: ADMIN_ID });
+  });
+
+  test("acknowledgment records the administrator's exact reason", async () => {
+    const head = w.row().head_sha as string;
+    expect((await resume()).exitCode).toBe(3);
+    await w.reportScreen(head, "review");
+    const reason = "The serial number belongs to the acquisition device.";
+
+    const acknowledged = await resume(["--acknowledge-identifier-screen", reason]);
+
+    expect(acknowledged.exitCode, acknowledged.all).toBe(0);
+    expect(w.db().query("SELECT ack_by, ack_reason FROM upstream_repull_screens").get()).toEqual({
+      ack_by: ADMIN_ID,
+      ack_reason: reason,
+    });
   });
 
   test("a direct identifier stops the gates, with why recorded", async () => {

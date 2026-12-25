@@ -1,5 +1,5 @@
 /**
- * Boundary guard for the host-neutral shared code (ADR 0185 decision 1): nothing
+ * Boundary guard for the host-neutral shared code (ADR 0196 decision 1): nothing
  * under `shared/mcp/` or `shared/zarr/` may import from `backend/` or from a
  * module that exists only in the Worker, because the CLI's local MCP server
  * runs the same files. The tools are exercised against the real Worker host by

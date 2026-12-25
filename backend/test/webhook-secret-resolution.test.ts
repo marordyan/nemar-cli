@@ -31,13 +31,15 @@ const GITHUB = "github-secret-0123456789abcdef";
 
 /**
  * Every callback that resolves `NEMAR_WEBHOOK_TOKEN ?? GITHUB_WEBHOOK_SECRET`:
- * seven sites in six files (version-doi.ts holds two). Each is called with its
+ * eight sites in seven files (version-doi.ts holds two). Each is called with its
  * own request shape, an empty one, which every route answers with a 400 as soon
  * as it is past the token check.
  */
 const ROUTES = [
   { method: "POST", path: "/webhooks/publish-version-doi" },
   { method: "GET", path: "/webhooks/version-doi-status" },
+  { method: "GET", path: "/webhooks/release-on-merge" },
+  { method: "GET", path: "/webhooks/storage-location/not-an-id" },
   { method: "POST", path: "/webhooks/llm-enrich" },
   { method: "POST", path: "/webhooks/zarr-ready" },
   { method: "POST", path: "/webhooks/archive-ready" },

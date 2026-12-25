@@ -21,7 +21,7 @@
  *      `over_concurrency` and writes nothing, two requests racing for the last slot make one job, a pool's
  *      cap does not count another pool's jobs or ended jobs, and twenty live runner jobs leave the tenant
  *      room, the pipelines' live room and the daily room exactly as they were;
- *  (f) the refusals: an input the executor does not run, a runner run over the queue, the switch off
+ *  (f) the refusals: an input the executor does not run, an eligible queue with no live runner, the switch off
  *      (nothing written), a dataset with no serving copy, and a non-pipeline runner job, which is an
  *      argument error;
  *  (g) NO TAPIS PATH TOUCHES A RUNNER ROW: the 30-minute tick, the cancel sweep, the admin advance, the
@@ -35,8 +35,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import {
-  COMPUTE_RECIPES,
   RECIPE_INPUTS,
+  RECIPE_TRAITS,
   RECIPE_ZARR_BASE,
   findRecipe,
   recipeArguments,
@@ -130,6 +130,7 @@ import {
 } from "./helpers/compute-lifecycle-fixture";
 import {
   FLOOR_TUPLE,
+  fixtureRecipe,
   fundPipelines,
   seedEegDataset,
   seedPipelinesAccount,
@@ -376,10 +377,10 @@ const capOf = (cpu: number, gpu = 8) => ({ runners: { maxLiveJobs: { cpu, gpu } 
 
 describe("the recipe registry", () => {
   test("nemar-floor reads BIDS and Zarr, runs on Tapis and on a runner, and is the shared label sized inside its ceilings (MUTATION: executors [tapis])", () => {
-    const r = findRecipe("nemar-floor");
+    const r = fixtureRecipe("nemar-floor");
     expect(r).toMatchObject({
       name: "nemar-floor",
-      version: "1.0.0-b6",
+      version: "1.0.0-b7",
       engine: "eegprep@0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51",
       partition: "shared",
       nodes: 1,
@@ -415,7 +416,7 @@ describe("the recipe registry", () => {
   });
 
   test("every executor a recipe lists is a word of the contract, and every recipe lists one", () => {
-    for (const r of COMPUTE_RECIPES) {
+    for (const r of RECIPE_TRAITS) {
       expect(r.executors.length).toBeGreaterThan(0);
       for (const e of r.executors) expect(COMPUTE_EXECUTORS as readonly string[]).toContain(e);
       expect(r.inputs.length).toBeGreaterThan(0);
@@ -1097,9 +1098,11 @@ describe("a runner job through the admin route", () => {
     expect(Object.keys(r.body.config).sort()).toEqual([
       "compute_enabled",
       "pipelines_account",
+      "release",
       "runtime_image",
       "tapis_configured",
     ]);
+    expect(r.body.config.release).toBe("none");
   });
 });
 
@@ -1356,7 +1359,7 @@ describe("refusals through the route", () => {
     expect(await n(env, "compute_jobs")).toBe(0);
   });
 
-  test("a runner run over the queue is invalid_body naming executor (MUTATION: allow --eligible for a runner)", async () => {
+  test("an eligible runner queue without a live runner stops with no_runner", async () => {
     const env = runnerEnv();
     await seedPipelinesAccount(env);
     await zarrDataset(env, "nm000104");
@@ -1371,9 +1374,11 @@ describe("refusals through the route", () => {
       },
       env,
     );
-    expect([r.status, r.body.code]).toEqual([400, "invalid_body"]);
-    expect(r.body.error).toContain("executor");
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ stopped_by: "no_runner", dispatched: 0, results: [] });
     expect(await n(env, "compute_jobs")).toBe(0);
+    expect(await n(env, "compute_pipeline_stamps")).toBe(0);
+    expect(await n(env, "audit_log")).toBe(0);
   });
 
   test("an executor that is not a word is invalid_body", async () => {
@@ -1502,7 +1507,7 @@ describe("refusals through the route", () => {
       ok: false,
       code: "runners_disabled",
     });
-    // The cron may not dispatch a runner run: automatic means automatic on Tapis.
+    // The runner executor is closed to cron callers unless the runner feed is enabled.
     expect(
       await dispatchPipelineJob(env, {
         recipe: "nemar-floor",
@@ -1512,7 +1517,7 @@ describe("refusals through the route", () => {
       }),
     ).toMatchObject({
       ok: false,
-      code: "recipe_not_automatic",
+      code: "runner_feed_off",
     });
     expect(await n(env, "compute_jobs")).toBe(0);
     expect(await n(env, "compute_pipeline_stamps")).toBe(0);

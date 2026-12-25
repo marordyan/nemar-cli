@@ -430,6 +430,7 @@
           ]
         },
         "detail": {
+          "description": "A launcher detail word. runner_stopping under runtime_error means the runner service stopped.",
           "type": ["string", "null"],
           "pattern": "^[a-z0-9_]{1,64}(?![\\s\\S])"
         },

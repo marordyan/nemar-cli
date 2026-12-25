@@ -1,7 +1,7 @@
 /**
  * `runZarrDownload`: write a dataset's Zarr serving copy into `<root>/<id>/zarr/<version>/`.
  *
- * The guarantees (ADR 0185 decisions 5 and 6), each held by one mechanism:
+ * The guarantees (ADR 0196 decisions 5 and 6), each held by one mechanism:
  *  - a final path never holds a partial or unverified file: every object is fetched to
  *    `.nemar/tmp/`, checked, and renamed ({@link fetchObject}, `fs-safe.ts`);
  *  - nothing is written in place, and a verified file is read-only (`fs-safe.ts`);
@@ -54,6 +54,7 @@ import {
   zarrIndexSchema,
 } from "../../../shared/contract/zarr-index.js";
 import { MAX_CONCURRENCY, isRetryableStatus } from "../file-download.js";
+import { datasetDirOf, versionDirOf, zarrDirOf } from "../zarr-copy/layout.js";
 import { DataRootError, ensureWritableDataRoot } from "../zarr-data-root.js";
 import {
   checkHost,
@@ -513,7 +514,7 @@ const isoMtime = (st: { mtimeMs: number }): string => new Date(st.mtimeMs).toISO
 
 const md5File = md5OfFile;
 
-/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0185 decision 6). */
+/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0196 decision 6). */
 const STORE_SAMPLE = 3;
 
 const SPACE_CODES = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
@@ -523,7 +524,7 @@ const encodeKey = (key: string): string => key.split("/").map(encodeURIComponent
 /** Remove what an earlier run that was killed left in any version folder's `.nemar/tmp/`. The
  *  dataset lock is held, so no other downloader is writing there. */
 function clearStaleTemporaryFiles(datasetDir: string): void {
-  const zarrDir = join(datasetDir, "zarr");
+  const zarrDir = zarrDirOf(datasetDir);
   if (!existsSync(zarrDir)) return;
   for (const entry of readdirSync(zarrDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -617,7 +618,7 @@ function decideVersion(args: {
   // Only versions OLDER than the live one are reuse sources or prune candidates: a newer folder
   // (after the dataset was rolled back) is never touched.
   const others = existing.filter((v) => v < versionId);
-  const readOf = (v: string): ManifestRead => readManifest(join(datasetDir, "zarr", v));
+  const readOf = (v: string): ManifestRead => readManifest(versionDirOf(datasetDir, v));
   const newer = (read: ManifestRead): void => {
     if (read.kind === "newer") throw new ZarrDownloadError(read.message, "manifest-newer");
   };
@@ -639,7 +640,7 @@ function decideVersion(args: {
   const previous =
     latest === null
       ? null
-      : { version: latest, dir: join(datasetDir, "zarr", latest), read: readOf(latest) };
+      : { version: latest, dir: versionDirOf(datasetDir, latest), read: readOf(latest) };
   if (previous) newer(previous.read);
   const keep = (): Pick<VersionDecision, "previous" | "others"> => ({ previous, others });
   /** K and W the same: the run does what is kept. */
@@ -746,7 +747,7 @@ function decideVersion(args: {
     return recorded(target) ?? asGiven();
   }
   if (mode === "run" && target.kind === "ok") {
-    // A plain re-run ADDS its selection to the recorded one (ADR 0185 decision 4): the union of
+    // A plain re-run ADDS its selection to the recorded one (ADR 0196 decision 4): the union of
     // the two, no filters meaning the whole dataset, and a level that widens and never narrows.
     const r = runSelectionOfManifest(target.manifest);
     const level = widenLevel(r, args);
@@ -838,7 +839,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   const zarrBase = options.zarrBase ?? resolveBases().zarrBase;
   const indexUrl = `${zarrBase.replace(/\/+$/, "")}/${datasetId}/zarr/index.json`;
   // With a dataset folder (`-o`), that folder is the dataset folder; the data root is not used.
-  const datasetDir = options.datasetDir ?? join(root, datasetId);
+  const datasetDir = options.datasetDir ?? datasetDirOf(root, datasetId);
   const localVersions = (): string[] => listLocalVersions(datasetDir);
   let index: FetchedIndex;
   try {
@@ -905,7 +906,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   // its parent may be unwritable (`-o /mnt/bigdisk`) or on another filesystem.
   if (options.datasetDir !== undefined) ensureWritableFolder(options.datasetDir);
   else ensureWritableDataRoot(root);
-  const versionDir = join(datasetDir, "zarr", versionId);
+  const versionDir = versionDirOf(datasetDir, versionId);
 
   const lock: DownloadLock = await acquireDownloadLock({
     // The lock lives at <root>/<name>/.nemar/, which is <datasetDir>/.nemar/ for either layout.
@@ -1221,7 +1222,7 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       if (there.nlink <= 1) return;
       const versions = localVersions().filter((v) => {
         if (v === versionId) return false;
-        const other = lstatOrNull(join(datasetDir, "zarr", v, obj.fullKey));
+        const other = lstatOrNull(join(versionDirOf(datasetDir, v), obj.fullKey));
         return other !== null && other.ino === there.ino && other.dev === there.dev;
       });
       verification.sharedDamage.push({ file: obj.fullKey, versions });
@@ -1804,8 +1805,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
       const status = manifest.status();
       const candidates = otherVersions.map((version) => ({
         version,
-        dir: join(datasetDir, "zarr", version),
-        read: readManifest(join(datasetDir, "zarr", version)),
+        dir: versionDirOf(datasetDir, version),
+        read: readManifest(versionDirOf(datasetDir, version)),
       }));
       if (candidates.length === 0) return report;
       if (outcome !== "complete" || status !== "complete") {

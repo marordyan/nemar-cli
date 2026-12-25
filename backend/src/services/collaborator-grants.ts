@@ -28,6 +28,8 @@ import {
   COLLABORATOR_INVITE_COPY,
   COLLABORATOR_INVITE_REFUSAL_STATUS,
   COLLABORATOR_LIST_TOO_LONG,
+  type CollaboratorAccess,
+  type CollaboratorAttestation,
   type CollaboratorGithubState,
   type CollaboratorInviteCode,
   INVITATIONS_LIST_FORBIDDEN,
@@ -36,17 +38,22 @@ import type { Bindings } from "../types/bindings";
 import { getDatasetsTokenWithRefresher } from "./github-auth";
 import { supersedeOnGrantStatement } from "./github-removals-owed";
 import {
+  type CollaboratorRepoRole,
   type DirectCollaborator,
   type GrantAuth,
   type GrantWriteOutcome,
   type RepoInvitation,
   deleteRepoInvitation,
+  githubRoleForTier,
+  invitationPermission,
   isOrgOwnerRefusal,
   listRepoInvitations,
   lookupGitHubUserId,
-  putPushCollaborator,
+  needsCollaboratorRoleChange,
+  patchRepoInvitationPermission,
+  putCollaborator,
   readDirectCollaborators,
-  roleCanPush,
+  roleRank,
 } from "./github/collaborators";
 import { errText } from "./github/shared";
 
@@ -78,11 +85,8 @@ export type GrantGithubSeen = {
   | {
       state: "accepted";
       invitation: null;
-      /**
-       * False for a direct collaborator whose role is below write (`read`, `triage`): on the
-       * repository, and not able to do what the grant is for.
-       */
-      canPush: boolean;
+      /** The listed role, or admin for an organization owner recognized outside the lists. */
+      roleName: string;
     }
   | { state: "pending" | "expired"; invitation: RepoInvitation }
   | { state: "absent"; invitation: null }
@@ -93,9 +97,17 @@ export type GrantGithubRead =
   | ({ available: true } & GrantGithubSeen)
   | { available: false; detail: string; reason: UnavailableReason | null };
 
-/** True when GitHub confirms the grant exists (with push) or is on its way. */
-function confirms(seen: GrantGithubSeen): boolean {
-  return seen.state === "pending" || (seen.state === "accepted" && seen.canPush);
+/** True when GitHub confirms the grant exists at the requested level or is on its way. */
+function confirms(seen: GrantGithubSeen, desired: CollaboratorRepoRole): boolean {
+  return (
+    seen.state === "pending" ||
+    (seen.state === "accepted" && roleRank(seen.roleName) >= roleRank(desired))
+  );
+}
+
+function needsRoleCorrection(seen: GrantGithubSeen, desired: CollaboratorRepoRole): boolean {
+  if (seen.state === "pending") return seen.invitation.permission !== invitationPermission(desired);
+  return seen.state === "accepted" && needsCollaboratorRoleChange(seen.roleName, desired);
 }
 
 /**
@@ -108,7 +120,7 @@ export type RepoGrantLists = (
       collaborators: Array<DirectCollaborator & { id: number }>;
       invitations: RepoInvitation[];
     }
-  | { available: false; detail: string; reason: UnavailableReason | null }
+  | { available: false; detail: string; reason: UnavailableReason | null; retryable: boolean }
 ) & { pages: number };
 
 /**
@@ -129,16 +141,21 @@ export async function readRepoGrantLists(
   if (!collaborators.complete || !invitations.complete) {
     const details: string[] = [];
     let tooLong = false;
+    let retryable = false;
     for (const list of [collaborators, invitations]) {
       if (list.complete) continue;
       details.push(list.detail);
       tooLong ||= list.tooLong === true;
+      retryable ||=
+        !list.tooLong && (list.rateLimited || (list.status !== 403 && list.status !== 404));
     }
-    const forbidden = !invitations.complete && invitations.status === 403;
+    const forbidden =
+      !invitations.complete && invitations.status === 403 && !invitations.rateLimited;
     return {
       available: false,
       detail: details.join("; "),
       reason: forbidden ? INVITATIONS_LIST_FORBIDDEN : tooLong ? COLLABORATOR_LIST_TOO_LONG : null,
+      retryable,
       pages,
     };
   }
@@ -173,7 +190,7 @@ export function matchGrant(
   if (collaborator) {
     return {
       state: "accepted",
-      canPush: roleCanPush(collaborator.role_name),
+      roleName: collaborator.role_name,
       invitation: null,
       userId: collaborator.id,
       login: collaborator.login,
@@ -212,7 +229,7 @@ export async function readGrantGithubState(
   return { available: true, ...matchGrant(lists, who) };
 }
 
-export interface CollaboratorGrantRequest {
+export type CollaboratorGrantRequest = {
   repoName: string;
   datasetPk: number;
   datasetId: string;
@@ -224,8 +241,14 @@ export interface CollaboratorGrantRequest {
    * `requested` is an approval of an access request: the grant is then recorded only while that
    * request is still pending, in the same batch that resolves it.
    */
-  accessType: "requested" | "invited";
-}
+} & (
+  | {
+      accessType: "requested" | "invited";
+      access: CollaboratorAccess;
+      attestation: CollaboratorAttestation;
+    }
+  | { accessType: "invited"; access?: undefined; attestation: null }
+);
 
 /** The typed answer of an invite or approve about the GitHub side of a grant. */
 export interface CollaboratorGrantAnswer {
@@ -237,6 +260,7 @@ export interface CollaboratorGrantAnswer {
   githubState: CollaboratorGithubState | null;
   /** True when GitHub confirmed the grant and it is recorded. */
   granted: boolean;
+  access?: CollaboratorAccess | null;
   detail?: string;
 }
 
@@ -275,7 +299,8 @@ function sqliteTime(iso: string): string {
 export function stampStatement(
   db: D1Database,
   req: Pick<CollaboratorGrantRequest, "datasetPk" | "granteeUserId">,
-  seen: GrantGithubSeen,
+  seen: Pick<GrantGithubSeen, "state" | "invitation" | "userId" | "login">,
+  afterDecision = false,
 ): D1PreparedStatement {
   return db
     .prepare(
@@ -284,7 +309,7 @@ export function stampStatement(
               github_invitation_id = ?, github_invited_at = ?,
               github_user_id = COALESCE(?, github_user_id),
               github_login = COALESCE(?, github_login)
-        WHERE dataset_id = ? AND user_id = ?`,
+        WHERE dataset_id = ? AND user_id = ?${afterDecision ? " AND changes() > 0" : ""}`,
     )
     .bind(
       seen.state,
@@ -300,7 +325,7 @@ export function stampStatement(
 function answer(
   code: CollaboratorInviteCode,
   githubState: CollaboratorGithubState | null,
-  opts: { status?: 200 | 409; granted?: boolean; detail?: string } = {},
+  opts: { status?: 200 | 409; detail?: string } = {},
 ): CollaboratorGrantAnswer {
   const refusal = (COLLABORATOR_INVITE_REFUSAL_STATUS as Partial<Record<string, 409 | 502 | 503>>)[
     code
@@ -310,9 +335,18 @@ function answer(
     status: refusal ?? opts.status ?? 200,
     message: accountCopy(COLLABORATOR_INVITE_COPY[code]),
     githubState,
-    granted: opts.granted ?? false,
+    granted: false,
     ...(opts.detail ? { detail: opts.detail } : {}),
   };
+}
+
+function accessConflict(
+  githubState: CollaboratorGithubState | null,
+  access: CollaboratorAccess | null,
+): CollaboratorGrantAnswer {
+  const refusal = answer("collaborator_access_differs", githubState);
+  if (access === null) refusal.message = accountCopy("collaborator.access.missing");
+  return { ...refusal, access };
 }
 
 function unavailable(
@@ -330,22 +364,17 @@ function unavailable(
  *
  * In order:
  *  1. Read GitHub. Unavailable: 503, nothing written, an existing row untouched.
- *  2. A collaborator who can push, or an open invitation: record (the row, its stamp, the upload
- *     permission, a pending access request), and send nothing. This is also the recovery of a call
- *     that died between GitHub's answer and the database write, and it adopts an invitation someone
- *     made by hand on GitHub: the owner is granting this person either way.
+ *  2. GitHub shows the requested access: record the grant, its stamp, the upload permission and
+ *     the resolution of a pending access request. This also recovers a call that died before the
+ *     database write or adopts an invitation someone made on GitHub.
  *  3. A recorded account id that GitHub shows nowhere: look the profile's handle up. Gone (404) or
  *     held by another id: 409, the row stamped `absent`, no invitation sent.
  *  4. `expired`: delete that invitation.
- *  5. PUT the collaborator with push, once, and read GitHub again. (For a collaborator whose role
- *     is below write this raises the role and mails nobody.) That second read is the verdict: an
- *     open invitation or a collaborator who can push is recorded, whatever the PUT answered (a 500
- *     or a timeout whose invitation exists is a grant).
- *  6. Otherwise nothing new is recorded. The PUT's answer picks the refusal: 404 is the handle,
- *     401, 403, 429, 5xx and no answer are `github_unavailable`, anything else is
- *     `github_refused`. An existing row is kept, since it is the owner's decision, and stamped with
- *     what the second read showed (not when that is a collaborator who still cannot push, which
- *     none of the four states describes).
+ *  5. Re-read the stored tier before writing. PUT the collaborator or PATCH the open invitation
+ *     at the requested tier once. Read GitHub again to confirm the access.
+ *  6. If the read does not confirm the access, keep the existing NEMAR decision and record
+ *     nothing new. The write's answer picks the refusal: 404 is the handle; 401, 403, 429, 5xx and
+ *     no answer are `github_unavailable`; anything else is `github_refused`.
  *
  * GitHub requests, with each list on one page: 2 when nothing is sent, 5 for a first invitation
  * (two reads, the PUT, two reads), and 6 for a renewal (the delete) or a takeover check that passes
@@ -353,8 +382,8 @@ function unavailable(
  * with every read retried is 11, and each list stops at `GRANT_LIST_MAX_PAGES`. All of it runs
  * under {@link GRANT_GITHUB_DEADLINE_MS}.
  *
- * Two calls at once for the same person both send a PUT (GitHub may mail twice) and both record;
- * `INSERT OR IGNORE` leaves one row and one permission, and their stamps agree. There is no lock.
+ * Concurrent invites can both ask GitHub to send mail. The recording batch lets the first grant set
+ * the tier and accepts a later attestation only for that same tier.
  *
  * @throws GrantRecordError when GitHub confirmed the grant and the database write failed. The
  *   same call again finds GitHub's state at step 2 and records it.
@@ -373,13 +402,26 @@ export async function ensureCollaboratorGrant(
    */
   opts: { deadlineMs?: number } = {},
 ): Promise<CollaboratorGrantAnswer> {
-  const row = await db
-    .prepare(
-      "SELECT github_user_id, github_login FROM dataset_collaborators WHERE dataset_id = ? AND user_id = ?",
-    )
-    .bind(req.datasetPk, req.granteeUserId)
-    .first<{ github_user_id: number | null; github_login: string | null }>();
+  const readGrant = () =>
+    db
+      .prepare(
+        `SELECT dc.github_user_id, p.permission FROM dataset_collaborators dc
+         LEFT JOIN user_s3_permissions p ON p.user_id = dc.user_id AND p.s3_prefix = ?
+         WHERE dc.dataset_id = ? AND dc.user_id = ?`,
+      )
+      .bind(req.datasetId, req.datasetPk, req.granteeUserId)
+      .first<{ github_user_id: number | null; permission: string | null }>();
+  const row = await readGrant();
   const hadRow = row !== null;
+  const tier = (permission: string | null | undefined): CollaboratorAccess | null => {
+    if (permission === "read") return "read";
+    return permission === "write" || permission === "read_write" ? "write" : null;
+  };
+  if (req.attestation === null && !hadRow) return answer("grant_removed", null);
+  if (req.attestation !== null && row && tier(row.permission) !== req.access) {
+    return accessConflict(null, tier(row.permission));
+  }
+  const desired = githubRoleForTier(req.access ?? row?.permission ?? "read");
   const who = { githubUserId: row?.github_user_id ?? null, login: req.granteeGithubUsername };
   const where = `${req.repoName} login=${req.granteeGithubUsername} user=${req.granteeUserId}`;
 
@@ -402,70 +444,113 @@ export async function ensureCollaboratorGrant(
     console.error(`${TAG} ${where}: ${why} at ${step}; nothing recorded (${read.detail})`);
   };
 
-  // An approval records only while its request is still pending, and the batch itself checks: a
-  // deny that lands while GitHub is being asked must not come out as a grant.
   const needsPendingRequest = req.accessType === "requested";
-  const whilePending = needsPendingRequest
-    ? "WHERE EXISTS (SELECT 1 FROM access_requests WHERE dataset_id = ? AND user_id = ? AND status = 'pending')"
-    : "";
-  const whilePendingBinds = needsPendingRequest ? [req.datasetPk, req.granteeUserId] : [];
+  const pending = `SELECT 1 FROM access_requests
+                    WHERE dataset_id = ?1 AND user_id = ?2 AND status = 'pending'`;
+  const eligible = needsPendingRequest ? `AND EXISTS (${pending})` : "";
+  const nonOwner = "AND NOT EXISTS (SELECT 1 FROM datasets WHERE id = ?1 AND owner_user_id = ?2)";
 
-  /** Record a grant a complete read confirmed. One batch: all of it or none. */
-  const record = async (seen: GrantGithubSeen, renewed: boolean): Promise<void> => {
-    let resolved: number;
+  /** Record a confirmed grant, or withdraw an invitation that lost its NEMAR-side grant. */
+  const record = async (
+    seen: GrantGithubSeen,
+    renewed: boolean,
+  ): Promise<CollaboratorGrantAnswer | undefined> => {
+    let removed = false;
+    let noPendingRequest = false;
+    let approvalStillPending = false;
     try {
-      const results = await db.batch([
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO dataset_collaborators (dataset_id, user_id, granted_by, access_type)
-             SELECT ?, ?, ?, ? ${whilePending}`,
-          )
-          .bind(
-            req.datasetPk,
-            req.granteeUserId,
-            req.grantedBy,
-            req.accessType,
-            ...whilePendingBinds,
-          ),
-        stampStatement(db, req, seen),
-        db
-          .prepare(
-            `INSERT OR IGNORE INTO user_s3_permissions (user_id, s3_prefix, permission, granted_by)
-             SELECT ?, ?, 'read_write', ? ${whilePending}`,
-          )
-          .bind(req.granteeUserId, req.datasetId, req.grantedBy, ...whilePendingBinds),
-        // Last: it is what ends the state the two inserts above are conditional on.
-        db
-          .prepare(
-            "UPDATE access_requests SET status = 'approved', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE dataset_id = ? AND user_id = ? AND status = 'pending'",
-          )
-          .bind(req.grantedBy, req.datasetPk, req.granteeUserId),
-        // After the statements read by position. A removal that was still owed on GitHub for this
-        // person and repository (an earlier removal or revocation GitHub never confirmed) is
-        // superseded by this grant: worked later, it would cancel the invitation just recorded.
-        // It applies only when the grant row is there, so not when the approval lost its race.
-        supersedeOnGrantStatement(db, {
-          datasetPk: req.datasetPk,
-          datasetId: req.datasetId,
-          userId: req.granteeUserId,
-          githubUserId: seen.userId,
-          login: seen.login ?? req.granteeGithubUsername,
-        }),
-      ]);
-      resolved = results[3]?.meta?.changes ?? 0;
+      const supersede = supersedeOnGrantStatement(db, {
+        datasetPk: req.datasetPk,
+        datasetId: req.datasetId,
+        userId: req.granteeUserId,
+        githubUserId: seen.userId,
+        login: seen.login ?? req.granteeGithubUsername,
+      });
+      if (req.attestation === null) {
+        // A reconcile renews GitHub access only. It cannot create a grant or an S3 permission.
+        const [stamp] = await db.batch([stampStatement(db, req, seen), supersede]);
+        removed = !stamp?.meta.changes || !(await readGrant());
+      } else {
+        // The permission for a first grant is set even if a stale permission row exists. An
+        // existing grant's permission is immutable here, including when the tier changed after
+        // the preflight read. The next two statements are gated by the preceding row count.
+        const [, decision, , resolved, , stillPending] = await db.batch([
+          db
+            .prepare(
+              `INSERT INTO user_s3_permissions (user_id, s3_prefix, permission, granted_by)
+               SELECT ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
+                 SELECT 1 FROM dataset_collaborators WHERE dataset_id = ?1 AND user_id = ?2
+               ) ${nonOwner} ${eligible}
+               ON CONFLICT (user_id, s3_prefix) DO UPDATE SET
+                 permission = excluded.permission, granted_by = excluded.granted_by, granted_at = datetime('now')`,
+            )
+            .bind(
+              req.datasetPk,
+              req.granteeUserId,
+              req.datasetId,
+              req.access === "write" ? "read_write" : "read",
+              req.grantedBy,
+            ),
+          db
+            .prepare(
+              `INSERT INTO dataset_collaborators
+                 (dataset_id, user_id, granted_by, access_type, attested_at, attestation_version)
+               SELECT ?1, ?2, ?3, ?4, datetime('now'), ?5
+               WHERE EXISTS (
+                 SELECT 1 FROM user_s3_permissions WHERE user_id = ?2 AND s3_prefix = ?6
+                   AND CASE permission WHEN 'read' THEN 'read' ELSE 'write' END = ?7
+               ) ${nonOwner} ${eligible}
+               ON CONFLICT (dataset_id, user_id) DO UPDATE SET
+                 granted_by = excluded.granted_by, attested_at = excluded.attested_at,
+                 attestation_version = excluded.attestation_version`,
+            )
+            .bind(
+              req.datasetPk,
+              req.granteeUserId,
+              req.grantedBy,
+              req.accessType,
+              req.attestation.version,
+              req.datasetId,
+              req.access,
+            ),
+          stampStatement(db, req, seen, true),
+          db
+            .prepare(
+              `UPDATE access_requests SET status = 'approved', decided_at = CURRENT_TIMESTAMP, decided_by = ?
+               WHERE dataset_id = ? AND user_id = ? AND status = 'pending' AND changes() > 0`,
+            )
+            .bind(req.grantedBy, req.datasetPk, req.granteeUserId),
+          supersede,
+          ...(needsPendingRequest
+            ? [db.prepare(pending).bind(req.datasetPk, req.granteeUserId)]
+            : []),
+        ]);
+        if (!decision?.meta.changes) {
+          noPendingRequest = needsPendingRequest && !stillPending?.results.length;
+          if (!noPendingRequest) {
+            return accessConflict(seen.state, tier((await readGrant())?.permission));
+          }
+        } else if (needsPendingRequest && !resolved?.meta.changes) {
+          approvalStillPending = true;
+        }
+      }
     } catch (e) {
       console.error(
-        `${TAG} CRITICAL ${where}: GitHub shows ${seen.state} and the grant could not be recorded (the same call again records it): ${errText(e)}`,
+        `${TAG} CRITICAL ${where}: GitHub shows ${seen.state} but the grant could not be recorded: ${errText(e)}`,
       );
       throw new GrantRecordError(e);
     }
-    if (needsPendingRequest && resolved !== 1) {
+    if (approvalStillPending) {
+      console.error(`${TAG} CRITICAL ${where}: grant recorded, request still pending`);
+      throw new GrantRecordError("the confirmed grant did not resolve its pending request");
+    }
+    if (removed || noPendingRequest) {
+      const reason = removed ? "the grant was removed" : "the access request stopped being pending";
       console.warn(
-        `${TAG} ${where}: the access request stopped being pending while GitHub was asked; nothing recorded (GitHub shows ${seen.state})`,
+        `${TAG} ${where}: ${reason} while GitHub was asked (GitHub shows ${seen.state})`,
       );
-      // `renewed` is "this call sent the PUT". An invitation it created must not outlive the
-      // refusal: the requester could accept it and hold push with no NEMAR record. One the first
-      // read already showed is not this call's to delete.
+      // An invitation this call created must not outlive the refusal. A preexisting invitation
+      // belongs to an earlier call, so leave it for normal removal and reconciliation.
       if (renewed && seen.state === "pending") {
         const withdrawn = await deleteRepoInvitation(
           req.repoName,
@@ -479,21 +564,24 @@ export async function ensureCollaboratorGrant(
           );
         } else {
           console.error(
-            `${TAG} CRITICAL ${where} dataset=${req.datasetId}: invitation ${seen.invitation.id} for account ${seen.userId} was sent by an approval whose request is no longer pending and could NOT be withdrawn (${withdrawn.answered ? `HTTP ${withdrawn.status}` : withdrawn.detail}); delete it on GitHub`,
+            `${TAG} CRITICAL ${where} dataset=${req.datasetId}: ${reason} and invitation ${seen.invitation.id} for account ${seen.userId} could NOT be withdrawn (${withdrawn.answered ? `HTTP ${withdrawn.status}` : withdrawn.detail}); delete it on GitHub`,
           );
         }
       } else if (renewed && seen.state === "accepted") {
         console.error(
-          `${TAG} CRITICAL ${where} dataset=${req.datasetId}: account ${seen.userId ?? "unknown"} (${seen.login ?? req.granteeGithubUsername}) holds push on GitHub after an approval whose request is no longer pending; no NEMAR record was written, so remove the collaborator on GitHub or invite them`,
+          `${TAG} CRITICAL ${where} dataset=${req.datasetId}: ${reason} and account ${seen.userId ?? "unknown"} (${seen.login ?? req.granteeGithubUsername}) holds access on GitHub; remove the collaborator on GitHub or invite them`,
         );
       }
+      if (removed) return answer("grant_removed", seen.state);
       throw new AccessRequestNotPendingError();
     }
-    if (hadRow && !renewed) return;
+    if (req.attestation === null && !renewed) return;
     try {
-      await db
+      const audit = await db
         .prepare(
-          "INSERT INTO audit_log (user_id, action, resource_type, resource_id, details) VALUES (?, 'dataset_access_granted', 'dataset', ?, ?)",
+          `INSERT INTO audit_log (user_id, action, resource_type, resource_id, details)
+           SELECT ?, 'dataset_access_granted', 'dataset', ?, ?
+           WHERE EXISTS (SELECT 1 FROM dataset_collaborators WHERE dataset_id = ? AND user_id = ?)`,
         )
         .bind(
           req.grantedBy,
@@ -501,15 +589,22 @@ export async function ensureCollaboratorGrant(
           JSON.stringify({
             grantee_user_id: req.granteeUserId,
             access_type: req.accessType,
+            access: req.access ?? null,
+            attestation_version: req.attestation?.version ?? null,
             github_state: seen.state,
             renewed: hadRow,
           }),
+          req.datasetPk,
+          req.granteeUserId,
         )
         .run();
+      if (!audit.meta.changes) console.error(`${TAG} ${where}: no grant audit row written`);
     } catch (e) {
       console.error(`${TAG} ${where}: audit log write failed: ${errText(e)}`);
     }
   };
+
+  const recorded = { granted: true, access: req.access };
 
   /** Stamp a row that is kept without a confirmed grant. Never creates one. */
   const stampKept = async (seen: GrantGithubSeen): Promise<void> => {
@@ -528,21 +623,30 @@ export async function ensureCollaboratorGrant(
     return unavailable(first.reason);
   }
 
-  // 2. Already there, or on its way: record, send nothing.
-  if (first.state === "accepted" && first.canPush) {
-    await record(first, false);
-    return answer("already_accepted", "accepted", { status: hadRow ? 409 : 200, granted: true });
+  // 2. Already there at the requested role, or on its way: record, send nothing.
+  const roleMatches = !needsRoleCorrection(first, desired);
+  if (first.state === "accepted" && roleMatches && confirms(first, desired)) {
+    const refusal = await record(first, false);
+    return (
+      refusal ?? {
+        ...answer("already_accepted", "accepted", { status: hadRow ? 409 : 200 }),
+        ...recorded,
+      }
+    );
   }
-  if (first.state === "pending") {
-    await record(first, false);
-    const sent = answer("still_pending", "pending", { granted: true });
+  const recordPending = async (seen: GrantGithubSeen & { invitation: RepoInvitation }) => {
+    const refusal = await record(seen, false);
+    if (refusal) return refusal;
+    const sent = answer("still_pending", "pending");
     return {
       ...sent,
+      ...recorded,
       message: fillCopy(sent.message, {
-        date: sqliteTime(first.invitation.createdAt).slice(0, 10),
+        date: sqliteTime(seen.invitation.createdAt).slice(0, 10),
       }),
     };
-  }
+  };
+  if (first.state === "pending" && roleMatches) return recordPending(first);
 
   // 3. The account this grant was confirmed for is nowhere on the repository. Before inviting the
   //    handle on the profile, make sure it still names that account.
@@ -566,7 +670,7 @@ export async function ensureCollaboratorGrant(
 
   // 4. An expired invitation is replaced. The login is the one GitHub shows for the account, which
   //    after a rename is not the one on the profile; the same holds for a collaborator whose role
-  //    is to be raised.
+  //    is to be corrected.
   const target = first.login ?? req.granteeGithubUsername;
   if (first.state === "expired") {
     const deleted = await deleteRepoInvitation(req.repoName, first.invitation.id, auth, deadline);
@@ -578,26 +682,43 @@ export async function ensureCollaboratorGrant(
     }
   }
 
-  // 5. Ask once, then read back. The read is the verdict.
-  let put: GrantWriteOutcome;
+  // 5. A tier change may have committed during the GitHub reads. Check before writing.
+  const current = await readGrant();
+  if (hadRow && !current) return answer("grant_removed", first.state);
+  if (
+    current &&
+    (row ? current.permission !== row.permission : tier(current.permission) !== req.access)
+  ) {
+    return accessConflict(first.state, tier(current.permission));
+  }
+  const correctingInvitation = first.state === "pending";
+  let write: GrantWriteOutcome;
   try {
-    put = await putPushCollaborator(req.repoName, target, auth, deadline);
+    write = correctingInvitation
+      ? await patchRepoInvitationPermission(
+          req.repoName,
+          first.invitation.id,
+          desired,
+          auth,
+          deadline,
+        )
+      : await putCollaborator(req.repoName, target, desired, auth, deadline);
   } catch (e) {
     // Only a handle that cannot be a login throws, before any request.
     console.error(`${TAG} ${where}: ${errText(e)}`);
     return answer("github_handle_not_found", null);
   }
-  const putSaid = put.answered ? `HTTP ${put.status}` : `no answer (${put.detail})`;
+  const writeSaid = write.answered ? `HTTP ${write.status}` : `no answer (${write.detail})`;
 
-  if (isOrgOwnerRefusal(put)) {
-    await record(
-      { state: "accepted", canPush: true, invitation: null, userId: null, login: target },
+  if (isOrgOwnerRefusal(write)) {
+    const refusal = await record(
+      { state: "accepted", roleName: "admin", invitation: null, userId: null, login: target },
       true,
     );
-    return answer("already_accepted", "accepted", { granted: true });
+    return refusal ?? { ...answer("already_accepted", "accepted"), ...recorded };
   }
 
-  const notFound = put.answered && put.status === 404;
+  const notFound = !correctingInvitation && write.answered && write.status === 404;
   if (notFound && !hadRow) {
     console.warn(`${TAG} ${where}: GitHub has no account ${target}; nothing recorded`);
     return answer("github_handle_not_found", null);
@@ -605,28 +726,28 @@ export async function ensureCollaboratorGrant(
 
   const second = await readGrantGithubState(req.repoName, who, auth, deadline);
   if (!second.available) {
-    logUnavailable(`the read after the PUT (${putSaid})`, second);
+    logUnavailable(`the read after the GitHub write (${writeSaid})`, second);
     return notFound ? answer("github_handle_not_found", null) : unavailable(second.reason);
   }
-  if (confirms(second)) {
-    await record(second, true);
-    if (second.state === "accepted") {
-      return answer("already_accepted", "accepted", { granted: true });
-    }
-    return answer(hadRow ? "resent" : "sent", "pending", { granted: true });
+  if (confirms(second, desired) && !needsRoleCorrection(second, desired)) {
+    if (correctingInvitation && second.state === "pending") return recordPending(second);
+    const refusal = await record(second, !correctingInvitation);
+    if (refusal) return refusal;
+    const code = second.state === "accepted" ? "already_accepted" : hadRow ? "resent" : "sent";
+    return { ...answer(code, second.state), ...recorded };
   }
 
   // 6. GitHub shows no grant. Nothing new is recorded; a kept row says what was seen.
   console.error(
-    `${TAG} ${where}: the PUT for ${target} answered ${putSaid} and GitHub shows ${second.state}${second.state === "accepted" ? " without push" : ""}; nothing new recorded`,
+    `${TAG} ${where}: the write for ${target} answered ${writeSaid} and GitHub shows ${second.state} without confirming ${desired}; nothing new recorded`,
   );
   if (second.state !== "accepted") await stampKept(second);
   if (notFound) return answer("github_handle_not_found", second.state);
   const transient =
-    !put.answered ||
-    put.status === 401 ||
-    put.status === 403 ||
-    put.status === 429 ||
-    put.status >= 500;
+    !write.answered ||
+    write.status === 401 ||
+    write.status === 403 ||
+    write.status === 429 ||
+    write.status >= 500;
   return answer(transient ? "github_unavailable" : "github_refused", second.state);
 }

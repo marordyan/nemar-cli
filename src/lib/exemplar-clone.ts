@@ -26,6 +26,11 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import chalk from "chalk";
 import ora from "ora";
+import {
+  objectsPrefix,
+  objectsWirePrefix,
+  publicStorageRoot,
+} from "../../shared/storage-location.js";
 import { addCi, createExemplar, reindexDataset } from "./api/admin.js";
 import { ApiError } from "./api/errors.js";
 import { approvePublication, requestPublication } from "./api/publish.js";
@@ -358,11 +363,11 @@ export function scrubDatasetDescription(desc: Record<string, unknown>): Record<s
  * `<sourceId>/` (a caller bug, not a runtime data issue).
  */
 export function rewriteObjectKeyPrefix(srcKey: string, sourceId: string, xxId: string): string {
-  const prefix = `${sourceId}/`;
+  const prefix = publicStorageRoot(sourceId);
   if (!srcKey.startsWith(prefix)) {
     throw new Error(`Key "${srcKey}" does not start with expected source prefix "${prefix}"`);
   }
-  return `${xxId}/${srcKey.slice(prefix.length)}`;
+  return `${publicStorageRoot(xxId)}${srcKey.slice(prefix.length)}`;
 }
 
 /**
@@ -542,7 +547,7 @@ async function buildExemplarCopyItems(
   // for them.
   rewriteKey: (srcKey: string, sourceId: string, xxId: string) => string = rewriteObjectKeyPrefix,
 ): Promise<CopyItem[]> {
-  const sourcePrefix = `${sourceId}/${subPrefix}`;
+  const sourcePrefix = `${publicStorageRoot(sourceId)}${subPrefix}`;
   const existing = await listExistingObjects(SOURCE_BUCKET, sourcePrefix, S3_REGION);
   return [...existing.keys()].filter(isAnnexContentKey).map((relKey) => {
     const srcKey = `${sourcePrefix}${relKey}`;
@@ -596,7 +601,11 @@ async function copySubPrefix(
     return [];
   }
 
-  const destExisting = await listExistingObjects(DEST_BUCKET, `${xxId}/${subPrefix}`, S3_REGION);
+  const destExisting = await listExistingObjects(
+    DEST_BUCKET,
+    `${publicStorageRoot(xxId)}${subPrefix}`,
+    S3_REGION,
+  );
   const { toCopy, skipped } = planSubPrefixCopy(items, destExisting);
   if (toCopy.length === 0) {
     console.log(chalk.green(`  [${label}] nothing to copy (all ${skipped.length} present)`));
@@ -848,7 +857,7 @@ export async function prepareExemplar(
   const s3Config = (name: string) => ({
     name,
     bucket: DEST_BUCKET,
-    prefix: `${xxId}/objects`,
+    prefix: objectsWirePrefix(publicStorageRoot(xxId)),
     region: S3_REGION,
   });
   let recordedUuid: string | null = null;
@@ -898,7 +907,7 @@ export async function prepareExemplar(
           // The bucket must name the same remote: its prefix's annex-uuid is that uuid.
           const bucket = await preflightBucketAnnexUuid(datasetPath, {
             bucket: DEST_BUCKET,
-            prefix: `${xxId}/objects`,
+            prefix: objectsWirePrefix(publicStorageRoot(xxId)),
             region: S3_REGION,
             originAnnex: origin.state,
             remoteName: name,
@@ -906,7 +915,7 @@ export async function prepareExemplar(
           });
           if (bucket.kind !== "clear" || bucket.bucketUuid !== recordedUuid) {
             throw new Error(
-              `The dev bucket's s3://${DEST_BUCKET}/${xxId}/objects/annex-uuid does not name ${name} (${recordedUuid}) as the exemplar's git-annex branch does (${
+              `The dev bucket's s3://${DEST_BUCKET}/${objectsPrefix(publicStorageRoot(xxId))}annex-uuid does not name ${name} (${recordedUuid}) as the exemplar's git-annex branch does (${
                 bucket.kind === "clear"
                   ? `it names ${bucket.bucketUuid ?? "none"}`
                   : bucket.kind === "conflict"
@@ -931,7 +940,7 @@ export async function prepareExemplar(
         } else if (/different special remote/.test(configured.error ?? "")) {
           return {
             success: false,
-            error: `${configured.error} An earlier attempt initialized the remote but never pushed the git-annex branch that records it, so its uuid is lost. Once no clone records that uuid, remove s3://${DEST_BUCKET}/${xxId}/objects/annex-uuid (the objects are key-addressed and stay), then re-run.`,
+            error: `${configured.error} An earlier attempt initialized the remote but never pushed the git-annex branch that records it, so its uuid is lost. Once no clone records that uuid, remove s3://${DEST_BUCKET}/${objectsPrefix(publicStorageRoot(xxId))}annex-uuid (the objects are key-addressed and stay), then re-run.`,
           };
         }
         return configured;
@@ -1039,10 +1048,14 @@ export async function finalizeExemplar(
 
   if (copyResult.keys.length > 0) {
     const verifySpinner = ora("Verifying copied data...").start();
-    const existing = await listExistingObjects(DEST_BUCKET, `${xxId}/objects/`, S3_REGION);
+    const existing = await listExistingObjects(
+      DEST_BUCKET,
+      objectsPrefix(publicStorageRoot(xxId)),
+      S3_REGION,
+    );
     const missing = findMissingCopiedKeys(copyResult.keys, existing);
     if (missing.length > 0) {
-      const msg = `${missing.length} of ${copyResult.keys.length} objects missing at s3://${DEST_BUCKET}/${xxId}/objects/. Re-run 'nemar admin dataset exemplar create ${xxId}' to resume the copy.`;
+      const msg = `${missing.length} of ${copyResult.keys.length} objects missing at s3://${DEST_BUCKET}/${objectsPrefix(publicStorageRoot(xxId))}. Re-run 'nemar admin dataset exemplar create ${xxId}' to resume the copy.`;
       verifySpinner.fail(msg);
       throw new Error(msg);
     }

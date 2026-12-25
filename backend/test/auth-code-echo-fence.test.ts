@@ -50,8 +50,8 @@ import { Hono } from "hono";
 import { authWebRoutes } from "../src/routes/auth-web";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { asSend, withFakeResend } from "./helpers/resend";
 
 const APP_ORIGIN = "https://app.nemar.org";
 
@@ -69,7 +69,7 @@ function baseEnv(overrides: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "development",
     ENCRYPTION_KEY: "route-test-encryption-key-0123456789",
-    RESEND_API_KEY: "fake-key-should-never-be-used",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR Archive <noreply@nemar.org>",
     APP_BASE_URL: APP_ORIGIN,
     WEB_SESSION_COOKIE_DOMAIN: "",
@@ -264,9 +264,8 @@ describe("an allow-list of the deployable shape (exact addresses, never a real d
     seedUser({ username: "test-admin", email: "testadmin@nemar.org", role: "admin" });
     const env = baseEnv({ DEV_EMAIL_ALLOWLIST: DEV_EMAIL_ALLOWLIST_SHAPE });
 
-    // Resend is moved to a local server (helpers/resend.ts) that rejects the
-    // fake API key with a 401, as the real API does; nothing leaves loopback.
-    const { res, sent } = await withFakeResend(
+    // The recording EMAIL binding refuses a send whose sender is not verified.
+    const { res, sent } = await withMailCapture(
       async (calls) => {
         const res = await app.request(
           "/auth/code/request",
@@ -279,16 +278,13 @@ describe("an allow-list of the deployable shape (exact addresses, never a real d
         );
         return { res, sent: [...calls] };
       },
-      { status: 401 },
+      { code: "E_SENDER_NOT_VERIFIED" },
     );
 
-    // Real delivery is attempted (the fence allows it); Resend rejects the
-    // fake API key, which the route treats as a 503 -- the important
-    // assertion is that it got PAST the fence and attempted the real send at
-    // all, unlike the fenced case above.
+    // The fence allows this address. The binding refusal becomes a 503.
     expect(res.status).toBe(503);
-    expect(sent.map((c) => c.path)).toEqual(["/emails"]);
-    expect(sent.map((c) => asSend(c).to)).toEqual([["testadmin@nemar.org"]]);
+    expect(sent).toHaveLength(1);
+    expect(sent.map((c) => c.to)).toEqual(["testadmin@nemar.org"]);
   });
 
   test("the old @nemar.org domain entry no longer reaches the admin (#1280)", async () => {

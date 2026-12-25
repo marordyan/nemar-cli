@@ -80,6 +80,11 @@
 
 import { AwsClient } from "aws4fetch";
 import { zarrChannelsTsvCountMismatchSchema } from "../../../shared/contract/zarr-index.js";
+import {
+  type StorageRoot,
+  storageRootDatasetId,
+  zarrKey,
+} from "../../../shared/storage-location.js";
 import { auditLogStatement } from "../db/audit-log.js";
 import type { Bindings } from "../types/bindings.js";
 import {
@@ -90,6 +95,7 @@ import {
 import { sampleEvenly } from "./github.js";
 import { GITHUB_RAW_ORIGIN, rawContentUrl } from "./github/shared.js";
 import type { PresignedUrlOptions } from "./s3.js";
+import { type StorageLocationRow, storageRootOf } from "./storage-root.js";
 import {
   ZARR_VERIFIED_AT_PATH,
   ZARR_VERIFIED_COMMIT_PATH,
@@ -177,6 +183,15 @@ export const ZARR_FIDELITY_SWEEP_WIDE_BUDGET = 600;
  *  to 25 in PR #1203 review, item 3, so one admin call cannot alone spend
  *  the sweep-wide budget across pathological datasets). */
 export const ZARR_FIDELITY_SWEEP_DEFAULT = 25;
+
+/** The most one fetch may take, response body included: the S3 index GET and
+ *  each raw-content GET (#3300). The sweep reads one dataset at a time, so a
+ *  read that never answers would otherwise hold the whole run, and the daily
+ *  invocation with it, until the platform ends the invocation. A fetch that
+ *  runs out is an infra error like any other: that dataset is recorded in
+ *  `errors`, keeps its candidacy, and the run moves on. Ten seconds is far
+ *  above a normal read (a 760 KB index or a sidecar answers in about a second). */
+export const ZARR_FIDELITY_FETCH_TIMEOUT_MS = 10_000;
 export const ZARR_FIDELITY_SWEEP_MAX = 25;
 
 export type ZarrFidelityVerdict = "verified" | "failed" | "unverifiable";
@@ -226,7 +241,7 @@ export interface ZarrFidelityMismatchExample {
  * literal predicate (not a change to it): a row with no repo has nothing
  * this sweep could ever fetch a sidecar from.
  */
-export const ZARR_FIDELITY_SWEEP_CANDIDATE_SQL = `SELECT dataset_id, github_repo FROM datasets
+export const ZARR_FIDELITY_SWEEP_CANDIDATE_SQL = `SELECT dataset_id, storage_location, github_repo FROM datasets
    WHERE status = 'active'
      AND visibility = 'public'
      AND anonymous = 0
@@ -494,11 +509,11 @@ export function zarrFidelityStoreDuration(groups: readonly ZarrFidelityGroupJson
   return max;
 }
 
-function indexObjectUrl(options: ZarrFidelityS3Options, datasetId: string): string {
+function indexObjectUrl(options: ZarrFidelityS3Options, root: StorageRoot): string {
   const origin = (
     options.endpointUrl ?? `https://${options.bucket}.s3.${options.region}.amazonaws.com`
   ).replace(/\/+$/, "");
-  const key = `${datasetId}/zarr/index.json`;
+  const key = zarrKey(root, "index.json");
   const encodedKey = key
     .split("/")
     .map((seg) => encodeURIComponent(seg))
@@ -514,17 +529,20 @@ function indexObjectUrl(options: ZarrFidelityS3Options, datasetId: string): stri
  */
 async function fetchFidelityIndex(
   options: ZarrFidelityS3Options,
-  datasetId: string,
+  root: StorageRoot,
   fetchImpl: typeof fetch,
+  timeoutMs: number,
 ): Promise<ZarrFidelityIndexJson | null> {
+  const datasetId = storageRootDatasetId(root);
   const aws = new AwsClient({
     accessKeyId: options.accessKeyId,
     secretAccessKey: options.secretAccessKey,
     region: options.region,
     service: "s3",
   });
-  const signed = await aws.sign(indexObjectUrl(options, datasetId), { method: "GET" });
-  const response = await fetchImpl(signed);
+  const signed = await aws.sign(indexObjectUrl(options, root), { method: "GET" });
+  // One signal for the request and the body read below, so a body that stalls is bounded too.
+  const response = await fetchImpl(signed, { signal: AbortSignal.timeout(timeoutMs) });
   if (response.status === 404) return null;
   if (response.status === 403) {
     throw new Error(`zarr-fidelity-sweep: index.json read for ${datasetId} refused: HTTP 403`);
@@ -560,22 +578,25 @@ async function fetchSidecarCandidate(
   commit: string,
   path: string,
   fetchImpl: typeof fetch,
+  timeoutMs: number,
 ): Promise<SidecarFetchOutcome> {
   const url = rawContentUrl(base, repo, commit, path);
-  let response: Response;
+  // One signal for the request and the body read, so a body that stalls is bounded too. The body
+  // read is inside the try: a body that fails or runs out of time is this dataset's error, never a
+  // rejection of the whole run.
   try {
-    response = await fetchImpl(url);
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (response.status === 404) return { kind: "absent" };
+    if (!response.ok) {
+      return { kind: "error", reason: `HTTP ${response.status} fetching ${url}` };
+    }
+    return { kind: "content", body: await response.text() };
   } catch (err) {
     return {
       kind: "error",
       reason: `network error fetching ${url}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  if (response.status === 404) return { kind: "absent" };
-  if (!response.ok) {
-    return { kind: "error", reason: `HTTP ${response.status} fetching ${url}` };
-  }
-  return { kind: "content", body: await response.text() };
 }
 
 /** Per-dataset-run resolution state: a content cache (path -> the tri-state
@@ -593,6 +614,7 @@ interface FidelityRunContext {
   repo: string;
   commit: string;
   fetchImpl: typeof fetch;
+  fetchTimeoutMs: number;
   loggedUnknownModalities: Set<string>;
 }
 
@@ -636,6 +658,7 @@ async function resolveSidecar(
       ctx.commit,
       candidate,
       ctx.fetchImpl,
+      ctx.fetchTimeoutMs,
     );
     if (outcome.kind === "error") return outcome; // never cached; the caller aborts
     ctx.cache.set(candidate, outcome);
@@ -869,14 +892,16 @@ interface DatasetVerificationOutcome {
 }
 
 async function verifyDataset(
-  datasetId: string,
+  dataset: StorageLocationRow,
   repo: string,
   s3Options: ZarrFidelityS3Options,
   githubRawBase: string,
   fetchIndexImpl: typeof fetch,
   fetchSidecarImpl: typeof fetch,
   sweepBudget: { remaining: number },
+  fetchTimeoutMs: number,
 ): Promise<DatasetVerificationOutcome> {
+  const datasetId = dataset.dataset_id;
   const empty = {
     commit: "",
     sampled: 0,
@@ -897,7 +922,12 @@ async function verifyDataset(
 
   let index: ZarrFidelityIndexJson | null;
   try {
-    index = await fetchFidelityIndex(s3Options, datasetId, fetchIndexImpl);
+    index = await fetchFidelityIndex(
+      s3Options,
+      storageRootOf(dataset),
+      fetchIndexImpl,
+      fetchTimeoutMs,
+    );
   } catch (err) {
     return {
       status: null,
@@ -934,6 +964,7 @@ async function verifyDataset(
     repo,
     commit,
     fetchImpl: fetchSidecarImpl,
+    fetchTimeoutMs,
     loggedUnknownModalities: new Set(),
   };
 
@@ -1022,7 +1053,7 @@ export interface ZarrFidelitySweepResult {
  * stays a candidate for the next run (PR #1203 review, item 1).
  *
  * Test-only DI seams (`s3Options.endpointUrl`, `githubRawBase`,
- * `fetchIndexImpl`, `fetchSidecarImpl`, `sweepWideBudget`) mirror
+ * `fetchIndexImpl`, `fetchSidecarImpl`, `sweepWideBudget`, `fetchTimeoutMs`) mirror
  * `zarr-catalog.ts`'s `endpointUrl` / `runRecordingStatsSweep`'s
  * `fetchIndex` idiom: every real caller omits them, so production always
  * resolves the real S3 host, the real `raw.githubusercontent.com`, and the
@@ -1040,6 +1071,7 @@ export async function runZarrFidelitySweep(
     fetchIndexImpl?: typeof fetch;
     fetchSidecarImpl?: typeof fetch;
     sweepWideBudget?: number;
+    fetchTimeoutMs?: number;
   },
 ): Promise<ZarrFidelitySweepResult> {
   const requested = opts?.limit ?? ZARR_FIDELITY_SWEEP_DEFAULT;
@@ -1047,7 +1079,7 @@ export async function runZarrFidelitySweep(
 
   const rows = await env.DB.prepare(ZARR_FIDELITY_SWEEP_CANDIDATE_SQL)
     .bind(limit)
-    .all<{ dataset_id: string; github_repo: string }>();
+    .all<StorageLocationRow & { github_repo: string }>();
   const candidates = rows.results ?? [];
 
   const s3Options: ZarrFidelityS3Options = {
@@ -1061,6 +1093,7 @@ export async function runZarrFidelitySweep(
   const fetchIndexImpl = opts?.fetchIndexImpl ?? fetch;
   const fetchSidecarImpl = opts?.fetchSidecarImpl ?? fetch;
   const sweepBudget = { remaining: opts?.sweepWideBudget ?? ZARR_FIDELITY_SWEEP_WIDE_BUDGET };
+  const fetchTimeoutMs = opts?.fetchTimeoutMs ?? ZARR_FIDELITY_FETCH_TIMEOUT_MS;
 
   let verified = 0;
   let failed = 0;
@@ -1069,7 +1102,8 @@ export async function runZarrFidelitySweep(
   const results: ZarrFidelityDatasetResult[] = [];
   const errors: { dataset_id: string; error: string }[] = [];
 
-  for (const { dataset_id, github_repo } of candidates) {
+  for (const candidate of candidates) {
+    const { dataset_id, github_repo } = candidate;
     if (sweepBudget.remaining <= 0) {
       // Sweep-wide budget already spent by an earlier candidate: this and
       // every remaining candidate are left completely untouched (PR #1203
@@ -1079,27 +1113,34 @@ export async function runZarrFidelitySweep(
     }
 
     const repo = github_repo.split("/")[1] ?? github_repo;
+
+    // Record the ATTEMPT before the first read. This is what stops a
+    // permanently erroring dataset from holding the front of the queue
+    // forever (see ZARR_FIDELITY_SWEEP_ATTEMPT_SQL), and it is written BEFORE
+    // the reads so that a run cut off in the middle of this dataset (the
+    // invocation ended by the platform, #3300) still moves it behind the
+    // datasets never tried: stamped after the reads, a dataset that ends the
+    // run every time would be selected first every time. Best-effort: a
+    // failure to write it is logged and the run carries on, because the
+    // alternative -- skipping the verdict below over a bookkeeping write --
+    // would lose real work. The cost of losing it is one unfair cycle, not a
+    // wrong verdict.
+    try {
+      await env.DB.prepare(ZARR_FIDELITY_SWEEP_ATTEMPT_SQL).bind(dataset_id).run();
+    } catch (err) {
+      console.error(`[zarr-fidelity-sweep] attempt stamp failed for ${dataset_id}:`, err);
+    }
+
     const outcome = await verifyDataset(
-      dataset_id,
+      candidate,
       repo,
       s3Options,
       githubRawBase,
       fetchIndexImpl,
       fetchSidecarImpl,
       sweepBudget,
+      fetchTimeoutMs,
     );
-
-    // Record the ATTEMPT before anything branches on its outcome. This is what
-    // stops a permanently erroring dataset from holding the front of the queue
-    // forever (see ZARR_FIDELITY_SWEEP_ATTEMPT_SQL). Best-effort: a failure to
-    // write it is logged and the run carries on, because the alternative --
-    // skipping the verdict below over a bookkeeping write -- would lose real
-    // work. The cost of losing it is one unfair cycle, not a wrong verdict.
-    try {
-      await env.DB.prepare(ZARR_FIDELITY_SWEEP_ATTEMPT_SQL).bind(dataset_id).run();
-    } catch (err) {
-      console.error(`[zarr-fidelity-sweep] attempt stamp failed for ${dataset_id}:`, err);
-    }
 
     if (outcome.status === null) {
       errors.push({ dataset_id, error: outcome.error ?? "zarr-fidelity-sweep: unknown error" });

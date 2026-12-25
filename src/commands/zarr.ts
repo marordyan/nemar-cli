@@ -26,6 +26,7 @@ import {
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
 import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
 import { markReportedExit, unmarkReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 import {
   DataRootError,
@@ -355,19 +356,16 @@ export async function zarrReadAction(
     );
     if (json) {
       const { id: _id, type: _type, ...header } = window.header as Record<string, unknown>;
-      console.log(
-        JSON.stringify(
-          {
-            dataset_id: opened.dataset_id,
-            recording: opened.recording,
-            representation: rep ?? { id: opened.representation },
-            units,
-            window: header,
-            out,
-          },
-          null,
-          2,
-        ),
+      await writeJson(
+        {
+          dataset_id: opened.dataset_id,
+          recording: opened.recording,
+          representation: rep ?? { id: opened.representation },
+          units,
+          window: header,
+          out,
+        },
+        2,
       );
     } else {
       printSummary(opened, rep, { startS, durationS, units }, window, out);
@@ -448,7 +446,7 @@ interface DataRootOptions {
   json?: boolean;
 }
 
-function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
+async function dataRootAction(dir: string | undefined, opts: DataRootOptions): Promise<void> {
   const json = opts.json;
   try {
     if (dir !== undefined) {
@@ -459,7 +457,7 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
       const path = normalizeDataRoot(dir);
       ensureWritableDataRoot(path);
       setZarrDataRoot(path);
-      if (json) console.log(JSON.stringify({ saved: path }));
+      if (json) await writeJson({ saved: path });
       else console.log(`Saved the data root: ${path}`);
       const override = process.env[NEMAR_ZARR_DATA_ROOT_ENV]?.trim();
       if (override && !json) {
@@ -494,13 +492,11 @@ function dataRootAction(dir: string | undefined, opts: DataRootOptions): void {
     }
     const savedDiffers = saved !== undefined && savedPath(saved) !== effective.path;
     if (json) {
-      console.log(
-        JSON.stringify({
-          path: effective.path,
-          source: effective.source,
-          ...(savedDiffers ? { saved } : {}),
-        }),
-      );
+      await writeJson({
+        path: effective.path,
+        source: effective.source,
+        ...(savedDiffers ? { saved } : {}),
+      });
       return;
     }
     console.log(`Data root: ${effective.path} (from ${sourceLabel(effective.source)})`);

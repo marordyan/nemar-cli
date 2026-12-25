@@ -1,0 +1,689 @@
+{
+  "nothing": {
+    "status": 500,
+    "body": {
+      "error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "step": "repo_public",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read"
+      ],
+      "step_results": [
+        {
+          "step": "ci_check",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "enrichment_check",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "s3_public_read",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "repo_public",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to make repo public: {\"message\":\"stand-in\"}"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "repo_public",
+      "last_error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\"]"
+    },
+    "s3": [
+      "GET / 200",
+      "GET / 200",
+      "PUT / 204",
+      "GET / 200",
+      "GET / 404"
+    ],
+    "visibility": "private"
+  },
+  "ci_check": {
+    "status": 500,
+    "body": {
+      "error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "step": "repo_public",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read"
+      ],
+      "step_results": [
+        {
+          "step": "enrichment_check",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "s3_public_read",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "repo_public",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to make repo public: {\"message\":\"stand-in\"}"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "repo_public",
+      "last_error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\"]"
+    },
+    "s3": [
+      "GET / 200",
+      "GET / 200",
+      "PUT / 204",
+      "GET / 200",
+      "GET / 404"
+    ],
+    "visibility": "private"
+  },
+  "enrichment_check": {
+    "status": 500,
+    "body": {
+      "error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "step": "repo_public",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read"
+      ],
+      "step_results": [
+        {
+          "step": "s3_public_read",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "repo_public",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to make repo public: {\"message\":\"stand-in\"}"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "repo_public",
+      "last_error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\"]"
+    },
+    "s3": [
+      "GET / 200",
+      "GET / 200",
+      "PUT / 204",
+      "GET / 200",
+      "GET / 404"
+    ],
+    "visibility": "private"
+  },
+  "s3_public_read": {
+    "status": 500,
+    "body": {
+      "error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "step": "repo_public",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read"
+      ],
+      "step_results": [
+        {
+          "step": "repo_public",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to make repo public: {\"message\":\"stand-in\"}"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "repo_public",
+      "last_error": "Failed to make repo public: {\"message\":\"stand-in\"}",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\"]"
+    },
+    "s3": [],
+    "visibility": "private"
+  },
+  "repo_public": {
+    "status": 500,
+    "body": {
+      "error": "Tag protection failed: Tag protection failed for nm098765: HTTP 400: {\"message\":\"stand-in\"}",
+      "step": "tag_protect",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public"
+      ],
+      "step_results": [
+        {
+          "step": "tag_protect",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Tag protection failed for nm098765: HTTP 400: {\"message\":\"stand-in\"}"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "tag_protect",
+      "last_error": "Tag protection failed for nm098765: HTTP 400: {\"message\":\"stand-in\"}",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "tag_protect": {
+    "status": 400,
+    "body": {
+      "error": "Production DOI creation blocked in non-production environment",
+      "message": "Use --sandbox flag for testing, or deploy to production.",
+      "environment": "test",
+      "step": "doi_create",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect"
+      ],
+      "step_results": [
+        {
+          "step": "doi_create",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Production DOI blocked in non-production"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "doi_create",
+      "last_error": "Production DOI blocked in non-production",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "doi_create": {
+    "status": 500,
+    "body": {
+      "error": "Cannot run update_metadata: no concept DOI found",
+      "step": "update_metadata",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create"
+      ],
+      "step_results": [
+        {
+          "step": "update_metadata",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "No concept DOI found"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "update_metadata",
+      "last_error": "No concept DOI found",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "update_metadata": {
+    "status": 500,
+    "body": {
+      "error": "Cannot run update_readme: no concept DOI found",
+      "step": "update_readme",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata"
+      ],
+      "step_results": [
+        {
+          "step": "update_readme",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "No concept DOI found"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "update_readme",
+      "last_error": "No concept DOI found",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "update_readme": {
+    "status": 500,
+    "body": {
+      "error": "LICENSE addition failed: Failed to resolve ref 'main': HTTP 400",
+      "step": "add_license",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme"
+      ],
+      "step_results": [
+        {
+          "step": "add_license",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to resolve ref 'main': HTTP 400"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "add_license",
+      "last_error": "Failed to resolve ref 'main': HTTP 400",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "add_license": {
+    "status": 500,
+    "body": {
+      "error": "Tag creation failed: Failed to resolve ref 'main': HTTP 400",
+      "step": "create_tag",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license"
+      ],
+      "step_results": [
+        {
+          "step": "create_tag",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to resolve ref 'main': HTTP 400"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "create_tag",
+      "last_error": "Failed to resolve ref 'main': HTTP 400",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "create_tag": {
+    "status": 500,
+    "body": {
+      "error": "Release creation failed: Failed to resolve ref 'main': HTTP 400",
+      "step": "create_release",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag"
+      ],
+      "step_results": [
+        {
+          "step": "create_release",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to resolve ref 'main': HTTP 400"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "create_release",
+      "last_error": "Failed to resolve ref 'main': HTTP 400",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "create_release": {
+    "status": 500,
+    "body": {
+      "error": "No EZID identifier found for dataset",
+      "step": "publish_doi",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo"
+      ],
+      "step_results": [
+        {
+          "step": "upload_to_zenodo",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "publish_doi",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "No EZID identifier found"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "publish_doi",
+      "last_error": "No EZID identifier found",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "upload_to_zenodo": {
+    "status": 500,
+    "body": {
+      "error": "No EZID identifier found for dataset",
+      "step": "publish_doi",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo"
+      ],
+      "step_results": [
+        {
+          "step": "publish_doi",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "No EZID identifier found"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "publish_doi",
+      "last_error": "No EZID identifier found",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "publish_doi": {
+    "status": 500,
+    "body": {
+      "error": "S3 lock failed: Failed to list objects: HTTP 404",
+      "step": "s3_lock",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo",
+        "publish_doi"
+      ],
+      "step_results": [
+        {
+          "step": "version_doi",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to resolve ref 'main': HTTP 400"
+        },
+        {
+          "step": "s3_lock",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to list objects: HTTP 404"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "s3_lock",
+      "last_error": "Failed to list objects: HTTP 404",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\",\"publish_doi\"]"
+    },
+    "s3": [
+      "GET / 404"
+    ],
+    "visibility": "public"
+  },
+  "version_doi": {
+    "status": 500,
+    "body": {
+      "error": "S3 lock failed: Failed to list objects: HTTP 404",
+      "step": "s3_lock",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo",
+        "publish_doi",
+        "version_doi"
+      ],
+      "step_results": [
+        {
+          "step": "s3_lock",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Failed to list objects: HTTP 404"
+        }
+      ]
+    },
+    "row": {
+      "status": "approving",
+      "current_step": "s3_lock",
+      "last_error": "Failed to list objects: HTTP 404",
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\",\"publish_doi\",\"version_doi\"]"
+    },
+    "s3": [
+      "GET / 404"
+    ],
+    "visibility": "public"
+  },
+  "s3_lock": {
+    "status": 200,
+    "body": {
+      "message": "Dataset published successfully",
+      "dataset_id": "nm098765",
+      "status": "published",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo",
+        "publish_doi",
+        "version_doi",
+        "s3_lock",
+        "sync_nemar",
+        "notify_user"
+      ],
+      "step_results": [
+        {
+          "step": "sync_nemar",
+          "status": "completed",
+          "attempts": 1,
+          "duration_ms": 0
+        },
+        {
+          "step": "notify_user",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Refusing to deliver to a non-allow-listed recipient from a non-production worker (ENVIRONMENT=test). Add the exact recipient address to DEV_EMAIL_ALLOWLIST to permit this send."
+        }
+      ],
+      "warning": "Notification email failed: Refusing to deliver to a non-allow-listed recipient from a non-production worker (ENVIRONMENT=test). Add the exact recipient address to DEV_EMAIL_ALLOWLIST to permit this send."
+    },
+    "row": {
+      "status": "published",
+      "current_step": null,
+      "last_error": null,
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\",\"publish_doi\",\"version_doi\",\"s3_lock\",\"sync_nemar\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "sync_nemar": {
+    "status": 200,
+    "body": {
+      "message": "Dataset published successfully",
+      "dataset_id": "nm098765",
+      "status": "published",
+      "steps_completed": [
+        "ci_check",
+        "enrichment_check",
+        "s3_public_read",
+        "repo_public",
+        "tag_protect",
+        "doi_create",
+        "update_metadata",
+        "update_readme",
+        "add_license",
+        "create_tag",
+        "create_release",
+        "upload_to_zenodo",
+        "publish_doi",
+        "version_doi",
+        "s3_lock",
+        "sync_nemar",
+        "notify_user"
+      ],
+      "step_results": [
+        {
+          "step": "notify_user",
+          "status": "failed",
+          "attempts": 1,
+          "duration_ms": 0,
+          "error": "Refusing to deliver to a non-allow-listed recipient from a non-production worker (ENVIRONMENT=test). Add the exact recipient address to DEV_EMAIL_ALLOWLIST to permit this send."
+        }
+      ],
+      "warning": "Notification email failed: Refusing to deliver to a non-allow-listed recipient from a non-production worker (ENVIRONMENT=test). Add the exact recipient address to DEV_EMAIL_ALLOWLIST to permit this send."
+    },
+    "row": {
+      "status": "published",
+      "current_step": null,
+      "last_error": null,
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\",\"publish_doi\",\"version_doi\",\"s3_lock\",\"sync_nemar\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  },
+  "notify_user": {
+    "status": 200,
+    "body": {
+      "message": "All steps already completed",
+      "dataset_id": "nm098765",
+      "status": "published"
+    },
+    "row": {
+      "status": "published",
+      "current_step": null,
+      "last_error": null,
+      "steps_completed": "[\"ci_check\",\"enrichment_check\",\"s3_public_read\",\"repo_public\",\"tag_protect\",\"doi_create\",\"update_metadata\",\"update_readme\",\"add_license\",\"create_tag\",\"create_release\",\"upload_to_zenodo\",\"publish_doi\",\"version_doi\",\"s3_lock\",\"sync_nemar\",\"notify_user\"]"
+    },
+    "s3": [],
+    "visibility": "public"
+  }
+}

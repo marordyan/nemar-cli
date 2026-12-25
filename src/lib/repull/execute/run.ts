@@ -64,6 +64,7 @@ import {
   type RepullRow,
   type RepullStatus,
 } from "../../../../shared/repull-state.js";
+import { objectsPrefix, publicStorageRoot } from "../../../../shared/storage-location.js";
 import { getApiUrl } from "../../api/client.js";
 import { ApiError } from "../../api/errors.js";
 import { createRepull, listRepulls, repullErrorCode, transitionRepull } from "../../api/repull.js";
@@ -921,6 +922,7 @@ async function recordAndPrepare(
         unexplained: counts.unexplained ?? 0,
         conflicts: counts.conflicts ?? 0,
         corrections: counts.corrections ?? 0,
+        fif_attestation_carried: counts.fif_attestation_carried ?? 0,
         // The paths the iEEG geometry pipeline owns, which N.0.1 regenerates; left out when none.
         ...(counts.pipeline_owned ? { pipeline_owned: counts.pipeline_owned } : {}),
         // The automatic create bounds the copy by its stated size (`assertAutomaticCounts` has
@@ -1198,7 +1200,7 @@ async function prepareOnce(ctx: RunContext, row: RepullRow, baseSha: string): Pr
   if (!remote.uuid || !bucket) {
     throw new ExecuteRefused("no-nemar-s3", "NEMAR's remote.log names no single nemar-s3 bucket.");
   }
-  const prefix = `${datasetId}/objects/`;
+  const prefix = objectsPrefix(publicStorageRoot(datasetId));
   if (copySection(body).destinationPrefix !== prefix || remote.prefix !== prefix) {
     throw new ExecuteRefused(
       "destination-prefix",

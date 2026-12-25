@@ -182,7 +182,7 @@ describe("a lifecycle command whose gate purge failed exits 1", () => {
     ]);
     expect(cli.requests.map((q) => q.path)).toEqual(["/admin/datasets/nm000999/unpublish"]);
     expect(r.exitCode).toBe(1);
-    expect(r.stdout).toContain("nemar admin dataset doctor purge-gate nm000999");
+    expect(r.stderr).toContain("nemar admin dataset doctor purge-gate nm000999");
   });
 
   test("withdraw --json still exits 1 when the purge failed (review of #3035)", async () => {
@@ -233,6 +233,6 @@ describe("a lifecycle command whose gate purge failed exits 1", () => {
     ]);
     expect(cli.requests.map((q) => q.path)).toEqual(["/admin/datasets/nm000999/withdraw"]);
     expect(r.exitCode).toBe(1);
-    expect(r.stdout).toContain("nemar admin dataset doctor purge-gate nm000999");
+    expect(r.stderr).toContain("nemar admin dataset doctor purge-gate nm000999");
   });
 });

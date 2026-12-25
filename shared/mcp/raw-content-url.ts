@@ -1,6 +1,6 @@
 /**
  * `<base>/<org>/<repo>/<ref>/<encoded path>` -- the one raw-content URL
- * builder (moved from the Worker's `services/github/shared.ts` by ADR 0185
+ * builder (moved from the Worker's `services/github/shared.ts` by ADR 0196
  * phase 1; the Worker keeps `ORG_NAME` and passes it).
  * `ref` is a tag, branch or commit SHA (or `HEAD`, the default ref). A dataset's
  * repo is named after its own id, so `repo` is the dataset id; the upstream

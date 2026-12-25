@@ -13,11 +13,11 @@
  * bun:sqlite database with every migration; real WebCrypto callback tokens; the workflow's
  * `Validate the dispatch` and `Claim the review` steps, run by `bash` against that server; the job
  * script's `main`, over a real local git repository, with the real Anthropic SDK; the mail
- * service, with Resend redirected at the network boundary.
+ * service, with a recording EMAIL binding.
  *
  * What stands in, and only at a boundary: GitHub's dispatch endpoint (a `Bun.serve` that records
  * the dispatch the Worker sent, whose payload then feeds the workflow's steps as GitHub would), the
- * Anthropic Messages API (a `Bun.serve` that answers the way the API does) and Resend. The request
+ * Anthropic Messages API (a `Bun.serve` that answers the way the API does) and the EMAIL binding. The request
  * itself is a fixture row, not a call of the depositor's request route (which reads the repository
  * through GitHub); every later step is reached through its own route.
  *
@@ -50,6 +50,11 @@ import {
 import { sweepPublicationReviews } from "../backend/src/services/publication-review";
 import { hashApiKey } from "../backend/src/services/token";
 import type { Bindings } from "../backend/src/types/bindings";
+import {
+  CAPTURE_EMAIL,
+  type SentMail,
+  withMailCapture,
+} from "../backend/test/helpers/cloudflare-email";
 import { freshDb, realD1 } from "../backend/test/helpers/d1";
 import {
   screenReportBodyFor,
@@ -58,12 +63,6 @@ import {
   textOf,
 } from "../backend/test/helpers/publication-review";
 import { makePublicationReviewApp } from "../backend/test/helpers/publication-review-app";
-import {
-  type CapturedEmail,
-  type ResendSendBody,
-  asSend,
-  withFakeResend,
-} from "../backend/test/helpers/resend";
 import { CALLBACK_ORIGINS, main } from "../scripts/ci/publication-review";
 import type {
   PublicationReviewDetail,
@@ -195,7 +194,7 @@ function env(): Bindings {
     PRESCREEN_CALLBACK_SECRET: CALLBACK_SECRET,
     PUBLICATION_REVIEW_ENABLED: "1",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -528,12 +527,9 @@ function requestRow(id: number) {
 }
 
 /** The mail the administrator received, after everything the requests deferred has run. */
-async function adminMails(calls: CapturedEmail[]): Promise<ResendSendBody[]> {
+async function adminMails(calls: SentMail[]): Promise<SentMail[]> {
   await app.settled();
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((b) => b.to.includes(ADMIN_EMAIL));
+  return calls.filter((b) => b.to === ADMIN_EMAIL);
 }
 
 /** A depositor's request whose identifier screen is running, and whose mail has not gone out. */
@@ -562,7 +558,7 @@ async function tick() {
 
 describe("a request whose review passes", () => {
   test("screen result, dispatch, claim, report: one admin mail, after the review and never before", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const ds = newDataset();
       const requestId = await pendingRequest();
 
@@ -678,7 +674,7 @@ describe("a request whose review passes", () => {
 
 describe("a request whose submission minimum failed at the reviewed commit", () => {
   test("the depositor sees it blocked and the review is stored; the admin is mailed once, after", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // A title too short to be descriptive: a minimum the review re-checks at the reviewed commit.
       const ds = newDataset({ ...GOOD_DESCRIPTION, Name: "EEG" });
       const requestId = await pendingRequest();
@@ -758,7 +754,7 @@ describe("a request whose submission minimum failed at the reviewed commit", () 
 
 describe("a job that posts an error word", () => {
   test("the model fails: the review says so, one mail, and an administrator's start runs it again", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const ds = newDataset();
       const requestId = await pendingRequest();
       expect(await postScreenResult(requestId, ds.head)).toBe(200);
@@ -854,7 +850,7 @@ describe("a request whose review fails, under the automatic denial (ADR 0139)", 
         email: "e2enemaradmin@example.org",
       },
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const ds = newDataset();
       const requestId = await pendingRequest();
       expect(await postScreenResult(requestId, ds.head)).toBe(200);
@@ -929,7 +925,7 @@ describe("a request whose review fails, under the automatic denial (ADR 0139)", 
         denied_reason: "question_failed",
       });
       // The depositor's mail, and never the model's words; no administrator mail now.
-      const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+      const sends = calls;
       const denial = sends.filter((m) => m.subject.includes("denied by an automated agent"));
       expect(denial).toHaveLength(1);
       expect(denial[0]?.html).not.toContain(MODEL_SUMMARY);

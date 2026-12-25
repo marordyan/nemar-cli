@@ -150,6 +150,36 @@ describe("classifyGetOutcome", () => {
     );
   });
 
+  test("a key held by no remote ('not available') is absent content, not a fault", () => {
+    // `get --all` over a historical key that no configured remote carries: git-annex
+    // reports the key (not a file) "not available". That is genuine absence, so
+    // without --require-complete it must downgrade to partial, the same as a 404.
+    const stderr = [
+      "get SHA256E-s38--abcdef (not available) ",
+      "  Try making some of these repositories available:",
+      "  \tfailed",
+      "get: 1 failed",
+    ].join("\n");
+    expect(classifyGetOutcome({ retrieved: 0, unavailable: 1, failureText: stderr })).toBe(
+      "partial",
+    );
+    expect(classifyGetOutcome({ retrieved: 3, unavailable: 1, failureText: stderr })).toBe(
+      "partial",
+    );
+  });
+
+  test("'not available' keys fail under --require-complete, as its help promises", () => {
+    const stderr = "get SHA256E-s38--abcdef (not available) \nget: 1 failed";
+    expect(
+      classifyGetOutcome({
+        retrieved: 0,
+        unavailable: 1,
+        requireComplete: true,
+        failureText: stderr,
+      }),
+    ).toBe("failed");
+  });
+
   test("requireComplete turns any gap into a failure", () => {
     expect(classifyGetOutcome({ retrieved: 65062, unavailable: 1, requireComplete: true })).toBe(
       "failed",

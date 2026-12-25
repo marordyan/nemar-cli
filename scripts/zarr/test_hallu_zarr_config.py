@@ -67,9 +67,19 @@ import shutil
 import signal
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from catalog_standin import (  # type: ignore[import-not-found]  # noqa: E402
+    base_url,
+    serve_catalog,
+)
+from catalog_standin import public_catalog as public_api  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parent / "hallu-zarr.sh"
 
@@ -437,9 +447,7 @@ def test_guard_rail_refuses_prod_value_with_test(
     dirs: tuple[Path, Path], extra_env: dict[str, str], needle: str
 ) -> None:
     zarr_base, home = dirs
-    proc = run_script(
-        ["--test", "--print-config"], zarr_base, home, extra_env=extra_env
-    )
+    proc = run_script(["--test", "--print-config"], zarr_base, home, extra_env=extra_env)
 
     assert proc.returncode != 0
     assert needle in proc.stderr
@@ -454,9 +462,7 @@ def test_guard_rail_refuses_prod_value_with_test(
     ["--dataset", "--limit"],
     ids=["dataset", "limit"],
 )
-def test_value_flag_refuses_test_as_its_value(
-    dirs: tuple[Path, Path], flag: str
-) -> None:
+def test_value_flag_refuses_test_as_its_value(dirs: tuple[Path, Path], flag: str) -> None:
     """`--dataset --test` / `--limit --test` (value missing) must not swallow
     the --test token as the flag's value -- that used to leave TEST_MODE
     unset and no guard running, while the pre-pass had already applied test
@@ -497,9 +503,7 @@ def test_test_api_url_unset_on_plain_prod_run(dirs: tuple[Path, Path]) -> None:
 
 def test_explicit_zarr_jobs_wins_over_test_default(dirs: tuple[Path, Path]) -> None:
     zarr_base, home = dirs
-    proc = run_script(
-        ["--test", "--print-config"], zarr_base, home, extra_env={"ZARR_JOBS": "2"}
-    )
+    proc = run_script(["--test", "--print-config"], zarr_base, home, extra_env={"ZARR_JOBS": "2"})
 
     assert proc.returncode == 0, proc.stderr
     cfg = parse_config(proc.stdout)
@@ -535,12 +539,14 @@ def test_worker_memory_bounds_reach_child_processes(
         f"{' '.join(mode)} --print-config >/dev/null 2>/dev/null"
     )
     proc = subprocess.run(
-        ["bash", "-c", wrapper], env=env, capture_output=True, text=True,
-        timeout=30, check=False,
+        ["bash", "-c", wrapper],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
-    dumped = dict(
-        line.partition("=")[::2] for line in proc.stdout.splitlines() if "=" in line
-    )
+    dumped = dict(line.partition("=")[::2] for line in proc.stdout.splitlines() if "=" in line)
     assert dumped.get("ZARR_ASYNC__CONCURRENCY") == "3"
     assert dumped.get("MALLOC_ARENA_MAX") == "2"
 
@@ -901,15 +907,20 @@ def _write_exec(path: Path, body: str) -> None:
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 OWNER = ["-c", "user.name=owner", "-c", "user.email=owner@example.org"]
 BOT = [
-    "-c", "user.name=github-actions[bot]",
-    "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+    "-c",
+    "user.name=github-actions[bot]",
+    "-c",
+    "user.email=41898282+github-actions[bot]@users.noreply.github.com",
 ]
 
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
-        check=True, capture_output=True, text=True, env=GIT_ENV,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=GIT_ENV,
     ).stdout.strip()
 
 
@@ -930,8 +941,21 @@ def deploy_keys(tmp_path_factory) -> dict[str, Path]:
 
 def sign_tag(repo: Path, name: str, rev: str, key: Path) -> None:
     """What the owner runs per release, with this test's key."""
-    _git(repo, *OWNER, "-c", "gpg.format=ssh", "-c", f"user.signingkey={key}",
-         "tag", "-s", "-f", name, rev, "-m", f"processing host deploy {name}")
+    _git(
+        repo,
+        *OWNER,
+        "-c",
+        "gpg.format=ssh",
+        "-c",
+        f"user.signingkey={key}",
+        "tag",
+        "-s",
+        "-f",
+        name,
+        rev,
+        "-m",
+        f"processing host deploy {name}",
+    )
 
 
 def unsigned_tag(repo: Path, name: str, rev: str) -> None:
@@ -953,11 +977,7 @@ def commit_marker(upstream: Path, marker: str = MARKER) -> str:
 
 
 def clone_has(clone: Path, text: str) -> bool:
-    return any(
-        text in f.read_text()
-        for f in (clone / "scripts" / "zarr").glob("*")
-        if f.is_file()
-    )
+    return any(text in f.read_text() for f in (clone / "scripts" / "zarr").glob("*") if f.is_file())
 
 
 @pytest.fixture
@@ -1392,7 +1412,10 @@ def test_a_subject_info_refusal_stops_the_drain_and_fails_nothing(ack_run) -> No
     assert _calls_for(qpy_calls, "done") == []
 
 
-def test_a_refusal_still_posts_the_drivers_callback(ack_run, tmp_path: Path) -> None:
+@pytest.mark.parametrize("terminal_exit", [0, 22], ids=["posted", "undelivered"])
+def test_a_refusal_still_posts_the_drivers_callback(
+    ack_run, tmp_path: Path, terminal_exit: int
+) -> None:
     """Deliberate: the `converting` POST at the start of the attempt already set
     the dataset's zarr_status to pending and cleared its failure detail, so
     skipping the refusal's callback would keep nothing and leave the dashboard
@@ -1400,19 +1423,33 @@ def test_a_refusal_still_posts_the_drivers_callback(ack_run, tmp_path: Path) -> 
     goes out on exit 78 as on any other outcome."""
     run, _qpy_calls, _ack_file, _log = ack_run
     curl_log = tmp_path / "curl.log"
-    _write_exec(tmp_path / "fakebin" / "curl",
-                '#!/bin/sh\necho "$@" >> "$CURL_LOG"\nexit 0\n')
+    _write_exec(
+        tmp_path / "fakebin" / "curl",
+        '#!/bin/sh\necho "$@" >> "$CURL_LOG"\n'
+        'case "$*" in *.callback.json) exit "$TERMINAL_POST_EXIT";; esac\nexit 0\n',
+    )
 
-    proc = run(extra_env={
-        "QPY_NEXT": "nm000901\tv1.0.0", "FAKE_DRIVER_RC": "78",
-        "FAKE_DRIVER_CALLBACK": '{"dataset_id": "nm000901", "status": "failed"}',
-        "NEMAR_WEBHOOK_TOKEN": "test-token", "CURL_LOG": str(curl_log),
-    })
+    proc = run(
+        extra_env={
+            "QPY_NEXT": "nm000901\tv1.0.0",
+            "FAKE_DRIVER_RC": "78",
+            "FAKE_DRIVER_CALLBACK": '{"dataset_id": "nm000901", "status": "failed"}',
+            "NEMAR_WEBHOOK_TOKEN": "test-token",
+            "CURL_LOG": str(curl_log),
+            "TERMINAL_POST_EXIT": str(terminal_exit),
+        }
+    )
 
     assert proc.returncode == 78, proc.stdout + proc.stderr
     calls = curl_log.read_text().splitlines()
-    assert any('"status":"converting"' in c for c in calls), calls
-    assert any("--data @" in c and c.rstrip().endswith(".callback.json") for c in calls), calls
+    (converting,) = [c for c in calls if '"status":"converting"' in c]
+    (terminal,) = [c for c in calls if "--data @" in c and c.rstrip().endswith(".callback.json")]
+    assert "--fail" not in converting.split()
+    assert "--retry" not in converting.split()
+    assert "--fail" in terminal.split()
+    assert "--retry" in terminal.split()
+    undelivered = "terminal callback not delivered after retries (curl exit 22)"
+    assert (undelivered in proc.stderr) == (terminal_exit == 22)
     assert "zarr_status in D1 reads failed" in proc.stderr
 
 
@@ -1434,15 +1471,43 @@ def test_a_one_off_run_reports_the_refusal_and_keeps_its_exit(ack_run) -> None:
 
     proc = run(
         args=["--dataset", "nm000901"],
-        # A closed port, so the version lookup fails fast instead of reaching
-        # the real API; the driver stand-in does not read it.
-        extra_env={"FAKE_DRIVER_RC": "78", "API_BASE": "http://127.0.0.1:9"},
+        # A local catalog, never the real API.
+        extra_env={"FAKE_DRIVER_RC": "78", "API_BASE": public_api()},
     )
 
     assert proc.returncode == 78, proc.stdout + proc.stderr
     assert "FATAL" in proc.stderr
     assert "does not meet the converter's floor" in proc.stderr
     assert _calls_for(qpy_calls, "fail") == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (200, {"dataset": {"dataset_id": "nm000901", "visibility": "private"}}),
+        (200, {"dataset": {"dataset_id": "nm000901"}}),
+        (404, {"error": "Dataset not found"}),
+        (500, {}),
+        None,
+    ],
+    ids=["private", "no-visibility", "not-listed", "server-error", "nothing-listening"],
+)
+def test_a_one_off_run_refuses_a_dataset_not_known_to_be_public(ack_run, answer) -> None:
+    run, qpy_calls, _ack_file, _log = ack_run
+    if answer is None:
+        api = "http://127.0.0.1:9"
+    else:
+        server, _ = serve_catalog(lambda _id: answer)
+        api = base_url(server)
+
+    proc = run(args=["--dataset", "nm000901"], extra_env={"API_BASE": api})
+
+    if answer is not None:
+        server.shutdown()
+        server.server_close()
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "does not list it as public" in proc.stderr
+    assert [c for c in qpy_calls() if c.startswith("DRIVER")] == []
 
 
 def test_the_refusal_exit_is_the_drivers() -> None:
@@ -1620,10 +1685,18 @@ def _run_probe(tmp_path: Path, version: str, packaging_importable: bool) -> int:
         (stubs / "packaging").mkdir()
         (stubs / "packaging" / "__init__.py").write_text('raise ImportError("absent")\n')
     proc = subprocess.run(
-        [sys.executable, "-c", _floor_probe(),
-         _script_assignment("BIOSIGIO_FLOOR"), _script_assignment("BIOSIGIO_CAP")],
+        [
+            sys.executable,
+            "-c",
+            _floor_probe(),
+            _script_assignment("BIOSIGIO_FLOOR"),
+            _script_assignment("BIOSIGIO_CAP"),
+        ],
         env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(stubs)},
-        capture_output=True, text=True, timeout=30, check=False,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
     assert proc.stdout.strip() == version, proc.stderr
     return proc.returncode
@@ -1633,14 +1706,38 @@ def _run_probe(tmp_path: Path, version: str, packaging_importable: bool) -> int:
 # 0 in range, 3 below the floor or unreadable, 4 at or above the cap, 5 a
 # pre-release or dev build.
 PROBE_VERDICTS = {
-    "1.2.14": 0, "1.2.14.0": 0, "1.2.14.post1": 0, "1.2.14+local.1": 0,
-    "1.2.13": 3, "1.2.13.post1": 3, "1.2.12": 3, "1.2.12.post1": 3, "1.2.11": 3,
-    "1.2.11.post1": 3, "1.2.10": 3, "1.2.10.post1": 3, "1.2.9": 3, "1.2.8": 3,
-    "0.9.9": 3, "not-a-version": 3,
-    "1.2.15": 4, "1.2.15.0": 4, "1.2.15.post1": 4, "1.10.0": 4, "2.0.0": 4,
-    "1.2.14rc1": 5, "1.2.14.dev0": 5, "1.2.14a1": 5, "1.2.14b2": 5,
-    "1.2.15.dev0": 5, "1.2.15rc1": 5, "1.2.14.post1.dev0": 5, "1.2.13rc1": 5,
-    "1.2.12rc1": 5, "1.2.11rc1": 5, "1.2.10rc1": 5,
+    "1.2.14": 0,
+    "1.2.14.0": 0,
+    "1.2.14.post1": 0,
+    "1.2.14+local.1": 0,
+    "1.2.13": 3,
+    "1.2.13.post1": 3,
+    "1.2.12": 3,
+    "1.2.12.post1": 3,
+    "1.2.11": 3,
+    "1.2.11.post1": 3,
+    "1.2.10": 3,
+    "1.2.10.post1": 3,
+    "1.2.9": 3,
+    "1.2.8": 3,
+    "0.9.9": 3,
+    "not-a-version": 3,
+    "1.2.15": 4,
+    "1.2.15.0": 4,
+    "1.2.15.post1": 4,
+    "1.10.0": 4,
+    "2.0.0": 4,
+    "1.2.14rc1": 5,
+    "1.2.14.dev0": 5,
+    "1.2.14a1": 5,
+    "1.2.14b2": 5,
+    "1.2.15.dev0": 5,
+    "1.2.15rc1": 5,
+    "1.2.14.post1.dev0": 5,
+    "1.2.13rc1": 5,
+    "1.2.12rc1": 5,
+    "1.2.11rc1": 5,
+    "1.2.10rc1": 5,
 }
 
 
@@ -1729,7 +1826,6 @@ def test_backfill_sweep_gets_accept_exemplars_only_under_test(ack_run) -> None:
     assert "--api-base https://api.nemar.org" in calls[1]
 
 
-
 # -- convert_dataset: which runs ask the driver for a pending-only retry (#1483) --
 
 
@@ -1740,6 +1836,57 @@ def _function_source(name: str) -> str:
     start = lines.index(f"{name}() {{")
     end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
     return "\n".join(lines[start : end + 1])
+
+
+@pytest.mark.parametrize(
+    ("statuses", "exit_code"), [([500, 500, 200], 0), ([404], 22)], ids=["retry-500", "fail-404"]
+)
+def test_terminal_callback_delivery(tmp_path: Path, statuses: list[int], exit_code: int) -> None:
+    callback = tmp_path / "dataset.callback.json"
+    payload = b'{"dataset_id":"nm000901", "status":"failed","error":"would_remove_every_store"}'
+    callback.write_bytes(payload)
+    log = tmp_path / "curl.log"
+    received: list[bytes] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            assert self.path == "/zarr-ready"
+            assert self.headers["X-Webhook-Token"] == "test-token"
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
+            index = len(received) - 1
+            self.send_response(statuses[min(index, len(statuses) - 1)])
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            proc = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f"set -uo pipefail\n{_function_source('post_terminal_callback')}\n"
+                    'post_terminal_callback "$1"',
+                    "bash",
+                    str(callback),
+                ],
+                env={
+                    **base_env(tmp_path, tmp_path),
+                    "CALLBACK_URL": f"http://127.0.0.1:{server.server_port}/zarr-ready",
+                    "NEMAR_WEBHOOK_TOKEN": "test-token",
+                    "LOG_FILE": str(log),
+                },
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+
+    assert proc.returncode == exit_code, proc.stderr + log.read_text()
+    assert received == [payload] * len(statuses)
 
 
 def _driver_argv(tmp_path: Path, *call_args: str) -> list[str]:
@@ -1881,7 +2028,7 @@ def _failure_verdict(
             ),
             _function_source("convert_dataset"),
             _function_source("record_conversion_failure"),
-            'convert_dataset nm000276 v1.0.0 retry-pending || record_conversion_failure nm000276',
+            "convert_dataset nm000276 v1.0.0 retry-pending || record_conversion_failure nm000276",
         ]
     )
     proc = subprocess.run(
@@ -1950,7 +2097,9 @@ def test_a_run_without_a_callback_gets_the_generic_retryable_fail(tmp_path):
 
 def test_the_drain_loop_routes_every_failure_through_the_verdict():
     text = SCRIPT.read_text()
-    drain = text[text.index('convert_dataset_exclusive "$id" "$version" retry-pending || driver_rc=$?') :]
+    drain = text[
+        text.index('convert_dataset_exclusive "$id" "$version" retry-pending || driver_rc=$?') :
+    ]
     drain = drain[: drain.index("n=$((n + 1))")]
     assert 'record_conversion_failure "$id"' in drain
     assert "qpy fail" not in drain
@@ -1961,7 +2110,9 @@ def test_the_drain_loop_routes_every_failure_through_the_verdict():
 # ---------------------------------------------------------------------------
 
 
-def _config(dirs: tuple[Path, Path], *args: str, env: dict[str, str] | None = None) -> dict[str, str]:
+def _config(
+    dirs: tuple[Path, Path], *args: str, env: dict[str, str] | None = None
+) -> dict[str, str]:
     zarr_base, home = dirs
     proc = run_script([*args, "--print-config"], zarr_base, home, env)
     assert proc.returncode == 0, proc.stderr
@@ -2157,7 +2308,7 @@ def test_a_one_off_dataset_takes_the_first_free_slot(ack_run, holders) -> None:
     holders.append(_hold(state / ".nm-zarr.lock"))
     proc = run(
         args=["--dataset", "nm000276"],
-        extra_env={"ZARR_SLOTS": "3", "API_BASE": "http://127.0.0.1:9"},
+        extra_env={"ZARR_SLOTS": "3", "API_BASE": public_api()},
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     driver = [c for c in qpy_calls() if c.startswith("DRIVER")]
@@ -2166,16 +2317,14 @@ def test_a_one_off_dataset_takes_the_first_free_slot(ack_run, holders) -> None:
     assert "[slot 1]" in proc.stdout
 
 
-def test_a_one_off_dataset_with_every_slot_busy_says_so_and_runs_nothing(
-    ack_run, holders
-) -> None:
+def test_a_one_off_dataset_with_every_slot_busy_says_so_and_runs_nothing(ack_run, holders) -> None:
     run, qpy_calls, ack_file, _ = ack_run
     state = ack_file.parent
     holders.append(_hold(state / ".nm-zarr.lock"))
     holders.append(_hold(state / ".nm-zarr.slot1.lock"))
     proc = run(
         args=["--dataset", "nm000276"],
-        extra_env={"ZARR_SLOTS": "2", "API_BASE": "http://127.0.0.1:9"},
+        extra_env={"ZARR_SLOTS": "2", "API_BASE": public_api()},
     )
     assert proc.returncode == 3
     assert "all 2 slot(s) are busy; not starting nm000276" in proc.stderr
@@ -2200,7 +2349,9 @@ def test_without_a_limit_the_slots_between_them_take_the_whole_queue(ack_run) ->
     assert len(drivers) == 3
     # Each dataset was handed to exactly one slot.
     assert sorted(re.search(r"--dataset-id (\S+)", c).group(1) for c in drivers) == [
-        "nm000001", "nm000002", "nm000003",
+        "nm000001",
+        "nm000002",
+        "nm000003",
     ]
 
 
@@ -2424,7 +2575,7 @@ def test_a_one_off_run_sends_no_heartbeat(ack_run) -> None:
     proc = run(
         args=["--dataset", "nm000276"],
         extra_env={
-            "API_BASE": "http://127.0.0.1:9",
+            "API_BASE": public_api(),
             "ZARR_HEARTBEAT_SECONDS": "1",
             "FAKE_DRIVER_SLEEP": "2.5",
         },
@@ -2440,14 +2591,14 @@ def test_a_dataset_is_converted_by_one_run_at_a_time(ack_run, holders) -> None:
     holders.append(_hold(state / "dataset-locks" / "nm000276.lock"))
     refused = run(
         args=["--dataset", "nm000276"],
-        extra_env={"ZARR_SLOTS": "2", "API_BASE": "http://127.0.0.1:9"},
+        extra_env={"ZARR_SLOTS": "2", "API_BASE": public_api()},
     )
     assert refused.returncode == 3
     assert "is being converted by another slot or run" in refused.stderr
     assert [c for c in qpy_calls() if c.startswith("DRIVER")] == []
     other = run(
         args=["--dataset", "nm000277"],
-        extra_env={"ZARR_SLOTS": "2", "API_BASE": "http://127.0.0.1:9"},
+        extra_env={"ZARR_SLOTS": "2", "API_BASE": public_api()},
     )
     assert other.returncode == 0, other.stdout + other.stderr
     assert len([c for c in qpy_calls() if c.startswith("DRIVER")]) == 1
@@ -2548,15 +2699,20 @@ def test_a_stop_reaches_the_drivers_children_too(ack_run, stray_drivers) -> None
     run, _, _, qpy_log = ack_run
     proc = run(
         extra_env={
-            "ZARR_SLOTS": "2", "ZARR_SLOT": "0", "QPY_NEXT": "nm000276\tv1",
-            "FAKE_DRIVER_SLEEP": "60", "FAKE_DRIVER_CHILD": "1",
+            "ZARR_SLOTS": "2",
+            "ZARR_SLOT": "0",
+            "QPY_NEXT": "nm000276\tv1",
+            "FAKE_DRIVER_SLEEP": "60",
+            "FAKE_DRIVER_CHILD": "1",
         },
         background=True,
     )
     children_file = Path(str(qpy_log) + ".childpids")
     try:
-        _wait_until(lambda: children_file.exists() and children_file.read_text().strip(),
-                    "the driver's child")
+        _wait_until(
+            lambda: children_file.exists() and children_file.read_text().strip(),
+            "the driver's child",
+        )
         children = [int(x) for x in children_file.read_text().split()]
         stray_drivers.extend(children)
         stray_drivers.extend(_driver_pids(qpy_log))
@@ -2574,8 +2730,11 @@ def test_the_slot_waits_for_a_driver_that_is_slow_to_stop(ack_run, stray_drivers
     run, _, _, qpy_log = ack_run
     proc = run(
         extra_env={
-            "ZARR_SLOTS": "2", "ZARR_SLOT": "0", "QPY_NEXT": "nm000276\tv1",
-            "FAKE_DRIVER_SLEEP": "60", "FAKE_DRIVER_TERM_DELAY": "1.5",
+            "ZARR_SLOTS": "2",
+            "ZARR_SLOT": "0",
+            "QPY_NEXT": "nm000276\tv1",
+            "FAKE_DRIVER_SLEEP": "60",
+            "FAKE_DRIVER_TERM_DELAY": "1.5",
         },
         background=True,
     )
@@ -2600,10 +2759,15 @@ def test_a_driver_outlives_a_killed_script_and_keeps_its_dataset_locked(
     stays locked for as long as the driver converts, and not a moment longer (the
     heartbeat that outlives the script must not hold it)."""
     run, _, _, qpy_log = ack_run
-    common = {"ZARR_SLOTS": "2", "API_BASE": "http://127.0.0.1:9"}
+    common = {"ZARR_SLOTS": "2", "API_BASE": public_api()}
     proc = run(
-        extra_env={**common, "ZARR_SLOT": "0", "QPY_NEXT": "nm000276\tv1",
-                   "FAKE_DRIVER_SLEEP": "5", "ZARR_HEARTBEAT_SECONDS": "300"},
+        extra_env={
+            **common,
+            "ZARR_SLOT": "0",
+            "QPY_NEXT": "nm000276\tv1",
+            "FAKE_DRIVER_SLEEP": "5",
+            "ZARR_HEARTBEAT_SECONDS": "300",
+        },
         background=True,
     )
     try:
@@ -2613,7 +2777,9 @@ def test_a_driver_outlives_a_killed_script_and_keeps_its_dataset_locked(
         proc.kill()
         proc.wait()
         assert any(_alive(p) for p in drivers)
-        refused = run(args=["--dataset", "nm000276"], extra_env={**common, "FAKE_DRIVER_SLEEP": "0"})
+        refused = run(
+            args=["--dataset", "nm000276"], extra_env={**common, "FAKE_DRIVER_SLEEP": "0"}
+        )
         assert refused.returncode == 3, refused.stdout + refused.stderr
         assert "is being converted by another slot or run" in refused.stderr
         _wait_until(lambda: not any(_alive(p) for p in drivers), "the driver to finish", 15)
@@ -2671,7 +2837,9 @@ def test_a_slot_waiting_behind_a_one_off_keeps_its_claim_alive(ack_run, holders)
     holders.append(holder)
     proc = run(
         extra_env={
-            "ZARR_SLOTS": "2", "ZARR_SLOT": "0", "QPY_NEXT": "nm000276\tv1",
+            "ZARR_SLOTS": "2",
+            "ZARR_SLOT": "0",
+            "QPY_NEXT": "nm000276\tv1",
             "ZARR_HEARTBEAT_SECONDS": "1",
         },
         background=True,
@@ -2700,8 +2868,11 @@ def test_a_stop_after_the_driver_has_finished_loses_nothing(ack_run, tmp_path: P
     path = os.pathsep.join([str(slow), str(tmp_path / "fakebin"), os.environ.get("PATH", "")])
     proc = run(
         extra_env={
-            "PATH": path, "CURL_SLOW_MARK": str(mark), "NEMAR_WEBHOOK_TOKEN": "t",
-            "ZARR_CALLBACK_URL": WEBHOOK_URL, "QPY_NEXT": "nm000276\tv1",
+            "PATH": path,
+            "CURL_SLOW_MARK": str(mark),
+            "NEMAR_WEBHOOK_TOKEN": "t",
+            "ZARR_CALLBACK_URL": WEBHOOK_URL,
+            "QPY_NEXT": "nm000276\tv1",
             "FAKE_DRIVER_CALLBACK": json.dumps({"dataset_id": "nm000276", "status": "ready"}),
         },
         background=True,
@@ -2739,7 +2910,9 @@ def test_a_slot_stops_for_a_signed_newer_deploy_tag_and_for_nothing_else(
     clone = state / "nemar-cli"
     proc = run(
         extra_env={
-            "ZARR_SLOTS": "2", "ZARR_SLOT": "0", "FAKE_DRIVER_SLEEP": "3",
+            "ZARR_SLOTS": "2",
+            "ZARR_SLOT": "0",
+            "FAKE_DRIVER_SLEEP": "3",
             "QPY_NEXT": "nm000001\tv1;nm000002\tv1",
         },
         background=True,
@@ -2750,8 +2923,14 @@ def test_a_slot_stops_for_a_signed_newer_deploy_tag_and_for_nothing_else(
         if change == "signed":
             sign_tag(upstream, "deploy/v1.1.0", new, deploy_keys["trusted"])
             # ...and another slot's setup() brings the shared clone up to it.
-            _git(clone, "fetch", "-q", "--no-tags", "origin",
-                 "+refs/tags/deploy/*:refs/deploy-incoming/*")
+            _git(
+                clone,
+                "fetch",
+                "-q",
+                "--no-tags",
+                "origin",
+                "+refs/tags/deploy/*:refs/deploy-incoming/*",
+            )
             _git(clone, "reset", "-q", "--hard", new)
         elif change == "unsigned":
             unsigned_tag(upstream, "deploy/v1.1.0", new)
@@ -2775,9 +2954,9 @@ def test_the_slots_are_started_with_the_bash_that_started_the_tick(ack_run, tmp_
     log = tmp_path / "wrong-bash.log"
     stand_in = (
         "#!/bin/sh\n"
-        'if [ -n "$ZARR_SLOT" ]; then echo "$ZARR_SLOT" >> {log}; exit 97; fi\n'
-        'exec {real} "$@"\n'
-    ).format(log=shlex.quote(str(log)), real=shlex.quote(str(real)))
+        f'if [ -n "$ZARR_SLOT" ]; then echo "$ZARR_SLOT" >> {shlex.quote(str(log))}; exit 97; fi\n'
+        f'exec {shlex.quote(str(real))} "$@"\n'
+    )
     _write_exec(bin_dir / "bash", stand_in)
     path = os.pathsep.join([str(bin_dir), str(tmp_path / "fakebin"), os.environ.get("PATH", "")])
     proc = run(extra_env={"PATH": path, "ZARR_SLOTS": "2"})
@@ -2788,8 +2967,12 @@ def test_the_slots_are_started_with_the_bash_that_started_the_tick(ack_run, tmp_
 
 @pytest.mark.parametrize(
     ("args", "env"),
-    [(["--limit", "08"], {}), (["--limit", "abc"], {}), ([], {"ZARR_LIMIT": "010"}),
-     (["--limit", "-1"], {})],
+    [
+        (["--limit", "08"], {}),
+        (["--limit", "abc"], {}),
+        ([], {"ZARR_LIMIT": "010"}),
+        (["--limit", "-1"], {}),
+    ],
 )
 def test_a_limit_that_is_not_a_plain_count_stops_the_script(
     dirs: tuple[Path, Path], args: list[str], env: dict[str, str]
@@ -2814,7 +2997,7 @@ def test_a_dataset_lock_that_cannot_be_opened_is_reported_as_that(ack_run) -> No
     (state / "dataset-locks").write_text("not a directory")
     proc = run(
         args=["--dataset", "nm000276"],
-        extra_env={"ZARR_SLOTS": "2", "API_BASE": "http://127.0.0.1:9"},
+        extra_env={"ZARR_SLOTS": "2", "API_BASE": public_api()},
     )
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "cannot open its dataset lock" in proc.stderr
@@ -2888,9 +3071,7 @@ def test_a_signed_newer_deploy_tag_deploys(deploy) -> None:
         "deploy/v1000000000.0.0",
     ],
 )
-def test_a_signed_deploy_tag_with_an_overlong_field_never_deploys(
-    deploy, absurd_name: str
-) -> None:
+def test_a_signed_deploy_tag_with_an_overlong_field_never_deploys(deploy, absurd_name: str) -> None:
     """A version field of more than nine digits wraps in bash arithmetic, so the host
     ignores such a tag (the release workflow never signs one), names it, and a later
     ordinary tag still deploys."""
@@ -2957,7 +3138,7 @@ def test_a_second_signer_listed_in_the_anchor_deploys_and_an_unlisted_one_does_n
     # Listed the way sign-deploy-tag.sh lists it for its own check: limited to git
     # signatures. Such a line is counted as a signer and verifies a tag.
     with deploy.trust_file.open("a") as anchor:
-        anchor.write(f"# the release workflow's key\nnemar-cli-ci namespaces=\"git\" {ci_pub}\n")
+        anchor.write(f'# the release workflow\'s key\nnemar-cli-ci namespaces="git" {ci_pub}\n')
     out = deploy.run(args=["--verify-deploy"]).stdout
     assert "signers: 2" in out
     proc = deploy.run()
@@ -3081,8 +3262,9 @@ def test_a_signed_tag_object_pushed_under_another_name_is_refused(deploy, tmp_pa
     whatever commit that old tag named."""
     attack = commit_marker(deploy.upstream)
     author = tmp_path / "author"
-    subprocess.run(["git", "clone", "-q", str(deploy.upstream), str(author)],
-                   check=True, env=GIT_ENV)
+    subprocess.run(
+        ["git", "clone", "-q", str(deploy.upstream), str(author)], check=True, env=GIT_ENV
+    )
     sign_tag(author, "deploy/v1.0.0", attack, deploy.keys["trusted"])
     obj = _git(author, "rev-parse", "refs/tags/deploy/v1.0.0")
     _git(author, "push", "-q", "origin", f"{obj}:refs/tags/deploy/v9.0.0")
@@ -3107,23 +3289,27 @@ def test_a_tag_below_the_deployed_one_is_refused_as_a_downgrade(deploy) -> None:
     _git(deploy.clone, "tag", "-d", "deploy/v2.0.0")
     _git(deploy.clone, "update-ref", "-d", "refs/deploy-incoming/v2.0.0")
     _git(deploy.clone, "gc", "-q", "--prune=now")
-    assert subprocess.run(
-        ["git", "-C", str(deploy.clone), "cat-file", "-e", recorded.split()[1]],
-        env=GIT_ENV, check=False,
-    ).returncode != 0, "the recorded tag object is still in the clone"
+    assert (
+        subprocess.run(
+            ["git", "-C", str(deploy.clone), "cat-file", "-e", recorded.split()[1]],
+            env=GIT_ENV,
+            check=False,
+        ).returncode
+        != 0
+    ), "the recorded tag object is still in the clone"
     calls_before = len(deploy.qpy_calls())
     proc = deploy.run(extra_env={"QPY_NEXT": "nm000001\tv1"})
     assert proc.returncode == 77, proc.stdout + proc.stderr
     assert deploy.head() == v2
     assert deploy.deployed.read_text() == recorded
-    assert any("deploy/v1.0.0" in ln and "downgrade" in ln for ln in _error_lines(proc)), proc.stderr
+    assert any("deploy/v1.0.0" in ln and "downgrade" in ln for ln in _error_lines(proc)), (
+        proc.stderr
+    )
     assert len(deploy.qpy_calls()) == calls_before
 
 
 @pytest.mark.parametrize("replacement", ["unsigned", "owner-signed, another commit"])
-def test_a_rewritten_deploy_tag_neither_moves_nor_halts_the_host(
-    deploy, replacement: str
-) -> None:
+def test_a_rewritten_deploy_tag_neither_moves_nor_halts_the_host(deploy, replacement: str) -> None:
     """A writer deletes the deployed tag on origin and pushes another object under
     the same name. The host holds its tag immutable: the new object is refused as
     `rewritten` and the run converts on the recorded commit."""
@@ -3161,7 +3347,9 @@ def test_a_deleted_deploy_tag_changes_nothing_and_verify_deploy_says_so(deploy) 
     proc = deploy.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert deploy.head() == v2
-    assert verdict == [f"verdict: the next run deploys deploy/v2.0.0 {deploy.head()}"], report.stdout
+    assert verdict == [f"verdict: the next run deploys deploy/v2.0.0 {deploy.head()}"], (
+        report.stdout
+    )
 
 
 def test_an_unreadable_record_stops_the_run_and_verify_deploy_says_so(deploy) -> None:
@@ -3257,11 +3445,16 @@ def test_a_new_node_checks_out_only_a_verified_commit(deploy, tmp_path, signed: 
     _write_exec(watch_bin / "ssh-keygen", WATCH_SSH_KEYGEN)
     watch_log = tmp_path / "watch.log"
     path = os.pathsep.join([str(watch_bin), str(tmp_path / "fakebin"), os.environ.get("PATH", "")])
-    proc = deploy.run(extra_env={
-        "ZARR_DRIVER_REPO": str(fresh), "ZARR_DRIVER_URL": str(deploy.upstream),
-        "PATH": path, "REAL_SSH_KEYGEN": shutil.which("ssh-keygen") or "ssh-keygen",
-        "WATCH_DIR": str(fresh), "WATCH_LOG": str(watch_log),
-    })
+    proc = deploy.run(
+        extra_env={
+            "ZARR_DRIVER_REPO": str(fresh),
+            "ZARR_DRIVER_URL": str(deploy.upstream),
+            "PATH": path,
+            "REAL_SSH_KEYGEN": shutil.which("ssh-keygen") or "ssh-keygen",
+            "WATCH_DIR": str(fresh),
+            "WATCH_LOG": str(watch_log),
+        }
+    )
     if signed:
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert watch_log.read_text().strip() == "absent"
@@ -3297,12 +3490,18 @@ def test_a_branch_ref_is_refused_unless_the_owner_opts_out_of_verification(deplo
     assert deploy.head() == deploy.first
     assert deploy.qpy_calls() == []
 
-    proc = deploy.run(extra_env={
-        "ZARR_DRIVER_REF": "main", "ZARR_DEPLOY_UNVERIFIED": "1", "QPY_NEXT": "nm000001\tv1",
-    })
+    proc = deploy.run(
+        extra_env={
+            "ZARR_DRIVER_REF": "main",
+            "ZARR_DEPLOY_UNVERIFIED": "1",
+            "QPY_NEXT": "nm000001\tv1",
+        }
+    )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert deploy.head() == attack
-    assert any("WARN:" in ln and "ZARR_DEPLOY_UNVERIFIED=1" in ln for ln in proc.stderr.splitlines())
+    assert any(
+        "WARN:" in ln and "ZARR_DEPLOY_UNVERIFIED=1" in ln for ln in proc.stderr.splitlines()
+    )
     assert len(_drivers(deploy)) == 1
 
 
@@ -3396,14 +3595,16 @@ def test_the_checkout_is_the_verified_commit_even_if_the_tag_moves(deploy, tmp_p
     race_bin.mkdir()
     _write_exec(race_bin / "ssh-keygen", RACE_SSH_KEYGEN)
     path = os.pathsep.join([str(race_bin), str(tmp_path / "fakebin"), os.environ.get("PATH", "")])
-    proc = deploy.run(extra_env={
-        "PATH": path,
-        "REAL_SSH_KEYGEN": shutil.which("ssh-keygen") or "ssh-keygen",
-        "RACE_ONCE": str(tmp_path / "race-once"),
-        "RACE_REPO": str(deploy.clone),
-        "RACE_REF": "refs/deploy-incoming/v1.1.0",
-        "RACE_TO": attack,
-    })
+    proc = deploy.run(
+        extra_env={
+            "PATH": path,
+            "REAL_SSH_KEYGEN": shutil.which("ssh-keygen") or "ssh-keygen",
+            "RACE_ONCE": str(tmp_path / "race-once"),
+            "RACE_REPO": str(deploy.clone),
+            "RACE_REF": "refs/deploy-incoming/v1.1.0",
+            "RACE_TO": attack,
+        }
+    )
     assert (tmp_path / "race-once").exists(), "the race never fired"
     # The race really moved the tag: its ref now names the attack commit...
     assert _git(deploy.clone, "rev-parse", "refs/deploy-incoming/v1.1.0") == attack
@@ -3436,7 +3637,9 @@ def test_a_nine_digit_release_without_a_deploy_tag_is_named(deploy) -> None:
     unsigned_tag(deploy.upstream, "v999999999.0.0", deploy.first)
     proc = deploy.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert "WARN: v999999999.0.0 released, no signed deploy tag; running deploy/v1.0.0" in proc.stderr
+    assert (
+        "WARN: v999999999.0.0 released, no signed deploy tag; running deploy/v1.0.0" in proc.stderr
+    )
 
 
 OLD_SSH_KEYGEN = """#!/bin/sh
@@ -3462,7 +3665,10 @@ exec "$REAL_GIT" "$@"
     ("tool", "message"),
     [
         ("ssh-keygen", "ssh-keygen does not support -Y find-principals (OpenSSH 8.2 or later"),
-        ("git", "git 2.34 or later is required to verify SSH-signed tags (found: git version 2.30.1)"),
+        (
+            "git",
+            "git 2.34 or later is required to verify SSH-signed tags (found: git version 2.30.1)",
+        ),
     ],
 )
 def test_tools_too_old_to_check_a_signature_stop_the_run_with_a_named_reason(
@@ -3475,7 +3681,8 @@ def test_tools_too_old_to_check_a_signature_stop_the_run_with_a_named_reason(
     _write_exec(old_bin / tool, OLD_SSH_KEYGEN if tool == "ssh-keygen" else OLD_GIT)
     path = os.pathsep.join([str(old_bin), str(tmp_path / "fakebin"), os.environ.get("PATH", "")])
     env = {
-        "PATH": path, "QPY_NEXT": "nm000001\tv1",
+        "PATH": path,
+        "QPY_NEXT": "nm000001\tv1",
         "REAL_SSH_KEYGEN": shutil.which("ssh-keygen") or "ssh-keygen",
         "REAL_GIT": shutil.which("git") or "git",
     }
@@ -3513,9 +3720,7 @@ def _flag_value(call: str, flag: str) -> str | None:
 def test_the_probed_biosigio_reaches_reconcile_and_fail(ack_run) -> None:
     run, qpy_calls, _ack_file, _log = ack_run
 
-    proc = run(
-        biosigio_version="1.2.14", extra_env={"QPY_NEXT": TWO_QUEUED, "FAKE_DRIVER_RC": "1"}
-    )
+    proc = run(biosigio_version="1.2.14", extra_env={"QPY_NEXT": TWO_QUEUED, "FAKE_DRIVER_RC": "1"})
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     (reconcile,) = _calls_for(qpy_calls, "reconcile")
@@ -3579,7 +3784,9 @@ def test_a_held_failed_retry_is_re_raised_as_its_own_error_line(ack_run) -> None
     an ERROR line of its own naming the preview and the ack file."""
     run, qpy_calls, ack_file, _ = ack_run
 
-    result = run(reconcile_out="queued=0 FAILED REQUEUE PENDING ACK: 40 failed or data_failed row(s)")
+    result = run(
+        reconcile_out="queued=0 FAILED REQUEUE PENDING ACK: 40 failed or data_failed row(s)"
+    )
     assert result.returncode == 0, result.stderr
     assert "--engine-requeue-ack" not in " ".join(qpy_calls())
     assert "failed datasets are waiting to be retried" in result.stderr

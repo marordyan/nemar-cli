@@ -26,7 +26,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { pipelineRunStatus } from "../../shared/compute-checkpoints";
-import { findRecipe, recipeRequiredOutputs } from "../../shared/compute-recipes";
+import { recipeRequiredOutputs } from "../../shared/compute-recipes";
 import type { ComputeState } from "../../shared/compute-state";
 import { resultsOutputKey } from "../../shared/contract/compute-launch";
 import { PROGRESS_FORMAT, type Progress } from "../../shared/contract/compute-progress";
@@ -55,6 +55,7 @@ import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
 import { type LifecycleFixture, startLifecycleFixture } from "./helpers/compute-lifecycle-fixture";
 import {
   finishAtTapis,
+  fixtureRecipe,
   floorOutputs,
   floorTable,
   fundPipelines,
@@ -87,7 +88,7 @@ afterAll(async () => {
 // biome-ignore lint/suspicious/noExplicitAny: rows are read field by field
 type Loose = Record<string, any>;
 
-const floor = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+const floor = fixtureRecipe("nemar-floor") as NonNullable<ReturnType<typeof fixtureRecipe>>;
 const wanted = recipeRequiredOutputs(floor);
 const ENGINE_VERSION = floor.engine.split("@")[1];
 let seq = 0;
@@ -242,7 +243,7 @@ const liveProgress = (total: number): Progress => ({
 /** A dispatched run that has sent one accepted report. */
 async function reportingRun(datasetId?: string) {
   const d = datasetId ? await dispatchFor(datasetId) : await dispatched();
-  const lookup = await stampForJob(env.DB, d.jobId);
+  const lookup = await stampForJob(env, d.jobId);
   if (!lookup.ok) throw new Error(lookup.reason);
   expect(
     await recordProgress(env.DB, {
@@ -746,7 +747,7 @@ describe("the gates", () => {
   test("a report for a job that left an accepted state after the stamp was read writes nothing (MUTATION: drop the job state term)", async () => {
     for (const state of ["archiving", "finished"] as const) {
       const d = await dispatched();
-      const lookup = await stampForJob(env.DB, d.jobId);
+      const lookup = await stampForJob(env, d.jobId);
       if (!lookup.ok) throw new Error(lookup.reason);
       await env.DB.prepare("UPDATE compute_jobs SET state = ?1 WHERE id = ?2")
         .bind(state, d.jobId)
@@ -767,7 +768,7 @@ describe("the gates", () => {
 
   test("a runner report with another lease or another runner writes nothing (MUTATION: drop the lease term)", async () => {
     const d = await dispatched();
-    const lookup = await stampForJob(env.DB, d.jobId);
+    const lookup = await stampForJob(env, d.jobId);
     if (!lookup.ok) throw new Error(lookup.reason);
     const RUNNER = "rnr_0123456789abcdef01234567";
     // The job seeded as a running runner job held by one runner and lease (state seeding only).
@@ -806,7 +807,7 @@ describe("the gates", () => {
 
   test("a report for a stamp deleted after it was read writes nothing (M5; MUTATION: drop the stamp term)", async () => {
     const d = await dispatched();
-    const lookup = await stampForJob(env.DB, d.jobId);
+    const lookup = await stampForJob(env, d.jobId);
     if (!lookup.ok) throw new Error(lookup.reason);
     await env.DB.prepare("DELETE FROM compute_pipeline_stamps WHERE id = ?1").bind(d.stampId).run();
     expect(
@@ -880,6 +881,7 @@ describe("stalled", () => {
       const now = Math.floor(Date.now() / 1000);
       const status = pipelineRunStatus({
         stampState: stampState as "dispatched" | "succeeded" | "failed",
+        stampCode: null,
         jobState,
         reportedAt: age === null ? null : now - age,
         now,

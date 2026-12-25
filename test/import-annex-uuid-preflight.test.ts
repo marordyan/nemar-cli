@@ -1,8 +1,7 @@
 /**
- * The #1320 preflight (epic #1046 Phase 3): before prepare configures `nemar-s3`, the annex-uuid
+ * Before prepare configures `nemar-s3`, the annex-uuid
  * git-annex keeps at the bucket prefix is compared with the `nemar-s3` uuids the dataset's
- * git-annex branch records, and a disagreement refuses with both uuids and the recovery that fits,
- * instead of failing in `initremote` on this attempt and on every retry.
+ * git-annex branch records. An orphan may be adopted; a conflict names both sides and the recovery.
  *
  * Real throughout: `remote.log` comes from real git-annex repositories whose `nemar-s3` is a
  * `type=directory` special remote (the branch side does not care what type it is), and the bucket
@@ -84,12 +83,18 @@ function bucketHolds(nemarId: string, uuid: string): void {
   standin.putObject(BUCKET, `${nemarId}/objects/annex-uuid`, new TextEncoder().encode(`${uuid}\n`));
 }
 
-function preflight(repo: string, nemarId: string, originAnnex: OriginAnnexState = "absent") {
+function preflight(
+  repo: string,
+  nemarId: string,
+  originAnnex: OriginAnnexState = "absent",
+  adoptWhenNothingPushed?: true,
+) {
   return preflightBucketAnnexUuid(repo, {
     bucket: BUCKET,
     prefix: `${nemarId}/objects`,
     region: REGION,
     originAnnex,
+    adoptWhenNothingPushed,
     env: awsEnv,
   });
 }
@@ -107,6 +112,15 @@ async function bareOriginOf(repo: string): Promise<string> {
 
 const OTHER_UUID = "0e6c1f3a-9b1d-4c2e-8f00-000000000001";
 
+function expectManualAdoption(detail: string, id: string): void {
+  expect(detail).toContain("Delete nothing.");
+  expect(detail).toContain(
+    `git annex initremote nemar-s3 type=S3 encryption=none bucket=nemar fileprefix=${id}/objects/ datacenter=us-east-2`,
+  );
+  expect(detail).toContain(`uuid=${OTHER_UUID}, then git push origin git-annex, then re-run.`);
+  expect(detail).not.toContain("aws s3 rm");
+}
+
 describe("the bucket's annex-uuid against the git-annex branch", () => {
   test("no marker in the bucket: clear, whatever the branch says", async () => {
     const { repo } = await repoWithRemote();
@@ -119,24 +133,27 @@ describe("the bucket's annex-uuid against the git-annex branch", () => {
     expect(await preflight(repo, "on001002")).toEqual({ kind: "clear", bucketUuid: uuid });
   }, 60_000);
 
-  test("the branch records no nemar-s3: refused, with the recovery that removes the marker", async () => {
+  test("an orphan is refused without opt-in, with the manual adoption procedure", async () => {
     const repo = await annexRepo("no-remote");
+    const bare = join(scratch.root, "strict-empty-origin");
+    await run(["git", "init", "-q", "--bare", "-b", "main", bare], repo);
+    await run(["git", "remote", "add", "origin", bare], repo);
     bucketHolds("on001003", OTHER_UUID);
-    const result = await preflight(repo, "on001003");
+    const origin = await fetchOriginAnnexBranch(repo);
+    expect(origin.state).toBe("absent");
+    const result = await preflight(repo, "on001003", origin.state);
     expect(result.kind).toBe("conflict");
     if (result.kind !== "conflict") return;
     expect(result.detail).toContain(`bucket ${OTHER_UUID}; branch none.`);
-    expect(result.detail).toContain(
-      `Once no clone records ${OTHER_UUID}: aws s3 rm s3://nemar/on001003/objects/annex-uuid`,
-    );
-    expect(result.detail).not.toContain("Delete nothing");
+    expectManualAdoption(result.detail, "on001003");
 
     // The line the Worker receives, as prepare raises it: annex_uuid_conflict, parked at once.
     const refusal = new ImportRefused(NEMAR_ANNEX_UUID_CONFLICT_MARKER, result.detail);
     expect(refusal.message.length).toBeLessThan(600);
-    expect(classifyImportFailure({ stage: "prepare", lastError: refusal.message }).cause).toBe(
-      "annex_uuid_conflict",
-    );
+    const classified = classifyImportFailure({ stage: "prepare", lastError: refusal.message });
+    expect(classified.cause).toBe("annex_uuid_conflict");
+    expect(classified.summary).toContain("Prepare adopts an orphaned marker automatically.");
+    expect(classified.summary).not.toContain("aws s3 rm");
     const now = Date.now();
     expect(
       decideRetryAction({
@@ -150,15 +167,70 @@ describe("the bucket's annex-uuid against the git-annex branch", () => {
     ).toEqual({ action: "blocklist", reason: "annex_uuid_conflict" });
   }, 60_000);
 
-  test("the branch records a different nemar-s3: refused, and told to delete nothing", async () => {
+  test.each([
+    { label: "no refs", main: false, id: "on001010" },
+    { label: "a main commit", main: true, id: "on001011" },
+  ])(
+    "an opted-in preflight adopts an orphan when origin holds $label",
+    async ({ label, main, id }) => {
+      const repo = await annexRepo("adopting");
+      const bare = join(scratch.root, `origin-${id}`);
+      await run(["git", "init", "-q", "--bare", "-b", "main", bare], repo);
+      await run(["git", "remote", "add", "origin", bare], repo);
+      if (main) {
+        await run(["git", "commit", "-q", "--allow-empty", "-m", label], repo);
+        expect(
+          (await run(["git", "push", "-q", "origin", "main:refs/heads/main"], repo)).exitCode,
+        ).toBe(0);
+      }
+      const origin = await fetchOriginAnnexBranch(repo);
+      expect(origin.state).toBe("absent");
+      bucketHolds(id, OTHER_UUID);
+      const result = await preflight(repo, id, origin.state, true);
+      expect(result).toEqual({ kind: "adopt", bucketUuid: OTHER_UUID });
+      expect(annexUuidPreflightAction(result)).toEqual({ adopt: OTHER_UUID });
+    },
+    60_000,
+  );
+
+  test("a malformed orphan is refused without an adoption command", async () => {
+    const repo = await annexRepo("malformed");
+    bucketHolds("on001012", "not-a-uuid");
+    const result = await preflight(repo, "on001012", "absent", true);
+    expect(result.kind).toBe("conflict");
+    if (result.kind !== "conflict") return;
+    expect(result.detail).toContain("bucket not-a-uuid; branch none.");
+    expect(result.detail).toContain("The marker is not a uuid.");
+    expect(result.detail).not.toContain("git annex initremote");
+  }, 60_000);
+
+  test("the branch records a different nemar-s3: refused even with opt-in", async () => {
     const { repo, uuid } = await repoWithRemote();
     bucketHolds("on001004", OTHER_UUID);
-    const result = await preflight(repo, "on001004");
+    const result = await preflight(repo, "on001004", "absent", true);
     expect(result.kind).toBe("conflict");
     if (result.kind !== "conflict") return;
     expect(result.detail).toContain(`bucket ${OTHER_UUID}; branch ${uuid}.`);
-    expect(result.detail).toContain("Delete nothing");
-    expect(result.detail).not.toContain("aws s3 rm");
+    expectManualAdoption(result.detail, "on001004");
+  }, 60_000);
+
+  test("the manual adoption command names the remote being checked", async () => {
+    const repo = await annexRepo("dev-remote");
+    await initDirectoryRemote(scratch.root, repo, "nemar-s3-dev");
+    const id = "on001013";
+    bucketHolds(id, OTHER_UUID);
+    const result = await preflightBucketAnnexUuid(repo, {
+      bucket: BUCKET,
+      prefix: `${id}/objects`,
+      region: REGION,
+      originAnnex: "absent",
+      remoteName: "nemar-s3-dev",
+      env: awsEnv,
+    });
+    expect(result.kind).toBe("conflict");
+    if (result.kind !== "conflict") return;
+    expect(result.detail).toContain("initremote nemar-s3-dev ");
+    expect(result.detail).not.toContain("initremote nemar-s3 ");
   }, 60_000);
 
   test("two nemar-s3 remotes in the branch (#969's duplicate): refused even when one matches", async () => {
@@ -179,11 +251,15 @@ describe("the bucket's annex-uuid against the git-annex branch", () => {
   test("a failed Step 4b is unchecked, never a conflict, and prepare is told to warn and go on", async () => {
     // Without origin's branch merged, the clone's branch cannot say which remote the bucket is.
     const repo = await annexRepo("unmerged");
+    await run(["git", "remote", "add", "origin", join(scratch.root, "missing-origin")], repo);
+    const origin = await fetchOriginAnnexBranch(repo);
+    expect(origin.state).toBe("failed");
     bucketHolds("on001007", OTHER_UUID);
-    const result = await preflight(repo, "on001007", "failed");
+    const result = await preflight(repo, "on001007", origin.state, true);
     expect(result.kind).toBe("unchecked");
     const action = annexUuidPreflightAction(result);
     expect("warn" in action && action.warn).toContain("could not be fetched or merged");
+    if ("warn" in action) expectManualAdoption(action.warn, "on001007");
     expect("refuse" in action).toBe(false);
   }, 60_000);
 
@@ -207,12 +283,37 @@ describe("the bucket's annex-uuid against the git-annex branch", () => {
     const bare = await bareOriginOf(source);
     n += 1;
     const clone = join(scratch.root, `clone-${n}`);
-    await run(["git", "clone", "-q", bare, clone]);
+    // Older git-annex writes a commit during merge in a plain clone and needs a local author.
+    const cloned = await run([
+      "git",
+      "clone",
+      "-q",
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@test.com",
+      bare,
+      clone,
+    ]);
+    expect(cloned.exitCode, cloned.stderr).toBe(0);
+    const origin = await fetchOriginAnnexBranch(clone);
+    expect(origin.state, origin.error).toBe("merged");
     bucketHolds("on001009", OTHER_UUID);
-    for (const state of ["merged", "absent"] as const) {
-      const result = await preflight(clone, "on001009", state);
-      expect(result.kind).toBe("unchecked");
-    }
+    const tracking = "refs/remotes/origin/git-annex";
+    expect((await run(["git", "update-ref", "-d", tracking], clone)).exitCode).toBe(0);
+    const merged = await preflight(clone, "on001009", origin.state, true);
+    expect(merged.kind).toBe("unchecked");
+    if (merged.kind === "unchecked") expectManualAdoption(merged.reason, "on001009");
+
+    // The remote branch can disappear while the prior tracking ref remains.
+    expect((await fetchOriginAnnexBranch(clone)).state).toBe("merged");
+    expect((await run(["git", "rev-parse", "--verify", tracking], clone)).exitCode).toBe(0);
+    expect((await run(["git", "update-ref", "-d", "refs/heads/git-annex"], bare)).exitCode).toBe(0);
+    const absent = await fetchOriginAnnexBranch(clone);
+    expect(absent.state).toBe("absent");
+    const stale = await preflight(clone, "on001009", absent.state, true);
+    expect(stale.kind).toBe("unchecked");
+    if (stale.kind === "unchecked") expectManualAdoption(stale.reason, "on001009");
   }, 60_000);
 
   test("a bucket that cannot be asked is unchecked, never clear and never a conflict", async () => {

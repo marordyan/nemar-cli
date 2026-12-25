@@ -43,7 +43,7 @@ export const BLOCKED_API_URL = "http://127.0.0.1:1";
  * WHAT THIS FENCE DOES NOT COVER, so nobody over-trusts it.
  *
  * It governs the NEMAR API url and nothing else. A test that talks to S3, to
- * `api.resend.com`, or to GitHub with ambient credentials is outside it entirely --
+ * a mail provider, or to GitHub with ambient credentials is outside it entirely --
  * `test/import-openneuro-s3-copy.integration.test.ts` writes to the PRODUCTION
  * bucket whenever AWS session credentials happen to be exported, which is a state
  * .rules/datasets-and-fixtures.md actively tells people to be in. Those need their own guards.

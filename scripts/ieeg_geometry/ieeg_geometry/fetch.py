@@ -31,6 +31,7 @@ _TIMEOUT_S = 120
 _ATTEMPTS = 3
 _BACKOFF_S = 1.0  # doubled after each failed attempt
 _API_MAX_BYTES = 1024**2
+USER_AGENT = "nemar-ieeg-geometry (+https://github.com/nemarOrg/nemar-cli)"
 _GIT_TIMEOUT_S = 900
 
 # paths whose absence changes what a track decides: the run fails when one cannot be fetched
@@ -125,7 +126,8 @@ def _get(url: str, max_bytes: int) -> bytes:
         if attempt:
             time.sleep(_BACKOFF_S * 2 ** (attempt - 1))
         try:
-            with urllib.request.urlopen(url, timeout=_TIMEOUT_S) as resp:  # noqa: S310
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+            with urllib.request.urlopen(request, timeout=_TIMEOUT_S) as resp:  # noqa: S310
                 data = resp.read(max_bytes + 1)
             if len(data) > max_bytes:
                 raise OSError(f"the body is larger than the {max_bytes} bytes expected")
@@ -161,6 +163,19 @@ def fetch_version(dataset_id: str, api_url: str = API_URL) -> str:
     if not isinstance(version, str) or not version:
         raise FetchError(f"{dataset_id} has no released version; pass --version")
     return version
+
+
+def require_public(dataset_id: str, api_url: str = API_URL) -> None:
+    """Raise unless the public catalog lists the dataset as public. No answer raises too: the
+    caller writes under `<id>/`, which is public, and an unpublished dataset is not stored there."""
+    url = api_url.format(id=dataset_id)
+    try:
+        row = json.loads(_get(url, _API_MAX_BYTES))["dataset"]
+        found, visibility = row["dataset_id"], row["visibility"]
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+        raise FetchError(f"cannot check that {dataset_id} is public at {url}: {exc}") from exc
+    if found != dataset_id or visibility != "public":
+        raise FetchError(f"{dataset_id} is not public in the catalog ({visibility!r})")
 
 
 # A dataset repository's attributes may name the git-annex filter, and the machine's global git

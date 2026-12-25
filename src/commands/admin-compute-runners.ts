@@ -39,6 +39,7 @@ import {
   registerComputeRunner,
   revokeComputeRunner,
 } from "../lib/api/compute-runners.js";
+import { writeJson } from "../lib/json-output.js";
 import { clip, plain } from "../lib/terminal-text.js";
 
 const say = (line: string): void => console.log(line);
@@ -195,7 +196,7 @@ runnersCommand
     try {
       const res = await registerComputeRunner(body);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(`Registered runner ${plain(res.runner_id)} (${plain(body.name)}).`);
@@ -219,7 +220,7 @@ runnersCommand
     try {
       const res = await listComputeRunners();
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (res.runners.length === 0) say("No runner is registered.");
@@ -256,7 +257,7 @@ runnersCommand
     try {
       const res = await revokeComputeRunner(id);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(
@@ -286,7 +287,7 @@ runnersCommand
     try {
       const res = await getComputeRunnersUsage({ from: o.from, to: o.to });
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       say(`Runner usage, jobs created ${plain(res.from)} to ${plain(res.to)}:`);

@@ -18,8 +18,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   DatasetQualityDocumentSchema,
@@ -30,8 +29,8 @@ import {
   recordQualityEntry,
   writerRuleBroken,
 } from "../backend/src/services/quality-documents";
-import { wideEdgesDocument } from "../backend/test/helpers/quality-fixture";
-import { findRecipe, recipeQualityPlugins } from "../shared/compute-recipes";
+import { ICA, wideEdgesDocument } from "../backend/test/helpers/quality-fixture";
+import { recipeQualityPlugins } from "../shared/compute-recipes";
 import {
   DATA_QUALITY_MAX_BYTES,
   RECORD_CHECK_WORDS,
@@ -40,6 +39,8 @@ import {
   recordChecks,
 } from "../shared/contract/data-quality";
 import { compileNeuroschemaValidator, formatAjvErrors } from "./contract/neuroschema-validator";
+import { requiredFrozenRecipe } from "./helpers/frozen-recipes";
+import { pinnedCopies } from "./helpers/nemar-process-pin";
 
 // --- The fixture ---------------------------------------------------------------------------------------
 
@@ -65,8 +66,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-const ICA = findRecipe("nemar-ica") as NonNullable<ReturnType<typeof findRecipe>>;
-const FLOOR = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRecipe>>;
+const FLOOR = requiredFrozenRecipe("nemar-floor");
 
 /** What the fixture's run is checked against: its stamp, its dataset record and its recordings table. */
 async function fixtureContext(): Promise<QualityDocumentContext> {
@@ -77,57 +77,6 @@ async function fixtureContext(): Promise<QualityDocumentContext> {
     // desc-nemarica_recordings.tsv: one recording, succeeded.
     counts: { passed: 1, failed: 0, skipped: 0, total: 1 },
   };
-}
-
-/** Git run against a nemar-process checkout: never fetching a missing object, and bounded in time. */
-function git(dir: string, args: string[], input?: string) {
-  return spawnSync("git", ["-C", dir, ...args], {
-    input,
-    maxBuffer: 64 * 1024 * 1024,
-    timeout: 20_000,
-    // A sparse CI checkout is a partial clone: without this, asking for an object it lacks fetches it
-    // from GitHub, one round trip per file (the 5-second timeout of #2375's first CI run).
-    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
-  });
-}
-
-/**
- * The pinned nemar-process files the fixture copies, read from a checkout in one `git cat-file --batch`,
- * or why they cannot be: no `NEMAR_PROCESS_DIR`, a checkout that does not hold the pinned commit (CI's
- * `dev` checkout), or one that lacks a file's object (a blob-less partial clone).
- */
-function pinnedCopies(
-  dir: string | undefined,
-  commit: string,
-  files: readonly { source: string }[],
-): { ok: true; blobs: Map<string, Buffer> } | { ok: false; reason: string } {
-  if (dir === undefined || dir === "") return { ok: false, reason: "NEMAR_PROCESS_DIR is not set" };
-  if (!existsSync(dir)) return { ok: false, reason: `NEMAR_PROCESS_DIR ${dir} does not exist` };
-  if (git(dir, ["cat-file", "-e", `${commit}^{commit}`]).status !== 0) {
-    return { ok: false, reason: `the checkout does not hold ${commit.slice(0, 8)}` };
-  }
-  const specs = files.map((f) => `${commit}:${f.source}`);
-  const read = git(dir, ["cat-file", "--batch"], `${specs.join("\n")}\n`);
-  if (read.status !== 0 || read.stdout === null) {
-    return {
-      ok: false,
-      reason: `git cat-file --batch failed (${read.error?.message ?? read.status})`,
-    };
-  }
-  const out = read.stdout as Buffer;
-  const blobs = new Map<string, Buffer>();
-  let at = 0;
-  for (const [i, spec] of specs.entries()) {
-    const eol = out.indexOf(0x0a, at);
-    const header = out.subarray(at, eol).toString("utf8");
-    if (header.endsWith(" missing")) {
-      return { ok: false, reason: `the checkout lacks ${spec.slice(commit.length + 1)}` };
-    }
-    const size = Number(header.split(" ")[2]);
-    blobs.set(files[i].source, out.subarray(eol + 1, eol + 1 + size));
-    at = eol + 1 + size + 1;
-  }
-  return { ok: true, blobs };
 }
 
 describe("the fixture is nemar-process's product, byte for byte", () => {
@@ -150,12 +99,13 @@ describe("the fixture is nemar-process's product, byte for byte", () => {
 
   const held = pinnedCopies(process.env.NEMAR_PROCESS_DIR, sums.source_commit, sums.files);
   // A skipped test's title is not printed by every reporter: the reason is logged as well.
-  if (!held.ok)
+  const required = process.env.NEMAR_REQUIRE_PROCESS_PIN === "1";
+  if (!held.ok && !required)
     console.log(`[quality fixture] byte comparison with nemar-process skipped: ${held.reason}`);
-  test.skipIf(!held.ok)(
-    `each copy is the nemar-process file at the pinned commit${held.ok ? "" : ` (skipped: ${held.reason})`}`,
+  test.skipIf(!held.ok && !required)(
+    "each copy is the nemar-process file at the pinned commit",
     () => {
-      if (!held.ok) return;
+      if (!held.ok) throw new Error(held.reason);
       for (const f of sums.files) {
         const pinned = held.blobs.get(f.source);
         expect(pinned, f.source).toBeDefined();
@@ -760,6 +710,20 @@ describe("checkDatasetQualityDocument, against the fixture's run", () => {
     }
   });
 
+  // zod 4 skips a record's own `__proto__` member without running the key schema on it, so each
+  // name-keyed record states the refusal itself (MUTATION: one namedRecord back to z.record).
+  test("a __proto__ member of distributions or recipes is refused by the schema too", async () => {
+    const text = readFileSync(join(PRODUCT, "desc-nemarica_dataquality.json"), "utf8");
+    const enc = new TextEncoder();
+    for (const at of ['"distributions": {', '"recipes": {']) {
+      expect(text.split(at).length, at).toBe(2);
+      for (const value of ["7", '{"max": 1, "min": 0}']) {
+        const proto = text.replace(at, `${at}"__proto__": ${value},`);
+        expect([at, await refusal(enc.encode(proto))]).toEqual([at, "document_invalid"]);
+      }
+    }
+  });
+
   test("the recipe's plugins are its quality checkpoint's plugin steps", () => {
     expect(recipeQualityPlugins(ICA)).toEqual(["nemar-quality", "nemar-spectrum"]);
     expect(recipeQualityPlugins(FLOOR)).toEqual([]);
@@ -1198,4 +1162,15 @@ describe("the record entry mirror agrees with Ajv (identity, metrics, views skip
       );
     });
   }
+
+  // The reader refuses such a name before it builds the entry; the schema refuses it on its own as
+  // well, because zod 4 would otherwise drop the member unchecked (MUTATION: metrics back to z.record).
+  test("an own __proto__ member of metrics is refused by the schema", async () => {
+    const text = JSON.stringify(await BASE);
+    expect(text.split('"metrics":{').length).toBe(2);
+    const own = JSON.parse(text.replace('"metrics":{', '"metrics":{"__proto__":7,'));
+    expect(Object.hasOwn(own.metrics, "__proto__")).toBe(true);
+    expect(RecordRecipeResultsSchema.safeParse(own).success).toBe(false);
+    expect(RecordRecipeResultsSchema.safeParse(JSON.parse(text)).success).toBe(true);
+  });
 });

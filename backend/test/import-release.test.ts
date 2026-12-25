@@ -1,3 +1,4 @@
+import { recordingBinding } from "./helpers/cloudflare-email";
 /**
  * The server publishes a held OpenNeuro mirror import when its verdict arrives (ADR 0156, #2714).
  *
@@ -174,20 +175,14 @@ beforeAll(() => {
     `http://127.0.0.1:${server.port}`;
 });
 
-// Nothing leaves this machine. The administrators' mail (a screen's result) is answered here as
-// accepted, the way the fake Resend of `helpers/resend.ts` answers it; a request to any other host
-// is refused and recorded, and fails the test that made it.
+// Refuse and record any HTTP request that misses the loopback stand-ins.
 const realFetch = globalThis.fetch;
 let offHost: string[] = [];
-let mails = 0;
+let mail = recordingBinding();
 beforeAll(() => {
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(input, init);
     const host = new URL(req.url).hostname;
-    if (host === "api.resend.com") {
-      mails++;
-      return Promise.resolve(Response.json({ id: "email-ok" }));
-    }
     if (host !== "127.0.0.1" && host !== "localhost") {
       offHost.push(host);
       return Promise.resolve(new Response("refused by the test", { status: 503 }));
@@ -207,7 +202,7 @@ afterEach(() => {
   refusedDispatches = [];
   const left = offHost;
   offHost = [];
-  mails = 0;
+  mail = recordingBinding();
   expect(left).toEqual([]);
   dispatches = [];
   mainHead = SCREENED_HEAD;
@@ -227,7 +222,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_import_release_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: mail.binding,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...envOverrides,
   } as Bindings;
@@ -1475,7 +1470,7 @@ describe("a dispatch outage spends the re-screen after a few failed starts", () 
         "UPDATE publication_requests SET identifier_screen_at = datetime('now', '-10 minutes')",
       );
       await sweepIdentifierScreens(env());
-      mailsAfter.push(mails);
+      mailsAfter.push(mail.sent.length);
     }
     expect(outcomes).toEqual([
       "rescreen-failed",

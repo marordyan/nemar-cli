@@ -815,7 +815,7 @@ describe("the structural summary is counts and closed words", () => {
     expect(answersOf(report).answers.complete_and_honest).toBe("unknown");
   });
 
-  test("BrainVision and NIRx count under the extensions their readers match (phase A2)", async () => {
+  test("BrainVision and NIRx count one recording per companion group", async () => {
     const ds = newDataset("summary-text-headers", {
       ...files([
         "sub-b1/eeg/sub-b1_task-r_eeg.vhdr",
@@ -831,8 +831,8 @@ describe("the structural summary is counts and closed words", () => {
     });
     const s = structuralSummary(ds.dir, await readTree(ds.dir, ds.head));
     // The companions (.eeg, .wl1, .wl2, .dat) are part of their header's recording.
-    expect(s.formats).toEqual({ ".vhdr": 1, ".vmrk": 1, ".hdr": 1, ".inf": 1 });
-    expect(s.recordings).toBe(4);
+    expect(s.formats).toEqual({ ".vhdr": 1, ".hdr": 1 });
+    expect(s.recordings).toBe(2);
     expect(Object.keys(s.formats).every((k) => REVIEW_FORMATS.has(k))).toBe(true);
   });
 

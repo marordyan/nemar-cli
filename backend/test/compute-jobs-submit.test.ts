@@ -26,8 +26,9 @@ import { submitComputeJob } from "../src/services/compute-lifecycle";
 import { COMPUTE_ACCESS_READ_SQL } from "../src/services/compute-submit";
 import type { Bindings } from "../src/types/bindings";
 import { COMPUTE_RESET_BUDGET_MS } from "./helpers/compute-harness";
+import { buildPartnerWorld, newPartnerPerson, reserve } from "./helpers/compute-partner-world";
 import { seedEegDataset } from "./helpers/compute-pipeline-fixture";
-import { fundAccount, setPolicy, trace } from "./helpers/compute-seed";
+import { fundAccount, fundPlatform, setPolicy, trace } from "./helpers/compute-seed";
 import {
   type Person,
   type World,
@@ -62,6 +63,44 @@ afterAll(async () => {
 
 const submit = (p: Person, json: unknown, headers: Record<string, string> = {}) =>
   call(w, "POST", "/compute/jobs", { key: p.key, json, headers });
+
+describe("the Worker assigns each job's source", () => {
+  const sources = () => w.fx.harness.db.query("SELECT source FROM compute_jobs").all();
+
+  test("a top-level pipeline source is refused as invalid_spec body without a job", async () => {
+    const person = await newPerson(w);
+    // Give either source enough budget so this exercises source validation.
+    await fundPlatform(w.env().DB, "pipelines", 100_000);
+    const request = bundleRequest(makeBundle());
+    const reply = await submit(person, { ...request, source: "pipeline" });
+    expect([reply.status, reply.body.code, reply.body.field, sources()]).toEqual([
+      400,
+      "invalid_spec",
+      "body",
+      [],
+    ]);
+  });
+
+  test("a pipeline source inside the spec is refused as invalid_spec without a job", async () => {
+    const person = await newPerson(w);
+    const request = bundleRequest(makeBundle(), { source: "pipeline" });
+    const reply = await submit(person, request);
+    expect([reply.status, reply.body.code, sources()]).toEqual([400, "invalid_spec", []]);
+  });
+
+  test("a valid person submission is recorded with source cli", async () => {
+    const person = await newPerson(w);
+    expect((await submit(person, bundleRequest(makeBundle()))).status).toBe(201);
+    expect(sources()).toEqual([{ source: "cli" }]);
+  });
+
+  test("a partner reservation is recorded with source partner", async () => {
+    const partner = await buildPartnerWorld(w.fx);
+    const person = await newPartnerPerson(partner);
+    await reserve(partner, person);
+    expect(sources()).toEqual([{ source: "partner" }]);
+  });
+});
 
 describe("a script job with a code bundle", () => {
   test("201: uploading, the hold taken, ONE address for the fixed key, and nothing in the records but the job's own", async () => {

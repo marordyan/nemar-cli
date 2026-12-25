@@ -18,6 +18,7 @@ import {
   annexKeyDeclaredSize,
   annexKeyFieldSize,
   findCompleteChunkSet,
+  isAnnexObjectName,
   isKeyPresentAtDeclaredSize,
   parseChunkKey,
 } from "../shared/annex-key";
@@ -547,5 +548,55 @@ describe("the listing scan", () => {
     const before = listing.gets;
     expect(isKeyPresentAtDeclaredSize("SHA256E-s1--bystander.x", listing)).toBe(false);
     expect(listing.gets - before).toBe(1);
+  });
+});
+
+describe("the names git-annex gives the objects of a remote", () => {
+  const sha = "ab".repeat(32);
+
+  test.each([
+    `SHA256E-s10--${sha}.edf`,
+    `SHA256E-s10--${sha}`,
+    `SHA256E-s31-S10-C4--${sha}.edf`,
+    `MD5E-s10--${"ab".repeat(16)}.nii.gz`,
+    "WORM-s2-m1797927818--notes.txt",
+    // The file's path in the repository, as git-annex wrote it to S3.
+    "WORM-s16-m1797927853--sub/deep,32dir/a%b.edf",
+    "WORM-s25-m1797930617-S10-C1--sub/dir/w.edf",
+    // What `addurl` gives, with and without a size: the address, as git-annex wrote it to S3.
+    "URL-s14--http://127.0.0.1:62958/e/f.edf",
+    "VURL-s12--http://127.0.0.1:62819/d/a.edf",
+    "VURL--http://127.0.0.1:62819/dir/",
+    "VURL--http://127.0.0.1:62819/x/b.edf,63q,611,38z,61a%20b",
+    "VURL--http://127.0.0.1:62819/l/l/l/l/-6d1b4f19c1b132d0f3566abb48c22b00",
+    // A key as well; that no request can name it is another question (`hasDotSegment`).
+    "VURL--http://127.0.0.1:62819/x/../y/b.edf",
+    "XTEST-s3--a/b",
+    "GPGHMACSHA1--0123456789abcdef",
+  ])("%s is one", (name) => {
+    expect(isAnnexObjectName(name)).toBe(true);
+  });
+
+  test.each([
+    "",
+    "annex-uuid",
+    "notes.txt",
+    `SHA256E-s10--${sha}.edf/x`,
+    `SHA256E-s10--${sha}.edf/../../x`,
+    "SHA256E-s10--",
+    "../x--y",
+    "x/SHA256E-s1--y",
+    `MD5E-s10--${"ab".repeat(16)}.edf//x`,
+    `SHA3_256E-s10--${sha}/x`,
+    `BLAKE2B256E-s10--${sha}/x`,
+    "GITBUNDLE-s1--a/b",
+    "FURL--http://example.org/a",
+    "WORM-s1-m1--a/../b",
+    "WORM-s1-m1--a/./b",
+    "WORM-s1-m1--a//b",
+    "WORM-s1-m1--/a",
+    "WORM-s1-m1--a/",
+  ])("%s is not", (name) => {
+    expect(isAnnexObjectName(name)).toBe(false);
   });
 });

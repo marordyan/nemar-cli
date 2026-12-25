@@ -14,9 +14,9 @@
  * THE FIGURES come from the public Expanse user guide through that definition, which marks them
  * "unverified": they need confirming with the site (an owner item). They are declared ONCE, here, in the
  * backend (the frozen contract has no slot for them and its schema and checksum stay as they are), and
- * `compute-queues.test.ts` pins them as literals and, when a nemar-process checkout is named in the
- * environment variable `NEMAR_PROCESS_DIR`, compares them with that file. A change to the definition
- * must change this table in the same breath.
+ * `compute-queues.test.ts` checks those values against the vendored
+ * `test/fixtures/nemar-process/exec.json.tmpl`, held to `test/fixtures/nemar-process-pin.json`.
+ * Update this table alongside any changes to those limits in the template.
  *
  * A job whose own `memory_mb` is above its queue's maximum is sent the maximum, not refused here: the
  * hold was priced at what it asked for, so it is charged for memory it is not given. Refusing such a

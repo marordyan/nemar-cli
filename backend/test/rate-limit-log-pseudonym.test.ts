@@ -19,8 +19,13 @@
 
 import { describe, expect, spyOn, test } from "bun:test";
 import { __limits } from "../src/middleware/rateLimit";
-import { LOG_PSEUDONYM_INFO, logPseudonym } from "../src/services/log-pseudonym";
-import { hashIp } from "../src/services/web-session";
+import {
+  LOG_PSEUDONYM_INFO,
+  SESSION_IP_INFO,
+  keyedPseudonym,
+  logPseudonym,
+} from "../src/services/log-pseudonym";
+import { hashCookieId } from "../src/services/web-session";
 import type { Bindings } from "../src/types/bindings";
 import {
   PROD_ENV,
@@ -73,8 +78,8 @@ describe("the observe-only warning", () => {
     const line = await warnFor(edge(ADDRESS), withKey(KEY));
     expect(line.ipHash).toBe(EXPECTED.edge);
     // Not what it used to be, and not an HMAC under the bare secret.
-    expect(line.ipHash).not.toBe(await hashIp(ADDRESS));
-    expect(EXPECTED.plainSha256).toBe((await hashIp(ADDRESS)) as string);
+    expect(line.ipHash).not.toBe(EXPECTED.plainSha256);
+    expect(EXPECTED.plainSha256).toBe(await hashCookieId(ADDRESS));
     expect(line.ipHash).not.toBe(EXPECTED.rawSecretHmac);
     expect(JSON.stringify(line)).not.toContain(ADDRESS);
     // The rest of the line is as it was.
@@ -110,6 +115,13 @@ describe("the observe-only warning", () => {
 });
 
 describe("logPseudonym", () => {
+  test("keeps its output when session hashing uses the same secret", async () => {
+    const sessionHash = await keyedPseudonym(KEY, SESSION_IP_INFO, ADDRESS);
+    expect(sessionHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(sessionHash).not.toBe(EXPECTED.edge);
+    expect(await logPseudonym(KEY, ADDRESS)).toBe(EXPECTED.edge);
+  });
+
   test("is the standard HKDF and HMAC construction under its own label", async () => {
     expect(LOG_PSEUDONYM_INFO).toBe("nemar/log-pseudonym/v1");
     expect(await logPseudonym(KEY, ADDRESS)).toBe(EXPECTED.edge);

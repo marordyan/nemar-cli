@@ -18,7 +18,12 @@ import { displayName } from "../display-name.js";
 import { annexKeyDeclaredSize } from "../s3-server-copy.js";
 import { chunkAddTargets } from "./init.js";
 import { shouldAnnex } from "./policy.js";
-import { expectedForCopy, vouchForExpectedRemotes, wayForward } from "./remote-verify.js";
+import {
+  expectedForCopy,
+  expectedNemarS3Remote,
+  vouchForExpectedRemotes,
+  wayForward,
+} from "./remote-verify.js";
 import { credentialValues, redactCredentials, runCommand } from "./run-command.js";
 import { type S3Credentials, awsCredentialEnv } from "./s3-remote.js";
 
@@ -203,10 +208,12 @@ function toGetDataResult(
 }
 
 /**
- * Signals that the object is genuinely absent from the remote: the request was
- * answered, and the answer was "no such object".
+ * Separate a missing-object response from git-annex's own "not available"
+ * note. That note also describes historical keys no configured remote carries
+ * (`get --all`) and repositories without any configured remotes.
  */
-const CONTENT_ABSENT_RE = /not found|nosuchkey|no such key|does not exist/i;
+const REMOTE_CONTENT_ABSENT_RE = /not found|nosuchkey|no such key|does not exist/i;
+const ANNEX_KEY_UNAVAILABLE_RE = /not available/i;
 
 /**
  * Signals that point at credentials, permissions, or connectivity rather than
@@ -280,7 +287,9 @@ export function classifyGetOutcome(input: {
   if (requireComplete) return "failed";
   if (TRANSPORT_FAIL_RE.test(failureText)) return "failed";
   if (retrieved > 0) return "partial";
-  return CONTENT_ABSENT_RE.test(failureText) ? "partial" : "failed";
+  return REMOTE_CONTENT_ABSENT_RE.test(failureText) || ANNEX_KEY_UNAVAILABLE_RE.test(failureText)
+    ? "partial"
+    : "failed";
 }
 
 /**
@@ -342,6 +351,11 @@ export async function getDatasetData(
   datasetPath: string,
   options: {
     jobs?: number;
+    /**
+     * Where the backend says the dataset's objects are, from its download credentials. Without one
+     * (a public dataset, whose get asks for none) `nemar-s3` is expected at the public root.
+     */
+    objectsPrefix?: string;
     paths?: string[]; // Specific paths to get, or all if empty
     /**
      * Extra arguments inserted before the path arguments. Used by callers to
@@ -353,6 +367,8 @@ export async function getDatasetData(
     onProgress?: DownloadProgressCallback;
     /** Treat any unavailable file as a failure (CLI --require-complete). */
     requireComplete?: boolean;
+    /** Fetch all annexed keys across all commits (`git annex get --all`). */
+    all?: boolean;
     /**
      * Run this invocation with `-c annex.verify=false`: git-annex skips
      * hashing each file against its key on receipt. Passed as a one-off `-c`
@@ -381,7 +397,10 @@ export async function getDatasetData(
   // (nemar-s3, an on dataset's s3-PUBLIC) until it is verified (#2675). The ones NEMAR expects of
   // this dataset are vouched for here; any other is left as it is, so this never stops a download
   // that would have run without it. A no-op on a git-annex without the gate.
-  await vouchForExpectedRemotes(datasetPath);
+  await vouchForExpectedRemotes(
+    datasetPath,
+    options.objectsPrefix ? { "nemar-s3": expectedNemarS3Remote(options.objectsPrefix) } : {},
+  );
 
   const env = awsCredentialEnv(options.credentials) ?? {};
 
@@ -403,8 +422,7 @@ export async function getDatasetData(
       "--json-progress",
       "-J",
       jobs.toString(),
-      ...extraArgs,
-      ...paths,
+      ...(options.all ? ["--all"] : [...extraArgs, ...paths]),
     ];
 
     const proc = spawn({
@@ -677,15 +695,31 @@ export async function getDatasetData(
       requireComplete: options.requireComplete,
       failureText,
     });
-    return toGetDataResult(
-      outcome,
-      { filesDownloaded, filesUnavailable, unavailablePaths, unsizedFiles, noVerifyMismatches },
-      // `failureText` (stderr plus per-file notes), not bare stderr: a
-      // no-verify size mismatch has nothing in git-annex's own stderr --
-      // git-annex thought the transfer succeeded -- so the only place the
-      // reason lives is the note this function pushed above.
-      failureText,
-    );
+    const counts = {
+      filesDownloaded,
+      filesUnavailable,
+      unavailablePaths,
+      unsizedFiles,
+      noVerifyMismatches,
+    };
+    // A missing-object response can come from git-annex's built-in web remote,
+    // which isn't listed by `git remote`. Check local configuration only when
+    // the run retrieved nothing and git-annex itself reported a key unavailable.
+    if (
+      outcome === "partial" &&
+      filesDownloaded === 0 &&
+      !REMOTE_CONTENT_ABSENT_RE.test(failureText)
+    ) {
+      const remotes = await runCommand(["git", "remote"], { cwd: datasetPath });
+      if (remotes.exitCode === 0 && remotes.stdout.trim() === "") {
+        return toGetDataResult(
+          "failed",
+          counts,
+          `Failed to get dataset data: no remotes configured.\n${failureText.trim()}`,
+        );
+      }
+    }
+    return toGetDataResult(outcome, counts, failureText);
   } catch (e) {
     return {
       success: false,
@@ -1611,12 +1645,40 @@ async function batchSetKeyPresence(
 }
 
 /**
+ * `key NUL path NUL` pairs, as {@link listAnnexedKeys} asks git-annex for them, to `path ->
+ * key`. Throws on anything that does not pair up exactly (no final NUL, an odd number of fields,
+ * an empty key or path): a listing that lost a file must not read as a shorter dataset. Pure;
+ * exported for its unit test.
+ */
+export function parsePathKeys(stdout: string): Map<string, string> {
+  const keys = new Map<string, string>();
+  if (stdout === "") return keys;
+  const fields = stdout.split("\0");
+  // A trailing NUL leaves one empty field at the end.
+  if (fields.pop() !== "" || fields.length % 2 !== 0) {
+    throw new Error("git annex find gave keys and paths that do not pair up");
+  }
+  for (let i = 0; i < fields.length; i += 2) {
+    const key = fields[i] as string;
+    const path = fields[i + 1] as string;
+    if (key === "" || path === "") {
+      throw new Error("git annex find gave an empty key or path");
+    }
+    keys.set(path, key);
+  }
+  return keys;
+}
+
+/**
  * Map each given working-tree path to the annex key holding its content.
  *
  * `git annex find` is the oracle rather than `readlink` on the symlink: a repo
  * on an adjusted-unlock branch stores a pointer file, not a symlink, so reading
  * the link target silently finds nothing there (the same trap `findUnannexedData`
  * documents).
+ *
+ * NULs separate keys and paths because file names can contain newlines or tabs.
+ * Splitting on newlines can read part of a file name as a key that does not exist.
  *
  * **Presence-filtered, deliberately.** Bare `git annex find` reports only files
  * whose content is in the local annex, so a path is absent from the map when it
@@ -1640,18 +1702,13 @@ export async function getAnnexKeysForPaths(
 
   for (const chunk of chunkAddTargets(paths)) {
     const { stdout, exitCode, stderr } = await runCommand(
-      ["git", "annex", "find", "--format=${key}\\t${file}\\n", "--", ...chunk],
+      ["git", "annex", "find", "--format=${key}\\000${file}\\000", "--", ...chunk],
       { cwd: datasetPath },
     );
     if (exitCode !== 0) {
       throw new Error(`git annex find failed: ${stderr.trim() || `exit ${exitCode}`}`);
     }
-    for (const line of stdout.split("\n")) {
-      if (!line) continue;
-      const tab = line.indexOf("\t");
-      if (tab <= 0) continue;
-      keys.set(line.slice(tab + 1), line.slice(0, tab));
-    }
+    for (const [path, key] of parsePathKeys(stdout)) keys.set(path, key);
   }
   return keys;
 }
@@ -1664,23 +1721,20 @@ export async function getAnnexKeysForPaths(
  * '*'` is what makes it presence-independent, the same way `listAnnexedPaths` does
  * it. A re-import needs this shape: its tree is full of annexed paths whose
  * content lives only in S3, and their keys still have to reach the manifest.
+ *
+ * File names may contain newlines or tabs, so a line-split answer can turn part
+ * of a name into a key that does not exist. Use `\000` to emit a NUL in git-annex's
+ * format (`\0` prints a literal zero).
  */
 export async function listAnnexedKeys(datasetPath: string): Promise<Map<string, string>> {
   const { stdout, exitCode, stderr } = await runCommand(
-    ["git", "annex", "find", "--include", "*", "--format=${key}\\t${file}\\n"],
+    ["git", "annex", "find", "--include", "*", "--format=${key}\\000${file}\\000"],
     { cwd: datasetPath },
   );
   if (exitCode !== 0) {
     throw new Error(`git annex find failed: ${stderr.trim() || `exit ${exitCode}`}`);
   }
-  const keys = new Map<string, string>();
-  for (const line of stdout.split("\n")) {
-    if (!line) continue;
-    const tab = line.indexOf("\t");
-    if (tab <= 0) continue;
-    keys.set(line.slice(tab + 1), line.slice(0, tab));
-  }
-  return keys;
+  return parsePathKeys(stdout);
 }
 
 /**

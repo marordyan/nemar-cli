@@ -35,19 +35,23 @@
  *    rule -- this fixture is the only thing that can.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   RECORDING_STATS_SWEEP_CANDIDATE_SQL,
   RECORDING_STATS_SWEEP_REMAINING_SQL,
 } from "../backend/src/services/recording-stats-sweep";
 import { type ZarrIndexJson, aggregateRecordingStats } from "../backend/src/services/s3";
+import { freshDb } from "../backend/test/helpers/d1";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "..", "backend/src/db/migrations");
 const FIXTURES_DIR = join(import.meta.dir, "fixtures");
-const M0070 = readFileSync(join(MIGRATIONS_DIR, "0070_recording_stats.sql"), "utf8");
+const RECORDING_STATS_MIGRATION = "0070_recording_stats.sql";
+const PRE_RECORDING_STATS = readdirSync(MIGRATIONS_DIR)
+  .filter((file) => file.endsWith(".sql") && file < RECORDING_STATS_MIGRATION)
+  .sort();
 
 function loadFixture(name: string): ZarrIndexJson {
   return JSON.parse(readFileSync(join(FIXTURES_DIR, name), "utf8")) as ZarrIndexJson;
@@ -235,9 +239,11 @@ describe("aggregateRecordingStats", () => {
 
 describe("migration 0070", () => {
   test("adds the nine recording-stats columns", () => {
-    const db = new Database(":memory:");
-    db.exec("CREATE TABLE datasets (dataset_id TEXT PRIMARY KEY);");
-    db.exec(M0070);
+    const db = freshDb(PRE_RECORDING_STATS);
+    db.run(
+      "INSERT INTO datasets (dataset_id, name, owner_user_id) VALUES ('nm000400', 'Recording stats fixture', 1)",
+    );
+    db.exec(readFileSync(join(MIGRATIONS_DIR, RECORDING_STATS_MIGRATION), "utf8"));
     const cols = (db.query("PRAGMA table_info(datasets)").all() as { name: string }[]).map(
       (c) => c.name,
     );
@@ -272,17 +278,10 @@ describe("migration 0070", () => {
 // end-to-end in backend/test/recording-stats-sweep.test.ts.
 // ===========================================================================
 
-const CANDIDATE_SCHEMA = `
-CREATE TABLE datasets (
-  dataset_id TEXT PRIMARY KEY,
-  status TEXT NOT NULL DEFAULT 'active',
-  zarr_status TEXT,
-  sweep_stamps TEXT CHECK (sweep_stamps IS NULL OR json_valid(sweep_stamps))
-);
-`;
-
 function seedCandidateFixture(db: Database) {
-  const ins = db.query("INSERT INTO datasets (dataset_id, status, zarr_status) VALUES (?, ?, ?)");
+  const ins = db.query(
+    "INSERT INTO datasets (dataset_id, status, zarr_status, name, owner_user_id) VALUES (?, ?, ?, 'Recording stats fixture', 1)",
+  );
   ins.run("nm000400", "active", "ready"); // candidate
   ins.run("nm000401", "active", "ready"); // candidate
   // Sandbox-prefixed IDs are NOT excluded by this sweep's predicate (unlike
@@ -292,7 +291,7 @@ function seedCandidateFixture(db: Database) {
   // legitimate catalog entries that should carry duration too.
   ins.run("xx000090", "active", "ready"); // candidate
   ins.run("nm000402", "active", null); // excluded: not zarr-ready
-  ins.run("nm000403", "withdrawn", "ready"); // excluded: not active
+  ins.run("nm000403", "archived", "ready"); // excluded: not active
   ins.run("nm000404", "active", "ready"); // excluded: already stamped below
   db.run(
     "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.recording_stats_at', datetime('now')) WHERE dataset_id = 'nm000404'",
@@ -309,16 +308,14 @@ const remaining = (db: Database) =>
 
 describe("recording-stats-sweep candidate/remaining SQL (pinned)", () => {
   test("candidate query scopes to active, zarr-ready, unstamped rows (sandbox included)", () => {
-    const db = new Database(":memory:");
-    db.exec(CANDIDATE_SCHEMA);
+    const db = freshDb();
     seedCandidateFixture(db);
     expect(candidates(db)).toEqual(["nm000400", "nm000401", "xx000090"]);
     db.close();
   });
 
   test("remaining count matches the candidate set and decreases as rows are stamped", () => {
-    const db = new Database(":memory:");
-    db.exec(CANDIDATE_SCHEMA);
+    const db = freshDb();
     seedCandidateFixture(db);
     expect(remaining(db)).toBe(3);
     db.run(

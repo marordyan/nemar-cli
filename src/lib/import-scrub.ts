@@ -103,6 +103,7 @@ import {
   PROVENANCE_README_PATH,
   PROVENANCE_UNCHECKED_KEY,
   type ProvenanceChange,
+  appendUncheckedFifNote,
   provenanceNote,
   provenanceReadmeNote,
   uncheckedFifNote,
@@ -1854,9 +1855,11 @@ async function scrubTree(input: ImportScrubInput): Promise<ImportScrubResult> {
       [0xfffe, 0xfeff].includes(content.readUInt16BE(0));
     if (readme !== undefined && content !== undefined && !content.includes(0x00) && !utf16) {
       if (!content.includes(noteLine)) {
-        const appendix =
-          content.at(-1) === 0x0a ? noteLine : Buffer.concat([Buffer.from("\n"), noteLine]);
-        writeFileSync(join(datasetPath, readme), appendix, { flag: "a" });
+        writeFileSync(
+          join(datasetPath, readme),
+          appendUncheckedFifNote(content, note).subarray(content.length),
+          { flag: "a" },
+        );
         toStage.push(readme);
       }
       if (exact === undefined) attestationReadmeToRename = readme;
@@ -1867,7 +1870,11 @@ async function scrubTree(input: ImportScrubInput): Promise<ImportScrubResult> {
       );
     } else {
       const stub = readmeProvenanceStub(`ds${input.nemarId.slice(2)}`, input.openNeuroDoi ?? null);
-      writeFileSync(join(datasetPath, "README.md"), `${stub}\n${note}\n`, { flag: "wx" });
+      writeFileSync(
+        join(datasetPath, "README.md"),
+        appendUncheckedFifNote(Buffer.from(stub), note),
+        { flag: "wx" },
+      );
       toStage.push("README.md");
     }
 

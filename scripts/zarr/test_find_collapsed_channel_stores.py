@@ -122,34 +122,54 @@ class Site:
             fh.write(content)
 
     def publish(
-        self, dataset: str, stores: list[dict], labels: dict[str, list[str]],
-        header_counts: dict[str, int] | None = None, commit: str = COMMIT,
+        self,
+        dataset: str,
+        stores: list[dict],
+        labels: dict[str, list[str]],
+        header_counts: dict[str, int] | None = None,
+        commit: str = COMMIT,
     ) -> None:
         """An index listing `stores`; per store a root zarr.json, whose
         `recording_metadata` carries `number_of_signals` only where
         `header_counts[zarr]` gives one (an EEGLAB-built store records none),
         and a group zarr.json whose `channels` carry `labels[zarr]`."""
-        self.write(f"zarr/{dataset}/zarr/index.json", json.dumps({
-            "dataset_id": dataset, "format": "nemar-zarr-index", "format_version": 3,
-            "source_commit": commit, "stores": stores,
-        }))
+        self.write(
+            f"zarr/{dataset}/zarr/index.json",
+            json.dumps(
+                {
+                    "dataset_id": dataset,
+                    "format": "nemar-zarr-index",
+                    "format_version": 3,
+                    "source_commit": commit,
+                    "stores": stores,
+                }
+            ),
+        )
         for store in stores:
             meta: dict = {"source_format": store["path"].rsplit(".", 1)[-1]}
             if header_counts and store["zarr"] in header_counts:
                 meta["number_of_signals"] = header_counts[store["zarr"]]
             self.write(
                 f"zarr/{dataset}/zarr/{store['zarr']}/zarr.json",
-                json.dumps({"attributes": {
-                    "channel_groups": [g["name"] for g in store["groups"]],
-                    "recording_metadata": meta,
-                }}),
+                json.dumps(
+                    {
+                        "attributes": {
+                            "channel_groups": [g["name"] for g in store["groups"]],
+                            "recording_metadata": meta,
+                        }
+                    }
+                ),
             )
             for group in store["groups"]:
                 self.write(
                     f"zarr/{dataset}/zarr/{store['zarr']}/{group['name']}/zarr.json",
-                    json.dumps({"attributes": {
-                        "channels": [{"label": x} for x in labels.get(store["zarr"], [])],
-                    }}),
+                    json.dumps(
+                        {
+                            "attributes": {
+                                "channels": [{"label": x} for x in labels.get(store["zarr"], [])],
+                            }
+                        }
+                    ),
                 )
 
     def sidecar(self, dataset: str, rel: str, content: str) -> None:
@@ -182,8 +202,10 @@ class Site:
 def store(run: int, n_channels: int, ext: str = "edf", **extra) -> dict:
     stem = f"{REC_DIR}/sub-chb01_task-rest_run-{run:02d}_eeg"
     return {
-        "path": f"{stem}.{ext}", "zarr": f"{stem}.zarr",
-        "groups": [{"name": "eeg_250hz", "n_channels": n_channels}], **extra,
+        "path": f"{stem}.{ext}",
+        "zarr": f"{stem}.zarr",
+        "groups": [{"name": "eeg_250hz", "n_channels": n_channels}],
+        **extra,
     }
 
 
@@ -215,14 +237,23 @@ class TestPure(unittest.TestCase):
         self.assertEqual((finding["store_channels"], finding["tsv_channels"]), (4, 6))
 
     def test_a_gate_disclosed_overcount_is_not_flagged(self):
-        entry = store(1, 4, channels_tsv_count_mismatch={
-            "channels_tsv": 6, "in_file": 4, "in_store": 4,
-        })
-        self.assertEqual(fc.classify_store(DATASET, entry, 6, "t", None), ("sidecar_overcount", None))
+        entry = store(
+            1,
+            4,
+            channels_tsv_count_mismatch={
+                "channels_tsv": 6,
+                "in_file": 4,
+                "in_store": 4,
+            },
+        )
+        self.assertEqual(
+            fc.classify_store(DATASET, entry, 6, "t", None), ("sidecar_overcount", None)
+        )
 
     def test_no_witness_is_not_clean(self):
-        self.assertEqual(fc.classify_store(DATASET, store(1, 4), None, None, None),
-                         ("unwitnessed", None))
+        self.assertEqual(
+            fc.classify_store(DATASET, store(1, 4), None, None, None), ("unwitnessed", None)
+        )
 
     def test_a_store_short_of_its_header_count_is_flagged(self):
         # The collapse channels.tsv cannot see: no sidecar at all, and the
@@ -236,15 +267,20 @@ class TestPure(unittest.TestCase):
         self.assertEqual((finding["store_channels"], finding["header_channels"]), (4, 6))
 
     def test_a_header_count_alone_is_a_witness(self):
-        self.assertEqual(fc.classify_store(DATASET, store(1, 6), None, None, None, 6),
-                         ("ok", None))
+        self.assertEqual(fc.classify_store(DATASET, store(1, 6), None, None, None, 6), ("ok", None))
 
     def test_header_signal_count_reads_only_a_positive_integer(self):
-        self.assertEqual(fc.header_signal_count({"recording_metadata": {"number_of_signals": 23}}), 23)
-        for bad in ({}, {"recording_metadata": {}}, {"recording_metadata": "x"},
-                    {"recording_metadata": {"number_of_signals": True}},
-                    {"recording_metadata": {"number_of_signals": "23"}},
-                    {"recording_metadata": {"number_of_signals": 0}}):
+        self.assertEqual(
+            fc.header_signal_count({"recording_metadata": {"number_of_signals": 23}}), 23
+        )
+        for bad in (
+            {},
+            {"recording_metadata": {}},
+            {"recording_metadata": "x"},
+            {"recording_metadata": {"number_of_signals": True}},
+            {"recording_metadata": {"number_of_signals": "23"}},
+            {"recording_metadata": {"number_of_signals": 0}},
+        ):
             self.assertIsNone(fc.header_signal_count(bad), bad)
 
     def test_repeated_labels_flag_a_store_with_the_right_count(self):
@@ -309,7 +345,8 @@ class TestOverHttp(_OverHttp):
         # channel kept but the labels repeat. Run 3: re-converted on 1.2.9.
         suffixed = ["FP1-F7", "F7-T7", "--0", "T8-P8-0", "--1", "T8-P8-1"]
         self.site.publish(
-            DATASET, [store(1, 4), store(2, 6), store(3, 6)],
+            DATASET,
+            [store(1, 4), store(2, 6), store(3, 6)],
             {
                 store(1, 4)["zarr"]: list(dict.fromkeys(CHB_LABELS)),
                 store(2, 6)["zarr"]: CHB_LABELS,
@@ -341,7 +378,9 @@ class TestOverHttp(_OverHttp):
         self.assertEqual(report["findings"][0]["channels_tsv"], "sub-chb01/sub-chb01_channels.tsv")
 
     def test_a_clean_dataset_exits_zero(self):
-        self.site.publish(DATASET, [store(1, 6)], {store(1, 6)["zarr"]: [f"C{i}" for i in range(6)]})
+        self.site.publish(
+            DATASET, [store(1, 6)], {store(1, 6)["zarr"]: [f"C{i}" for i in range(6)]}
+        )
         self.site.sidecar(DATASET, tsv_rel(1), tsv([f"C{i}" for i in range(6)]))
         rc, report = self.run_main("--dataset", DATASET)
         self.assertEqual((rc, report["findings"]), (0, []))
@@ -363,7 +402,9 @@ class TestOverHttp(_OverHttp):
         # surviving (unique) labels in the group. No channels.tsv anywhere.
         entry = store(1, 4)
         self.site.publish(
-            DATASET, [entry], {entry["zarr"]: ["FP1-F7", "F7-T7", "-", "T8-P8"]},
+            DATASET,
+            [entry],
+            {entry["zarr"]: ["FP1-F7", "F7-T7", "-", "T8-P8"]},
             header_counts={entry["zarr"]: 6},
         )
         rc, report = self.run_main("--dataset", DATASET)
@@ -377,7 +418,9 @@ class TestOverHttp(_OverHttp):
     def test_a_complete_store_with_a_header_count_and_no_sidecar_is_clean(self):
         entry = store(1, 6)
         self.site.publish(
-            DATASET, [entry], {entry["zarr"]: [f"C{i}" for i in range(6)]},
+            DATASET,
+            [entry],
+            {entry["zarr"]: [f"C{i}" for i in range(6)]},
             header_counts={entry["zarr"]: 6},
         )
         rc, report = self.run_main("--dataset", DATASET)
@@ -396,8 +439,12 @@ class TestOverHttp(_OverHttp):
         # line, one row too many, and a complete store would be flagged.
         labels = [f"C{i}" for i in range(6)]
         stores = [store(1, 6), store(2, 6)]
-        self.site.publish(DATASET, stores, {s["zarr"]: labels for s in stores},
-                          header_counts={s["zarr"]: 6 for s in stores})
+        self.site.publish(
+            DATASET,
+            stores,
+            {s["zarr"]: labels for s in stores},
+            header_counts={s["zarr"]: 6 for s in stores},
+        )
         self.site.sidecar_bytes(DATASET, tsv_rel(1), tsv(labels).encode("utf-16"))
         self.site.sidecar_bytes(
             DATASET, tsv_rel(2), tsv(labels).replace("uV", "\u00b5V").encode("cp1252")
@@ -424,9 +471,7 @@ class TestOverHttp(_OverHttp):
         self.assertEqual(rc, 2, "a store the run could not read is not clean")
         self.assertEqual(report["findings"], [])
         summary = report["summary"]
-        self.assertEqual(
-            (summary["datasets_checked"], summary["datasets_unchecked"]), (0, 1)
-        )
+        self.assertEqual((summary["datasets_checked"], summary["datasets_unchecked"]), (0, 1))
         self.assertEqual((summary["stores_checked"], summary["stores_unreadable"]), (1, 1))
         errors = report["datasets"][0]["store_errors"]
         self.assertEqual(len(errors), 1)
@@ -503,14 +548,19 @@ class TestOverHttp(_OverHttp):
         self.site.sidecar(other, tsv_rel(1), tsv(labels))
         # The catalog's own shape (`GET /datasets`, paginated by
         # `total_count`); a private row must not be walked.
-        self.site.write("api/datasets", json.dumps({
-            "total_count": 3,
-            "datasets": [
-                {"dataset_id": other, "visibility": "public"},
-                {"dataset_id": DATASET, "visibility": "public"},
-                {"dataset_id": "nm000999", "visibility": "private"},
-            ],
-        }))
+        self.site.write(
+            "api/datasets",
+            json.dumps(
+                {
+                    "total_count": 3,
+                    "datasets": [
+                        {"dataset_id": other, "visibility": "public"},
+                        {"dataset_id": DATASET, "visibility": "public"},
+                        {"dataset_id": "nm000999", "visibility": "private"},
+                    ],
+                }
+            ),
+        )
         api = self.site.zarr_base.rsplit("/", 1)[0] + "/api"
         rc, report = self.run_main("--all", "--api-base", api)
         self.assertEqual(rc, 1)
@@ -535,8 +585,10 @@ class TestOverHttp(_OverHttp):
         # Two pages, so the walk really pages: 2 rows, then 1, of a total of 3.
         self.site.catalog(
             3,
-            [{"dataset_id": second, "visibility": "public"},
-             {"dataset_id": "nm000999", "visibility": "private"}],
+            [
+                {"dataset_id": second, "visibility": "public"},
+                {"dataset_id": "nm000999", "visibility": "private"},
+            ],
             [{"dataset_id": first, "visibility": "public"}],
         )
         rc, report = self.run_main("--all", "--api-base", self._api())
@@ -559,8 +611,10 @@ class TestOverHttp(_OverHttp):
         first, second = self._two_clean_datasets()
         self.site.catalog(
             4,
-            [{"dataset_id": second, "visibility": "public"},
-             {"dataset_id": first, "visibility": "public"}],
+            [
+                {"dataset_id": second, "visibility": "public"},
+                {"dataset_id": first, "visibility": "public"},
+            ],
         )
         rc, report = self.run_main("--all", "--api-base", self._api())
         self.assertEqual(rc, 2)
@@ -595,8 +649,10 @@ class TestOverHttp(_OverHttp):
         first, second = self._two_clean_datasets()
         self.site.catalog(
             3,
-            [{"dataset_id": second, "visibility": "public"},
-             {"dataset_id": first, "visibility": "public"}],
+            [
+                {"dataset_id": second, "visibility": "public"},
+                {"dataset_id": first, "visibility": "public"},
+            ],
             503,
         )
         rc, report = self.run_main("--all", "--api-base", self._api())
@@ -640,11 +696,22 @@ class TestOverHttp(_OverHttp):
             self.skipTest(f"conversion deps unavailable: {exc}")
         edf = os.path.join(self._tmp.name, "src.edf")
         writer = pyedflib.EdfWriter(edf, len(CHB_LABELS), file_type=pyedflib.FILETYPE_EDFPLUS)
-        writer.setSignalHeaders([{
-            "label": x, "dimension": "uV", "sample_frequency": 256,
-            "physical_max": 3000.0, "physical_min": -3000.0,
-            "digital_max": 32767, "digital_min": -32768, "transducer": "", "prefilter": "",
-        } for x in CHB_LABELS])
+        writer.setSignalHeaders(
+            [
+                {
+                    "label": x,
+                    "dimension": "uV",
+                    "sample_frequency": 256,
+                    "physical_max": 3000.0,
+                    "physical_min": -3000.0,
+                    "digital_max": 32767,
+                    "digital_min": -32768,
+                    "transducer": "",
+                    "prefilter": "",
+                }
+                for x in CHB_LABELS
+            ]
+        )
         writer.writeSamples([np.zeros(256 * 4) for _ in CHB_LABELS])
         writer.close()
         entry = store(1, len(CHB_LABELS))
@@ -663,14 +730,23 @@ class TestOverHttp(_OverHttp):
 
 def joined(unmatched: int, **extra) -> dict:
     """A `units_report` as the converter publishes it once it reports the join."""
-    return {"converted": 0, "relabelled": 0, "kept_importer_unit": 0,
-            "units_column_present": True, "unmatched_channels": unmatched, **extra}
+    return {
+        "converted": 0,
+        "relabelled": 0,
+        "kept_importer_unit": 0,
+        "units_column_present": True,
+        "unmatched_channels": unmatched,
+        **extra,
+    }
 
 
 class TestCaseOnlyPure(unittest.TestCase):
     def test_a_case_only_miss_is_flagged(self):
-        entry = store(1, 23, units_report=joined(
-            2, unmatched_case_only=2, unmatched_examples=["FP1-F7", "FP2-F8"]))
+        entry = store(
+            1,
+            23,
+            units_report=joined(2, unmatched_case_only=2, unmatched_examples=["FP1-F7", "FP2-F8"]),
+        )
         verdict, finding = fc.classify_case_only(DATASET, entry)
         self.assertEqual(verdict, "flagged")
         assert finding is not None
@@ -681,31 +757,47 @@ class TestCaseOnlyPure(unittest.TestCase):
 
     def test_no_join_report_is_unverifiable_not_clean(self):
         # units_report from before the converter reported the join (0.10.9).
-        pre = store(1, 23, units_report={"converted": 23, "relabelled": 0,
-                                         "kept_importer_unit": 0,
-                                         "units_column_present": True})
+        pre = store(
+            1,
+            23,
+            units_report={
+                "converted": 23,
+                "relabelled": 0,
+                "kept_importer_unit": 0,
+                "units_column_present": True,
+            },
+        )
         self.assertEqual(fc.classify_case_only(DATASET, pre), ("no_join_report", None))
-        self.assertEqual(fc.classify_case_only(DATASET, store(1, 23)),
-                         ("no_units_report", None))
+        self.assertEqual(fc.classify_case_only(DATASET, store(1, 23)), ("no_units_report", None))
         self.assertEqual(
             fc.classify_case_only(DATASET, store(1, 23, units_report="garbage")),
             ("no_join_report", None),
         )
 
     def test_a_reported_join_with_no_case_miss_is_ok(self):
-        self.assertEqual(fc.classify_case_only(DATASET, store(1, 23, units_report=joined(0))),
-                         ("ok", None))
+        self.assertEqual(
+            fc.classify_case_only(DATASET, store(1, 23, units_report=joined(0))), ("ok", None)
+        )
         # A 1.2.10 conversion that applied rows by ignoring case.
         self.assertEqual(
-            fc.classify_case_only(DATASET, store(1, 23, units_report=joined(
-                0, matched_case_only=23, matched_case_only_examples=["Fp1-F7 -> FP1-F7"]))),
+            fc.classify_case_only(
+                DATASET,
+                store(
+                    1,
+                    23,
+                    units_report=joined(
+                        0, matched_case_only=23, matched_case_only_examples=["Fp1-F7 -> FP1-F7"]
+                    ),
+                ),
+            ),
             ("case_matched", None),
         )
 
     def test_a_non_positive_or_non_integer_count_is_not_a_finding(self):
         for value in (0, True, "2", 1.5):
             verdict, _ = fc.classify_case_only(
-                DATASET, store(1, 3, units_report=joined(1, unmatched_case_only=value)))
+                DATASET, store(1, 3, units_report=joined(1, unmatched_case_only=value))
+            )
             self.assertNotEqual(verdict, "flagged", value)
 
 
@@ -715,21 +807,45 @@ class TestCaseOnlyOverHttp(_OverHttp):
 
     def publish_index(self, dataset: str, stores: list[dict] | None, **top) -> str:
         rel = f"zarr/{dataset}/zarr/index.json"
-        self.site.write(rel, json.dumps({
-            "dataset_id": dataset, "format": "nemar-zarr-index", "format_version": 3,
-            "source_commit": COMMIT, "stores": stores, **top,
-        }))
+        self.site.write(
+            rel,
+            json.dumps(
+                {
+                    "dataset_id": dataset,
+                    "format": "nemar-zarr-index",
+                    "format_version": 3,
+                    "source_commit": COMMIT,
+                    "stores": stores,
+                    **top,
+                }
+            ),
+        )
         return rel
 
     def test_the_affected_stores_are_listed_and_the_rest_counted(self):
         stores = [
-            store(1, 23, units_report=joined(23, unmatched_case_only=23,
-                                             unmatched_examples=["FP1-F7"])),
-            store(2, 23, units_report=joined(0, matched_case_only=23,
-                                             matched_case_only_examples=["Fp1-F7 -> FP1-F7"])),
-            store(3, 23, units_report={"converted": 23, "relabelled": 0,
-                                       "kept_importer_unit": 0,
-                                       "units_column_present": True}),
+            store(
+                1,
+                23,
+                units_report=joined(23, unmatched_case_only=23, unmatched_examples=["FP1-F7"]),
+            ),
+            store(
+                2,
+                23,
+                units_report=joined(
+                    0, matched_case_only=23, matched_case_only_examples=["Fp1-F7 -> FP1-F7"]
+                ),
+            ),
+            store(
+                3,
+                23,
+                units_report={
+                    "converted": 23,
+                    "relabelled": 0,
+                    "kept_importer_unit": 0,
+                    "units_column_present": True,
+                },
+            ),
             store(4, 23),
             store(5, 23, units_report=joined(0)),
         ]
@@ -827,7 +943,10 @@ class TestRepoDir(unittest.TestCase):
 
     def git(self, *args: str, input_text: str | None = None) -> str:
         return subprocess.run(
-            ["git", "-C", self.repo, *args], check=True, capture_output=True, text=True,
+            ["git", "-C", self.repo, *args],
+            check=True,
+            capture_output=True,
+            text=True,
             input=input_text,
         ).stdout.strip()
 
@@ -846,10 +965,18 @@ class TestRepoDir(unittest.TestCase):
         self.site.publish(DATASET, [store(1, 4, ext="set")], {}, commit=commit)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = fc.main([
-                "--dataset", DATASET, "--repo-dir", self.repo,
-                "--zarr-base", self.site.zarr_base, "--github-raw-base", "http://127.0.0.1:9",
-            ])
+            rc = fc.main(
+                [
+                    "--dataset",
+                    DATASET,
+                    "--repo-dir",
+                    self.repo,
+                    "--zarr-base",
+                    self.site.zarr_base,
+                    "--github-raw-base",
+                    "http://127.0.0.1:9",
+                ]
+            )
         report = json.loads(out.getvalue())
         self.assertEqual(rc, 1)
         self.assertEqual(report["findings"][0]["tsv_channels"], 6)
@@ -865,27 +992,40 @@ class TestRepoDir(unittest.TestCase):
         self.git("config", "user.email", "t@example.org")
         self.git("config", "user.name", "t")
         self.git("config", "core.quotepath", "true")
-        with open(os.path.join(self.repo, f"{stem[:-4]}_channels.tsv"), "w", encoding="utf-8") as fh:
+        with open(
+            os.path.join(self.repo, f"{stem[:-4]}_channels.tsv"), "w", encoding="utf-8"
+        ) as fh:
             fh.write(tsv(CHB_LABELS))
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "non-ascii recording")
         commit = self.git("rev-parse", "HEAD")
         quoted = subprocess.run(
             ["git", "-C", self.repo, "ls-tree", "-r", "--name-only", commit],
-            check=True, capture_output=True, text=True,
+            check=True,
+            capture_output=True,
+            text=True,
         ).stdout
         self.assertIn("\\303\\251", quoted)  # the premise: plain ls-tree quotes it
         entry = {
-            "path": f"{stem}.set", "zarr": f"{stem}.zarr",
+            "path": f"{stem}.set",
+            "zarr": f"{stem}.zarr",
             "groups": [{"name": "eeg_250hz", "n_channels": 4}],
         }
         self.site.publish(DATASET, [entry], {}, commit=commit)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = fc.main([
-                "--dataset", DATASET, "--repo-dir", self.repo,
-                "--zarr-base", self.site.zarr_base, "--github-raw-base", "http://127.0.0.1:9",
-            ])
+            rc = fc.main(
+                [
+                    "--dataset",
+                    DATASET,
+                    "--repo-dir",
+                    self.repo,
+                    "--zarr-base",
+                    self.site.zarr_base,
+                    "--github-raw-base",
+                    "http://127.0.0.1:9",
+                ]
+            )
         report = json.loads(out.getvalue())
         self.assertEqual(rc, 1)
         self.assertEqual(report["datasets"][0]["no_channels_tsv"], 0)
@@ -919,10 +1059,18 @@ class TestRepoDir(unittest.TestCase):
         self.site.publish(DATASET, [store(1, 4, ext="set")], {}, commit=commit)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = fc.main([
-                "--dataset", DATASET, "--repo-dir", self.repo,
-                "--zarr-base", self.site.zarr_base, "--github-raw-base", "http://127.0.0.1:9",
-            ])
+            rc = fc.main(
+                [
+                    "--dataset",
+                    DATASET,
+                    "--repo-dir",
+                    self.repo,
+                    "--zarr-base",
+                    self.site.zarr_base,
+                    "--github-raw-base",
+                    "http://127.0.0.1:9",
+                ]
+            )
         report = json.loads(out.getvalue())
         self.assertEqual(rc, 1)
         self.assertEqual(report["findings"][0]["tsv_channels"], 6)
@@ -935,10 +1083,18 @@ class TestRepoDir(unittest.TestCase):
         self.site.publish(DATASET, [store(1, 4, ext="set")], {}, commit=f"--output={planted}")
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = fc.main([
-                "--dataset", DATASET, "--repo-dir", self.repo,
-                "--zarr-base", self.site.zarr_base, "--github-raw-base", self.site.raw_base,
-            ])
+            rc = fc.main(
+                [
+                    "--dataset",
+                    DATASET,
+                    "--repo-dir",
+                    self.repo,
+                    "--zarr-base",
+                    self.site.zarr_base,
+                    "--github-raw-base",
+                    self.site.raw_base,
+                ]
+            )
         report = json.loads(out.getvalue())
         self.assertEqual(rc, 2)
         self.assertEqual(report["datasets"][0]["error"], "index_source_commit_not_a_sha")

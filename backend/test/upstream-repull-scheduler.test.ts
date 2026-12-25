@@ -11,7 +11,7 @@
  * No dataset id here is a real mirror's, except the two the design record's gate G4 names, which
  * appear only as re-pull records in the in-memory database (nothing is asked about them, here or
  * anywhere). The UTC day of the cap is D1's clock, so "yesterday" and
- * "ten days ago" are seeded as past timestamps, never by moving a clock. The Resend capture is armed
+ * "ten days ago" are seeded as past timestamps, never by moving a clock. The binding capture is armed
  * around every test and must stay empty.
  *
  * The properties, each one mutated at the line that carries it, and failed by a test below (audit
@@ -54,11 +54,11 @@ import {
   runRepullSchedulerCron,
 } from "../src/services/upstream-repull-scheduler";
 import type { Bindings } from "../src/types/bindings";
+import { type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1, wrapD1, yieldingD1 } from "./helpers/d1";
 import { startOpenNeuroStandin } from "./helpers/openneuro-standin";
 import { startRawHost } from "./helpers/raw-mirror-standin";
 import { type Row, SHA, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 import { insideOneUtcDay } from "./helpers/utc-day";
 
 const SECRET = "repull-scheduler-test-secret";
@@ -112,7 +112,7 @@ afterAll(() => {
 });
 
 let db: Database;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 let ownerId = 0;
@@ -134,7 +134,7 @@ beforeEach(async () => {
     db.query<{ id: number }, []>("SELECT id FROM users WHERE username = 'schedowner'").get()?.id ??
     0;
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;

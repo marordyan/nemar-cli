@@ -23,6 +23,7 @@ export interface StandInInvitation {
   invitee: { login: string; id: number };
   created_at: string;
   expired: boolean;
+  permissions: string;
 }
 
 export interface StandInCollaborator {
@@ -46,6 +47,7 @@ export interface RecordedRequest {
   method: string;
   /** Path and query, as received. */
   path: string;
+  body?: unknown;
 }
 
 export interface CollaboratorStandIn {
@@ -63,13 +65,15 @@ export interface CollaboratorStandIn {
   addInvitation(
     repo: string,
     login: string,
-    opts?: { expired?: boolean; createdAt?: string },
+    opts?: { expired?: boolean; createdAt?: string; permissions?: string },
   ): number;
   collaborators(repo: string): StandInCollaborator[];
   invitations(repo: string): StandInInvitation[];
   /** Make an existing account an owner of the organization (`GET /orgs/ORG/members?role=admin`). */
   addOrgOwner(login: string): void;
   put: PutBehavior;
+  /** A status to refuse a permission PATCH with; the invitation stays as it was. */
+  patchStatus?: number;
   /** A status to answer a whole list with, instead of the list. `owners` is the organization's. */
   listStatus: { collaborators?: number; invitations?: number; owners?: number };
   /**
@@ -159,6 +163,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
       owners = [];
       standIn.requests.length = 0;
       standIn.put = { kind: "real" };
+      standIn.patchStatus = undefined;
       standIn.listStatus = {};
       standIn.cutAfterFirstPage = {};
       standIn.hangAfterFirstPage = {};
@@ -209,6 +214,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
         invitee: { login: found[0], id: found[1] },
         created_at: opts.createdAt ?? "2026-11-01T00:00:00Z",
         expired: opts.expired ?? false,
+        permissions: opts.permissions ?? "write",
       });
       return id;
     },
@@ -234,6 +240,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
           invitee: { login: `filler-${n}-`, id: 500_000 + n },
           created_at: "2026-11-01T00:00:00Z",
           expired: false,
+          permissions: "read",
         });
       }
       list(invitations, repo).unshift(...filler);
@@ -245,7 +252,10 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url);
-      const recorded = { method: req.method, path: url.pathname + url.search };
+      const recorded: RecordedRequest = { method: req.method, path: url.pathname + url.search };
+      if (req.method === "PUT" || req.method === "PATCH") {
+        recorded.body = await req.json().catch(() => null);
+      }
       standIn.requests.push(recorded);
       await standIn.onRequest?.(recorded);
       if (standIn.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, standIn.delayMs));
@@ -350,6 +360,22 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
         return json(page(items, url));
       }
 
+      if (req.method === "PATCH" && kind === "invitations" && tail) {
+        if (standIn.patchStatus)
+          return json({ message: "stand-in refuses PATCH" }, standIn.patchStatus);
+        const invitation = list(invitations, repo).find((i) => String(i.id) === tail);
+        if (!invitation) return json({ message: "Not Found" }, 404);
+        const { permissions } = (recorded.body ?? {}) as { permissions?: string };
+        if (
+          !permissions ||
+          !["read", "triage", "write", "maintain", "admin"].includes(permissions)
+        ) {
+          return json({ message: "Invalid permissions" }, 422);
+        }
+        invitation.permissions = permissions;
+        return json(invitation);
+      }
+
       if (req.method === "DELETE" && kind === "invitations" && tail) {
         if (standIn.deleteStatus) {
           return json(
@@ -378,6 +404,12 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
 
       if (req.method === "PUT" && kind === "collaborators" && tail) {
         const login = decodeURIComponent(tail);
+        const { permission = "push" } = (recorded.body ?? {}) as { permission?: string };
+        if (!["pull", "triage", "push", "maintain", "admin"].includes(permission)) {
+          return json({ message: "Invalid collaborator permission" }, 422);
+        }
+        const roleName =
+          permission === "pull" ? "read" : permission === "push" ? "write" : permission;
         const behavior = standIn.put;
         if (standIn.putBarrier) {
           const barrier = standIn.putBarrier;
@@ -400,6 +432,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
               invitee: { login, id: found?.[1] ?? 0 },
               created_at: new Date().toISOString(),
               expired: false,
+              permissions: roleName,
             },
             201,
           );
@@ -408,7 +441,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
         const already = list(collaborators, repo).find((c) => c.id === found[1]);
         if (already) {
           // As GitHub does for an existing collaborator: the role is set, and nobody is mailed.
-          already.role_name = "write";
+          already.role_name = roleName;
           return new Response(null, { status: 204 });
         }
         const prior = list(invitations, repo).find((i) => i.invitee?.id === found[1]);
@@ -424,6 +457,7 @@ export function startCollaboratorStandIn(token: string): CollaboratorStandIn {
           invitee: { login: found[0], id: found[1] },
           created_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
           expired: false,
+          permissions: roleName,
         };
         list(invitations, repo).push(created);
         if (behavior.kind === "keep_then_fail") {

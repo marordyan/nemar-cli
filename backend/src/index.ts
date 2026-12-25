@@ -69,7 +69,10 @@ import { accessReportsLogLine, runAccessReportCron } from "./services/access-att
 import { runAnonymitySweepCron } from "./services/anonymity-sweep";
 import { archiveRetrySweep } from "./services/archive-retry";
 import { AUTO_IMPORT_CRON, autoImportTick } from "./services/auto-import";
-import { runAvailabilityReportSweepCron } from "./services/availability-report";
+import {
+  AVAILABILITY_REPORT_SWEEP_CRON,
+  runAvailabilityReportSweepCron,
+} from "./services/availability-report";
 import { fetchAndSyncCitationCounts } from "./services/citation-counts-sync";
 import { runCollaboratorReconcile } from "./services/collaborator-reconcile";
 import {
@@ -88,6 +91,10 @@ import {
   pipelineDispatchLogLine,
   runComputePipelineDispatchCron,
 } from "./services/compute-pipeline-dispatch";
+import {
+  RUNNER_FEED_CRON,
+  runComputeRunnerFeedCron,
+} from "./services/compute-pipeline-runner-queue";
 import { retentionLogLine, runComputeRetentionSweep } from "./services/compute-retention";
 import { runnerLeaseLogLine, sweepRunnerLeases } from "./services/compute-runner-queue";
 import { sweepTenantJobs, tenantLogLine } from "./services/compute-tenant-sweep";
@@ -102,6 +109,7 @@ import { deleteDatasetCascade } from "./services/deletion";
 import { reconcileReservedVersionDois } from "./services/doi-reconcile";
 import {
   getAdminEmailsForCategory,
+  isMailConfigured,
   resolveEmailConfig,
   sendExemplarInvariantAlertEmail,
   sendStalenessAdminReviewEmail,
@@ -135,6 +143,7 @@ import {
 import { handleInboundEmail } from "./services/inbound-mail";
 import { manifestIntegritySweep } from "./services/manifest-sweep";
 import { MESH_SYNC_CRON, meshCronLogLine, runMeshSyncCron } from "./services/mesh/cron";
+import { runMovedDatasetsLook } from "./services/migration-entry";
 import { runNeurobagelReconcileCron } from "./services/neurobagel-hooks";
 import {
   runNeurobagelVerificationSweepCron,
@@ -142,7 +151,10 @@ import {
 } from "./services/neurobagel-verify";
 import { getActiveNotices } from "./services/notices";
 import { logoutTickLogLine, runOidcLogoutRetryTick } from "./services/oidc-logout";
+import { sweepStuckPullRequestChecks } from "./services/pr-check-sweep";
+import { sweepUntaggedMerges } from "./services/pr-merge-tag-sweep";
 import { sweepStalePrReviews } from "./services/pr-review";
+import { runPromotionLateCheck } from "./services/promotion";
 import type { GateDefer } from "./services/public-gate";
 import { resumeCappedDenials, sendAutoDenyDigest } from "./services/publication-auto-deny";
 import { sweepPublicationReviews } from "./services/publication-review";
@@ -152,7 +164,9 @@ import {
 } from "./services/publication-sweep";
 import { dispatchQueueBatch } from "./services/queue-dispatch";
 import { runRecordingStatsSweepCron } from "./services/recording-stats-sweep";
+import { isExactProduction } from "./services/repull-switches";
 import { runSignalDefaultsSweepCron } from "./services/signal-defaults-sweep";
+import { runStagedCleanup } from "./services/staged-cleanup";
 import {
   FIRST_WARNING_DAYS,
   STALENESS_LIMIT_DAYS,
@@ -175,6 +189,7 @@ import {
 import { setWorkerRouteSource } from "./services/worker-route-table";
 import { publishZarrCatalog } from "./services/zarr-catalog";
 import { runZarrFidelitySweep } from "./services/zarr-fidelity-sweep";
+import { runZarrStaleConversionSweep } from "./services/zarr-stale-conversion-sweep";
 import type { Bindings, Variables } from "./types/bindings";
 
 // Create the API app with all routes
@@ -593,7 +608,7 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
         );
         // Active escalation: a silent public data exposure must page a human, not
         // sit in Worker Logs until someone happens to read them.
-        if (env.RESEND_API_KEY) {
+        if (isMailConfigured(env)) {
           try {
             const emailCfg = resolveEmailConfig(env);
             const adminEmails = await getAdminEmailsForCategory(db, "publication_request", env);
@@ -601,7 +616,6 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
               await sendExemplarInvariantAlertEmail(
                 adminEmails,
                 leakCount,
-                env.RESEND_API_KEY,
                 emailCfg.fromEmail,
                 emailCfg.replyTo,
                 emailCfg.isDev,
@@ -611,6 +625,10 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
           } catch (emailErr) {
             console.error("[cleanup] failed to send exemplar-invariant alert email:", emailErr);
           }
+        } else {
+          console.error(
+            "[cleanup] exemplar-invariant alert skipped: the EMAIL send_email binding is not configured",
+          );
         }
       }
     } catch (err) {
@@ -674,7 +692,7 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
   // PRODUCTION ONLY (epic #923 Phase 7). The candidate query matches nm* rows
   // directly and the dev/staging D1 is a partial prod mirror carrying real
   // datasets and real owner addresses, while the dev worker holds a live
-  // RESEND_API_KEY. applyDevWrap only prefixes "[DEV]" on the subject; it does
+  // EMAIL binding, which restricts senders, not recipients. applyDevWrap only prefixes "[DEV]" on the subject; it does
   // not suppress or redirect delivery, so running this outside production mails
   // real researchers a "your dataset will be deleted in N days" notice.
   if (isNonProductionEnv(env)) {
@@ -746,10 +764,10 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
 
       if (candidates.results.length > 0) {
         const emailCfg = resolveEmailConfig(env);
-        const canEmail = Boolean(env.RESEND_API_KEY);
+        const canEmail = isMailConfigured(env);
         if (!canEmail) {
           console.error(
-            "Scheduled cleanup: RESEND_API_KEY is not set — staleness notifications are skipped and will retry next run.",
+            "Scheduled cleanup: the EMAIL send_email binding is not configured; staleness notifications are skipped and will retry next run.",
           );
         }
         // Fetch admin emails in its own boundary: a D1 hiccup here must not abort
@@ -772,7 +790,7 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
               // Past the deadline: notify admins once, then leave it for a manual
               // `nemar admin dataset delete`. Advance the flag ONLY when an admin
               // was actually reached, so a transient send failure or a missing
-              // RESEND key retries next run instead of silently burying the
+              // EMAIL binding retries next run instead of silently burying the
               // dataset (the failure mode that lost nm000111/116/117 one step up).
               if (!row.admin_notified_at) {
                 let handled = false;
@@ -788,7 +806,6 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
                     row.name,
                     row.owner_email,
                     row.warn_stage,
-                    env.RESEND_API_KEY,
                     emailCfg.fromEmail,
                     emailCfg.replyTo,
                     emailCfg.isDev,
@@ -811,7 +828,7 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
 
             // Inside the window: email the owner once per threshold crossed.
             // Advance the stage ONLY when the warning was actually delivered (or
-            // there is no owner address to reach), so a Resend outage retries.
+            // there is no owner address to reach), so a binding outage retries.
             const stage = warningStageForDaysLeft(daysLeft);
             if (stage !== null && stage !== row.warn_stage) {
               let handled = false;
@@ -829,7 +846,6 @@ async function scheduledCleanup(env: Bindings): Promise<void> {
                     row.name,
                     daysLeft,
                     deletionDate(row.effective_activity),
-                    env.RESEND_API_KEY,
                     emailCfg.fromEmail,
                     emailCfg.replyTo,
                     emailCfg.isDev,
@@ -1113,15 +1129,114 @@ const workerHandlers = recordHandlerFailures({
                 "[import-release-sweep] sweep failed:",
                 err instanceof Error ? (err.stack ?? err.message) : err,
               ),
+            )
+            // Run after sweepHeldImports finishes so mirror BIDS blocks release there first, then
+            // retry CI-pending publication requests with the existing cap, budget and mirror rule.
+            .then(() =>
+              beat("publication-pending-sweep", () =>
+                sweepBlockedBidsValidationRequests(env, undefined, undefined, undefined, {
+                  ciPendingOnly: true,
+                }),
+              )
+                .then((r) => {
+                  const line = `[publication-pending-sweep] scanned=${r.scanned} unblocked=${r.unblocked} errors=${r.errors} deferred=${r.deferred}`;
+                  if (r.errors > 0) console.error(line);
+                  else if (r.scanned > 0) console.log(line);
+                })
+                .catch((err) =>
+                  console.error(
+                    "[publication-pending-sweep] failed:",
+                    err instanceof Error ? (err.stack ?? err.message) : err,
+                  ),
+                ),
             ),
         );
       }
       return;
     }
-    // Four production cron schedules share this handler (wrangler-sccn.toml [triggers]):
-    // "0 3 * * *" the daily jobs, "*/30 * * * *" the auto-import tick, "20 5 * * *" the MeSH
-    // sync and "15,45 * * * *" the held-import release sweep. The MeSH and release branches
-    // above return first; this one keeps the daily jobs off the frequent tick (#775). The tick
+    // The runner feed uses a separate invocation for its D1 and subrequest budgets.
+    if (event.cron === RUNNER_FEED_CRON) {
+      if (isExactProduction(env)) {
+        ctx.waitUntil(
+          beat("compute-runner-feed", () => runComputeRunnerFeedCron(env))
+            .then((r) => {
+              if (!r || r.outcome === "off") return;
+              const warning = r.recipes.some(
+                ({ stoppedBy, skipped }) =>
+                  (stoppedBy !== null &&
+                    stoppedBy !== "live_cap" &&
+                    stoppedBy !== "tick_cap" &&
+                    stoppedBy !== "scan_budget") ||
+                  Object.keys(skipped).length > 0,
+              );
+              const error = r.error === undefined ? "" : ` error=${r.error}`;
+              const line = `[compute-runner-feed] outcome=${r.outcome} dispatched=${r.dispatched}${error} recipes=${JSON.stringify(r.recipes)}`;
+              if (r.outcome !== "ok") console.error(line);
+              else if (warning) console.warn(line);
+              else if (r.dispatched > 0) console.log(line);
+            })
+            .catch((err) =>
+              console.error(
+                `[compute-runner-feed] tick failed error=${err instanceof Error ? err.name : "unknown"}`,
+              ),
+            ),
+        );
+      }
+      return;
+    }
+    // #1041 (epic #1044): drain datasets whose per-file availability report is stale, on its own
+    // invocation (production's AVAILABILITY_REPORT_SWEEP_CRON) since #3300: its manifest read and
+    // report write are the heaviest of the daily jobs, and in the shared 03:00 invocation they
+    // ended every job with it (`exceededMemory`, 128 MB). It returns here, before the daily
+    // section. The archive-ready callback clears availability_report_at on every 'ready' build,
+    // which is the enqueue; without a drain those rows would stay stale forever, since nothing
+    // else stamps that column.
+    //
+    // PROD-ONLY: each candidate commits `.nemar/availability-report.json` to a real repo in the
+    // shared nemarDatasets org via createOrUpdateFile, so on a mirror D1 this would write to
+    // production dataset repos. It also has no dataset-id prefix filter. So it is not in
+    // staging's triggers or DEV_CRON_ALLOWLIST.
+    //
+    // Called via the Cron wrapper (#1166): the exported sweep itself is left unguarded because
+    // the admin backfill route calls it directly and needs it to keep working on staging, so the
+    // fence lives in runAvailabilityReportSweepCron instead. Kept inside this guard too, belt and
+    // braces.
+    //
+    // Self-limiting rather than exhaustive: capped at AVAILABILITY_REPORT_SWEEP_MAX (30) GitHub
+    // commits per run because a burst of writes trips GitHub's secondary rate limit on the shared
+    // PAT. It drains up to 30 a day and stamps the report only on success, so failures are
+    // retried on a later pass, after the candidates never tried (the attempt stamp). A large
+    // backlog is meant to be cleared with `nemar admin fleet sweep availability --all`, not by
+    // waiting on this.
+    if (event.cron === AVAILABILITY_REPORT_SWEEP_CRON) {
+      if (!isNonProductionEnv(env)) {
+        ctx.waitUntil(
+          beat("availability-report-sweep", () => runAvailabilityReportSweepCron(env))
+            .then((r) => {
+              // A null result means the wrapper's guard skipped the run and already logged it;
+              // sweepLogLines owns that decision so it can be tested without invoking
+              // scheduled(). See #1167 review.
+              const lines = sweepLogLines(
+                "availability-report-sweep",
+                r,
+                (r) =>
+                  `[availability-report-sweep] processed=${r.processed} written=${r.written} errors=${r.errors.length} manifestTooLarge=${r.errors.filter((e) => e.error.startsWith("manifest_too_large")).length} reportTooLarge=${r.errors.filter((e) => e.error.startsWith("report_too_large")).length} remaining=${r.remaining ?? "?"}`,
+              );
+              if (lines.info) console.log(lines.info);
+              for (const e of lines.errors) console.error(e);
+            })
+            .catch((err) =>
+              console.error(
+                "[availability-report-sweep] sweep failed:",
+                err instanceof Error ? (err.stack ?? err.message) : err,
+              ),
+            ),
+        );
+      }
+      return;
+    }
+    // The dedicated triggers above return first. This branch keeps the daily jobs off
+    // the frequent auto-import tick (#775). The tick
     // has no pace (ADR 0158): it sends what is eligible within GitHub's and OpenNeuro's rate
     // signals, and does nothing while a back-off runs.
     if (event.cron === AUTO_IMPORT_CRON) {
@@ -1535,6 +1650,24 @@ const workerHandlers = recordHandlerFailures({
               ),
             ),
         );
+        // Production-only by AGENTS.md's default and absent from DEV_CRON_ALLOWLIST.
+        // The sweep also skips non-production itself and only writes D1 (no mail, GitHub or bucket).
+        ctx.waitUntil(
+          beat("zarr-stale-conversion-sweep", () => runZarrStaleConversionSweep(env))
+            .then((r) => {
+              if (r && r.seen + r.failed > 0) {
+                console.log(
+                  `[zarr-stale-conversion-sweep] seen=${r.seen} failed=${r.failed} requeued=${r.requeued}`,
+                );
+              }
+            })
+            .catch((err) =>
+              console.error(
+                "[zarr-stale-conversion-sweep] sweep failed:",
+                err instanceof Error ? (err.stack ?? err.message) : err,
+              ),
+            ),
+        );
         // Production-only by AGENTS.md's default and absent from DEV_CRON_ALLOWLIST:
         // it files and closes an issue on the shared nemarDatasets organization.
         if (canRunHeartbeatCheck(env)) {
@@ -1561,7 +1694,7 @@ const workerHandlers = recordHandlerFailures({
     // `xx0999NN` exemplars plus the private E2E dataset) and must stay that way.
     // The reason for this allowlist survives that purge: the `users` table was
     // NOT purged (it still holds ~609 real email addresses), the dev worker
-    // holds a real RESEND_API_KEY, and the nemarDatasets GitHub org is SHARED
+    // holds a live EMAIL binding that restricts senders, not recipients, and the nemarDatasets GitHub org is SHARED
     // between prod and dev because the org name is hardcoded rather than
     // environment-scoped. So a daily job that selects rows by generic predicates
     // can still email real people or destroy a real repo. Only jobs proven safe
@@ -1686,6 +1819,15 @@ const workerHandlers = recordHandlerFailures({
             ),
           ),
       );
+      // Production-only: reads and dispatches against the shared nemarDatasets org.
+      // Does nothing until the owner sets CENTRAL_CHECK_DISPATCH to "1".
+      ctx.waitUntil(beat("pr-check-sweep", () => sweepStuckPullRequestChecks(env)));
+      // Production-only and absent from DEV_CRON_ALLOWLIST: reports a merged, published dataset version
+      // left untagged. It dispatches run-pr-merge (a version DOI that cannot be withdrawn) only while the
+      // owner's PR_MERGE_TAG_SWEEP_DISPATCH_ENABLED is exactly "1"; a failed search makes its beat fail.
+      // The sweep logs its failure before rethrowing and beat records it, so the catch only keeps the
+      // rejection out of waitUntil.
+      ctx.waitUntil(beat("pr-merge-tag-sweep", () => sweepUntaggedMerges(env)).catch(() => {}));
       // #2011 (epic #2005 phase A6, ADR 0118): NEMAR's own pipelines. Dispatches the automatic recipes
       // over the datasets they have not been run over, within the owner's daily and live caps, and
       // syncs the stamps first. PRODUCTION-ONLY, and deliberately NOT in DEV_CRON_ALLOWLIST: it makes
@@ -1906,51 +2048,6 @@ const workerHandlers = recordHandlerFailures({
             ),
         );
       }
-      // #1041 (epic #1044): drain datasets whose per-file availability report is
-      // stale. The archive-ready callback clears availability_report_at on every
-      // 'ready' build, which is the enqueue; without a drain those rows would
-      // stay stale forever, since nothing else stamps that column.
-      //
-      // PROD-ONLY: each candidate commits `.nemar/availability-report.json` to a
-      // real repo in the shared nemarDatasets org via createOrUpdateFile, so on
-      // a mirror D1 this would write to production dataset repos. It also has no
-      // dataset-id prefix filter, exactly like archiveRetrySweep above.
-      //
-      // Called via the Cron wrapper (#1166): the exported sweep itself is left
-      // unguarded because the admin backfill route calls it directly and needs
-      // it to keep working on staging, so the fence lives in
-      // runAvailabilityReportSweepCron instead. Kept inside this block too,
-      // belt and braces, exactly like archiveRetrySweep's own internal guard.
-      //
-      // Self-limiting rather than exhaustive: capped at
-      // AVAILABILITY_REPORT_SWEEP_MAX (30) GitHub commits per run because a
-      // burst of writes trips GitHub's secondary rate limit on the shared PAT.
-      // It drains up to 30/day and stamps only on success, so failures are
-      // retried on the next pass (see AVAILABILITY_REPORT_SWEEP_BASE_WHERE for
-      // rows the write refuses). A large backlog is meant to be cleared with
-      // `nemar admin fleet sweep availability --all`, not by waiting on this.
-      ctx.waitUntil(
-        beat("availability-report-sweep", () => runAvailabilityReportSweepCron(env))
-          .then((r) => {
-            // A null result means the wrapper's guard skipped the run and
-            // already logged it; sweepLogLines owns that decision so it can be
-            // tested without invoking scheduled(). See #1167 review.
-            const lines = sweepLogLines(
-              "availability-report-sweep",
-              r,
-              (r) =>
-                `[availability-report-sweep] processed=${r.processed} written=${r.written} errors=${r.errors.length} remaining=${r.remaining ?? "?"}`,
-            );
-            if (lines.info) console.log(lines.info);
-            for (const e of lines.errors) console.error(e);
-          })
-          .catch((err) =>
-            console.error(
-              "[availability-report-sweep] sweep failed:",
-              err instanceof Error ? (err.stack ?? err.message) : err,
-            ),
-          ),
-      );
       // Epic #1144 Phase 2 (#1146): backfill dataset-level recording
       // duration/count/channel-range stats from each dataset's zarr index.
       // PROD-ONLY BY DEFAULT per AGENTS.md, though this job's own writes are
@@ -2197,6 +2294,80 @@ const workerHandlers = recordHandlerFailures({
             err instanceof Error ? (err.stack ?? err.message) : err,
           ),
         ),
+      );
+
+      // #3322 (ADR "Unpublished data lives under one `prepublish/` prefix and is promoted at
+      // publication"): one look at the staged storage of each dataset promoted more than two hours
+      // ago, for a file an upload session from before the promotion wrote after it was listed. It
+      // copies what it finds to the dataset's public storage and never deletes. It WRITES to the
+      // bucket and mails the administrators when it cannot: PRODUCTION-ONLY, deliberately NOT in
+      // DEV_CRON_ALLOWLIST, and it refuses outside production on its own. At most 10 datasets, two
+      // minutes and 1,000 requests to S3 a run, and about 41 D1 statements. It rejects, and so
+      // beats `failed`, when a dataset could not be checked; that one is tried again the next day.
+      ctx.waitUntil(
+        beat("promotion-late-check", () => runPromotionLateCheck(env))
+          .then((r) => {
+            if (r.checked + r.unfinished + r.kept > 0) {
+              console.log(
+                `[promotion] late check: checked ${r.checked}, copied for ${r.copied}, unfinished ${r.unfinished}, kept ${r.kept}`,
+              );
+            }
+          })
+          .catch((err) =>
+            console.error(
+              "[promotion] late check failed:",
+              err instanceof Error ? (err.stack ?? err.message) : err,
+            ),
+          ),
+      );
+
+      // #3323 (the same ADR): the staged copy of each dataset promoted 14 days ago or longer, one file
+      // at a time, each only when its public counterpart answers for it. It DELETES from the bucket (a
+      // plain delete, the versions stay), may write to a dataset's git-annex branch, and mails the
+      // administrators: PRODUCTION-ONLY, deliberately NOT in DEV_CRON_ALLOWLIST, and it refuses outside
+      // exact production on its own. Unless the owner's PREPUBLISH_CLEANUP_ENABLED is "1" it only counts.
+      // At most 10 datasets, two minutes and about 1,000 requests to S3 a run, with about 60 D1
+      // statements and 80 GitHub requests. It rejects, and so beats `failed`, when a staged copy could
+      // not be gone through; that one is tried again the next day.
+      ctx.waitUntil(
+        beat("staged-copy-cleanup", () => runStagedCleanup(env))
+          .then((r) => {
+            if (r.files + r.ended + r.counted + r.unfinished + r.kept + r.movedBack > 0) {
+              console.log(
+                `[staged-cleanup] ${r.deleting ? "deleted" : "switch off, would delete"} ${r.files} files (${r.bytes} bytes); ended ${r.ended}, counted ${r.counted}, unfinished ${r.unfinished}, kept ${r.kept}, moved back ${r.movedBack}`,
+              );
+            }
+          })
+          .catch((err) =>
+            console.error(
+              "[staged-cleanup] run failed:",
+              err instanceof Error ? (err.stack ?? err.message) : err,
+            ),
+          ),
+      );
+
+      // #3323 (the same ADR): whether anything was stored at the public root of a private dataset after it
+      // moved to `prepublish/`, whether the bucket policy still keeps private what has to be, and whether the
+      // git-annex branches of the moved ones still name their new place, 25 a day. It makes
+      // things private again by writing the policy, and mails the administrators; it never copies, deletes or
+      // makes anything public. PRODUCTION-ONLY, deliberately NOT in DEV_CRON_ALLOWLIST, and it refuses outside
+      // exact production on its own. A listing request for each 1,000 folders of the bucket, two GitHub requests
+      // for each branch, six D1 statements, and more only where something is wrong. It rejects, and so beats `failed`, when a dataset could not be looked at.
+      ctx.waitUntil(
+        beat("moved-datasets-look", () => runMovedDatasetsLook(env))
+          .then((r) => {
+            if (r.reopened + r.restored + r.misplaced > 0) {
+              console.error(
+                `[storage-migration] looked at ${r.looked}; reopened ${r.reopened}, entries put back ${r.restored}, branches at the old place ${r.misplaced}`,
+              );
+            }
+          })
+          .catch((err) =>
+            console.error(
+              "[storage-migration] look failed:",
+              err instanceof Error ? (err.stack ?? err.message) : err,
+            ),
+          ),
       );
     }
     // #804: refresh per-dataset citation counts from the citations dashboard

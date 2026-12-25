@@ -29,10 +29,10 @@
  * one `usernames_backfilled` audit row per batch that assigned anything.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { BackfillUsernameOutcome } from "../../../../shared/contract/user.js";
 import { auditLogStatement } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { fetchOrcidName, orcidPubBase } from "../../services/orcid-auth";
 import { suggestUsername } from "../../services/username";
 import {

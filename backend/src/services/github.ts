@@ -35,6 +35,7 @@ export {
   NEMAR_APP_ID,
   readCheckRunAtRef,
   readCentralBidsRun,
+  readCentralChecksAtSha,
   reconcileReviewRuleset,
   removeBranchRuleset,
   removeReviewRuleset,
@@ -42,6 +43,7 @@ export {
 } from "./github/branch-protection";
 export type {
   BranchRulesetPayload,
+  CentralCheckRun,
   RepoSpecResult,
   RequiredCheck,
   ReviewIntent,
@@ -109,17 +111,22 @@ export {
   deleteRepoFile,
   downloadReleaseArchive,
   EnrichmentCommitError,
+  findTreeBlob,
   getBlobContent,
   getFileContent,
   getMainBranchSha,
   getRootEntries,
   getTreeAtRef,
   isContentsApiShaConflict,
+  requireCompleteTree,
+  TREE_WALK_MAX_REQUESTS,
+  TreeUncheckedError,
 } from "./github/contents";
 export type {
   EnrichmentCommitResult,
   TreeEntry,
   TreeFile,
+  TreeRead,
 } from "./github/contents";
 export {
   addIssueComment,

@@ -1,3 +1,4 @@
+import { CAPTURE_EMAIL } from "../backend/test/helpers/cloudflare-email";
 /**
  * `nemar admin repull auto` (ADR 0111, the Phase 7h slice; epic #1046 phase 7, #1913), driven
  * through the real entry point against the REAL routes: the Worker's `/admin/repulls` routes behind
@@ -482,7 +483,7 @@ describe("nemar admin repull auto: it prints no key and no token", () => {
   };
   const WORKER_SECRETS = {
     GITHUB_ADMIN_PAT: "sentinel-worker-pat-7e8f9a0b",
-    RESEND_API_KEY: "sentinel-worker-resend-1c2d3e4f",
+    EMAIL: CAPTURE_EMAIL,
     AWS_SECRET_ACCESS_KEY: "sentinel-worker-aws-5a6b7c8d",
     MANIFEST_CALLBACK_SECRET: "sentinel-worker-callback-9e0f1a2b",
     PRESCREEN_CALLBACK_SECRET: "sentinel-worker-prescreen-3c4d5e6f",

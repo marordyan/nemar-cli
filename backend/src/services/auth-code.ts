@@ -16,6 +16,7 @@
  *   exactly; we never leak whether the email already existed.
  */
 
+import { SQL_EXPIRES_IN_SECONDS } from "../lib/sql-time";
 import type { Bindings } from "../types/bindings";
 
 /** How long an emailed 6-digit code stays redeemable. */
@@ -70,13 +71,13 @@ export const EMAIL_CHANGE_PURPOSE: UserBoundCodePurpose = "email_change";
  * The buckets count codes of every purpose: they throttle mail to an address
  * and requests by an account, whichever flow asks.
  *
- * Binds: email, code_hash, expires_at, user_id, purpose, email,
+ * Binds: email, code_hash, ttl_seconds, user_id, purpose, email,
  * PER_MINUTE_LIMIT, email, PER_HOUR_LIMIT, user_id, PER_HOUR_LIMIT. Exported
  * so the rate-bucket and code-binding tests run the production SQL, not a
  * copy.
  */
 export const USER_BOUND_CODE_INSERT_SQL = `INSERT INTO auth_codes (email, code_hash, expires_at, user_id, purpose)
-           SELECT ?, ?, ?, ?, ?
+           SELECT ?, ?, ${SQL_EXPIRES_IN_SECONDS}, ?, ?
            WHERE (SELECT COUNT(*) FROM auth_codes
                    WHERE email = ?
                      AND created_at > datetime('now','-1 minute')) < ?

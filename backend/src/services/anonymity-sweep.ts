@@ -65,6 +65,7 @@
  */
 
 import { README_CANDIDATES } from "../../../shared/readme-candidates.js";
+import { type StorageRoot, isPrepublishRoot, zarrKey } from "../../../shared/storage-location.js";
 import { auditLogStatement } from "../db/audit-log.js";
 import type { Bindings } from "../types/bindings.js";
 import {
@@ -78,6 +79,8 @@ import { getDatasetsToken } from "./github-auth.js";
 import { fetchGitTrackedFile } from "./github/git-file-broker.js";
 import { GITHUB_API, ORG_NAME } from "./github/shared.js";
 import { readStoreDatasetIds } from "./neurobagel-status.js";
+import { buildPublicObjectUrl, getZarrIndexResponse, s3OptionsFromEnv } from "./s3.js";
+import { type StorageLocationRow, storageRootOf } from "./storage-root.js";
 import {
   ANONYMITY_ATTEMPTED_AT_PATH,
   ANONYMITY_CHECKED_AT_PATH,
@@ -260,7 +263,7 @@ interface OwnerIdentity {
  * reason `ZARR_FIDELITY_SWEEP_ATTEMPT_SQL` documents: a dataset that errors
  * every time must cost one slot per cycle, not the whole batch.
  */
-export const ANONYMITY_SWEEP_CANDIDATE_SQL = `SELECT d.dataset_id, d.github_repo, d.authors,
+export const ANONYMITY_SWEEP_CANDIDATE_SQL = `SELECT d.dataset_id, d.storage_location, d.github_repo, d.authors,
           d.enrichment_json, d.first_published_at, d.concept_doi, d.is_sandbox,
           (SELECT group_concat(vd.pair, char(10)) FROM (
              SELECT v.version || ' ' || v.doi AS pair
@@ -351,8 +354,7 @@ export const ANONYMITY_SWEEP_RESET_SQL = `UPDATE datasets
    WHERE anonymous = 1`;
 
 /** The row the candidate query returns. */
-interface AnonymityCandidate {
-  dataset_id: string;
+interface AnonymityCandidate extends StorageLocationRow {
   github_repo: string | null;
   authors: string | null;
   enrichment_json: string | null;
@@ -1027,8 +1029,8 @@ export interface AnonymitySweepSeams {
    * row to prove a failed check reports `unchecked` rather than a disclosure.
    */
   ownerProjectionSql?: string;
-  /** Reads a published Zarr index; `null` means the dataset has none. */
-  fetchZarrIndexImpl?: (datasetId: string) => Promise<string | null>;
+  /** Reads the Zarr index at a dataset's root; `null` means it has none, a throw that it went unread. */
+  fetchZarrIndexImpl?: (root: StorageRoot) => Promise<string | null>;
   /**
    * Lists the repository's git-tracked files at `main`.
    *
@@ -1246,14 +1248,16 @@ async function scanDataset(
     unchecked.push("zarr_index");
   } else {
     try {
-      const index = await seams.fetchZarrIndexImpl(row.dataset_id);
+      const root = storageRootOf(row);
+      const index = await seams.fetchZarrIndexImpl(root);
       // `null` is a determined fact, not a gap: most datasets have no store.
       if (index !== null && (textNamesOwner(index, owner) || ORCID_IN_TEXT.test(index))) {
         findings.push({
           check: "zarr_index_names_depositor",
           severity: "invariant",
-          detail:
-            "The published Zarr index names the depositor. It is served from public S3 at zarr.nemar.org and carries a dataset-level citation built from the catalog row.",
+          detail: isPrepublishRoot(root)
+            ? "The staged Zarr index names the depositor. It carries a dataset-level citation built from the catalog row, and it is served publicly once the data is promoted."
+            : "The published Zarr index names the depositor. It is served from public S3 at zarr.nemar.org and carries a dataset-level citation built from the catalog row.",
         });
       }
     } catch {
@@ -1652,14 +1656,21 @@ async function defaultIdentifierReader(
 
 /** The real Zarr index reader: one S3 GET, `null` when the dataset has no store. */
 function defaultZarrIndexReader(env: Bindings): AnonymitySweepSeams["fetchZarrIndexImpl"] {
-  return async (datasetId: string) => {
+  return async (root) => {
+    const options = s3OptionsFromEnv(env);
     // The RAW document, not `getZarrIndex`'s parsed summary: what this checks
     // for is the dataset-level `citation` string the converter composes from
     // the catalog row, and that field is not in the summary shape.
     //
-    // Unsigned, because an anonymous deposit is `visibility = 'public'` and its
-    // index is served publicly at zarr.nemar.org -- which is precisely why it
-    // is worth checking.
+    // Staged data is not public, so its index is read signed: null on 404 and
+    // a throw on any other failure, a refusal included.
+    if (isPrepublishRoot(root)) {
+      const staged = await getZarrIndexResponse(options, root);
+      return staged === null ? null : await staged.text();
+    }
+    // Unsigned otherwise, because an anonymous deposit is `visibility = 'public'`
+    // and its index is served publicly at zarr.nemar.org -- which is precisely
+    // why it is worth checking.
     //
     // 404 and 403 are NOT the same answer. The bucket denies anonymous
     // ListBucket, so a 403 covers "no such key", "present but not public", "a
@@ -1667,8 +1678,7 @@ function defaultZarrIndexReader(env: Bindings): AnonymitySweepSeams["fetchZarrIn
     // it" -- and one of those is an index that exists, names the depositor, and
     // could not be read. Only 404 is absence; 403 is a gap, and the caller
     // turns a throw into `unchecked`.
-    const origin = `https://${env.S3_BUCKET}.s3.${env.AWS_REGION}.amazonaws.com`;
-    const res = await fetch(`${origin}/${encodeURIComponent(datasetId)}/zarr/index.json`);
+    const res = await fetch(buildPublicObjectUrl(options, zarrKey(root, "index.json")));
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`zarr index GET ${res.status}`);
     return await res.text();
@@ -1692,27 +1702,21 @@ function defaultZarrIndexReader(env: Bindings): AnonymitySweepSeams["fetchZarrIn
  * run, so a sweep reading through the barrel could see no files and report a clean deposit it never
  * looked at.
  *
- * A truncated tree (GitHub's cap, ~100k entries) is not distinguished here.
- * Every file this scan prioritizes is at the repository root, and a recursive
- * tree lists the root first, so truncation cannot hide one.
+ * If the tree walk cannot finish, the sweep records deposit_files as unchecked.
+ * Even with some prioritized files in hand, the sweep has no complete file listing.
  */
 function defaultGitFileLister(token: string | null): AnonymitySweepSeams["listGitFilesImpl"] {
   return async (repo: string) => {
     if (!token) return null;
     const { getTreeAtRef } = await import("./github/contents.js");
     const tree = await getTreeAtRef(repo, "main", token);
-    // Blobs only: `getTreeAtRef` returns directory entries too, and counting
-    // those as files would inflate the listed total against which scope is
-    // judged. `mode` is carried because 120000 is a git-annex symlink, whose
-    // body is a pointer rather than the content.
-    return tree
-      .filter((entry) => entry.type === "blob")
-      .map((entry) => ({
-        path: entry.path,
-        sha: entry.sha,
-        size: entry.size,
-        mode: entry.mode,
-      }));
+    if (tree.status === "unchecked") {
+      console.error(
+        `[anonymity-sweep] ${repo}: the repository tree is unchecked (${tree.reason}, ${tree.treeRequests} tree requests)`,
+      );
+      return null;
+    }
+    return tree.entries;
   };
 }
 
@@ -1773,14 +1777,18 @@ async function recordAndAnnounce(
     return { recipients: 0, mailFailures };
   }
 
-  if (!env.RESEND_API_KEY) {
+  const {
+    getAdminEmailsForCategory,
+    isMailConfigured,
+    resolveEmailConfig,
+    sendAnonymityFindingsEmail,
+  } = await import("./email.js");
+  if (!isMailConfigured(env)) {
     console.error(
-      `[anonymity-sweep] ${row.dataset_id}: findings were recorded but RESEND_API_KEY is unset, so nobody was told.`,
+      `[anonymity-sweep] ${row.dataset_id}: findings were recorded but the EMAIL send_email binding is not configured, so nobody was told.`,
     );
     return { recipients: 0, mailFailures };
   }
-  const { getAdminEmailsForCategory, resolveEmailConfig, sendAnonymityFindingsEmail } =
-    await import("./email.js");
   const { fromEmail, replyTo, isDev } = resolveEmailConfig(env);
   let recipients = 0;
 
@@ -1795,7 +1803,6 @@ async function recordAndAnnounce(
       scan.findings,
       scan.unchecked,
       { audience: "depositor" },
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,
@@ -1826,7 +1833,6 @@ async function recordAndAnnounce(
       scan.findings,
       scan.unchecked,
       { audience: "admin" },
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

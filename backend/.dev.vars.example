@@ -8,9 +8,6 @@ GITHUB_ADMIN_PAT=ghp_your_token_here
 AWS_ACCESS_KEY_ID=your_access_key
 AWS_SECRET_ACCESS_KEY=your_secret_key
 
-# Resend API key for emails
-RESEND_API_KEY=re_your_key_here
-
 # LLM enrichment via Claude Platform on AWS (Anthropic-operated Messages API,
 # AWS Marketplace billing; NOT Bedrock). All three are required — the endpoint
 # rejects requests without the anthropic-workspace-id header.

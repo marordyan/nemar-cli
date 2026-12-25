@@ -1,8 +1,9 @@
 /**
  * A read the CLI sends through `request()` waits out a transient backend condition (#1995): a 503
  * with `Retry-After` is retried after that many seconds (capped at 30, at most twice). Any other 5xx
- * is sent once, since routes answer them on purpose; a write is sent exactly once; the maintenance
- * 503 is not retried; `retryTransient: false` opts a read out; and a caller's abort ends the wait.
+ * is sent once, since routes answer them on purpose; a 503 write is sent exactly once; a short 429
+ * is retried for any method; the maintenance 503 is not retried; `retryTransient: false` opts out
+ * of both the 429 and the 503 retry; and a caller's abort ends the wait.
  *
  * Driven against a loopback `Bun.serve` stand-in that counts requests, through the real `request()`.
  * The wait goes through `setTransientRetrySleepForTests`, so nothing sleeps on the wall clock.
@@ -18,7 +19,9 @@ import {
   setTransientRetrySleepForTests,
 } from "../src/lib/api/client";
 import { getMyComputeJob } from "../src/lib/api/compute";
+import { requestUploadCredentials } from "../src/lib/api/data";
 import { ApiError, MaintenanceError } from "../src/lib/api/errors";
+import { approvePublication } from "../src/lib/api/publish";
 import { triggerOpportunisticRefresh } from "../src/lib/completion/refresh";
 import {
   enableDebug,
@@ -29,7 +32,7 @@ import {
 type Answer = { status: number; body: unknown; headers?: Record<string, string> };
 
 let script: Answer[] = [];
-let received: { method: string; body: string }[] = [];
+let received: { method: string; path: string; body: string }[] = [];
 let waits: number[] = [];
 let stderrLines: string[] = [];
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -57,7 +60,11 @@ beforeAll(() => {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(req) {
-      received.push({ method: req.method, body: await req.text() });
+      received.push({
+        method: req.method,
+        path: new URL(req.url).pathname,
+        body: await req.text(),
+      });
       const answer = script.shift() ?? OK;
       const text = typeof answer.body === "string" ? answer.body : JSON.stringify(answer.body);
       return new Response(text, {
@@ -350,5 +357,135 @@ describe("the production reads that opt out send once", () => {
     expect(waits).toEqual([]);
     expect(stderrLines.filter((l) => l.startsWith("NEMAR answered"))).toEqual([]);
     expect(stderrLines).toHaveLength(1);
+  });
+});
+
+// A 429 refusal carries its own short wait (ADR 0153 amendment): a whole-second Retry-After of 0 to
+// 30 is retried for any method, at most twice; 31 or more is refused at once with the wait printed;
+// and `retryTransient: false` opts the caller out of both the retry and the printed line. These ran
+// in a child process per case (`test/api-client-429.test.ts`, one of them a real 30 s sleep); they
+// now run here through the real `request()`, so the recorded waits stand in for elapsed time.
+function rateLimited(header: string | null, status = 429): Answer {
+  return {
+    status,
+    headers: header === null ? {} : { "Retry-After": header },
+    body: { error: "Rate limit exceeded" },
+  };
+}
+
+describe("request() retries a short 429 refusal", () => {
+  test.each(["0", "1", "30"])("a 429 + Retry-After: %s retries once, then resolves", async (s) => {
+    script = [rateLimited(s), OK];
+    const result = await request<{ ok: boolean }>("/test");
+    expect(result).toEqual({ ok: true });
+    expect(received.length).toBe(2);
+    expect(waits).toEqual([Number(s) * 1000]);
+    expect(stderrLines).toEqual([`NEMAR answered 429; retrying in ${s} s (1 of 2).\n`]);
+  });
+
+  test.each(["31", "3600"])(
+    "a 429 + Retry-After: %s is refused at once, wait printed",
+    async (s) => {
+      script = [rateLimited(s)];
+      const error = await rejection(request("/test"));
+      expect((error as ApiError).statusCode).toBe(429);
+      expect(received.length).toBe(1);
+      expect(waits).toEqual([]);
+      expect(stderrLines).toEqual([`NEMAR answered 429; retry after ${s} s.\n`]);
+    },
+  );
+
+  test.each([null, "", "invalid", "-1", "0.5", "Wed, 21 Oct 2030 07:28:00 GMT"])(
+    "a 429 with Retry-After %p invents no wait and prints nothing",
+    async (header) => {
+      script = [rateLimited(header)];
+      const error = await rejection(request("/test"));
+      expect((error as ApiError).statusCode).toBe(429);
+      expect(received.length).toBe(1);
+      expect(waits).toEqual([]);
+      expect(stderrLines).toEqual([]);
+    },
+  );
+
+  test("a refused POST is retried with the identical body", async () => {
+    script = [rateLimited("0"), OK];
+    const result = await request<{ ok: boolean }>("/test", {
+      method: "POST",
+      body: JSON.stringify({ value: "unchanged" }),
+    });
+    expect(result).toEqual({ ok: true });
+    expect(received.map((r) => [r.method, r.body])).toEqual([
+      ["POST", JSON.stringify({ value: "unchanged" })],
+      ["POST", JSON.stringify({ value: "unchanged" })],
+    ]);
+  });
+
+  test("a 429 stops after two retries", async () => {
+    script = [rateLimited("0"), rateLimited("0"), rateLimited("0")];
+    const error = await rejection(request("/test"));
+    expect((error as ApiError).statusCode).toBe(429);
+    expect(received.length).toBe(3);
+    expect(waits).toEqual([0, 0]);
+    expect(stderrLines).toEqual([
+      "NEMAR answered 429; retrying in 0 s (1 of 2).\n",
+      "NEMAR answered 429; retrying in 0 s (2 of 2).\n",
+      "NEMAR answered 429; retry after 0 s.\n",
+    ]);
+  });
+
+  test("retryTransient: false sends once and writes nothing to stderr", async () => {
+    script = [rateLimited("0")];
+    const error = await rejection(request("/test", { retryTransient: false }));
+    expect((error as ApiError).statusCode).toBe(429);
+    expect(received.length).toBe(1);
+    expect(waits).toEqual([]);
+    expect(stderrLines).toEqual([]);
+  });
+
+  test("a refused 503 write is still sent exactly once", async () => {
+    script = [rateLimited("0", 503), OK];
+    const error = await rejection(
+      request("/test", { method: "POST", body: JSON.stringify({ value: "unchanged" }) }),
+    );
+    expect((error as ApiError).statusCode).toBe(503);
+    expect(received.length).toBe(1);
+    expect(waits).toEqual([]);
+    expect(stderrLines).toEqual([]);
+  });
+
+  test("upload credentials opt out of the transport retry", async () => {
+    script = [rateLimited("0")];
+    const error = await rejection(requestUploadCredentials("nm099999"));
+    expect((error as ApiError).statusCode).toBe(429);
+    expect(received.length).toBe(1);
+    expect(received[0]?.path).toBe("/datasets/nm099999/upload-credentials");
+    expect(waits).toEqual([]);
+    expect(stderrLines).toEqual([]);
+  });
+
+  test("publication approval keeps its resume-aware retry ladder", async () => {
+    const previous = process.env.NEMAR_APPROVE_RETRY_DELAY_MS;
+    process.env.NEMAR_APPROVE_RETRY_DELAY_MS = "0";
+    try {
+      script = [rateLimited("0"), OK];
+      const result = await approvePublication("nm099999");
+      expect(result).toEqual({ ok: true });
+      expect(received.length).toBe(2);
+      expect(received.map((r) => r.path)).toEqual([
+        "/admin/publish/nm099999/approve",
+        "/admin/publish/nm099999/approve",
+      ]);
+      expect(received.map((r) => (JSON.parse(r.body) as { resume: boolean }).resume)).toEqual([
+        false,
+        true,
+      ]);
+      // The approval loop owns the retry, so the transport neither retries nor prints its 429 line.
+      expect(waits).toEqual([]);
+      expect(stderrLines.filter((l) => l.startsWith("NEMAR answered"))).toEqual([]);
+    } finally {
+      if (previous === undefined)
+        Reflect.deleteProperty(process.env, "NEMAR_APPROVE_RETRY_DELAY_MS");
+      else process.env.NEMAR_APPROVE_RETRY_DELAY_MS = previous;
+    }
   });
 });

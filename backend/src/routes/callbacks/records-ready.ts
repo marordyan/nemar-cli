@@ -19,7 +19,7 @@ import type { WebhookRouter } from "../webhooks/shared.js";
  *
  * Mirror of /archive-ready: same `X-Webhook-Token` (NEMAR_WEBHOOK_TOKEN) auth,
  * records the latest-only records state on the `datasets` row. The records.json
- * artifact is served from S3 directly (loadRecords), so this column is
+ * artifact is served from S3 directly (loadRecordsWithEtag), so this column is
  * observability-only -- no serving dependency, and (unlike archive) no retry.
  *
  * Responses: 200 once state is recorded; 400 for a bad body or missing/unknown

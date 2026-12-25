@@ -77,6 +77,7 @@ export function registerStoragePolicyRoutes(admin: AdminRouter): void {
         removed: result.removed,
         entries: result.entries,
         closed: result.closed,
+        adds_prepublish: result.addsPrepublish,
         bytes_before: result.bytesBefore,
         bytes_after: result.bytesAfter,
         cap_bytes: MAX_BUCKET_POLICY_BYTES,
@@ -91,6 +92,7 @@ export function registerStoragePolicyRoutes(admin: AdminRouter): void {
           removed: result.removed.length,
           entries: result.entries,
           closed: result.closed,
+          adds_prepublish: result.addsPrepublish,
           bytes_before: result.bytesBefore,
           bytes_after: result.bytesAfter,
         };

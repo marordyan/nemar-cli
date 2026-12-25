@@ -86,6 +86,8 @@ GIT_KEY = re.compile(r"git:[0-9a-f]{40}(?:[0-9a-f]{24})?")
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
 DEFAULT_BUCKET = "nemar"
+# Under `<id>/` on purpose: `s3-scrub.ts plan` refuses a dataset that has anything under
+# `prepublish/<id>/`, and this program reads only what a plan or an assembly of one names.
 DEFAULT_SOURCE_CMD = (
     "aws s3 cp s3://{bucket}/{dataset}/objects/{key} - --only-show-errors"
 )

@@ -23,7 +23,7 @@
  * had none (the control row); ignore the answer's `status` in `runApproval` (the exit-code rows).
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 

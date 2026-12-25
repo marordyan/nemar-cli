@@ -5,9 +5,63 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { type DirectCollaborator, computeCollaboratorActions } from "../src/services/github";
+import {
+  type DirectCollaborator,
+  computeCollaboratorActions,
+  reconcileCollaborators,
+} from "../src/services/github";
+import { nextTestDatasetId } from "./helpers/fixture-ids";
+import { startCollaboratorStandIn } from "./helpers/github-collaborators-standin";
 
 const cur = (login: string, role: string): DirectCollaborator => ({ login, role_name: role });
+
+test("repository reconcile applies pull to a direct writer without touching invitations", async () => {
+  const token = "repo-role-standin-token";
+  const github = startCollaboratorStandIn(token);
+  const runtime = globalThis as { NEMAR_GITHUB_API_URL?: string };
+  const previous = runtime.NEMAR_GITHUB_API_URL;
+  runtime.NEMAR_GITHUB_API_URL = github.url;
+  try {
+    const repo = nextTestDatasetId();
+    github.addUser("repo-reader-", 940_011);
+    github.addUser("repo-maintainer-", 940_012);
+    github.addUser("repo-pending-", 940_013);
+    github.addCollaborator(repo, "repo-reader-", "write");
+    github.addCollaborator(repo, "repo-maintainer-", "maintain");
+    const id = github.addInvitation(repo, "repo-pending-", { permissions: "write" });
+
+    const result = await reconcileCollaborators(
+      {
+        repo,
+        visibility: "private",
+        ownerLogin: null,
+        approvedWriters: [
+          { login: "repo-reader-", githubUserId: 940_011, role: "pull" },
+          { login: "repo-maintainer-", githubUserId: 940_012, role: "pull" },
+          { login: "repo-pending-", githubUserId: 940_013, role: "pull" },
+        ],
+      },
+      token,
+    );
+
+    expect(result).toMatchObject({
+      demoted: ["repo-reader-"],
+      untouched: ["repo-maintainer-"],
+      errors: [],
+    });
+    expect(github.writes()).toEqual([
+      {
+        method: "PUT",
+        path: `/repos/nemarDatasets/${repo}/collaborators/repo-reader-`,
+        body: { permission: "pull" },
+      },
+    ]);
+    expect(github.invitations(repo)).toMatchObject([{ id, permissions: "write" }]);
+  } finally {
+    runtime.NEMAR_GITHUB_API_URL = previous;
+    github.stop();
+  }
+});
 
 describe("computeCollaboratorActions", () => {
   test("owner is added as maintain when absent", () => {
@@ -56,6 +110,40 @@ describe("computeCollaboratorActions", () => {
     });
     expect(a.toPromote).toEqual([]);
     expect(a.toRemove).toEqual([]);
+  });
+
+  test("read tier demotes write, write tier promotes read, and elevated roles stay", () => {
+    const actions = computeCollaboratorActions({
+      current: [
+        cur("reader", "write"),
+        cur("legacy-reader", "push"),
+        cur("triager", "triage"),
+        cur("writer", "read"),
+        cur("maintainer", "maintain"),
+        cur("admin", "admin"),
+        cur("org-admin", "write"),
+      ],
+      visibility: "private",
+      ownerLogin: null,
+      approvedWriters: [
+        { login: "reader", role: "pull" },
+        { login: "legacy-reader", role: "pull" },
+        { login: "triager", role: "pull" },
+        { login: "writer", role: "push" },
+        { login: "maintainer", role: "pull" },
+        { login: "admin", role: "pull" },
+        { login: "org-admin", role: "pull" },
+      ],
+      orgAdmins: ["org-admin"],
+    });
+    expect(actions.toDemote).toEqual([
+      { login: "reader", role: "pull" },
+      { login: "legacy-reader", role: "pull" },
+    ]);
+    expect(actions.toPromote).toEqual([{ login: "writer", role: "push" }]);
+    expect(actions.untouched).toEqual(["maintainer", "admin"]);
+    expect(actions.toAdd).toEqual([]);
+    expect(actions.toRemove).toEqual([]);
   });
 
   test("stray read grant is removed (public)", () => {

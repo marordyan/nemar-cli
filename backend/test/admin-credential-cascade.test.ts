@@ -7,7 +7,7 @@
  * `ownerMiddleware` with a real hashed token, real docs sign-in through
  * `POST /auth/docs/grant` and `/exchange`. No mocks. The revoke harness (a
  * target with no `aws_iam_username`, no collaborations, no owned datasets, and
- * `RESEND_API_KEY` unset under `ENVIRONMENT: "test"`, so IAM, GitHub and email
+ * the EMAIL binding unset under `ENVIRONMENT: "test"`, so IAM, GitHub and email
  * all no-op without a network call) is the one `admin-revoke-route.test.ts`
  * established.
  *
@@ -54,7 +54,7 @@ function env(): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
     APP_BASE_URL: APP,
     WEB_SESSION_COOKIE_DOMAIN: "",
   } as unknown as Bindings;

@@ -1,5 +1,5 @@
 /**
- * How big a run is, before it starts (ADR 0185 decision 4), as two figures kept apart:
+ * How big a run is, before it starts (ADR 0196 decision 4), as two figures kept apart:
  *  - **fetch bytes**: what this run will download (the 50 GB confirmation reads this);
  *  - **disk bytes**: what it will add to the disk (the free-space check reads this): fetch bytes,
  *    plus reused files that must be COPIED because hard links do not work, plus working space

@@ -83,6 +83,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping, MutableMapping
 from concurrent.futures import (
@@ -95,6 +96,13 @@ from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timezone
 from typing import Any, Literal, NamedTuple, Protocol, TypedDict
 
+# Several drivers can convert on one node at once (hallu-zarr.sh slots). Each admits
+# against the RAM and scratch the others have reserved and not yet taken, through a
+# ledger they share (ADR 0101). A sibling module for the same reason as the
+# `zarr_queue` import below.
+from admission_ledger import SETTING_ERRORS as LEDGER_SETTING_ERRORS
+from admission_ledger import Ledger, LedgerBusy, process_start_ticks
+
 # The engine stamp lives in `zarr_queue`, whose column decides which already-done
 # datasets re-convert (ADR 0033). The index republishes it so a consumer can tell
 # WHICH generation of the discovery rules produced a store without reading the
@@ -103,13 +111,6 @@ from typing import Any, Literal, NamedTuple, Protocol, TypedDict
 # a sibling module in the same directory, which is on sys.path both when this file
 # is run as a script and when the test suite imports it.
 from zarr_queue import ZARR_ENGINE_VERSION
-
-# Several drivers can convert on one node at once (hallu-zarr.sh slots). Each admits
-# against the RAM and scratch the others have reserved and not yet taken, through a
-# ledger they share (ADR 0101). A sibling module for the same reason as the import
-# above.
-from admission_ledger import SETTING_ERRORS as LEDGER_SETTING_ERRORS
-from admission_ledger import Ledger, LedgerBusy, process_start_ticks
 
 # --- Path classification -------------------------------------------------
 
@@ -197,11 +198,24 @@ MANIFEST_REFUSED = "manifest_refused"
 INDEX_PUBLISH_CONFLICT = "index_publish_conflict"
 INDEX_PUBLISH_FAILED = "index_publish_failed"
 INVALID_SCRATCH_SETTING = "invalid_scratch_setting"
+# The converter reads and writes `<id>/`, so it runs for a public dataset only
+# (`public_dataset_refusal`).
+DATASET_NOT_PUBLIC = "dataset_not_public"
+PUBLIC_CHECK_FAILED = "public_check_failed"
 # Every `error` a failed callback body can carry.
 FAILED_RUN_ERRORS = (
-    NO_RAW_RECORDINGS, ZERO_DISCOVERY_WITH_PRIOR_STORES, WOULD_REMOVE_EVERY_STORE,
-    BIOSIGIO_BELOW_FLOOR, SUBJECT_INFO_REFUSED, INDEX_REFUSED, MANIFEST_REFUSED,
-    INDEX_PUBLISH_CONFLICT, INDEX_PUBLISH_FAILED, INVALID_SCRATCH_SETTING,
+    NO_RAW_RECORDINGS,
+    ZERO_DISCOVERY_WITH_PRIOR_STORES,
+    WOULD_REMOVE_EVERY_STORE,
+    BIOSIGIO_BELOW_FLOOR,
+    SUBJECT_INFO_REFUSED,
+    INDEX_REFUSED,
+    MANIFEST_REFUSED,
+    INDEX_PUBLISH_CONFLICT,
+    INDEX_PUBLISH_FAILED,
+    INVALID_SCRATCH_SETTING,
+    DATASET_NOT_PUBLIC,
+    PUBLIC_CHECK_FAILED,
 )
 MANIFEST_FORMAT = "nemar-zarr-manifest"
 MANIFEST_FORMAT_VERSION = 1
@@ -417,9 +431,7 @@ def should_stream(primary_local: str, size_bytes: int) -> bool:
 STREAM_PEAK_BYTES = int(os.environ.get("ZARR_STREAM_PEAK_BYTES", str(4 * 1024**3)))
 # Hard floor for the admission ceiling: two streaming recordings. See
 # `usable_ram_bytes`.
-CEILING_FLOOR_BYTES = int(
-    os.environ.get("ZARR_CEILING_FLOOR_BYTES", str(2 * STREAM_PEAK_BYTES))
-)
+CEILING_FLOOR_BYTES = int(os.environ.get("ZARR_CEILING_FLOOR_BYTES", str(2 * STREAM_PEAK_BYTES)))
 
 # --- Per-worker memory ceiling (#1110) ---------------------------------------
 # Admission reserves a projected peak for each recording. Nothing enforced that
@@ -552,6 +564,8 @@ def log_memory_failure(primary: str, exc: BaseException) -> None:
         )
     except Exception:  # noqa: BLE001, S110 - see docstring
         pass
+
+
 # One-shot latch: a box where setrlimit is refused (a seccomp profile, an odd
 # container runtime) would otherwise run with NO containment and say nothing,
 # leaving everyone believing #1110 shipped when it silently did not.
@@ -782,6 +796,7 @@ def apply_worker_mem_limit(
                 flush=True,
             )
 
+
 # Multiplier from on-disk bytes to peak RAM on the in-memory path. ONE constant
 # for every format was the calibration error behind the 2026-08-22 OOMs: the
 # admission controller packed seven BrainVision recordings whose real cost was
@@ -852,6 +867,7 @@ def projection_factor_hint(primary_local: str, streaming: bool) -> str:
     knob = f"ZARR_{'STREAM' if streaming else 'INMEM'}_MEM_FACTOR_{ext.lstrip('.').upper()}"
     return f"; projected with the {ext} factor {table[ext]:g}x ({knob})"
 
+
 # Signal-Space Separation (ADR 0028) runs BEFORE conversion and costs its own peak:
 # it needs a fully preloaded float64 `Raw`, which is the anonymous memory RLIMIT_DATA
 # counts. The filtered copy then STREAMS, so conversion adds nothing to that peak.
@@ -914,7 +930,8 @@ def note_measurement(result: dict, projections: dict, measured: dict) -> str | N
     if rss > reserved:
         what = (
             f"{rss / 1024**3:.1f} GiB of anonymous memory"
-            if anon is not None else f"{rss / 1024**3:.1f} GiB"
+            if anon is not None
+            else f"{rss / 1024**3:.1f} GiB"
         )
         return (
             f"::warning::under-reserved {primary}: needed {what}, "
@@ -924,9 +941,7 @@ def note_measurement(result: dict, projections: dict, measured: dict) -> str | N
     return None
 
 
-def calibration_summary(
-    measured: dict, projections: dict, streamed: set[str]
-) -> list[dict]:
+def calibration_summary(measured: dict, projections: dict, streamed: set[str]) -> list[dict]:
     """Per-extension measured-vs-projected peak RAM, worst case first.
 
     This is the feedback loop that stops `INMEM_MEM_FACTOR_BY_EXT` being folklore:
@@ -969,9 +984,7 @@ def calibration_summary(
             "max_peak_projection_bytes": worst_proj,
         }
         if kind == "inmem":
-            row["suggested_factor"] = round(
-                inmem_factor_for(f"x{ext}") * worst_rss / worst_proj, 1
-            )
+            row["suggested_factor"] = round(inmem_factor_for(f"x{ext}") * worst_rss / worst_proj, 1)
         rows.append(row)
     return sorted(rows, key=lambda r: r["max_ratio"], reverse=True)
 
@@ -1147,7 +1160,9 @@ STORAGE_STATE_CODES = frozenset({"annex_object_missing"})
 
 
 def memory_failure_result(
-    primary: str, exc: BaseException, peak_rss: int | None = None,
+    primary: str,
+    exc: BaseException,
+    peak_rss: int | None = None,
     peak_anon: int | None = None,
 ) -> dict:
     """The `convert_one` result for a recording that ran out of memory mid-convert.
@@ -1274,10 +1289,10 @@ def failed_callback_body(
     convert on a biosigIO that cannot leave subject information out, which
     happens before any recording is attempted (or deferred). Every field is
     required and has no default, so a caller that leaves one out fails loudly
-    instead of reporting a zero it never measured. The one failed body that
-    does not come from here is the refusal of an invalid scratch setting at the
-    top of `main`: it runs before the repository is read, so it has none of
-    these numbers to report and reports none.
+    instead of reporting a zero it never measured. The failed bodies that do
+    not come from here are the two refusals at the top of `main` (an invalid
+    scratch setting, a dataset that is not public): they run before the
+    repository is read, so they have none of these numbers and report none.
 
     `deferred` maps each recording the scratch gate would not admit to the
     `last_error` the index carries for it. Those recordings are pending and
@@ -1331,9 +1346,8 @@ def failed_callback_body(
         # makes "2 of 43" sayable at all.
         "pending_count": len(pending_entries) + len(deferred),
         "discovered_count": len(discovered),
-        "not_attempted_count": len(deferred) + sum(
-            1 for e in pending_entries if e.get("reason") == "not_attempted"
-        ),
+        "not_attempted_count": len(deferred)
+        + sum(1 for e in pending_entries if e.get("reason") == "not_attempted"),
         "provenance_fetch_failed": provenance_fetch_failed,
         # The events file, on the failure path too (#1060). A refused index can
         # still have been preceded by a successful events.parquet upload, and an
@@ -1456,6 +1470,7 @@ def usable_ram_bytes(meminfo_path: str = "/proc/meminfo") -> int:
     A conservative fallback keeps the guard active off-Linux / in tests."""
     frac = float(os.environ.get("ZARR_MEM_HEADROOM_FRAC", "0.8"))
     total: int | None = None
+
     # MemAvailable, not MemTotal. The conversion node is SHARED -- other tenants,
     # other jobs, and the page cache backing this run's own scratch all live in the
     # same RAM -- so MemTotal describes a machine we do not have to ourselves and
@@ -1526,8 +1541,10 @@ def hardware_ceiling_bytes(meminfo_path: str = "/proc/meminfo") -> int:
                     return max(int(int(line.split()[1]) * 1024 * frac), CEILING_FLOOR_BYTES)
     except OSError:
         pass
-    return max(int(int(os.environ.get("ZARR_NODE_RAM_BYTES", str(32 * 1024**3))) * frac),
-               CEILING_FLOOR_BYTES)
+    return max(
+        int(int(os.environ.get("ZARR_NODE_RAM_BYTES", str(32 * 1024**3))) * frac),
+        CEILING_FLOOR_BYTES,
+    )
 
 
 def mem_available_bytes(meminfo_path: str = "/proc/meminfo") -> int | None:
@@ -1728,14 +1745,10 @@ def _scratch_setting_or_default(name: str, default: float, *, minimum: float) ->
         return default
 
 
-SCRATCH_STREAM_FACTOR = _scratch_setting_or_default(
-    "ZARR_SCRATCH_STREAM_FACTOR", 3.0, minimum=1.0
-)
+SCRATCH_STREAM_FACTOR = _scratch_setting_or_default("ZARR_SCRATCH_STREAM_FACTOR", 3.0, minimum=1.0)
 # In-memory path: the raw copy plus the store it writes. Those recordings are small
 # by construction (the streaming threshold is 256 MiB) or have no streaming reader.
-SCRATCH_INMEM_FACTOR = _scratch_setting_or_default(
-    "ZARR_SCRATCH_INMEM_FACTOR", 2.0, minimum=1.0
-)
+SCRATCH_INMEM_FACTOR = _scratch_setting_or_default("ZARR_SCRATCH_INMEM_FACTOR", 2.0, minimum=1.0)
 # Left unspoken for: other tenants share the volume and grow while a run lasts hours,
 # and `aws s3 cp` keeps partial files beside the chunks it is assembling.
 SCRATCH_HEADROOM_BYTES = int(
@@ -1815,9 +1828,7 @@ class ScratchGate:
     disk. It now fails closed: the last good budget stands, and with no good read
     yet the budget is zero so nothing is admitted. Warned once, not every round."""
 
-    def __init__(
-        self, run_root: str, headroom: int | None = None, usage=shutil.disk_usage
-    ) -> None:
+    def __init__(self, run_root: str, headroom: int | None = None, usage=shutil.disk_usage) -> None:
         self.run_root = run_root
         self.headroom = SCRATCH_HEADROOM_BYTES if headroom is None else headroom
         # The probe of the volume, injectable the way `live_admission_ceiling` takes
@@ -1851,8 +1862,7 @@ class ScratchGate:
                     else "admitting nothing until it can be read"
                 )
                 print(
-                    f"::warning::cannot read the scratch volume at {self.run_root} ({exc}); "
-                    f"{kept}",
+                    f"::warning::cannot read the scratch volume at {self.run_root} ({exc}); {kept}",
                     flush=True,
                 )
             return self._last_good if self._last_good is not None else 0
@@ -2026,9 +2036,7 @@ def redact_secrets(text: str) -> str:
     for pattern in _SECRET_PATTERNS:
         # A capture group means "keep the label, drop the value"; no group means
         # the whole match is the secret.
-        text = pattern.sub(
-            lambda m: (m.group(1) + _REDACTED) if m.groups() else _REDACTED, text
-        )
+        text = pattern.sub(lambda m: (m.group(1) + _REDACTED) if m.groups() else _REDACTED, text)
     return text
 
 
@@ -2283,6 +2291,7 @@ def bids_suffix_modality(path: str) -> str | None:
     suffix = stem.rsplit("_", 1)[-1].lower() if "_" in stem else ""
     return _SUFFIX_MODALITY.get(suffix)
 
+
 ANNEX_TARGET_RE = re.compile(r"\.git/annex/objects/[A-Za-z0-9]+/[A-Za-z0-9]+/([^/]+)/\1$")
 ANNEX_POINTER_CONTENT_RE = re.compile(r"^/annex/objects/(.+)$")
 
@@ -2297,9 +2306,7 @@ def in_excluded_tree(path: str) -> bool:
     bare substring -- `mycode/`, `derivatives_old/`, and a task label
     containing "code" must still be discoverable. Same shape as
     `emit_records.py`'s `derivatives`/`sourcedata` exclusion in this repo."""
-    return any(
-        path.startswith(f"{tree}/") or f"/{tree}/" in path for tree in EXCLUDED_TREES
-    )
+    return any(path.startswith(f"{tree}/") or f"/{tree}/" in path for tree in EXCLUDED_TREES)
 
 
 def source_tree_for(path: str) -> str:
@@ -2426,9 +2433,7 @@ def is_maxshield_fif(path: str) -> bool:
     try:
         import mne  # type: ignore[import-not-found]  # lazy: runtime-only dep
 
-        info = mne.io.read_raw_fif(
-            path, allow_maxshield="yes", preload=False, verbose="ERROR"
-        ).info
+        info = mne.io.read_raw_fif(path, allow_maxshield="yes", preload=False, verbose="ERROR").info
         return bool(info.get("maxshield"))
     except Exception as exc:  # reclassified as MaxShieldProbeFailed below
         if is_host_condition(exc):
@@ -2454,9 +2459,7 @@ def apply_sss(raw_path: str, calibration: str, cross_talk: str, out_path: str) -
     """
     import mne  # type: ignore[import-not-found]  # lazy: runtime-only dep
 
-    raw = mne.io.read_raw_fif(
-        raw_path, allow_maxshield="yes", preload=True, verbose="ERROR"
-    )
+    raw = mne.io.read_raw_fif(raw_path, allow_maxshield="yes", preload=True, verbose="ERROR")
     try:
         sss = mne.preprocessing.maxwell_filter(
             raw, calibration=calibration, cross_talk=cross_talk, verbose="ERROR"
@@ -2776,7 +2779,10 @@ def _ps_process_table() -> tuple[list[tuple[int, list[str]]], str | None]:
     is the whitespace split of the command line, so it is only as exact as that."""
     try:
         done = subprocess.run(
-            ["ps", "-ww", "-Ao", "pid=,args="], capture_output=True, text=True, timeout=30,
+            ["ps", "-ww", "-Ao", "pid=,args="],
+            capture_output=True,
+            text=True,
+            timeout=30,
             env={**os.environ, "COLUMNS": "100000"},
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -2854,8 +2860,11 @@ def _cmdline_argv(pid: int, proc_root: str | None) -> list[str] | None:
         return [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a]
     try:
         done = subprocess.run(
-            ["ps", "-ww", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
-            timeout=10, env={**os.environ, "COLUMNS": "100000"},
+            ["ps", "-ww", "-o", "args=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env={**os.environ, "COLUMNS": "100000"},
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -2939,8 +2948,7 @@ def kill_orphans_under(
     prefix = os.path.join(root, "")
     me = os.getpid()
     candidates = [
-        pid for pid, argv in table
-        if pid != me and any(arg.startswith(prefix) for arg in argv)
+        pid for pid, argv in table if pid != me and any(arg.startswith(prefix) for arg in argv)
     ]
     if _after_scan is not None:
         _after_scan()
@@ -2984,9 +2992,7 @@ def reclaim_after_pool_break(
     ``::warning::`` with the numbers, since the rebuilt pool is about to inherit it.
     ``volume`` is a callable returning ``(free, total)`` or None."""
     before = volume() if volume else None
-    orphans = kill_orphans_under(
-        tmp_root, proc_root, wait_seconds, send_signal=send_signal
-    )
+    orphans = kill_orphans_under(tmp_root, proc_root, wait_seconds, send_signal=send_signal)
     freed = leaked = 0
     errors: list[str] = []
     for primary in primaries:
@@ -3301,8 +3307,7 @@ def _decode_sidecar_text(raw: bytes, path: str) -> str:
     if encoding != "utf-8-sig" and path not in _NON_UTF8_WARNED:
         _NON_UTF8_WARNED.add(path)
         print(
-            f"::warning::{path} is not valid UTF-8 (BIDS requires it); "
-            f"read it as {encoding}",
+            f"::warning::{path} is not valid UTF-8 (BIDS requires it); read it as {encoding}",
             flush=True,
         )
     return text.replace("\r\n", "\n").replace("\r", "\n")
@@ -3385,12 +3390,7 @@ def power_line_frequency_for(
         # Finite only: Python's JSON parser accepts `Infinity`, `-Infinity`, `NaN`
         # and an overflowing `1e999`, and a non-finite value in the store root is
         # not JSON a strict reader can parse (#2192).
-        if (
-            isinstance(v, (int, float))
-            and not isinstance(v, bool)
-            and math.isfinite(v)
-            and v > 0
-        ):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0:
             plf = float(v)
     return plf
 
@@ -3451,7 +3451,8 @@ def channels_tsv_names(text: str) -> list[str] | None:
     never made.
     """
     rows = [
-        row for row in csv.reader(io.StringIO(text), delimiter="\t")
+        row
+        for row in csv.reader(io.StringIO(text), delimiter="\t")
         if any(cell.strip() for cell in row)
     ]
     if not rows:
@@ -3460,11 +3461,7 @@ def channels_tsv_names(text: str) -> list[str] | None:
     if "name" not in header:
         return None
     col = header.index("name")
-    return [
-        cols[col].strip()
-        for cols in rows[1:]
-        if len(cols) > col and cols[col].strip()
-    ]
+    return [cols[col].strip() for cols in rows[1:] if len(cols) > col and cols[col].strip()]
 
 
 # How many unmatched labels an index entry names. Enough to recognize the
@@ -3506,14 +3503,11 @@ def bound_units_report(report: dict) -> tuple[dict, dict[str, str]]:
     """
     out = {k: v for k, v in report.items() if k != BIOSIGIO_CASE_MATCH_KEY}
     raw = report.get(BIOSIGIO_CASE_MATCH_KEY)
-    matches = (
-        {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
-    )
+    matches = {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
     if matches:
         out["matched_case_only"] = len(matches)
         out["matched_case_only_examples"] = [
-            f"{name} -> {label}"
-            for name, label in list(matches.items())[:CASE_MATCH_EXAMPLES_MAX]
+            f"{name} -> {label}" for name, label in list(matches.items())[:CASE_MATCH_EXAMPLES_MAX]
         ]
     return out, matches
 
@@ -3573,15 +3567,15 @@ def sidecar_join_report(
     folded = {name.casefold() for name in sidecar_names}
     matched_by_case = set((matched_case_insensitive or {}).values())
     unmatched = [
-        label for label in store_labels
-        if label not in exact and label not in matched_by_case
+        label for label in store_labels if label not in exact and label not in matched_by_case
     ]
     report: SidecarJoinReport = {"unmatched_channels": len(unmatched)}
     if not unmatched:
         return report
     raw = [label for label in unmatched if renames.get(label) in exact]
     case_only = [
-        label for label in unmatched
+        label
+        for label in unmatched
         if label not in raw
         and (label.casefold() in folded or renames.get(label, "").casefold() in folded)
     ]
@@ -4211,11 +4205,9 @@ def _edf_declared_channel_count(path: str) -> int | None:
         _warn_unreadable_header(kind, path, f"{type(exc).__name__}: {exc}")
         return None
     if len(raw) < 16 * ns:
-        _warn_unreadable_header(
-            kind, path, f"the label block holds {len(raw)} of {16 * ns} bytes"
-        )
+        _warn_unreadable_header(kind, path, f"the label block holds {len(raw)} of {16 * ns} bytes")
         return None
-    labels = [_edf_field(raw[i * 16:(i + 1) * 16]) for i in range(ns)]
+    labels = [_edf_field(raw[i * 16 : (i + 1) * 16]) for i in range(ns)]
     return sum(1 for label in labels if label not in EDF_ANNOTATION_LABELS)
 
 
@@ -4381,7 +4373,8 @@ def _eeglab_declared_channel_count(path: str) -> int | None:
     # `in_file` the store itself contradicts. None leaves channels.tsv alone.
     if rows != count:
         _warn_unreadable_header(
-            "EEGLAB", path,
+            "EEGLAB",
+            path,
             f"nbchan {count} disagrees with the {rows}-row data matrix biosigIO serves",
         )
         return None
@@ -4429,7 +4422,16 @@ def _h5_eeglab_header(path: str) -> dict[str, Any]:
 # (MathWorks, "MAT-File Format", tables 1-2 and 1-3).
 _MI_INT8, _MI_INT32, _MI_UINT32, _MI_MATRIX, _MI_COMPRESSED = 1, 5, 6, 14, 15
 _MI_NUMERIC = {
-    1: "b", 2: "B", 3: "h", 4: "H", 5: "i", 6: "I", 7: "f", 9: "d", 12: "q", 13: "Q",
+    1: "b",
+    2: "B",
+    3: "h",
+    4: "H",
+    5: "i",
+    6: "I",
+    7: "f",
+    9: "d",
+    12: "q",
+    13: "Q",
 }
 _MX_STRUCT, _MX_CHAR = 2, 4
 _MX_NUMERIC = frozenset(range(6, 16))  # double, single, int8 ... uint64
@@ -4607,7 +4609,7 @@ def _mat5_struct_fields(src: _MatStream, end: str) -> dict[str, Any]:
     if name_len <= 0:
         return {}
     names = [
-        raw_names[i:i + name_len].split(b"\x00", 1)[0].decode("latin-1")
+        raw_names[i : i + name_len].split(b"\x00", 1)[0].decode("latin-1")
         for i in range(0, len(raw_names), name_len)
     ]
     out: dict[str, Any] = {}
@@ -4748,7 +4750,9 @@ def affected_primaries(
         return {p for p in here if filename_stem(p) == stem}
     if is_events_tsv(changed_path):
         ev_stem = filename_stem(changed_path)  # `sub-01_task-x_events`
-        ev_base = ev_stem[: -len("_events")] if ev_stem.endswith("_events") else entities_base(ev_stem)
+        ev_base = (
+            ev_stem[: -len("_events")] if ev_stem.endswith("_events") else entities_base(ev_stem)
+        )
         ev_base = _strip_split(ev_base)
         return {p for p in here if _strip_split(entities_base(filename_stem(p))) == ev_base}
     return set()
@@ -4805,9 +4809,7 @@ def compute_worklist(
     converts every primary at HEAD.
     """
     head_set = set(head_files)
-    all_primaries, member_to_head, heads, dirrec_dirs, bti_dirs = _buildable_primaries(
-        head_files
-    )
+    all_primaries, member_to_head, heads, dirrec_dirs, bti_dirs = _buildable_primaries(head_files)
     # Keyed on ALL buildable primaries, not just the file heads. A directory
     # recording sits in the same parent directory as its sidecars -- CTF
     # `sub-01/meg/..._meg.ds` next to `sub-01/meg/..._events.tsv` -- so omitting
@@ -4883,9 +4885,7 @@ def compute_worklist(
     # (rebuild its head); otherwise the whole recording is gone -> drop the store,
     # which was keyed at the group's head (lowest split index seen for the group).
     for gkey, deleted in deleted_split_groups.items():
-        head_here = next(
-            (h for h in heads if is_split_fif(h) and split_group_key(h) == gkey), None
-        )
+        head_here = next((h for h in heads if is_split_fif(h) and split_group_key(h) == gkey), None)
         # All entries are split FIFs, so split_index is never None here (-1 is an
         # unreachable fallback that only quiets the type checker).
         old_lowest = min(deleted, key=lambda x: (split_index(x) or 0, x))
@@ -5080,7 +5080,9 @@ def _pending_reason(value: object) -> PendingReason:
     fail `validate_document` at the very END of a run, after every recording had
     already been converted, and refuse to publish the whole index over it.
     """
-    return value if value in ("infra_failure", "memory_budget", "not_attempted") else "infra_failure"  # type: ignore[return-value]
+    return (
+        value if value in ("infra_failure", "memory_budget", "not_attempted") else "infra_failure"
+    )  # type: ignore[return-value]
 
 
 def _pending_entry(
@@ -5177,8 +5179,10 @@ def index_currency_problem(
     if index.get("biosigio_version") != biosigio_version:
         return "the index was built with a different biosigIO"
     if row_fetch_failed:
-        return None if provenance_unknown_ok else (
-            "the catalog could not be read to compare provenance"
+        return (
+            None
+            if provenance_unknown_ok
+            else ("the catalog could not be read to compare provenance")
         )
     current = index_provenance(dataset_row)
     if any(index.get(k) != v for k, v in current.items()):
@@ -5256,9 +5260,7 @@ def _entry_for_path(doc: dict | None, section: str, path: str) -> dict | None:
     entries = (doc or {}).get(section)
     if not isinstance(entries, list):
         return None
-    return next(
-        (e for e in entries if isinstance(e, dict) and e.get("path") == path), None
-    )
+    return next((e for e in entries if isinstance(e, dict) and e.get("path") == path), None)
 
 
 _DEFERRED_PREFIX = "deferred:"
@@ -5404,11 +5406,7 @@ def merge_index(
             # stale failure entry for it would otherwise persist in
             # index.json indefinitely -- showing users a failure for a file
             # we deliberately no longer serve at all.
-            if (
-                isinstance(f, dict)
-                and f.get("path")
-                and not is_excluded_from_discovery(f["path"])
-            ):
+            if isinstance(f, dict) and f.get("path") and not is_excluded_from_discovery(f["path"]):
                 fails[f["path"]] = f
     converted_paths = {e["path"] for e in converted if e.get("path")}
     removed_set = set(removed_store_rels)
@@ -5506,8 +5504,7 @@ def merge_index(
         dropped_non_raw = sorted(
             (str(e.get("path") or ""), excluded_reason(str(e.get("path") or "")))
             for e in stores.values()
-            if e.get("path") not in wanted
-            and is_excluded_from_discovery(str(e.get("path") or ""))
+            if e.get("path") not in wanted and is_excluded_from_discovery(str(e.get("path") or ""))
         )
         for path, reason in dropped_non_raw:
             print(
@@ -5535,9 +5532,7 @@ def merge_index(
         if e["reason"] == "not_attempted" or e["attempts"] < PENDING_MAX_ATTEMPTS:
             continue
         del pends[p]
-        fails[p] = _failure_entry(
-            p, "retry_exhausted", e.get("last_error"), e["attempts"]
-        )
+        fails[p] = _failure_entry(p, "retry_exhausted", e.get("last_error"), e["attempts"])
 
     ordered = [_normalize_store_entry(stores[k]) for k in sorted(stores)]
     ordered_fails = [fails[k] for k in sorted(fails)]
@@ -5592,9 +5587,7 @@ def merge_index(
         # and there is no failure to list. Absent otherwise, which is what lets a
         # zero-store index that does list failures read differently.
         **(
-            {"empty_reason": NO_RAW_RECORDINGS}
-            if discovered is not None and not discovered
-            else {}
+            {"empty_reason": NO_RAW_RECORDINGS} if discovered is not None and not discovered else {}
         ),
     }
 
@@ -5631,12 +5624,8 @@ def deferral_leaves_index_as_is(
         for e in live_index.get("pending") or []
         if isinstance(e, dict) and isinstance(e.get("path"), str)
     }
-    stores = {
-        e.get("path") for e in live_index.get("stores") or [] if isinstance(e, dict)
-    }
-    failures = {
-        e.get("path") for e in live_index.get("failures") or [] if isinstance(e, dict)
-    }
+    stores = {e.get("path") for e in live_index.get("stores") or [] if isinstance(e, dict)}
+    failures = {e.get("path") for e in live_index.get("failures") or [] if isinstance(e, dict)}
     for path in deferred:
         entry = pending.get(path)
         if entry is not None:
@@ -5679,12 +5668,11 @@ def deferred_unchanged_callback(
     recording-stats sweep; the webhook has no status that says "nothing changed",
     and adding one is a backend change that does not belong in this converter."""
     pending = [
-        e for e in live_index.get("pending") or []
+        e
+        for e in live_index.get("pending") or []
         if isinstance(e, dict) and isinstance(e.get("path"), str)
     ]
-    failures = [
-        e for e in live_index.get("failures") or [] if isinstance(e, dict)
-    ]
+    failures = [e for e in live_index.get("failures") or [] if isinstance(e, dict)]
     deferred_paths = set(deferred)
     deferred_pending = sum(1 for e in pending if e["path"] in deferred_paths)
     errors = live_index.get("errors")
@@ -5784,8 +5772,7 @@ def kept_manifest_seed(bucket: str, dataset_id: str, kept: set[str], read=None) 
         return {"stores": []}
     return {
         "stores": [
-            e for e in live.get("stores") or []
-            if isinstance(e, dict) and e.get("zarr") in kept
+            e for e in live.get("stores") or [] if isinstance(e, dict) and e.get("zarr") in kept
         ]
     }
 
@@ -5983,9 +5970,7 @@ class PriorEventRows:
         self._pa = pa
         self._file = pq.ParquetFile(path)
         self.extras = {
-            name
-            for name in self._file.schema_arrow.names
-            if name not in EVENTS_FIXED_COLUMNS
+            name for name in self._file.schema_arrow.names if name not in EVENTS_FIXED_COLUMNS
         }
         self._by_rel: dict[str, list[int]] = {}
         for i in range(self._file.num_row_groups):
@@ -6065,10 +6050,7 @@ def events_table_from_columns(pa, schema, columns: dict[str, list]):
     schema, and a client must not have to ask which stores contributed which
     columns."""
     n = len(columns.get("store_path", ()))
-    arrays = [
-        pa.array(columns.get(field.name, [None] * n), type=field.type)
-        for field in schema
-    ]
+    arrays = [pa.array(columns.get(field.name, [None] * n), type=field.type) for field in schema]
     return pa.Table.from_arrays(arrays, schema=schema)
 
 
@@ -6198,7 +6180,16 @@ def _name_status_pairs(fields: list[str]) -> list[tuple[str, str]]:
 def git_diff_name_status(repo_dir: str, base: str, head: str) -> list[tuple[str, str]]:
     return _name_status_pairs(
         _run_z(
-            ["git", "-C", repo_dir, "diff", "--no-renames", "--name-status", "-z", f"{base}..{head}"]
+            [
+                "git",
+                "-C",
+                repo_dir,
+                "diff",
+                "--no-renames",
+                "--name-status",
+                "-z",
+                f"{base}..{head}",
+            ]
         )
     )
 
@@ -6295,9 +6286,7 @@ def _aws_env() -> dict:
     return env
 
 
-def _aws(
-    cmd: list[str], *, timeout: int = _AWS_OP_TIMEOUT, retries: int = _AWS_RETRIES
-) -> None:
+def _aws(cmd: list[str], *, timeout: int = _AWS_OP_TIMEOUT, retries: int = _AWS_RETRIES) -> None:
     """Run an aws CLI command with a wall-clock timeout + backoff retry.
 
     A transfer that errors (throttle, multipart race) OR wedges past ``timeout``
@@ -6329,12 +6318,25 @@ def _s3_prefix_empty(bucket: str, prefix: str) -> bool:
     try:
         res = subprocess.run(
             [
-                "aws", "s3api", "list-objects-v2", "--bucket", bucket,
-                "--prefix", prefix, "--max-items", "1",
-                "--query", "Contents[0].Key", "--output", "text",
+                "aws",
+                "s3api",
+                "list-objects-v2",
+                "--bucket",
+                bucket,
+                "--prefix",
+                prefix,
+                "--max-items",
+                "1",
+                "--query",
+                "Contents[0].Key",
+                "--output",
+                "text",
                 *_AWS_TIMEOUTS,
             ],
-            capture_output=True, text=True, timeout=_AWS_OP_TIMEOUT, env=_aws_env(),
+            capture_output=True,
+            text=True,
+            timeout=_AWS_OP_TIMEOUT,
+            env=_aws_env(),
         )
     except (subprocess.SubprocessError, OSError):
         return False
@@ -6373,12 +6375,25 @@ def _s3_child_prefixes(url: str) -> list[str]:
     bucket, _, prefix = rest.partition("/")
     res = subprocess.run(
         [
-            "aws", "s3api", "list-objects-v2", "--bucket", bucket,
-            "--prefix", prefix, "--delimiter", "/",
-            "--query", "CommonPrefixes[].Prefix", "--output", "text",
+            "aws",
+            "s3api",
+            "list-objects-v2",
+            "--bucket",
+            bucket,
+            "--prefix",
+            prefix,
+            "--delimiter",
+            "/",
+            "--query",
+            "CommonPrefixes[].Prefix",
+            "--output",
+            "text",
             *_AWS_TIMEOUTS,
         ],
-        capture_output=True, text=True, timeout=_AWS_OP_TIMEOUT, env=_aws_env(),
+        capture_output=True,
+        text=True,
+        timeout=_AWS_OP_TIMEOUT,
+        env=_aws_env(),
         check=False,  # the return code is inspected below rather than raised on
     )
     if res.returncode != 0:
@@ -6424,9 +6439,7 @@ def _rm_recursive(url: str, keep: tuple[str, ...] = ()) -> None:
             flush=True,
         )
         children = []
-    children = [
-        c for c in children if not any(c.startswith(url + k) for k in keep)
-    ]
+    children = [c for c in children if not any(c.startswith(url + k) for k in keep)]
     if children:
         print(f"[zarr] deleting {url} across {len(children)} shard(s)", flush=True)
         errors: list[BaseException] = []
@@ -6453,7 +6466,12 @@ def _rm_recursive(url: str, keep: tuple[str, ...] = ()) -> None:
     # shards have done the bulk.
     _aws(
         [
-            "aws", "s3", "rm", url, "--recursive", "--only-show-errors",
+            "aws",
+            "s3",
+            "rm",
+            url,
+            "--recursive",
+            "--only-show-errors",
             *[arg for k in keep for arg in ("--exclude", f"{k}*")],
         ],
         timeout=_AWS_RM_TIMEOUT,
@@ -6527,10 +6545,7 @@ def recording_size_info(
     else:
         d = os.path.dirname(primary_path)
         stem = filename_stem(primary_path)
-        siblings = [
-            p for p in head_files
-            if os.path.dirname(p) == d and filename_stem(p) == stem
-        ]
+        siblings = [p for p in head_files if os.path.dirname(p) == d and filename_stem(p) == stem]
         members = list(
             dict.fromkeys([primary_path, *siblings, *split_members_for(primary_path, head_files)])
         )
@@ -6591,9 +6606,7 @@ def download_blob(src: str, dst: str, expected_size: int | None) -> None:
                 raise RuntimeError(f"aws s3 cp exited {res.returncode}: {stderr}")
             got = os.path.getsize(tmp)
             if expected_size is not None and got != expected_size:
-                raise S3SizeMismatch(
-                    f"truncated download: got {got} of {expected_size} bytes"
-                )
+                raise S3SizeMismatch(f"truncated download: got {got} of {expected_size} bytes")
             os.replace(tmp, dst)
             return
         except Exception as exc:  # any failure -> drop temp + retry (a 404 re-raises)
@@ -6725,30 +6738,39 @@ def annex_chunk_key(key: str, chunk_size: int, number: int) -> str:
     return f"{fields}-S{chunk_size}-C{number}--{name}"
 
 
-def _list_annex_chunks(bucket: str, dataset_id: str, key: str) -> dict[int, dict[int, int]]:
+def _list_annex_chunks(bucket: str, storage_root: str, key: str) -> dict[int, dict[int, int]]:
     """Every chunked copy of `key` in the bucket, as ``{chunk_size: {chunk_number:
     stored_bytes}}``; ``{}`` when there is none.
 
-    One LIST of ``<id>/objects/<fields>-S``: it can also return chunks of other
+    One LIST of ``<storage root>objects/<fields>-S``: it can also return chunks of other
     keys with the same backend and size, which the exact-name match drops. A
     failed listing RAISES (after retries) rather than returning ``{}``: an
     empty answer means "not stored", and an error is not that answer."""
     fields, _, name = key.partition("--")
-    prefix = f"{dataset_id}/objects/{fields}-S"
-    pattern = re.compile(
-        rf"{re.escape(prefix)}(\d+)-C(\d+)--{re.escape(name)}"
-    )
+    prefix = f"{storage_root}objects/{fields}-S"
+    pattern = re.compile(rf"{re.escape(prefix)}(\d+)-C(\d+)--{re.escape(name)}")
     last = ""
     for attempt in range(1, _AWS_RETRIES + 1):
         try:
             res = subprocess.run(
                 [
-                    "aws", "s3api", "list-objects-v2", "--bucket", bucket,
-                    "--prefix", prefix,
-                    "--query", "Contents[].[Key,Size]", "--output", "json",
+                    "aws",
+                    "s3api",
+                    "list-objects-v2",
+                    "--bucket",
+                    bucket,
+                    "--prefix",
+                    prefix,
+                    "--query",
+                    "Contents[].[Key,Size]",
+                    "--output",
+                    "json",
                     *_AWS_TIMEOUTS,
                 ],
-                capture_output=True, text=True, timeout=_AWS_OP_TIMEOUT, env=_aws_env(),
+                capture_output=True,
+                text=True,
+                timeout=_AWS_OP_TIMEOUT,
+                env=_aws_env(),
                 check=False,  # the return code is inspected below
             )
         except subprocess.TimeoutExpired as exc:
@@ -6849,10 +6871,10 @@ def _download_chunks(base: str, key: str, size: int, chunk_size: int, dst: str) 
                     os.remove(path)
 
 
-def fetch_annex_object(bucket: str, dataset_id: str, key: str, dst: str) -> None:
-    """Download annex `key` of `dataset_id` to `dst`, plain or chunked.
+def fetch_annex_object(bucket: str, storage_root: str, key: str, dst: str) -> None:
+    """Download annex `key`, stored under `storage_root`, to `dst`, plain or chunked.
 
-    The plain object ``s3://<bucket>/<id>/objects/<key>`` is tried first, so a
+    The plain object ``s3://<bucket>/<storage root>objects/<key>`` is tried first, so a
     dataset stored without chunking costs exactly what it did before: one
     request. Only when that answers 404 is a chunked copy looked for: with the
     dataset's cached chunk size directly, otherwise (or when chunk 1 is not
@@ -6861,7 +6883,7 @@ def fetch_annex_object(bucket: str, dataset_id: str, key: str, dst: str) -> None
 
     Raises `AnnexObjectMissing` (typed, not retried) when the bucket definitely
     holds no complete copy; any other failure propagates as-is."""
-    base = f"s3://{bucket}/{dataset_id}/objects/"
+    base = f"s3://{bucket}/{storage_root}objects/"
     size = annex_key_size(key)
     try:
         download_blob(base + key, dst, size)
@@ -6871,7 +6893,7 @@ def fetch_annex_object(bucket: str, dataset_id: str, key: str, dst: str) -> None
             # Without a declared size the chunk names cannot be derived, so the
             # plain object was the only place this content could be.
             raise AnnexObjectMissing(key, f"no object at the plain key ({exc})") from exc
-    cache = (bucket, dataset_id)
+    cache = (bucket, storage_root)
     cached = _ANNEX_CHUNK_SIZE.get(cache)
     if cached is not None:
         try:
@@ -6892,7 +6914,7 @@ def fetch_annex_object(bucket: str, dataset_id: str, key: str, dst: str) -> None
             # was merely short is fetched again below.
             pass
     chunk_size, problem = _complete_chunk_size(
-        _list_annex_chunks(bucket, dataset_id, key), size, cached
+        _list_annex_chunks(bucket, storage_root, key), size, cached
     )
     if chunk_size is None:
         raise AnnexObjectMissing(key, problem)
@@ -6978,11 +7000,24 @@ def read_index_with_etag(bucket: str, dataset_id: str) -> tuple[dict | None, str
     try:
         res = subprocess.run(
             [
-                "aws", "s3api", "get-object", "--bucket", bucket,
-                "--key", f"{dataset_id}/zarr/index.json", tmp_path,
-                "--query", "ETag", "--output", "text", *_AWS_TIMEOUTS,
+                "aws",
+                "s3api",
+                "get-object",
+                "--bucket",
+                bucket,
+                "--key",
+                f"{dataset_id}/zarr/index.json",
+                tmp_path,
+                "--query",
+                "ETag",
+                "--output",
+                "text",
+                *_AWS_TIMEOUTS,
             ],
-            capture_output=True, text=True, timeout=_AWS_OP_TIMEOUT, env=_aws_env(),
+            capture_output=True,
+            text=True,
+            timeout=_AWS_OP_TIMEOUT,
+            env=_aws_env(),
             check=False,  # the return code IS the answer: absent vs failed
         )
         if res.returncode != 0:
@@ -7036,13 +7071,26 @@ def write_index(bucket: str, dataset_id: str, index: dict, *, if_match: str | No
     try:
         res = subprocess.run(
             [
-                "aws", "s3api", "put-object", "--bucket", bucket,
-                "--key", f"{dataset_id}/zarr/index.json", "--body", tmp_path,
-                "--content-type", "application/json",
-                "--cache-control", "public, max-age=60",
-                *condition, *_AWS_TIMEOUTS,
+                "aws",
+                "s3api",
+                "put-object",
+                "--bucket",
+                bucket,
+                "--key",
+                f"{dataset_id}/zarr/index.json",
+                "--body",
+                tmp_path,
+                "--content-type",
+                "application/json",
+                "--cache-control",
+                "public, max-age=60",
+                *condition,
+                *_AWS_TIMEOUTS,
             ],
-            capture_output=True, text=True, timeout=_AWS_OP_TIMEOUT, env=_aws_env(),
+            capture_output=True,
+            text=True,
+            timeout=_AWS_OP_TIMEOUT,
+            env=_aws_env(),
             check=False,  # a 412 is a verdict to report, not an exception to raise
         )
     finally:
@@ -7190,8 +7238,7 @@ def publish_events_parquet(
         aws_cp(
             local,
             f"s3://{bucket}/{dataset_id}/zarr/{EVENTS_PARQUET_NAME}",
-            extra=["--content-type", EVENTS_CONTENT_TYPE,
-                   "--cache-control", "public, max-age=60"],
+            extra=["--content-type", EVENTS_CONTENT_TYPE, "--cache-control", "public, max-age=60"],
         )
         missing = [rel for rel in carried if prior is None or rel not in prior]
         if missing:
@@ -7233,7 +7280,7 @@ def publish_events_parquet(
 
 
 def _fetch_blob(
-    repo_dir: str, bucket: str, dataset_id: str, path: str, head: str, local: str
+    repo_dir: str, bucket: str, storage_root: str, path: str, head: str, local: str
 ) -> tuple[bool, str | None]:
     """Materialize one tracked path to `local`. Returns (found, annex_key).
 
@@ -7253,7 +7300,7 @@ def _fetch_blob(
         key = parse_annex_key(blob.decode("utf-8", "replace"))
     os.makedirs(os.path.dirname(local) or ".", exist_ok=True)
     if key:
-        fetch_annex_object(bucket, dataset_id, key, local)
+        fetch_annex_object(bucket, storage_root, key, local)
     else:
         with open(local, "wb") as fh:
             fh.write(blob)
@@ -7263,7 +7310,7 @@ def _fetch_blob(
 def _materialize_dir_members(
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     dir_path: str,
     inner: list[str],
     head_files: set[str],
@@ -7286,7 +7333,9 @@ def _materialize_dir_members(
         raise RuntimeError(f"{kind} recording {dir_path!r} has no files at ls-tree {head[:8]}")
     for path in inner:
         rel = path[len(dir_path) + 1 :]  # path relative to the recording dir
-        found, _ = _fetch_blob(repo_dir, bucket, dataset_id, path, head, os.path.join(local_dir, rel))
+        found, _ = _fetch_blob(
+            repo_dir, bucket, storage_root, path, head, os.path.join(local_dir, rel)
+        )
         if not found:
             # Every inner file came from `ls-tree head`; a missing one means a real
             # tree/pack desync. The recording is read as a whole, and we cannot tell
@@ -7301,11 +7350,14 @@ def _materialize_dir_members(
     events_local = None
     if events_path in head_files:
         events_local = os.path.join(work_dir, os.path.basename(events_path))
-        found, _ = _fetch_blob(repo_dir, bucket, dataset_id, events_path, head, events_local)
+        found, _ = _fetch_blob(repo_dir, bucket, storage_root, events_path, head, events_local)
         if not found:
             # Sidecar tracked at HEAD but unfetchable -> don't claim a phantom path
             # (downstream would silently embed no events); warn and drop it.
-            print(f"::warning::{kind} events {events_path!r} absent from ls-tree {head[:8]}; skipping", flush=True)
+            print(
+                f"::warning::{kind} events {events_path!r} absent from ls-tree {head[:8]}; skipping",
+                flush=True,
+            )
             events_local = None
     return local_dir, events_local, None
 
@@ -7313,7 +7365,7 @@ def _materialize_dir_members(
 def _materialize_dir_recording(
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     dir_path: str,
     head_files: set[str],
     head: str,
@@ -7324,14 +7376,14 @@ def _materialize_dir_recording(
     inner = sorted(p for p in head_files if dir_recording_of(p) == dir_path)
     kind = "MEF3" if is_mefd(dir_path) else "CTF"
     return _materialize_dir_members(
-        repo_dir, bucket, dataset_id, dir_path, inner, head_files, head, work_dir, kind
+        repo_dir, bucket, storage_root, dir_path, inner, head_files, head, work_dir, kind
     )
 
 
 def _materialize_bti(
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     bti_dir: str,
     head_files: set[str],
     head: str,
@@ -7354,20 +7406,23 @@ def _materialize_bti(
             flush=True,
         )
     return _materialize_dir_members(
-        repo_dir, bucket, dataset_id, bti_dir, inner, head_files, head, work_dir, "4D/BTi"
+        repo_dir, bucket, storage_root, bti_dir, inner, head_files, head, work_dir, "4D/BTi"
     )
 
 
 def materialize_recording(
     repo_dir: str,
     bucket: str,
-    dataset_id: str,
+    storage_root: str,
     primary_path: str,
     head_files: set[str],
     head: str,
     work_dir: str,
 ) -> tuple[str, str | None, str | None]:
     """Reconstruct a recording's file set into `work_dir`.
+
+    `storage_root` is where the dataset is stored, `<id>/` or `prepublish/<id>/`
+    with its trailing slash; the caller says which, and nothing here guesses it.
 
     Downloads the primary + every same-stem companion (annex content via
     authenticated `aws s3 cp`, in-git blobs written directly) and the BIDS
@@ -7377,17 +7432,17 @@ def materialize_recording(
     primary_annex_key|None).
     """
     if is_dir_recording(primary_path):
-        return _materialize_dir_recording(repo_dir, bucket, dataset_id, primary_path, head_files, head, work_dir)
+        return _materialize_dir_recording(
+            repo_dir, bucket, storage_root, primary_path, head_files, head, work_dir
+        )
     if is_bti_dir(primary_path):
-        return _materialize_bti(repo_dir, bucket, dataset_id, primary_path, head_files, head, work_dir)
+        return _materialize_bti(
+            repo_dir, bucket, storage_root, primary_path, head_files, head, work_dir
+        )
 
     d = os.path.dirname(primary_path)
     stem = filename_stem(primary_path)
-    siblings = [
-        p
-        for p in head_files
-        if os.path.dirname(p) == d and filename_stem(p) == stem
-    ]
+    siblings = [p for p in head_files if os.path.dirname(p) == d and filename_stem(p) == stem]
     # For a split FIF, pull every split in the group (read_raw_fif(split-01) follows
     # the chain on disk; without split-02.. present the head read raises). Their
     # basenames are distinct, so they land beside the head under their BIDS names
@@ -7402,7 +7457,7 @@ def materialize_recording(
     events_fetched = False
     for path in wanted:
         local = os.path.join(work_dir, os.path.basename(path))
-        found, key = _fetch_blob(repo_dir, bucket, dataset_id, path, head, local)
+        found, key = _fetch_blob(repo_dir, bucket, storage_root, path, head, local)
         if not found:
             if path == primary_path:
                 raise RuntimeError(
@@ -7464,9 +7519,7 @@ def store_metadata(store_path: str) -> dict:
             ga = dict(root[gname].attrs)
             channels = ga.get("channels")
             if isinstance(channels, list):
-                labels.extend(
-                    str(ch.get("label", "")) for ch in channels if isinstance(ch, dict)
-                )
+                labels.extend(str(ch.get("label", "")) for ch in channels if isinstance(ch, dict))
             rate = ga.get("rate")
             nsamp = ga.get("n_samples")
             mod = ga.get("modality")
@@ -7594,9 +7647,7 @@ def local_recording_files(primary_path: str, head_files: set[str]) -> list[str]:
     else:
         d = os.path.dirname(primary_path)
         stem = filename_stem(primary_path)
-        siblings = [
-            p for p in head_files if os.path.dirname(p) == d and filename_stem(p) == stem
-        ]
+        siblings = [p for p in head_files if os.path.dirname(p) == d and filename_stem(p) == stem]
         wanted = [primary_path, *siblings, *split_members_for(primary_path, head_files)]
     if events_path in head_files:
         wanted.append(events_path)
@@ -7745,7 +7796,9 @@ def _fdt_safe_rel(value: object, ext: str, where: str) -> str:
         or "\\" in value
         or "\0" in value
     ):
-        raise FdtDeclarationFileError(f"{where} must be a repository-relative {ext} path, got {value!r}")
+        raise FdtDeclarationFileError(
+            f"{where} must be a repository-relative {ext} path, got {value!r}"
+        )
     return value
 
 
@@ -7776,7 +7829,9 @@ def load_fdt_declarations(
         or not isinstance(doc.get("datasets"), dict)
         or set(doc) - {"description", "datasets"}
     ):
-        raise FdtDeclarationFileError(f"{path}: expected an object with 'description' and a 'datasets' object")
+        raise FdtDeclarationFileError(
+            f"{path}: expected an object with 'description' and a 'datasets' object"
+        )
     out: dict[str, dict[str, FdtDeclaration]] = {}
     for dataset_id, ds in doc["datasets"].items():
         if not _FDT_DATASET_ID_RE.fullmatch(dataset_id):
@@ -7785,9 +7840,13 @@ def load_fdt_declarations(
             raise FdtDeclarationFileError(f"{path}: {dataset_id} needs a 'recordings' object")
         unknown = set(ds) - _FDT_DATASET_KEYS
         if unknown:
-            raise FdtDeclarationFileError(f"{path}: {dataset_id} has unknown key(s) {sorted(unknown)}")
+            raise FdtDeclarationFileError(
+                f"{path}: {dataset_id} has unknown key(s) {sorted(unknown)}"
+            )
         if not isinstance(ds.get("reviewed"), str) or not ds["reviewed"]:
-            raise FdtDeclarationFileError(f"{path}: {dataset_id} must record when it was 'reviewed'")
+            raise FdtDeclarationFileError(
+                f"{path}: {dataset_id} must record when it was 'reviewed'"
+            )
         recs: dict[str, FdtDeclaration] = {}
         claimed: dict[str, str] = {}
         pinned_keys: dict[str, str] = {}
@@ -7795,7 +7854,9 @@ def load_fdt_declarations(
             where = f"{path}: {dataset_id} {set_path!r}"
             _fdt_safe_rel(set_path, ".set", where)
             if is_excluded_from_discovery(set_path):
-                raise FdtDeclarationFileError(f"{where}: only a raw recording can be declared (ADR 0027)")
+                raise FdtDeclarationFileError(
+                    f"{where}: only a raw recording can be declared (ADR 0027)"
+                )
             if not isinstance(entry, dict):
                 raise FdtDeclarationFileError(f"{where}: expected an object")
             unknown = set(entry) - _FDT_RECORDING_KEYS
@@ -7806,17 +7867,25 @@ def load_fdt_declarations(
                 )
             fdt = _fdt_safe_rel(entry["fdt"], ".fdt", f"{where} fdt")
             if fdt in claimed:
-                raise FdtDeclarationFileError(f"{where}: {fdt!r} is already declared for {claimed[fdt]!r}")
+                raise FdtDeclarationFileError(
+                    f"{where}: {fdt!r} is already declared for {claimed[fdt]!r}"
+                )
             claimed[fdt] = set_path
             fdt_bytes = _fdt_positive_int(entry["fdt_bytes"], f"{where} fdt_bytes")
             key = entry["annex_key"]
             m = _FDT_ANNEX_KEY_RE.fullmatch(key) if isinstance(key, str) else None
             if m is None:
-                raise FdtDeclarationFileError(f"{where}: annex_key must be a SHA256E git-annex key, got {key!r}")
+                raise FdtDeclarationFileError(
+                    f"{where}: annex_key must be a SHA256E git-annex key, got {key!r}"
+                )
             if int(m[1]) != fdt_bytes:
-                raise FdtDeclarationFileError(f"{where}: annex_key size {m[1]} != fdt_bytes {fdt_bytes}")
+                raise FdtDeclarationFileError(
+                    f"{where}: annex_key size {m[1]} != fdt_bytes {fdt_bytes}"
+                )
             if key in pinned_keys:
-                raise FdtDeclarationFileError(f"{where}: {key} is already declared for {pinned_keys[key]!r}")
+                raise FdtDeclarationFileError(
+                    f"{where}: {key} is already declared for {pinned_keys[key]!r}"
+                )
             pinned_keys[key] = set_path
             decl: FdtDeclaration = {
                 "fdt": fdt,
@@ -7867,7 +7936,13 @@ def eeglab_fdt_layout(set_local: str) -> tuple[int, int, int] | None:
     try:
         mat = loadmat(set_local, squeeze_me=True, struct_as_record=False)
     except (
-        MatReadError, ValueError, OSError, TypeError, EOFError, struct.error, zlib.error,
+        MatReadError,
+        ValueError,
+        OSError,
+        TypeError,
+        EOFError,
+        struct.error,
+        zlib.error,
     ) as exc:
         if is_host_condition(exc):
             raise
@@ -7906,18 +7981,18 @@ def stage_declared_fdt(
     head: str,
     local: bool,
     bucket: str | None = None,
-    dataset_id: str | None = None,
+    storage_root: str | None = None,
 ) -> str:
     """Put the declared `.fdt` beside the `.set` under the sibling name the
     EEGLAB reader looks for first (``<set stem>.fdt``) and return the `.set` path
     the converter should read. Refuses (``FdtDeclarationRefused``) instead of
     guessing whenever the declaration and the data disagree.
 
-    ``bucket`` and ``dataset_id`` name where the remote path fetches the `.fdt`
+    ``bucket`` and ``storage_root`` name where the remote path fetches the `.fdt`
     from, so they are required unless ``local``; a missing one is a caller bug
     (ValueError), never an empty S3 path."""
-    if not local and not (bucket and dataset_id):
-        raise ValueError("stage_declared_fdt needs bucket and dataset_id unless local")
+    if not local and not (bucket and storage_root):
+        raise ValueError("stage_declared_fdt needs bucket and storage_root unless local")
     fdt = decl["fdt"]
     if fdt not in head_files:
         raise FdtDeclarationRefused(f"declared .fdt {fdt!r} is not tracked at {head[:8]}")
@@ -7963,7 +8038,9 @@ def stage_declared_fdt(
         # a storage-state code and not a refused declaration.
         refuse_if_unfetched(repo, fdt)
         if not os.path.exists(src):
-            raise FdtDeclarationRefused(f"declared .fdt {fdt!r} has no local content (run `git annex get`)")
+            raise FdtDeclarationRefused(
+                f"declared .fdt {fdt!r} has no local content (run `git annex get`)"
+            )
         # The working tree, not HEAD: local mode converts what is checked out
         # (annex content present), so the size and bytes that matter are that
         # file's.
@@ -7991,8 +8068,8 @@ def stage_declared_fdt(
             os.symlink(os.path.abspath(primary_local), set_local)
         os.symlink(os.path.abspath(src), staged)
     else:
-        assert bucket and dataset_id  # checked on entry; narrows for the type checker
-        found, _ = _fetch_blob(repo, bucket, dataset_id, fdt, head, staged)
+        assert bucket and storage_root  # checked on entry; narrows for the type checker
+        found, _ = _fetch_blob(repo, bucket, storage_root, fdt, head, staged)
         if not found:
             raise FdtDeclarationRefused(f"declared .fdt {fdt!r} could not be fetched at {head[:8]}")
     # No cleanup on refusal: `staged` is inside `work`, which convert_one's
@@ -8136,8 +8213,9 @@ def _eeglab_fdt_reference(path: str) -> str | None:
         else:
             from scipy.io import loadmat  # biosigIO's own dependency
 
-            mat = loadmat(path, squeeze_me=True, struct_as_record=False,
-                          variable_names=["EEG", "data"])
+            mat = loadmat(
+                path, squeeze_me=True, struct_as_record=False, variable_names=["EEG", "data"]
+            )
             struct = mat.get("EEG")
             name = getattr(struct, "data", None) if struct is not None else mat.get("data")
     except MemoryError:
@@ -8148,7 +8226,11 @@ def _eeglab_fdt_reference(path: str) -> str | None:
 
 
 def require_companions(
-    primary: str, primary_local: str, head_files: set[str], head: str, fdt_declared: bool,
+    primary: str,
+    primary_local: str,
+    head_files: set[str],
+    head: str,
+    fdt_declared: bool,
     local_repo: str | None = None,
 ) -> None:
     """Refuse a recording whose header names a data file the tree lacks
@@ -8157,9 +8239,7 @@ def require_companions(
     (`_refuse_unfetched_companions`)."""
     _require_tracked_companions(primary, primary_local, head_files, head, fdt_declared)
     if local_repo is not None:
-        _refuse_unfetched_companions(
-            local_repo, primary, primary_local, head_files, fdt_declared
-        )
+        _refuse_unfetched_companions(local_repo, primary, primary_local, head_files, fdt_declared)
 
 
 def _refuse_unfetched_companions(
@@ -8469,6 +8549,68 @@ def nemar_store_attrs(
     }
 
 
+def public_storage_root(dataset_id: str) -> str:
+    """`<id>/`, where a PUBLIC dataset is stored. Only for a tool that has made sure of
+    that with `public_dataset_refusal`."""
+    return f"{dataset_id}/"
+
+
+# Attempts at the public check, and the first wait between them (doubled each time).
+PUBLIC_CHECK_ATTEMPTS = 3
+PUBLIC_CHECK_BACKOFF_SECONDS = 2.0
+
+
+def public_dataset_refusal(api_base: str, dataset_id: str) -> tuple[str, str] | None:
+    """None when the public catalog lists `dataset_id` as public, else `(code, reason)`
+    why a tool that works under `<id>/` must not touch it.
+
+    Every tool here reads and writes `<id>/zarr/`. An unpublished dataset is stored under
+    `prepublish/<id>/`, and what is written under `<id>/` is public (ADR 0194). A dataset
+    is made public only after its data is at `<id>/`, so "public in the catalog" is proof
+    enough; one that is being promoted is not public yet and is refused.
+
+    The request carries no key, so the catalog answers 404 for a dataset it does not list.
+    Any other error status, 401 and 403 included, says nothing about the dataset.
+    Unlike `fetch_dataset_row` this fails CLOSED: no answer is a refusal, never a yes.
+    """
+    url = f"{api_base.rstrip('/')}/datasets/{dataset_id}"
+    last = ""
+    for attempt in range(PUBLIC_CHECK_ATTEMPTS):
+        if attempt:
+            time.sleep(PUBLIC_CHECK_BACKOFF_SECONDS * 2 ** (attempt - 1))
+        try:
+            req = urllib.request.Request(
+                url, headers={"Accept": "application/json", "User-Agent": USER_AGENT}
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https base
+                body = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return DATASET_NOT_PUBLIC, (
+                    f"{dataset_id} is not in the public catalog (HTTP 404), and this "
+                    "tool works on public datasets only"
+                )
+            last = str(exc)
+            continue
+        except Exception as exc:  # noqa: BLE001 - any failure to read is a refusal
+            last = str(exc)
+            continue
+        row = body.get("dataset") if isinstance(body, dict) else None
+        if not isinstance(row, dict) or row.get("dataset_id") != dataset_id:
+            last = "the answer is not this dataset's row"
+            continue
+        if not isinstance(row.get("visibility"), str):
+            last = "the row does not say whether it is public"
+            continue
+        if row["visibility"] != "public":
+            return DATASET_NOT_PUBLIC, (
+                f"{dataset_id} is {row.get('visibility')!r} in the catalog, and this tool "
+                "works on public datasets only"
+            )
+        return None
+    return PUBLIC_CHECK_FAILED, f"could not read {url} to check that it is public ({last})"
+
+
 def fetch_dataset_row(api_base: str, dataset_id: str) -> tuple[dict | None, bool]:
     """`(row, fetch_failed)` for `GET <api_base>/datasets/<id>`.
 
@@ -8728,12 +8870,18 @@ def electrode_positions_for(
                 f"empty for {primary_path!r}",
             )
         elif isinstance(cs_data, dict):
-            sys_val = cs_data.get("EEGCoordinateSystem") or cs_data.get(
-                "iEEGCoordinateSystem"
-            ) or cs_data.get("MEGCoordinateSystem") or ""
-            units_val = cs_data.get("EEGCoordinateUnits") or cs_data.get(
-                "iEEGCoordinateUnits"
-            ) or cs_data.get("MEGCoordinateUnits") or ""
+            sys_val = (
+                cs_data.get("EEGCoordinateSystem")
+                or cs_data.get("iEEGCoordinateSystem")
+                or cs_data.get("MEGCoordinateSystem")
+                or ""
+            )
+            units_val = (
+                cs_data.get("EEGCoordinateUnits")
+                or cs_data.get("iEEGCoordinateUnits")
+                or cs_data.get("MEGCoordinateUnits")
+                or ""
+            )
             coord_system = str(sys_val) if sys_val else ""
             coord_units = str(units_val) if units_val else ""
 
@@ -8846,7 +8994,10 @@ def _recording_size_bytes(primary_local: str) -> int:
                 except OSError:
                     errored = True
         if errored:
-            print(f"::warning::could not fully stat recording dir {primary_local!r}; forcing streaming", flush=True)
+            print(
+                f"::warning::could not fully stat recording dir {primary_local!r}; forcing streaming",
+                flush=True,
+            )
             return force
         return total
     d = os.path.dirname(primary_local) or "."
@@ -8869,7 +9020,10 @@ def _recording_size_bytes(primary_local: str) -> int:
                 try:
                     total += os.path.getsize(full)
                 except OSError:
-                    print(f"::warning::could not stat split member {fn!r}; forcing streaming", flush=True)
+                    print(
+                        f"::warning::could not stat split member {fn!r}; forcing streaming",
+                        flush=True,
+                    )
                     return force
         return total
     stem = filename_stem(primary_local)
@@ -9041,13 +9195,9 @@ def subject_info_problems(
         if version is None:
             problems.append(f"no {label} biosigIO version could be read")
         elif release is None:
-            problems.append(
-                f"the {label} biosigIO version {version!r} is not a final release"
-            )
+            problems.append(f"the {label} biosigIO version {version!r} is not a final release")
         elif release < floor:
-            problems.append(
-                f"the {label} biosigIO is {version}, below {SUBJECT_INFO_FLOOR}"
-            )
+            problems.append(f"the {label} biosigIO is {version}, below {SUBJECT_INFO_FLOOR}")
     for name in BIOSIGIO_STORE_WRITERS:
         fn = writers.get(name)
         if fn is None:
@@ -9191,11 +9341,19 @@ def sync_store(store_local: str, prefix: str) -> None:
     whatever is missing.
     """
     require_subject_info_excluded(store_local)
-    _aws([
-        "aws", "s3", "sync", store_local, prefix,
-        "--delete", "--only-show-errors",
-        "--cache-control", "public, max-age=86400",
-    ])
+    _aws(
+        [
+            "aws",
+            "s3",
+            "sync",
+            store_local,
+            prefix,
+            "--delete",
+            "--only-show-errors",
+            "--cache-control",
+            "public, max-age=86400",
+        ]
+    )
 
 
 def bids_channels_arg(channels_local: str | None) -> str:
@@ -9303,6 +9461,7 @@ def convert_recording(
                 f"{projection_factor_hint(primary_local, streaming)}; "
                 "the budget is the node's usable RAM and does NOT change with --jobs)"
             )
+
     def _convert_in_memory() -> None:
         from biosigio import Recording, bids  # type: ignore[import-not-found]  # lazy: runtime-only dep
 
@@ -9345,8 +9504,11 @@ def convert_recording(
         # Through `write_store`, never `rec.to_zarr(...)` directly: it is what
         # leaves subject information out of the store (#1626).
         write_store(
-            rec.to_zarr, store_path, expected_path=store_path,
-            dtype="int16", modality_rates=MODALITY_RATES,
+            rec.to_zarr,
+            store_path,
+            expected_path=store_path,
+            dtype="int16",
+            modality_rates=MODALITY_RATES,
         )
 
     # Large recordings use the streaming converter so peak RAM stays bounded; the
@@ -9359,9 +9521,7 @@ def convert_recording(
         from biosigio.exceptions import MixedSamplingRateError  # type: ignore[import-not-found]
 
         events_df = (
-            read_events_tsv(events_local)
-            if events_local and os.path.exists(events_local)
-            else None
+            read_events_tsv(events_local) if events_local and os.path.exists(events_local) else None
         )
         try:
             # Through `write_store` like the in-memory path, so neither exporter
@@ -9396,7 +9556,7 @@ def convert_recording(
                 # biosigIO ignores the flag for every other format.
                 allow_partial_frame=True,
             )
-        except MixedSamplingRateError:
+        except MixedSamplingRateError as exc:
             # A mixed per-channel-rate EDF can't stream on a single grid; the
             # in-memory path resamples it (mixed_rate="resample"). Re-check the
             # (larger) in-memory budget before the full-load fallback so a big
@@ -9404,14 +9564,13 @@ def convert_recording(
             if mem_budget_bytes is not None:
                 inmem_peak = int(size_bytes * inmem_factor_for(primary_local))
                 if inmem_peak > mem_budget_bytes and inmem_peak <= (
-                    hardware_ceiling_bytes() if hard_ceiling_bytes is None
-                    else hard_ceiling_bytes
+                    hardware_ceiling_bytes() if hard_ceiling_bytes is None else hard_ceiling_bytes
                 ):
                     raise RecordingMemoryExceeded(
                         f"mixed-rate EDF needs the in-memory resample path "
                         f"(projected ~{inmem_peak // 1024**3} GiB > "
                         f"~{mem_budget_bytes // 1024**3} GiB free right now); will retry"
-                    )
+                    ) from exc
                 if inmem_peak > mem_budget_bytes:
                     raise RecordingTooLarge(
                         f"mixed-rate EDF needs the in-memory resample path "
@@ -9429,19 +9588,30 @@ def convert_recording(
             embed_attr(events_meta, "value_descriptions", value_descriptions)
     if electrode_positions is not None:
         embed_root_attr(
-            store_path, "electrode_positions",
+            store_path,
+            "electrode_positions",
             positions_for_renamed_labels(
                 electrode_positions["positions"], store_label_renames(store_path)
             ),
         )
-        embed_root_attr(store_path, "electrode_coordinate_system", electrode_positions["coordinate_system"])
-        embed_root_attr(store_path, "electrode_coordinate_units", electrode_positions["coordinate_units"])
+        embed_root_attr(
+            store_path, "electrode_coordinate_system", electrode_positions["coordinate_system"]
+        )
+        embed_root_attr(
+            store_path, "electrode_coordinate_units", electrode_positions["coordinate_units"]
+        )
         # Where the dataset declares the positions (never "measured", never a template:
         # `electrode_positions_for` says why), and the files they came from.
-        embed_root_attr(store_path, "electrode_positions_source", electrode_positions["positions_source"])
-        embed_root_attr(store_path, "electrode_positions_file", electrode_positions["positions_file"])
+        embed_root_attr(
+            store_path, "electrode_positions_source", electrode_positions["positions_source"]
+        )
+        embed_root_attr(
+            store_path, "electrode_positions_file", electrode_positions["positions_file"]
+        )
         if "coordsystem_file" in electrode_positions:
-            embed_root_attr(store_path, "electrode_coordsystem_file", electrode_positions["coordsystem_file"])
+            embed_root_attr(
+                store_path, "electrode_coordsystem_file", electrode_positions["coordsystem_file"]
+            )
 
 
 # --- Parallel conversion ------------------------------------------------------
@@ -9510,14 +9680,29 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
             )
         else:
             primary_local, events_local, primary_key = materialize_recording(
-                c["repo"], c["bucket"], c["dataset_id"], primary, c["head_files"], c["head"], work
+                c["repo"],
+                c["bucket"],
+                public_storage_root(c["dataset_id"]),
+                primary,
+                c["head_files"],
+                c["head"],
+                work,
             )
         fdt_decl = (c.get("fdt_declarations") or {}).get(primary)
         if fdt_decl is not None:
             primary_local = stage_declared_fdt(
-                fdt_decl, primary, primary_local, work,
-                repo=c["repo"], head_files=c["head_files"], head=c["head"],
-                local=c["local"], bucket=c.get("bucket"), dataset_id=c.get("dataset_id"),
+                fdt_decl,
+                primary,
+                primary_local,
+                work,
+                repo=c["repo"],
+                head_files=c["head_files"],
+                head=c["head"],
+                local=c["local"],
+                bucket=c.get("bucket"),
+                storage_root=(
+                    public_storage_root(c["dataset_id"]) if c.get("dataset_id") else None
+                ),
             )
         # A header that names a data file the tree does not hold has nothing to
         # convert: refuse it typed, by the missing file's name, before a reader's
@@ -9525,7 +9710,11 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
         # reviewed declaration has already been verified, before the MaxShield
         # probe, which reads the file.
         require_companions(
-            primary, primary_local, c["head_files"], c["head"], fdt_decl is not None,
+            primary,
+            primary_local,
+            c["head_files"],
+            c["head"],
+            fdt_decl is not None,
             local_repo=c["repo"] if c["local"] else None,
         )
         # ADR 0028. Substituted HERE rather than inside convert_recording, which
@@ -9559,8 +9748,11 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
                 # reason is still the uncalibrated refusal below.
                 refuse_if_unfetched(c["repo"], cal_rel)
                 refuse_if_unfetched(c["repo"], ctc_rel)
-                missing = [r for r, p in ((cal_rel, cal_local), (ctc_rel, ctc_local))
-                           if not os.path.exists(p)]
+                missing = [
+                    r
+                    for r, p in ((cal_rel, cal_local), (ctc_rel, ctc_local))
+                    if not os.path.exists(p)
+                ]
                 if missing:
                     raise MaxShieldUncalibrated(
                         "calibration input(s) present in the tree but without local "
@@ -9569,7 +9761,12 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
             else:
                 for rel, dest in ((cal_rel, cal_local), (ctc_rel, ctc_local)):
                     found, _ = _fetch_blob(
-                        c["repo"], c["bucket"], c["dataset_id"], rel, c["head"], dest
+                        c["repo"],
+                        c["bucket"],
+                        public_storage_root(c["dataset_id"]),
+                        rel,
+                        c["head"],
+                        dest,
                     )
                     if not found:
                         # Tracked at HEAD but unfetchable. Falling through to serve
@@ -9613,7 +9810,12 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
                 with open(channels_local, "w", encoding="utf-8") as fh:
                     fh.write(channels_text)
         convert_recording(
-            primary_local, events_local, store_local, plf, descs or None, elec,
+            primary_local,
+            events_local,
+            store_local,
+            plf,
+            descs or None,
+            elec,
             mem_budget_bytes=c.get("mem_budget"),
             hard_ceiling_bytes=c.get("hard_ceiling"),
             projected_peak=(c.get("projections") or {}).get(primary),
@@ -9678,11 +9880,11 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
         # recording as a failure instead (see the ChannelCountMismatch
         # docstring, and note a gated recording needs an explicit re-run
         # after a fix).
-        expected = expected_channel_count_for(
-            c["repo"], primary, c["head_files"], c["head"]
-        )
+        expected = expected_channel_count_for(c["repo"], primary, c["head_files"], c["head"])
         channel_count_note = enforce_channel_gate(
-            primary, store_total_channels(meta), expected,
+            primary,
+            store_total_channels(meta),
+            expected,
             file_declared_channel_count(primary_local),
         )
         # The upload, which re-checks this store for subject information on the
@@ -9737,7 +9939,9 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
             names = channels_tsv_names(channels_text) if channels_text is not None else None
             if names is not None:
                 join = sidecar_join_report(
-                    meta.get("_channel_labels") or [], names, meta.get("_label_renames") or {},
+                    meta.get("_channel_labels") or [],
+                    names,
+                    meta.get("_label_renames") or {},
                     meta.get("_case_matches") or None,
                 )
                 entry["units_report"].update(join)
@@ -9747,11 +9951,17 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
                         f"{join['unmatched_channels']} store channel(s) "
                         f"(e.g. {', '.join(join.get('unmatched_examples', []))}), so their "
                         "type and unit are the importer's"
-                        + (f"; {join['unmatched_case_only']} differ only in case"
-                           if join.get("unmatched_case_only") else "")
-                        + (f"; {join['unmatched_raw_label']} are named by the file's "
-                           "repeated label rather than the de-duplicated one"
-                           if join.get("unmatched_raw_label") else ""),
+                        + (
+                            f"; {join['unmatched_case_only']} differ only in case"
+                            if join.get("unmatched_case_only")
+                            else ""
+                        )
+                        + (
+                            f"; {join['unmatched_raw_label']} are named by the file's "
+                            "repeated label rather than the de-duplicated one"
+                            if join.get("unmatched_raw_label")
+                            else ""
+                        ),
                         flush=True,
                     )
         if channels_read_failed:
@@ -9803,7 +10013,9 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
         # calibration summary look cleanest exactly where it was most wrong.
         log_memory_failure(primary, exc)
         return memory_failure_result(
-            primary, exc, peak_rss_bytes() if rss_trusted else None,
+            primary,
+            exc,
+            peak_rss_bytes() if rss_trusted else None,
             peak_anon_bytes() if rss_trusted else None,
         )
     except Exception as exc:  # noqa: BLE001 - isolate one bad recording
@@ -9812,7 +10024,9 @@ def convert_one(primary: str, peak_bytes: int | None = None) -> dict:
         if is_memory_exhaustion(exc):
             log_memory_failure(primary, exc)
             return memory_failure_result(
-                primary, exc, peak_rss_bytes() if rss_trusted else None,
+                primary,
+                exc,
+                peak_rss_bytes() if rss_trusted else None,
                 peak_anon_bytes() if rss_trusted else None,
             )
         # biosigIO read failures carry a stable `.code` (not_continuous,
@@ -10001,10 +10215,7 @@ def defer_unfit(queue, scratch_peaks, budget, volume, sink) -> None:
         if shown >= SCRATCH_DEFER_LOG_LINES:
             continue
         shown += 1
-        where = (
-            f", free {_gib(free_total[0])} of {_gib(free_total[1])} GiB"
-            if free_total else ""
-        )
+        where = f", free {_gib(free_total[0])} of {_gib(free_total[1])} GiB" if free_total else ""
         if impossible:
             print(
                 f"::error::{primary} can never fit this volume: charged {_gib(charge)} GiB, "
@@ -10045,8 +10256,11 @@ def drain_serially(
 
     def pick(budget: int) -> int | None:
         return next(
-            (j for j, p in enumerate(queue)
-             if scratch_peaks.get(p, SCRATCH_UNKNOWN_SIZE_BYTES) <= budget),
+            (
+                j
+                for j, p in enumerate(queue)
+                if scratch_peaks.get(p, SCRATCH_UNKNOWN_SIZE_BYTES) <= budget
+            ),
             None,
         )
 
@@ -10068,10 +10282,16 @@ def drain_serially(
 
 
 def _next_admission(
-    pending_peaks: list[int], in_flight_count: int, running_peak: int,
-    cpu_cap: int, ram_ceiling: int,
-    *, pending_scratch: list[int] | None = None, running_scratch: int = 0,
-    scratch_budget: int | None = None, others_in_flight: bool = False,
+    pending_peaks: list[int],
+    in_flight_count: int,
+    running_peak: int,
+    cpu_cap: int,
+    ram_ceiling: int,
+    *,
+    pending_scratch: list[int] | None = None,
+    running_scratch: int = 0,
+    scratch_budget: int | None = None,
+    others_in_flight: bool = False,
 ) -> int | None:
     """Index into ``pending_peaks`` of the next recording to dispatch, or ``None``
     to wait for a running one to finish. Admittable when a worker slot is free AND
@@ -10102,16 +10322,30 @@ def _next_admission(
         return needed <= scratch_budget  # type: ignore[operator]
 
     return next(
-        (j for j, pk in enumerate(pending_peaks)
-         if (idle or running_peak + pk <= ram_ceiling) and fits_scratch(j)),
+        (
+            j
+            for j, pk in enumerate(pending_peaks)
+            if (idle or running_peak + pk <= ram_ceiling) and fits_scratch(j)
+        ),
         None,
     )
 
 
 def _drain_with_admission(
-    convert, peaks, cpu_cap, ram_ceiling, ctx, record, worker=None, memory_retry=None,
-    ceiling=None, scratch_peaks=None, scratch_budget=None, deferred=None,
-    scratch_volume=None, ledger=None,
+    convert,
+    peaks,
+    cpu_cap,
+    ram_ceiling,
+    ctx,
+    record,
+    worker=None,
+    memory_retry=None,
+    ceiling=None,
+    scratch_peaks=None,
+    scratch_budget=None,
+    deferred=None,
+    scratch_volume=None,
+    ledger=None,
 ) -> tuple[int, int]:
     """Run ``convert_one`` over ``convert`` in a pool of up to ``cpu_cap`` workers,
     dispatching a recording only while the SUM of in-flight projected peaks stays
@@ -10185,11 +10419,10 @@ def _drain_with_admission(
 
         def ceiling(running_peak: int, track_dir: str | None) -> int:
             return live_admission_ceiling(ram_ceiling, hard, running_peak, track_dir)
+
     if scratch_peaks is not None and scratch_budget is None and ctx.get("tmp"):
         scratch_budget = ScratchGate(ctx["tmp"])
-    volume = scratch_volume or (
-        ScratchGate(ctx["tmp"]).volume if ctx.get("tmp") else None
-    )
+    volume = scratch_volume or (ScratchGate(ctx["tmp"]).volume if ctx.get("tmp") else None)
     done = 0
     pool_breaks = 0
     held: list[dict] = []  # memory failures awaiting the serial retry
@@ -10212,9 +10445,7 @@ def _drain_with_admission(
         done += 1
         record(r, done)
 
-    def drain_once(
-        queue: list, cap: int, run_ctx=None, run_peaks=None, defer_to=None
-    ) -> list:
+    def drain_once(queue: list, cap: int, run_ctx=None, run_peaks=None, defer_to=None) -> list:
         """Drain ``queue`` (mutated in place) with up to ``cap`` workers until it
         is empty or the pool breaks. Returns the recordings that were in flight
         at the moment of the break -- empty when the pass completed cleanly."""
@@ -10310,16 +10541,22 @@ def _drain_with_admission(
                         scratch_peaks.get(q, SCRATCH_UNKNOWN_SIZE_BYTES)
                         for q, _ in in_flight.values()
                     )
-                    if bud is not None else 0
+                    if bud is not None
+                    else 0
                 )
                 return _next_admission(
-                    [run_peaks[p] for p in queue], len(in_flight), running_peak,
-                    cap, lim,  # type: ignore[arg-type]
+                    [run_peaks[p] for p in queue],
+                    len(in_flight),
+                    running_peak,
+                    cap,
+                    lim,  # type: ignore[arg-type]
                     pending_scratch=(
                         [scratch_peaks.get(p, SCRATCH_UNKNOWN_SIZE_BYTES) for p in queue]
-                        if bud is not None else None
+                        if bud is not None
+                        else None
                     ),
-                    running_scratch=running_scratch, scratch_budget=bud,
+                    running_scratch=running_scratch,
+                    scratch_budget=bud,
                     others_in_flight=peers_busy and not alone,
                 )
 
@@ -10327,7 +10564,9 @@ def _drain_with_admission(
                 """Nothing of ours is running, and the first thing that fits the node
                 alone does not fit it with the others on it."""
                 return (
-                    ledger is not None and not in_flight and bool(queue)
+                    ledger is not None
+                    and not in_flight
+                    and bool(queue)
                     and pick(alone=True) is not None
                 )
 
@@ -10363,8 +10602,10 @@ def _drain_with_admission(
                     if not in_flight and queue and budget is not None:
                         # Handed back, not reported: see the docstring.
                         defer_unfit(
-                            queue, scratch_peaks,
-                            budget if budget_alone is None else budget_alone, volume,
+                            queue,
+                            scratch_peaks,
+                            budget if budget_alone is None else budget_alone,
+                            volume,
                             deferred if defer_to is None else defer_to,
                         )
                         queue.clear()
@@ -10382,7 +10623,8 @@ def _drain_with_admission(
                     tokens[fut] = ledger.reserve(
                         run_peaks[p],
                         scratch_peaks.get(p, SCRATCH_UNKNOWN_SIZE_BYTES)
-                        if scratch_peaks is not None else 0,
+                        if scratch_peaks is not None
+                        else 0,
                         ledger_paths(p),
                     )
                     if ledger.publish_error is not None:
@@ -10448,8 +10690,11 @@ def _drain_with_admission(
                 waited = now - blocked_since
                 if waited >= LEDGER_WAIT_SECONDS:
                     defer_for_peers(
-                        queue, deferred if defer_to is None else defer_to, waited,
-                        unusable=unusable and not waiting, cause=last_problem[0],
+                        queue,
+                        deferred if defer_to is None else defer_to,
+                        waited,
+                        unusable=unusable and not waiting,
+                        cause=last_problem[0],
                     )
                     queue.clear()
                     # Forget the wait in memory whether or not the lock can be had to say
@@ -10541,18 +10786,22 @@ def _drain_with_admission(
             "recording(s) one at a time to find the culprit",
             flush=True,
         )
-    killed = ("killed its worker process while running alone "
-              "(out of memory, a full scratch disk, or a native crash in the reader)")
+    killed = (
+        "killed its worker process while running alone "
+        "(out of memory, a full scratch disk, or a native crash in the reader)"
+    )
     while suspects:
         culprits = drain_once(suspects, 1)
         # cap=1, so at most one recording was in flight: it died running alone.
         for p in culprits:
-            report({
-                "ok": False,
-                "primary": p,
-                "error": killed,
-                "detail": failure_detail(killed),
-            })
+            report(
+                {
+                    "ok": False,
+                    "primary": p,
+                    "error": killed,
+                    "detail": failure_detail(killed),
+                }
+            )
 
     if held:
         retry_ctx, retry_peak = memory_retry()
@@ -10567,8 +10816,11 @@ def _drain_with_admission(
             print(
                 f"::warning::retrying {len(to_retry)} recording(s) that exceeded their "
                 f"memory budget, one at a time with ~{retry_peak / 1024**3:.1f} GiB each"
-                + (f" ({len(eligible) - len(to_retry)} more left for the next round)"
-                   if len(eligible) > len(to_retry) else ""),
+                + (
+                    f" ({len(eligible) - len(to_retry)} more left for the next round)"
+                    if len(eligible) > len(to_retry)
+                    else ""
+                ),
                 flush=True,
             )
             queue = [r["primary"] for r in to_retry]
@@ -10583,12 +10835,14 @@ def _drain_with_admission(
                 for p in drain_once(
                     queue, 1, run_ctx=retry_ctx, run_peaks=retry_peaks, defer_to=retry_deferred
                 ):
-                    report({
-                        "ok": False,
-                        "primary": p,
-                        "error": killed,
-                        "detail": failure_detail(killed),
-                    })
+                    report(
+                        {
+                            "ok": False,
+                            "primary": p,
+                            "error": killed,
+                            "detail": failure_detail(killed),
+                        }
+                    )
             for p in retry_deferred:
                 report(held_result[p])
             print(
@@ -10737,10 +10991,10 @@ def main() -> int:
     ap.add_argument(
         "--api-base",
         default=DEFAULT_API_BASE,
-        help="catalog to read this dataset's DOI / license / HED version from, "
-        "once per run, for the stores' structured `nemar` provenance attribute "
-        f"(#1064). Default {DEFAULT_API_BASE}. Best-effort: an unreachable catalog "
-        "warns and leaves those fields null.",
+        help="catalog this dataset must be public in, checked before anything is read "
+        "or written (no answer refuses the run), and the source of its DOI / license / "
+        "HED version, read once per run for the stores' structured `nemar` provenance "
+        f"attribute (#1064; best-effort, null when unread). Default {DEFAULT_API_BASE}.",
     )
     ap.add_argument("--callback-out", required=True, help="write the zarr-ready body here")
     ap.add_argument(
@@ -10779,6 +11033,25 @@ def main() -> int:
                     "deterministic": False,
                     "error": INVALID_SCRATCH_SETTING,
                     "error_detail": message,
+                },
+                fh,
+            )
+        return 1
+
+    refusal = public_dataset_refusal(args.api_base, args.dataset_id)
+    if refusal is not None:
+        error, reason = refusal
+        print(f"::error::refusing to convert: {reason}", flush=True)
+        with open(args.callback_out, "w") as fh:
+            json.dump(
+                {
+                    "dataset_id": args.dataset_id,
+                    "status": "failed",
+                    "errors": 1,
+                    "failed": [],
+                    "deterministic": False,
+                    "error": error,
+                    "error_detail": reason,
                 },
                 fh,
             )
@@ -10835,9 +11108,7 @@ def main() -> int:
     # The producer manifest tracks exactly the index's store set, so it is merged
     # on the same terms: carried on the incremental path, rebuilt from this run
     # under --clean (which reconverts every recording anyway).
-    prior_manifest = (
-        None if clean else s3_read_json(bucket, f"{dataset_id}/zarr/manifest.json")
-    )
+    prior_manifest = None if clean else s3_read_json(bucket, f"{dataset_id}/zarr/manifest.json")
 
     if full:
         diff: list[tuple[str, str]] = []
@@ -11075,9 +11346,7 @@ def main() -> int:
             rel_store = r["entry"]["zarr"]
             reconverted_rels.add(rel_store)
             parsed = r.get("events")
-            rows = event_rows_for_store(
-                rel_store, r["primary"], r["entry"].get("groups"), parsed
-            )
+            rows = event_rows_for_store(rel_store, r["primary"], r["entry"].get("groups"), parsed)
             if rows:
                 events_staging.add(rel_store, rows)
             alert = events_row_alert(r["primary"], parsed, rows)
@@ -11108,17 +11377,20 @@ def main() -> int:
             if code == AnnexObjectMissing.code:
                 annex_missing.append((r["primary"], r.get("annex_key")))
             if code and code not in RETRYABLE_CODES:
-                failure_entries.append(
-                    _failure_entry(r["primary"], code, detail, local=args.local)
-                )
+                failure_entries.append(_failure_entry(r["primary"], code, detail, local=args.local))
             else:
-                pending_entries.append({
-                    "path": r["primary"],
-                    "reason": "memory_budget" if code else "infra_failure",
-                    "last_error": detail,
-                    "last_attempt_utc": updated,
-                })
-            print(f"::warning::[{i}/{n}] conversion failed for {r['primary']}: {r['error']}", flush=True)
+                pending_entries.append(
+                    {
+                        "path": r["primary"],
+                        "reason": "memory_budget" if code else "infra_failure",
+                        "last_error": detail,
+                        "last_attempt_utc": updated,
+                    }
+                )
+            print(
+                f"::warning::[{i}/{n}] conversion failed for {r['primary']}: {r['error']}",
+                flush=True,
+            )
 
     cpu_cap = max(1, args.jobs)
     ram_ceiling = per_recording_ceiling_bytes()
@@ -11174,7 +11446,10 @@ def main() -> int:
             sample_widths[p] = None
     projections = {
         p: projected_peak_bytes(
-            p, sizes[p], channel_counts.get(p), maxshield=maxshield_hint[p],
+            p,
+            sizes[p],
+            channel_counts.get(p),
+            maxshield=maxshield_hint[p],
             sample_bytes=sample_widths.get(p),
         )
         for p in convert
@@ -11189,9 +11464,7 @@ def main() -> int:
     }
     # Projected scratch per recording, charged by admission like RAM (see
     # `scratch_peak_bytes`). Recordings admission cannot fit land in `deferred`.
-    scratch_peaks = {
-        p: scratch_peak_bytes(p, sizes[p], size_info[p][1]) for p in convert
-    }
+    scratch_peaks = {p: scratch_peak_bytes(p, sizes[p], size_info[p][1]) for p in convert}
     unreadable = [p for p in convert if not size_info[p][1]]
     if unreadable:
         print(
@@ -11212,8 +11485,7 @@ def main() -> int:
     overrides = sorted(k for k in os.environ if k.startswith("ZARR_"))
     if overrides:
         print(
-            "[zarr] active env overrides: "
-            + ", ".join(f"{k}={os.environ[k]}" for k in overrides),
+            "[zarr] active env overrides: " + ", ".join(f"{k}={os.environ[k]}" for k in overrides),
             flush=True,
         )
 
@@ -11261,8 +11533,14 @@ def main() -> int:
         )
     with tempfile.TemporaryDirectory() as tmp:
         ctx = {
-            "repo": repo, "bucket": bucket, "dataset_id": dataset_id, "head": head,
-            "head_files": head_set, "local": args.local, "tmp": tmp, "updated": updated,
+            "repo": repo,
+            "bucket": bucket,
+            "dataset_id": dataset_id,
+            "head": head,
+            "head_files": head_set,
+            "local": args.local,
+            "tmp": tmp,
+            "updated": updated,
             "contract_base": args.contract_base,
             "engine_version": ZARR_ENGINE_VERSION,
             # Read ONCE per run, not per recording: nm000281 has 25k of them.
@@ -11288,18 +11566,30 @@ def main() -> int:
             # One at a time still has to fit: a recording that cannot is deferred
             # rather than downloaded for hours and failed at ENOSPC.
             drain_serially(
-                convert, scratch_peaks, scratch_gate, scratch_gate.volume, deferred,
-                lambda p: convert_one(p, peaks[p]), record,
+                convert,
+                scratch_peaks,
+                scratch_gate,
+                scratch_gate.volume,
+                deferred,
+                lambda p: convert_one(p, peaks[p]),
+                record,
             )
         else:
+
             def memory_retry() -> tuple[dict, int]:
                 return memory_retry_context(ctx)
 
             try:
                 pool_breaks, _max_suspects = _drain_with_admission(
-                    convert, peaks, cpu_cap, ram_ceiling, ctx, record,
+                    convert,
+                    peaks,
+                    cpu_cap,
+                    ram_ceiling,
+                    ctx,
+                    record,
                     memory_retry=memory_retry,
-                    scratch_peaks=scratch_peaks, deferred=deferred,
+                    scratch_peaks=scratch_peaks,
+                    deferred=deferred,
                     ledger=ledger,
                 )
             finally:
@@ -11354,7 +11644,9 @@ def main() -> int:
     node_refusal_reason = (
         f"{len(subject_info_refused)} recording(s) refused at write or upload because "
         "this node's biosigIO cannot leave subject information out of a store; "
-        "fix the node, then rerun" if node_refused else None
+        "fix the node, then rerun"
+        if node_refused
+        else None
     )
     if node_refusal_reason:
         print(f"::error::{node_refusal_reason}", flush=True)
@@ -11417,8 +11709,7 @@ def main() -> int:
                     error_detail=detail,
                     deterministic=deterministic,
                     published_failures=(
-                        published["failures"] if published is not None
-                        else served_failures(kept)
+                        published["failures"] if published is not None else served_failures(kept)
                     ),
                 ),
                 fh,
@@ -11431,13 +11722,23 @@ def main() -> int:
         """Whether a store ``doc`` serves may stay in the index although this run
         deferred its recording: same commit, engine and biosigIO, and provenance
         that matches or cannot be checked because the catalog was unreadable."""
-        return doc is not None and index_currency_problem(
-            doc, head, dataset_row, provenance_fetch_failed, biosigio_version,
-            provenance_unknown_ok=True,
-        ) is None
+        return (
+            doc is not None
+            and index_currency_problem(
+                doc,
+                head,
+                dataset_row,
+                provenance_fetch_failed,
+                biosigio_version,
+                provenance_unknown_ok=True,
+            )
+            is None
+        )
 
     def merged_document(
-        commit: str, merge_prior: dict | None, merge_pending: list | None,
+        commit: str,
+        merge_prior: dict | None,
+        merge_pending: list | None,
         seed_doc: dict | None,
     ) -> dict:
         """This run's results merged onto ``merge_prior``, as ``commit``. Pure, like
@@ -11470,8 +11771,13 @@ def main() -> int:
     # stores it merely failed to rebuild. Report and stop (see
     # `deferral_leaves_index_as_is`).
     if deferral_leaves_index_as_is(
-        live_index, store_is_keepable(live_index),
-        convert, deferred, remove, failures, args.wipe,
+        live_index,
+        store_is_keepable(live_index),
+        convert,
+        deferred,
+        remove,
+        failures,
+        args.wipe,
     ):
         assert live_index is not None
         print(
@@ -11483,8 +11789,14 @@ def main() -> int:
         with open(args.callback_out, "w") as fh:
             json.dump(
                 deferred_unchanged_callback(
-                    dataset_id, head, live_index, live_index_etag, deferred,
-                    len(discovered), non_raw_dropped, provenance_fetch_failed,
+                    dataset_id,
+                    head,
+                    live_index,
+                    live_index_etag,
+                    deferred,
+                    len(discovered),
+                    non_raw_dropped,
+                    provenance_fetch_failed,
                 ),
                 fh,
             )
@@ -11549,7 +11861,8 @@ def main() -> int:
         if keep_index:
             write_failed_callback(
                 SUBJECT_INFO_REFUSED if node_refused else None,
-                detail=node_refusal_reason, kept=live_index,
+                detail=node_refusal_reason,
+                kept=live_index,
             )
             return EXIT_SUBJECT_INFO_UNAVAILABLE if node_refused else 1
         publish_then_fail = (None, None, 1)
@@ -11594,7 +11907,9 @@ def main() -> int:
                 flush=True,
             )
             write_failed_callback(
-                WOULD_REMOVE_EVERY_STORE, deterministic=False, served=live_index,
+                WOULD_REMOVE_EVERY_STORE,
+                deterministic=False,
+                served=live_index,
                 kept=live_index,
             )
             return EXIT_SUBJECT_INFO_UNAVAILABLE if node_refused else 1
@@ -11757,9 +12072,7 @@ def main() -> int:
     # again is exactly the silent rollback this replaces.
     def publish_index() -> tuple[dict, dict, str | None]:
         try:
-            return index, manifest, write_index(
-                bucket, dataset_id, index, if_match=live_index_etag
-            )
+            return index, manifest, write_index(bucket, dataset_id, index, if_match=live_index_etag)
         except IndexPreconditionFailed as first:
             print(
                 f"::warning::{dataset_id}/zarr/index.json changed under this run "
@@ -11771,7 +12084,8 @@ def main() -> int:
         # run), exactly as the first attempt did; the pending attempt history
         # still comes from the published document, newer one included.
         remerged = build_index(
-            None if clean else newer, (newer or {}).get("pending"),
+            None if clean else newer,
+            (newer or {}).get("pending"),
             None if args.wipe else newer,
         )
         # The remove-all guard judged the document this run read; a newer one
@@ -11798,8 +12112,10 @@ def main() -> int:
             remerged_manifest = build_manifest(remerged)
         except Exception as exc:  # noqa: BLE001 - abandon the publish, do not skip it
             raise RuntimeError(f"manifest refused after index re-merge: {exc}") from exc
-        return remerged, remerged_manifest, write_index(
-            bucket, dataset_id, remerged, if_match=newer_etag
+        return (
+            remerged,
+            remerged_manifest,
+            write_index(bucket, dataset_id, remerged, if_match=newer_etag),
         )
 
     try:

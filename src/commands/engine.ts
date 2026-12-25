@@ -12,6 +12,7 @@
 import chalk from "chalk";
 import { Command } from "commander";
 import { failMessage } from "../lib/admin-command.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 import { EngineClient, EngineClientError } from "../lib/zarr-engine/client.js";
 import { DiskCacheRefusal, resolveDiskCache } from "../lib/zarr-engine/disk-cache.js";
@@ -66,29 +67,26 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
     const hello = await client.hello();
     const stats = cache.stats();
     if (json) {
-      console.log(
-        JSON.stringify(
-          {
-            engine: {
-              name: hello.engine,
-              protocol: hello.protocol,
-              max_payload_bytes: hello.max_payload_bytes,
-            },
-            zarr_base: bases.zarrBase,
-            zarr_base_source: baseSource,
-            data_plane: bases.dataPlaneBase,
-            cache: {
-              dir: stats.dir,
-              enabled: stats.enabled,
-              refused: stats.refused,
-              bytes: stats.bytes,
-              entries: stats.entries,
-              limit_bytes: stats.limitBytes,
-            },
+      await writeJson(
+        {
+          engine: {
+            name: hello.engine,
+            protocol: hello.protocol,
+            max_payload_bytes: hello.max_payload_bytes,
           },
-          null,
-          2,
-        ),
+          zarr_base: bases.zarrBase,
+          zarr_base_source: baseSource,
+          data_plane: bases.dataPlaneBase,
+          cache: {
+            dir: stats.dir,
+            enabled: stats.enabled,
+            refused: stats.refused,
+            bytes: stats.bytes,
+            entries: stats.entries,
+            limit_bytes: stats.limitBytes,
+          },
+        },
+        2,
       );
       return;
     }
@@ -121,7 +119,7 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
   }
 }
 
-export function engineCacheClearAction(options: EngineOptions = {}): void {
+export async function engineCacheClearAction(options: EngineOptions = {}): Promise<void> {
   const json = options.json === true;
   let cache: ReturnType<typeof resolveDiskCache>;
   try {
@@ -152,13 +150,7 @@ export function engineCacheClearAction(options: EngineOptions = {}): void {
     return;
   }
   if (json) {
-    console.log(
-      JSON.stringify(
-        { dir: cache.dir, freed_bytes: result.freedBytes, failed: result.failed },
-        null,
-        2,
-      ),
-    );
+    await writeJson({ dir: cache.dir, freed_bytes: result.freedBytes, failed: result.failed }, 2);
   } else {
     console.log(`Cleared the Zarr cache at ${cache.dir}: ${formatBytes(result.freedBytes)} freed.`);
   }

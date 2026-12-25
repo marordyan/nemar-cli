@@ -16,7 +16,7 @@
  *   so the filter matrix is unit-testable without a D1 harness.
  */
 
-import { findReadmePath } from "../../../shared/readme-candidates.js";
+import { LEGACY_README_NAME, README_CANDIDATES } from "../../../shared/readme-candidates.js";
 import type { Bindings } from "../types/bindings.js";
 import { countSessionDirs } from "./bids-tree.js";
 import {
@@ -30,10 +30,11 @@ import { embedsNonPublic, reembedDatasetVector } from "./dataset-search.js";
 import { enrichDataset } from "./enrich-dataset.js";
 import { exemplarOrFragment, isExemplarReindexAllowed } from "./exemplar.js";
 import { getDatasetsToken } from "./github-auth.js";
-import { getBidsTreeStats, getBlobContent, getTreeAtRef } from "./github.js";
+import { findTreeBlob, getBidsTreeStats, getBlobContent, getTreeAtRef } from "./github.js";
 import { verifyDatasetVersionS3 } from "./import-integrity.js";
 import { errorMessage } from "./repo-metadata.js";
 import { getDatasetS3Stats } from "./s3.js";
+import { type StorageLocationRow, storageRootOf } from "./storage-root.js";
 
 export interface RefreshMetadataResult {
   metadata_columns_written: boolean;
@@ -87,9 +88,11 @@ export async function refreshDatasetMetadata(
   const db = env.DB;
 
   const dataset = await db
-    .prepare("SELECT dataset_id, github_repo, is_exemplar FROM datasets WHERE dataset_id = ?")
+    .prepare(
+      "SELECT dataset_id, storage_location, github_repo, is_exemplar FROM datasets WHERE dataset_id = ?",
+    )
     .bind(datasetId)
-    .first<{ dataset_id: string; github_repo: string | null; is_exemplar: number | null }>();
+    .first<StorageLocationRow & { github_repo: string | null; is_exemplar: number | null }>();
 
   if (!dataset) {
     throw new DatasetReindexError(`Dataset not found: ${datasetId}`, 404);
@@ -134,12 +137,20 @@ export async function refreshDatasetMetadata(
     );
   }
 
+  const treePaths = tree.status === "complete" ? tree.entries.map((entry) => entry.path) : [];
+  const treeUnchecked = tree.status === "unchecked";
+  if (tree.status === "unchecked") {
+    console.warn(
+      `[reindex] ${datasetId}: the repository tree is unchecked (${tree.reason}, ${tree.treeRequests} tree requests); tree-derived fields withheld`,
+    );
+  }
+
   // dataset_description.json -> bids_version; README -> catalog readme field.
   let bidsDescription: Record<string, unknown> = {};
-  const bidsFile = tree.find((f) => f.path === "dataset_description.json");
-  if (bidsFile) {
+  const bidsFile = findTreeBlob(tree, "dataset_description.json");
+  if (bidsFile.kind === "found") {
     try {
-      bidsDescription = JSON.parse(await getBlobContent(repoName, bidsFile.sha, pat));
+      bidsDescription = JSON.parse(await getBlobContent(repoName, bidsFile.entry.sha, pat));
     } catch (err) {
       console.warn(
         `[reindex] Failed to parse dataset_description.json for ${datasetId}: ${errorMessage(err)}`,
@@ -148,12 +159,11 @@ export async function refreshDatasetMetadata(
   }
   // The same README lookup as enrichment (shared/readme-candidates.ts), so the catalog `readme`
   // the reindex writes is the one enrichment wrote.
-  const readmePath = findReadmePath(tree.map((f) => f.path));
-  const readmeFile = readmePath ? tree.find((f) => f.path === readmePath) : undefined;
+  const readmeFile = findTreeBlob(tree, ...README_CANDIDATES, LEGACY_README_NAME);
   let readme = "";
-  if (readmeFile) {
+  if (readmeFile.kind === "found") {
     try {
-      readme = await getBlobContent(repoName, readmeFile.sha, pat);
+      readme = await getBlobContent(repoName, readmeFile.entry.sha, pat);
     } catch (err) {
       console.warn(`[reindex] Failed to read README for ${datasetId}: ${errorMessage(err)}`);
     }
@@ -163,17 +173,17 @@ export async function refreshDatasetMetadata(
   // valid values with zeros.
   let s3StatsForColumns: { totalSize: number; objectCount: number | undefined } | null = null;
   try {
-    s3StatsForColumns = await getDatasetS3Stats(s3, datasetId);
+    s3StatsForColumns = await getDatasetS3Stats(s3, storageRootOf(dataset));
   } catch (err) {
     console.warn(`[reindex] S3 stats failed for ${datasetId}: ${err}`);
   }
 
   // participants.tsv for subject_count/age fields.
   let participantsTsv: string | null = null;
-  const participantsFile = tree.find((f) => f.path === "participants.tsv");
-  if (participantsFile) {
+  const participantsFile = findTreeBlob(tree, "participants.tsv");
+  if (participantsFile.kind === "found") {
     try {
-      participantsTsv = await getBlobContent(repoName, participantsFile.sha, pat);
+      participantsTsv = await getBlobContent(repoName, participantsFile.entry.sha, pat);
     } catch (err) {
       console.warn(
         `[reindex] Failed to read participants.tsv for ${datasetId}: ${errorMessage(err)}`,
@@ -203,11 +213,7 @@ export async function refreshDatasetMetadata(
       )?.version ??
       null;
 
-    // Resolve modalities/subject_count/tasks truncation-immune (#820, #827): the
-    // recursive `tree` above can be truncated on large datasets (derivatives/
-    // fills the cap, dropping raw sub-*/<datatype>/), which gave on006110
-    // `anat,func` (eeg missing) AND subject_count NULL. getBidsTreeStats walks
-    // only the raw BIDS tree. A failure falls back to the tree-path detectors.
+    // The raw BIDS walk can measure fields even when the whole tree is unchecked.
     let modalitiesOverride: string[] | undefined;
     let subjectCountOverride: number | undefined;
     let tasksOverride: string[] | undefined;
@@ -240,9 +246,7 @@ export async function refreshDatasetMetadata(
       eegReferenceOverride = stats.eegReference;
       placementSchemeOverride = stats.placementScheme;
     } catch (err) {
-      console.warn(
-        `[reindex] BIDS tree walk failed for ${datasetId}; using tree paths: ${errorMessage(err)}`,
-      );
+      console.warn(`[reindex] BIDS tree walk failed for ${datasetId}: ${errorMessage(err)}`);
     }
 
     // Honest size/completeness from the version manifest (#970, epic #967 Phase
@@ -272,7 +276,8 @@ export async function refreshDatasetMetadata(
     }
 
     const cols = computeDatasetMetadataColumns({
-      treePaths: tree.map((f) => f.path),
+      treePaths,
+      treeUnchecked,
       participantsTsv,
       s3Stats: s3StatsForColumns,
       modalities: modalitiesOverride,
@@ -320,7 +325,7 @@ export async function refreshDatasetMetadata(
       typeof bidsDescription.BIDSVersion === "string" ? bidsDescription.BIDSVersion : null;
     // BIDS-native sessions_count from ses-* dirs (#657). 0 (no session layer)
     // -> null so COALESCE preserves any backfilled value rather than writing 0.
-    const sessionsCount = tree.length ? countSessionDirs(tree.map((f) => f.path)) || null : null;
+    const sessionsCount = treePaths.length ? countSessionDirs(treePaths) || null : null;
     await writeDatasetCatalogFields(db, datasetId, {
       readme: readme || null, // empty (no README) -> preserve existing
       bids_version: bidsVersion,

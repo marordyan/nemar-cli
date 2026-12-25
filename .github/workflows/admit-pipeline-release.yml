@@ -1,0 +1,208 @@
+name: Admit pipeline release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: nemar-python image version (for example 0.1.16)
+        required: true
+        type: string
+  repository_dispatch:
+    types: [nemar-process-release]
+  schedule:
+    - cron: '17 6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admit-pipeline-release-${{ inputs.version || github.event.client_payload.version || 'poll' }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      cuda: ${{ steps.release.outputs.cuda }}
+      cpu: ${{ steps.release.outputs.cpu }}
+    steps:
+      - name: Read the release's two digest records
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: nemarOrg/nemar-process
+          EVENT: ${{ github.event_name }}
+          VERSION: ${{ inputs.version || github.event.client_payload.version }}
+        run: |
+          set -euo pipefail
+          pattern='^image-nemar-python-v[0-9]+\.[0-9]+\.[0-9]+$'
+          if [[ "$EVENT" == schedule ]]; then
+            tag=$(gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name' |
+              grep -E "$pattern" | sort -V | tail -n 1)
+          else
+            tag="image-nemar-python-v$VERSION"
+          fi
+          if ! [[ "$tag" =~ $pattern ]]; then
+            echo "::error::Invalid image release version"
+            exit 1
+          fi
+          version=${tag#image-nemar-python-v}
+          cpu="nemar-python-$version-cpu-digests.json"
+          cuda="nemar-python-$version-cuda-digests.json"
+          # nemar-process creates the release only when its image build ends, so a tag can be
+          # polled before its release exists, or after a build that failed for good: a 404 is
+          # the same as a release with no digest records. Any other API error fails the job.
+          if ! release=$(gh api "repos/$GH_REPO/releases/tags/$tag" 2> "$RUNNER_TEMP/release.err"); then
+            if grep -q 'HTTP 404' "$RUNNER_TEMP/release.err"; then
+              # A named version must at least be a tag, so a mistyped one does not end green.
+              if [[ "$EVENT" != schedule ]] &&
+                ! gh api "repos/$GH_REPO/git/ref/tags/$tag" > /dev/null; then
+                echo "::error::$tag is not a tag of $GH_REPO"
+                exit 1
+              fi
+              echo "::notice::$tag has no GitHub release yet"
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/release.err" >&2
+            exit 1
+          fi
+          records=$(jq -r --arg cpu "$cpu" --arg cuda "$cuda" \
+            '[.assets[].name | select(. == $cpu or . == $cuda)] | length' <<< "$release")
+          if [[ "$records" == 0 ]]; then
+            echo "::notice::$tag has no image digest records"
+            exit 0
+          fi
+          if [[ "$records" != 2 ]]; then
+            echo "::error::$tag needs both image digest records"
+            exit 1
+          fi
+          gh release download "$tag" --pattern "$cuda" --pattern "$cpu" --dir "$RUNNER_TEMP"
+          for flavor in cuda cpu; do
+            digest=$(jq -er '.image.digest | select(test("^sha256:[0-9a-f]{64}$"))' \
+              "$RUNNER_TEMP/nemar-python-$version-$flavor-digests.json")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s=%s\n' "$flavor" "$digest" >> "$GITHUB_OUTPUT"
+          done
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: resolve
+    if: needs.resolve.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile --ignore-scripts
+      # A full commit pin: the installer publishes only full version tags (v4.1.3), no floating v4.
+      # The same commit nemar-process signs its images with.
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        with:
+          cosign-release: v3.1.4
+      - name: Verify both images and their manifest attestations
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          CUDA: ${{ needs.resolve.outputs.cuda }}
+          CPU: ${{ needs.resolve.outputs.cpu }}
+        run: |
+          set -euo pipefail
+          bun scripts/pipeline-release-verify.ts "ghcr.io/nemarorg/nemar-python@$CUDA" \
+            --digest "$CUDA" --flavor cuda --release "$VERSION" > "$RUNNER_TEMP/cuda.json"
+          bun scripts/pipeline-release-verify.ts "ghcr.io/nemarorg/nemar-python@$CPU" \
+            --digest "$CPU" --flavor cpu --release "$VERSION" > "$RUNNER_TEMP/cpu.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-pipeline-release
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/cuda.json
+            ${{ runner.temp }}/cpu.json
+
+  admit-production:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      conflicts: ${{ steps.admit.outputs.conflicts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-pipeline-release
+          path: ${{ runner.temp }}/verified
+      - name: Admit in production
+        id: admit
+        env:
+          NEMAR_API_BASE: https://api.nemar.org
+          NEMAR_API_KEY: ${{ secrets.PROD_ADMIN_API_KEY }}
+        run: bun scripts/pipeline-release-admit.ts "$RUNNER_TEMP/verified/cuda.json" "$RUNNER_TEMP/verified/cpu.json"
+
+  admit-staging:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      conflicts: ${{ steps.admit.outputs.conflicts }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+      - name: Deny production hosts
+        run: scripts/ci/deny-production-hosts.sh
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-pipeline-release
+          path: ${{ runner.temp }}/verified
+      - name: Admit and promote in staging
+        id: admit
+        env:
+          NEMAR_API_BASE: https://nemar-api-dev.sccn-org.workers.dev
+          NEMAR_API_KEY: ${{ secrets.TEST_ADMIN_API_KEY }}
+          NEMAR_PROMOTE_KEY: ${{ secrets.TEST_OWNER_API_KEY }}
+        run: bun scripts/pipeline-release-admit.ts --promote "$RUNNER_TEMP/verified/cuda.json" "$RUNNER_TEMP/verified/cpu.json"
+
+  report-conflict:
+    needs: [admit-production, admit-staging]
+    if: always() && (needs.admit-production.outputs.conflicts != '' || needs.admit-staging.outputs.conflicts != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      issues: write
+    steps:
+      - name: File one owner issue per conflicting digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: nemarOrg/nemar-cli
+          PRODUCTION_CONFLICTS: ${{ needs.admit-production.outputs.conflicts || '[]' }}
+          STAGING_CONFLICTS: ${{ needs.admit-staging.outputs.conflicts || '[]' }}
+        run: |
+          set -euo pipefail
+          groups=$(jq -c -n --argjson prod "$PRODUCTION_CONFLICTS" --argjson staging "$STAGING_CONFLICTS" \
+            '$prod + $staging | group_by(.digest)[] | unique')
+          existing=$(gh api --paginate "repos/$GH_REPO/issues?state=all&per_page=100" --jq '.[].title')
+          while IFS= read -r group; do
+            [[ -n "$group" ]] || continue
+            digest=$(jq -r '.[0].digest' <<< "$group")
+            title="Pipeline release conflict for $digest"
+            if grep -Fxq -- "$title" <<< "$existing"; then
+              continue
+            fi
+            {
+              printf 'The verified manifest for %s conflicts with an admitted release. Owner review is required.\n\n' "$digest"
+              jq -r '.[] | "- Verified SHA-256: \(.verified). Stored SHA-256: \(.stored)." +
+                (if .verification_failed then " The stored object fails verification." else "" end)' <<< "$group"
+            } > "$RUNNER_TEMP/pipeline-release-conflict.md"
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/pipeline-release-conflict.md"
+          done <<< "$groups"

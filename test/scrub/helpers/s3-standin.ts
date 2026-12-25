@@ -82,17 +82,35 @@
  *    object, which only the re-pull canary (`scripts/repull-canary.ts`) checks against the real
  *    buckets.
  *
+ *  - With `modelChecksums`, what S3 keeps and answers of checksums, as "Checking object integrity" and
+ *    the CopyObject reference say (read 2026-12-21; ASSUMED, not measured, until the promotion's canary has
+ *    run): an object put or assembled with no checksum gets a full-object CRC64NVME; a CopyObject with
+ *    `x-amz-checksum-algorithm` gives the copy that one checksum of its whole bytes, without it the
+ *    source's own, and names it in the answer; a part copied into a CRC64NVME upload is answered with
+ *    its CRC. A copy always takes the source's content type and metadata. A copy of a tagged object
+ *    (`setTagged`; it has an annotation too) without the REPLACE directive for tags and EXCLUDE for
+ *    annotations is 403, as for a caller that may not read either.
+ *  - `If-None-Match: *` and `If-Match` on CopyObject and CompleteMultipartUpload, about the object at the
+ *    destination, and `If-Match` on a DeleteObject without a version ("How to prevent object overwrites
+ *    with conditional writes" and the DeleteObject reference, read 2026-12-21): 412, or 404 when there is
+ *    nothing to match. A refused completion leaves the upload open.
+ *  - A bucket policy (`GET` and `PUT /<bucket>?policy`), once a test has set one: a request with no
+ *    signature is then answered only where that policy lets anyone read, and 403 otherwise.
+ *
  * Every request is logged by operation so a test asserts on what the real CLI sent. Faults and
  * hooks are injected explicitly by the test that needs them. Test-only helpers that S3 has no
  * request for (flip a stored byte, strip a lock) are methods on the returned object.
  */
 
 import { createHash } from "node:crypto";
+import { anonymousMayRead } from "../../../backend/test/helpers/s3-manifest-standin";
 
 export const MIN_PART_BYTES = 5 * 1024 * 1024;
 
 export type StandinOp =
   | "GetBucketLocation"
+  | "GetBucketPolicy"
+  | "PutBucketPolicy"
   | "CreateBucket"
   | "ListObjectsV2"
   | "ListObjectVersions"
@@ -126,6 +144,8 @@ export interface StoredVersion {
   lock?: { mode: string; until: Date };
   /** The full-object CRC64NVME (base64) of an object completed from an upload that asked for one. */
   crc64?: string;
+  /** The full-object SHA-256 (base64) of a copy that asked for one. */
+  sha256?: string;
   /** The `x-amz-meta-*` headers of the put, by name without the prefix; HEAD returns them. */
   metadata?: Record<string, string>;
 }
@@ -182,6 +202,8 @@ export interface Fault {
    * caller must read as "not known to be gone".
    */
   omit?: boolean;
+  /** CopyObject, UploadPartCopy and CompleteMultipartUpload: HTTP 200, and the error in the body. */
+  inBody?: boolean;
 }
 
 export interface PutOptions {
@@ -191,6 +213,9 @@ export interface PutOptions {
   sse?: string;
   kmsKeyId?: string;
   cacheControl?: string;
+  metadata?: Record<string, string>;
+  /** With `modelChecksums`: an object from before S3 gave every object one. */
+  noChecksum?: boolean;
 }
 
 /** An opaque copy of the stand-in's contents. */
@@ -223,6 +248,15 @@ export interface S3Standin {
   restore(snapshot: Snapshot): void;
   /** Multipart uploads begun and neither completed nor aborted. */
   openUploads(): number;
+  /** Lose every unfinished multipart upload, as the bucket's lifecycle rule does after seven days. */
+  forgetUploads(): void;
+  /** The next CopyObject or completed upload of `key` (any, when null) stores other bytes, or fewer. */
+  corruptNextCopy(how: "bytes" | "size", key?: string): void;
+  /** Give the key tags, which a copy without the REPLACE directive has to read. */
+  setTagged(bucket: string, key: string): void;
+  /** The bucket's policy; from the first one on, a request with no signature is judged by it. */
+  setBucketPolicy(policy: unknown): void;
+  bucketPolicy(): string | null;
   /** Operators without s3:BypassGovernanceRetention: the bypass header is refused too. */
   setDenyBypass(deny: boolean): void;
   /**
@@ -282,6 +316,9 @@ const nextVersionId = () => `standin-v${++counter}`;
 const md5 = (data: Uint8Array) => createHash("md5").update(data).digest();
 const md5hex = (data: Uint8Array) => md5(data).toString("hex");
 
+/** The order S3 lists keys in: by the bytes of their UTF-8, which is not JavaScript's order of strings. */
+const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a), Buffer.from(b));
+
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -316,6 +353,7 @@ interface Upload {
   lock?: { mode: string; until: Date };
   /** Created with CRC64NVME and FULL_OBJECT: the completed object carries that checksum. */
   fullObjectCrc64: boolean;
+  metadata: Record<string, string>;
   parts: Map<number, { data: Uint8Array; etag: string }>;
 }
 
@@ -333,15 +371,18 @@ function parseLock(req: Request): { mode: string; until: Date } | undefined | "b
 // aws-chunked bodies (S3's streaming upload encoding).
 // ---------------------------------------------------------------------------
 
-const CRC64NVME_TABLE = (() => {
+/** The CRC64NVME table as two halves: BigInt arithmetic takes seconds on a file of a few megabytes. */
+const [CRC64_HIGH, CRC64_LOW] = (() => {
   const poly = 0x9a6c9329ac4bc9b5n;
-  const t: bigint[] = [];
-  for (let i = 0n; i < 256n; i++) {
-    let c = i;
+  const high = new Uint32Array(256);
+  const low = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = BigInt(i);
     for (let k = 0; k < 8; k++) c = c & 1n ? (c >> 1n) ^ poly : c >> 1n;
-    t.push(c);
+    high[i] = Number(c >> 32n);
+    low[i] = Number(c & 0xffffffffn);
   }
-  return t;
+  return [high, low];
 })();
 
 const CRC32C_TABLE = (() => {
@@ -373,12 +414,16 @@ function crc32With(table: Uint32Array, data: Uint8Array): Buffer {
 }
 
 function crc64nvme(data: Uint8Array): Buffer {
-  const mask = 0xffffffffffffffffn;
-  let c = mask;
-  for (const b of data)
-    c = (CRC64NVME_TABLE[Number((c ^ BigInt(b)) & 0xffn)] as bigint) ^ (c >> 8n);
+  let high = 0xffffffff;
+  let low = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    const at = (low ^ (data[i] as number)) & 0xff;
+    low = ((low >>> 8) | (high << 24)) ^ (CRC64_LOW[at] as number);
+    high = (high >>> 8) ^ (CRC64_HIGH[at] as number);
+  }
   const out = Buffer.alloc(8);
-  out.writeBigUInt64BE((c ^ mask) & mask);
+  out.writeUInt32BE(~high >>> 0, 0);
+  out.writeUInt32BE(~low >>> 0, 4);
   return out;
 }
 
@@ -479,6 +524,15 @@ function readPayload(
   return { body, trailerChecksum, chunked: true };
 }
 
+/** The `x-amz-meta-*` headers of a request, by name without the prefix. */
+function metadataOf(req: Request): Record<string, string> {
+  return Object.fromEntries(
+    [...req.headers.entries()]
+      .filter(([name]) => name.startsWith("x-amz-meta-"))
+      .map(([name, value]) => [name.slice("x-amz-meta-".length), value]),
+  );
+}
+
 function parseRange(header: string | null, size: number): [number, number] | "bad" | null {
   if (!header) return null;
   const m = /^bytes=(\d+)-(\d*)$/.exec(header);
@@ -492,6 +546,8 @@ function parseRange(header: string | null, size: number): [number, number] | "ba
 export function startS3Standin(
   options: {
     region?: string;
+    /** Keep and answer checksums as S3 does; see the module comment. */
+    modelChecksums?: boolean;
     /**
      * Sees each request as it arrives, before anything else: for a test that checks what the
      * client sent (its signature, say), which the log does not keep. It must not read the body.
@@ -505,6 +561,43 @@ export function startS3Standin(
   const faults = new Map<StandinOp, Array<Fault & { seen: number; failed: number }>>();
   const hooks = new Map<StandinOp, Array<{ fn: () => void; nth: number }>>();
   const opCounts = new Map<StandinOp, number>();
+  const tagged = new Set<string>();
+  const corruptions: Array<{ how: "bytes" | "size"; key: string | undefined }> = [];
+  let policy: string | null = null;
+  let policyKept = false;
+  /** One CRC a content: a test copies the same few megabytes many times. */
+  const crcs = new Map<string, string>();
+  const crcOf = (data: Uint8Array): string => {
+    const id = md5hex(data);
+    const known = crcs.get(id) ?? crc64nvme(data).toString("base64");
+    crcs.set(id, known);
+    return known;
+  };
+  /** The status that refuses a write whose condition the current object at the key does not meet. */
+  const conditionAt = (bucket: string, key: string, req: Request): 404 | 412 | null => {
+    const now = pick(bucket, key, null);
+    const there = now && !now.deleteMarker ? now : null;
+    const match = req.headers.get("if-match");
+    if (match !== null && !ignoreIfMatch) {
+      if (there === null) return 404;
+      if (match !== "*" && match !== there.etag) return 412;
+    }
+    return req.headers.get("if-none-match") === "*" && there !== null ? 412 : null;
+  };
+  const conditionError = (status: 404 | 412) =>
+    s3Error(status === 404 ? "NoSuchKey" : "PreconditionFailed", status);
+  /** What a new object keeps of checksums, when none was asked for. */
+  const defaultCrc = (data: Uint8Array) => (options.modelChecksums ? crcOf(data) : undefined);
+  /** The bytes a copy to `key` stores: the ones it should, unless a corruption was asked for. */
+  const storedBytes = (key: string, data: Uint8Array): Uint8Array => {
+    const at = corruptions.findIndex((c) => c.key === undefined || c.key === key);
+    if (at < 0) return data;
+    const [{ how }] = corruptions.splice(at, 1) as [(typeof corruptions)[number]];
+    if (how === "size") return data.slice(0, -1);
+    const other = data.slice();
+    other[0] = (other[0] as number) ^ 0xff;
+    return other;
+  };
   let denyBypass = false;
   let ignoreIfMatch = false;
   let ignoreCompletionConditions = false;
@@ -628,9 +721,39 @@ export function startS3Standin(
       const record = (e: Omit<StandinLogEntry, "bucket">) =>
         log.push({ bucket, keyId, sessionTokenFingerprint, ...e });
       const fail = (op: StandinOp, f: Fault, extra: Partial<StandinLogEntry> = {}) => {
-        record({ op, key, status: f.status, ...extra });
-        return s3Error(f.code, f.status, `induced ${f.code} (test)`);
+        const status = f.inBody ? 200 : f.status;
+        record({ op, key, status, ...extra });
+        return s3Error(f.code, status, `induced ${f.code} (test)`);
       };
+
+      // ---- the bucket policy, and what it lets a stranger do ----
+      if (key === "" && q.has("policy") && policyKept) {
+        const op =
+          req.method === "PUT" ? ("PutBucketPolicy" as const) : ("GetBucketPolicy" as const);
+        const fault = enter(op, "");
+        if (fault) return fail(op, fault);
+        if (keyId === undefined) return fail(op, { code: "AccessDenied", status: 403 });
+        if (op === "PutBucketPolicy") {
+          policy = await req.text();
+          record({ op, key: "", status: 204 });
+          return new Response(null, { status: 204 });
+        }
+        record({ op, key: "", status: policy === null ? 404 : 200 });
+        return policy === null
+          ? s3Error("NoSuchBucketPolicy", 404)
+          : new Response(policy, { headers: { "Content-Type": "application/json" } });
+      }
+      if (policyKept && keyId === undefined && !q.has("X-Amz-Credential")) {
+        const reads = key !== "" && (req.method === "GET" || req.method === "HEAD");
+        if (!reads || !anonymousMayRead(policy, key)) {
+          record({
+            op: reads && req.method === "HEAD" ? "HeadObject" : "GetObject",
+            key,
+            status: 403,
+          });
+          return s3Error("AccessDenied", 403);
+        }
+      }
 
       // ---- DeleteObjects ----
       if (req.method === "POST" && key === "" && q.has("delete")) {
@@ -739,9 +862,40 @@ export function startS3Standin(
             .filter((s) => s.startsWith(`${bucket}/${prefix}`))
             .map((s) => s.slice(bucket.length + 1))
             .filter((k) => current(bucket, k) !== undefined)
-            .sort();
-          const token = q.get("continuation-token");
-          const startAt = token ? all.findIndex((k) => k > token) : 0;
+            .sort(byBytes);
+          const delimiter = q.get("delimiter");
+          if (delimiter) {
+            // A folder counts as one entry of a page, and a page that ends at one goes on after all of it.
+            const from = q.get("continuation-token");
+            const entries: Array<{ name: string; folder: boolean }> = [];
+            for (const k of all) {
+              const cut = k.indexOf(delimiter, prefix.length);
+              const name = cut < 0 ? k : k.slice(0, cut + delimiter.length);
+              if (entries.at(-1)?.name === name) continue;
+              if (from !== null && byBytes(name, from) <= 0) continue;
+              entries.push({ name, folder: cut >= 0 });
+            }
+            const shown = entries.slice(0, limit);
+            const more = entries.length > limit;
+            record({ op: "ListObjectsV2", key: prefix, status: 200 });
+            return xml(
+              `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${xmlEscape(shown.at(-1)?.name as string)}</NextContinuationToken>` : ""}${shown
+                .filter(({ folder }) => !folder)
+                .map(({ name }) => {
+                  const v = current(bucket, name) as StoredVersion;
+                  return `<Contents><Key>${keyOut(name, encode)}</Key><LastModified>${v.lastModified}</LastModified><ETag>${xmlEscape(v.etag)}</ETag><Size>${v.data.length}</Size></Contents>`;
+                })
+                .join("")}${shown
+                .filter(({ folder }) => folder)
+                .map(
+                  ({ name }) =>
+                    `<CommonPrefixes><Prefix>${keyOut(name, encode)}</Prefix></CommonPrefixes>`,
+                )
+                .join("")}</ListBucketResult>`,
+            );
+          }
+          const token = q.get("continuation-token") ?? q.get("start-after");
+          const startAt = token ? all.findIndex((k) => byBytes(k, token) > 0) : 0;
           const page = startAt < 0 ? [] : all.slice(startAt, startAt + limit);
           const truncated = startAt >= 0 && startAt + limit < all.length;
           const contents = page
@@ -761,7 +915,7 @@ export function startS3Standin(
           const flat: Array<{ key: string; v: StoredVersion; latest: boolean }> = [];
           for (const s of [...store.keys()]
             .filter((s) => s.startsWith(`${bucket}/${prefix}`))
-            .sort()) {
+            .sort(byBytes)) {
             const k = s.slice(bucket.length + 1);
             [...versionsOf(bucket, k)].reverse().forEach((v, i) => {
               flat.push({ key: k, v, latest: i === 0 });
@@ -779,7 +933,7 @@ export function startS3Standin(
                 ? idx + 1
                 : Math.max(
                     0,
-                    flat.findIndex((e) => e.key > keyMarker),
+                    flat.findIndex((e) => byBytes(e.key, keyMarker) > 0),
                   );
           }
           const page = flat.slice(startAt, startAt + limit);
@@ -846,8 +1000,12 @@ export function startS3Standin(
         for (const [name, value] of Object.entries(v.metadata ?? {})) {
           headers[`x-amz-meta-${name}`] = value;
         }
-        if (v.crc64 && (req.headers.get("x-amz-checksum-mode") ?? "").toUpperCase() === "ENABLED") {
-          headers["x-amz-checksum-crc64nvme"] = v.crc64;
+        if (
+          (v.crc64 || v.sha256) &&
+          (req.headers.get("x-amz-checksum-mode") ?? "").toUpperCase() === "ENABLED"
+        ) {
+          if (v.crc64) headers["x-amz-checksum-crc64nvme"] = v.crc64;
+          if (v.sha256) headers["x-amz-checksum-sha256"] = v.sha256;
           headers["x-amz-checksum-type"] = "FULL_OBJECT";
         }
         return new Response(null, { status: 200, headers });
@@ -1005,6 +1163,7 @@ export function startS3Standin(
           sse: req.headers.get("x-amz-server-side-encryption") ?? undefined,
           kmsKeyId: req.headers.get("x-amz-server-side-encryption-aws-kms-key-id") ?? undefined,
           lock,
+          metadata: metadataOf(req),
           fullObjectCrc64:
             (req.headers.get("x-amz-checksum-algorithm") ?? "").toUpperCase() === "CRC64NVME" &&
             (req.headers.get("x-amz-checksum-type") ?? "").toUpperCase() === "FULL_OBJECT",
@@ -1034,10 +1193,7 @@ export function startS3Standin(
             ifMatch,
             copySource,
           };
-          if (fault) {
-            record({ ...base, status: fault.status });
-            return s3Error(fault.code, fault.status, `induced ${fault.code} (test)`);
-          }
+          if (fault) return fail("UploadPartCopy", fault, base);
           await holdFor("UploadPartCopy", req);
           if (req.signal.aborted) {
             record({ ...base, status: 499 });
@@ -1070,7 +1226,7 @@ export function startS3Standin(
           upload.parts.set(partNumber, { data, etag });
           record({ ...base, status: 200, size: data.length });
           return xml(
-            `<CopyPartResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LastModified>${new Date().toISOString()}</LastModified><ETag>${xmlEscape(etag)}</ETag></CopyPartResult>`,
+            `<CopyPartResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LastModified>${new Date().toISOString()}</LastModified><ETag>${xmlEscape(etag)}</ETag>${options.modelChecksums && upload.fullObjectCrc64 ? `<ChecksumCRC64NVME>${crcOf(data)}</ChecksumCRC64NVME>` : ""}</CopyPartResult>`,
             200,
             { "x-amz-copy-source-version-id": reportedVersion(parsed.version, src.versionId) },
           );
@@ -1153,6 +1309,11 @@ export function startS3Standin(
           return s3Error(code, status);
         };
         if (parsedParts.length === 0 || parsedParts.includes(null)) return bad("MalformedXML");
+        const refusedAt = conditionAt(upload.bucket, upload.key, req);
+        if (refusedAt !== null) {
+          record({ op: "CompleteMultipartUpload", key, status: refusedAt });
+          return conditionError(refusedAt);
+        }
         const listed = parsedParts as Array<{ etag: string; number: number }>;
         for (let i = 0; i < listed.length; i++) {
           const p = listed[i] as { etag: string; number: number };
@@ -1167,12 +1328,13 @@ export function startS3Standin(
         }
         const datas = listed.map((p) => (upload.parts.get(p.number) as { data: Uint8Array }).data);
         const total = datas.reduce((n, d) => n + d.length, 0);
-        const data = new Uint8Array(total);
+        const assembled = new Uint8Array(total);
         let off = 0;
         for (const d of datas) {
-          data.set(d, off);
+          assembled.set(d, off);
           off += d.length;
         }
+        const data = storedBytes(upload.key, assembled);
         // The two conditions a completion can carry, checked against the bytes actually assembled
         // and before anything becomes an object; a refused completion leaves the upload open.
         if (
@@ -1183,9 +1345,7 @@ export function startS3Standin(
           return bad("InvalidRequest");
         }
         const crc64 =
-          upload.fullObjectCrc64 || expectedCrc64 !== undefined
-            ? crc64nvme(data).toString("base64")
-            : undefined;
+          upload.fullObjectCrc64 || expectedCrc64 !== undefined ? crcOf(data) : undefined;
         if (!ignoreCompletionConditions && expectedCrc64 !== undefined && expectedCrc64 !== crc64) {
           return bad("BadDigest");
         }
@@ -1202,7 +1362,8 @@ export function startS3Standin(
           sse: upload.sse,
           kmsKeyId: upload.kmsKeyId,
           lock: upload.lock,
-          crc64: upload.fullObjectCrc64 ? crc64 : undefined,
+          crc64: upload.fullObjectCrc64 ? crc64 : defaultCrc(data),
+          metadata: upload.metadata,
         });
         uploads.delete(id);
         record({
@@ -1245,16 +1406,21 @@ export function startS3Standin(
           versionId: parsed.version,
         };
         const fault = enter("CopyObject", key);
-        if (fault) {
-          record({ ...base, status: fault.status });
-          return s3Error(fault.code, fault.status, `induced ${fault.code} (test)`);
-        }
+        if (fault) return fail("CopyObject", fault, base);
         // Modeled on what the canary saw against the real buckets on 2026-10-29: across buckets,
         // the default tagging directive (COPY) reads the source's tags, which upstream's bucket
         // does not allow the caller to read, and every plain copy it tried answered AccessDenied,
         // with or without the if-match condition. Where real S3 puts this check relative to its
         // 404 and 412 answers was not measured; here it comes first.
         if (parsed.bucket !== bucket && req.headers.get("x-amz-tagging-directive") !== "REPLACE") {
+          record({ ...base, status: 403 });
+          return s3Error("AccessDenied", 403);
+        }
+        if (
+          tagged.has(slot(parsed.bucket, parsed.key)) &&
+          (req.headers.get("x-amz-tagging-directive") !== "REPLACE" ||
+            req.headers.get("x-amz-object-annotation-directive") !== "EXCLUDE")
+        ) {
           record({ ...base, status: 403 });
           return s3Error("AccessDenied", 403);
         }
@@ -1272,9 +1438,20 @@ export function startS3Standin(
           record({ ...base, status: 412 });
           return s3Error("PreconditionFailed", 412);
         }
-        const data = src.data.slice();
+        const refusedAt = conditionAt(bucket, key, req);
+        if (refusedAt !== null) {
+          record({ ...base, status: refusedAt });
+          return conditionError(refusedAt);
+        }
+        const data = storedBytes(key, src.data.slice());
         const etag = `"${md5hex(data)}"`;
         const lastModified = new Date().toISOString();
+        const asked = (req.headers.get("x-amz-checksum-algorithm") ?? "").toUpperCase();
+        const checksums: Pick<StoredVersion, "crc64" | "sha256"> = !options.modelChecksums
+          ? {}
+          : (asked || (src.sha256 ? "SHA256" : "CRC64NVME")) === "SHA256"
+            ? { sha256: createHash("sha256").update(data).digest("base64") }
+            : { crc64: crcOf(data) };
         const id = push(bucket, key, {
           versionId: nextVersionId(),
           deleteMarker: false,
@@ -1282,10 +1459,13 @@ export function startS3Standin(
           etag,
           lastModified,
           contentType: src.contentType,
+          cacheControl: src.cacheControl,
+          metadata: src.metadata,
+          ...checksums,
         });
         record({ ...base, status: 200, size: data.length });
         return xml(
-          `<CopyObjectResult><LastModified>${lastModified}</LastModified><ETag>${xmlEscape(etag)}</ETag></CopyObjectResult>`,
+          `<CopyObjectResult><LastModified>${lastModified}</LastModified><ETag>${xmlEscape(etag)}</ETag>${checksums.sha256 ? `<ChecksumSHA256>${checksums.sha256}</ChecksumSHA256>` : ""}${checksums.crc64 ? `<ChecksumCRC64NVME>${checksums.crc64}</ChecksumCRC64NVME>` : ""}</CopyObjectResult>`,
           200,
           {
             "x-amz-version-id": id,
@@ -1361,11 +1541,11 @@ export function startS3Standin(
           kmsKeyId: req.headers.get("x-amz-server-side-encryption-aws-kms-key-id") ?? undefined,
           cacheControl: req.headers.get("cache-control") ?? undefined,
           lock,
-          metadata: Object.fromEntries(
-            [...req.headers.entries()]
-              .filter(([name]) => name.startsWith("x-amz-meta-"))
-              .map(([name, value]) => [name.slice("x-amz-meta-".length), value]),
-          ),
+          // An object sent with another checksum keeps that one and gets no CRC64NVME.
+          crc64: [...req.headers.keys()].some((h) => /^x-amz-checksum-(crc|sha)/.test(h))
+            ? undefined
+            : defaultCrc(body),
+          metadata: metadataOf(req),
         });
         record({
           op: "PutObject",
@@ -1386,6 +1566,11 @@ export function startS3Standin(
         const fault = enter("DeleteObject", key);
         if (fault) return fail("DeleteObject", fault, { versionId, bypass });
         const arr = versionsOf(bucket, key);
+        const refusedAt = versionId ? null : conditionAt(bucket, key, req);
+        if (refusedAt !== null) {
+          record({ op: "DeleteObject", key, status: refusedAt, versionId: null, bypass });
+          return conditionError(refusedAt);
+        }
         if (!versionId) {
           // On a versioned bucket a delete with no version id only adds a marker, locked or not.
           const id = push(bucket, key, {
@@ -1443,6 +1628,8 @@ export function startS3Standin(
         sse: opts.sse,
         kmsKeyId: opts.kmsKeyId,
         cacheControl: opts.cacheControl,
+        crc64: opts.noChecksum ? undefined : defaultCrc(data),
+        metadata: opts.metadata,
         lock: opts.lockUntil
           ? { mode: opts.lockMode ?? "GOVERNANCE", until: opts.lockUntil }
           : undefined,
@@ -1519,6 +1706,20 @@ export function startS3Standin(
       copyMode = "honor";
     },
     openUploads: () => uploads.size,
+    forgetUploads() {
+      uploads.clear();
+    },
+    corruptNextCopy(how, key) {
+      corruptions.push({ how, key });
+    },
+    setTagged(bucket, key) {
+      tagged.add(slot(bucket, key));
+    },
+    setBucketPolicy(next) {
+      policy = next === null ? null : JSON.stringify(next);
+      policyKept = true;
+    },
+    bucketPolicy: () => policy,
     setDenyBypass(deny) {
       denyBypass = deny;
     },

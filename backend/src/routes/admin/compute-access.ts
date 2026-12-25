@@ -436,7 +436,6 @@ async function mailDecision(
       row.given_name,
       `${appBase(c.env)}/compute`,
       notice,
-      c.env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

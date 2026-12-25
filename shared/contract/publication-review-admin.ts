@@ -289,6 +289,8 @@ export interface PublicationReviewDetail {
    * none; absent means unknown, never "no note".
    */
   resubmission_note?: string | null;
+  /** Present on Workers that report derivation from SourceDatasets. */
+  attestation_upstream?: { attested: string | null; current: string; derived_at: string } | null;
   /**
    * The id of the denied request this one answers, as resolved (`previous_denial.state` is
    * `linked`), or null. Optional for the same reason as the note.

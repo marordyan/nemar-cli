@@ -398,15 +398,7 @@ export async function issueClaimCode(
   if (!echoOnly) {
     try {
       const { fromEmail, replyTo, isDev } = resolveEmailConfig(env);
-      await sendAccountClaimCodeEmail(
-        email,
-        code,
-        env.RESEND_API_KEY,
-        fromEmail,
-        replyTo,
-        isDev,
-        env,
-      );
+      await sendAccountClaimCodeEmail(email, code, fromEmail, replyTo, isDev, env);
     } catch (err) {
       console.error(
         `[account-claim] claim code not sent to ${maskEmail(email)} (user id=${account.id})`,

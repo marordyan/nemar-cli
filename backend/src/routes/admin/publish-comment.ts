@@ -15,9 +15,9 @@
  * environment's delivery fence: outside production only a depositor on `DEV_EMAIL_ALLOWLIST` is
  * mailed, and a refusal is a failed send like any other. A failed send is 502 and is never
  * answered as a success, and it is one of two kinds by what the Worker knows. A send that
- * certainly delivered nothing (Resend's 4xx, the fence, a depositor with no address or one that
+ * certainly delivered nothing (a definite binding refusal, the fence, a depositor with no address or one that
  * could not be read) is `comment_not_sent`, "nothing was sent", audited `not_sent`. One that may
- * have been accepted (a Resend 5xx, an unreachable host or a lost answer) is
+ * have been accepted (an internal binding error, an unreachable host or a lost answer) is
  * `comment_not_confirmed`, whose sentence is deliberately not "nothing was sent", audited
  * `unknown`: an administrator who read that might send it twice.
  *
@@ -94,7 +94,7 @@ type CommentOutcome = "sent" | "not_sent" | "unknown";
 /**
  * Mail the request's depositor the message. Everything that certainly keeps it from going is
  * `not_sent`: a depositor with no address on record or one that could not be read (nothing was
- * attempted), the environment's fence refusing the recipient, and Resend refusing the message with
+ * attempted), the environment's fence refusing the recipient, and the binding refusing the message with
  * a 4xx. A send that ended without a definite answer (a 5xx, an unreachable host, a lost answer)
  * is `unknown`, because the mail may have been accepted. The log says which kind by fixed words
  * (`errorWords`), never by the error's own text, which names the recipient.
@@ -131,7 +131,6 @@ async function mailDepositor(
       username,
       datasetId,
       message,
-      env.RESEND_API_KEY,
       config.fromEmail,
       config.replyTo,
       config.isDev,

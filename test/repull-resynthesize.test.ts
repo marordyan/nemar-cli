@@ -1,14 +1,16 @@
 /**
  * The re-pull's commit made again on a `main` that moved by enrichment
- * (`src/lib/repull/execute/resynthesize.ts`; ADR 0111, decision 2; epic #1046 phase 6), on real
- * git repositories built here: a bare origin with a base, the re-pull's commit on its release
- * branch, and a `main` that enrichment moved in all three of its shapes. No stand-in: the scratch
+ * (`src/lib/repull/execute/resynthesize.ts`, “An upstream re-pull is a reviewed delta on a release
+ * branch”), on real git repositories built here: a bare origin with a base, the re-pull's commit on
+ * its release branch, and a `main` that enrichment moved in all three of its shapes. No stand-in: the scratch
  * repository, the leased push and every read are the real `git`.
  *
- * The properties, each with a test that fails when its line is changed:
+ * The properties were each mutated at the line that carries them and failed by a test below
+ * (audit of #2666). The participants clause specifies when a placeholder is added.
  *  - what enrichment did on `main` outside `.nemar/` is applied to the new tree, never undone: the
  *    `.nemar/` line in `.bidsignore` is kept beside upstream's lines, and a root `participants.tsv`
- *    enrichment added is the placeholder of the new tree's subjects;
+ *    enrichment added becomes a placeholder of the new tree's subjects when the recorded tree
+ *    has subjects and no participants file of its own;
  *  - under `.nemar/` the tree is the new `main`'s, with the `IsIdenticalTo` edit applied again and
  *    the re-pull commit's own ledger;
  *  - a recorded commit whose message lacks a trailer is refused, and nothing is pushed;
@@ -78,7 +80,8 @@ async function commit(
   else await run(["read-tree", "--empty"]);
   for (const [path, content] of Object.entries(files)) {
     if (content === null) {
-      await run(["update-index", "--remove", "--force-remove", path]);
+      const removed = await run(["update-index", "--index-info"], `0 ${"0".repeat(40)}\t${path}\n`);
+      if (removed.exitCode !== 0) throw new Error(removed.stderr);
       continue;
     }
     const blob = (await run(["hash-object", "-w", "--stdin"], content)).stdout.trim();
@@ -114,7 +117,13 @@ interface World {
 }
 
 /** A base, the re-pull's commit on it, and a main enrichment moved in all three shapes. */
-async function build(o: { synthMessage?: string } = {}): Promise<World> {
+async function build(
+  o: {
+    synthMessage?: string;
+    synthEdits?: Record<string, string | null>;
+    mainEdits?: Record<string, string | null>;
+  } = {},
+): Promise<World> {
   const base = await commit(
     null,
     {
@@ -133,6 +142,7 @@ async function build(o: { synthMessage?: string } = {}): Promise<World> {
       "sub-03/anat/c.txt": "c\n",
       ".bidsignore": "extra/\nmore/\n",
       ".nemar/metadata.json": meta("openneuro.ds000001.v1.1.0"),
+      ...o.synthEdits,
     },
     o.synthMessage ?? `Re-pull ds000001 1.0.0 to 1.1.0 as v2.0.0\n\nCounts only.\n\n${TRAILERS}`,
     REPULL_DATES,
@@ -143,6 +153,7 @@ async function build(o: { synthMessage?: string } = {}): Promise<World> {
       ".nemar/metadata.json": meta("openneuro.ds000001.v1.0.0", { enriched_at: "2026-10-25" }),
       ".bidsignore": withBidsignoreEntry("extra/\n", ".nemar/").content,
       "participants.tsv": buildPlaceholderParticipantsTsv(["sub-01", "sub-02"]),
+      ...o.mainEdits,
     },
     "enrichment",
   );
@@ -225,6 +236,61 @@ describe("what enrichment did on main is kept", () => {
       }
     });
   });
+  async function pushResynthesis(w: World) {
+    const scratch = await scratchOf();
+    try {
+      const newMain = await checkMain({ work: scratch.dir, baseSha: w.base, env: scratch.env });
+      const result = await resynthesize({ scratch, row: w.row, newMain, liveHead: w.synth });
+      return result.synthSha;
+    } finally {
+      scratch.close();
+    }
+  }
+
+  test(".nemar-only enrichment leaves the recorded root files alone", async () => {
+    await withIsolatedGit(async () => {
+      const w = await build({ mainEdits: { ".bidsignore": "extra/\n", "participants.tsv": null } });
+      const pushed = await pushResynthesis(w);
+      expect(await show(pushed, ".bidsignore")).toBe("extra/\nmore/");
+      expect(await git(origin, ["ls-tree", pushed, "participants.tsv"])).toBe("");
+    });
+  });
+
+  test("the recorded participants file and ledger win while other .nemar files come from main", async () => {
+    await withIsolatedGit(async () => {
+      const participants = "participant_id\nsub-03";
+      const ledger = '{"line":1}\n{"line":2}';
+      const w = await build({
+        synthEdits: {
+          "participants.tsv": `${participants}\n`,
+          ".nemar/corrections.jsonl": `${ledger}\n`,
+          ".nemar/metadata.json": meta("openneuro.ds000001.v1.0.0"),
+        },
+        mainEdits: { ".nemar/enrichment.json": '{"updated":true}\n' },
+      });
+      const pushed = await pushResynthesis(w);
+      expect(await show(pushed, "participants.tsv")).toBe(participants);
+      expect(await show(pushed, ".nemar/corrections.jsonl")).toBe(ledger);
+      expect(await show(pushed, ".nemar/enrichment.json")).toBe('{"updated":true}');
+      expect(await show(pushed, ".nemar/metadata.json")).toBe(
+        await show(w.main, ".nemar/metadata.json"),
+      );
+    });
+  });
+
+  test("a recorded tree with no subjects receives no participants placeholder", async () => {
+    await withIsolatedGit(async () => {
+      const w = await build({
+        synthEdits: {
+          "sub-01/anat/a.txt": null,
+          "sub-02/anat/b.txt": null,
+          "sub-03/anat/c.txt": null,
+        },
+      });
+      const pushed = await pushResynthesis(w);
+      expect(await git(origin, ["ls-tree", pushed, "participants.tsv"])).toBe("");
+    });
+  });
 });
 
 describe("the recorded commit's message", () => {
@@ -249,6 +315,48 @@ describe("the recorded commit's message", () => {
 });
 
 describe("a re-synthesis pushed and not recorded", () => {
+  test("a foreign commit on an enrichment-shaped main is refused", async () => {
+    await withIsolatedGit(async () => {
+      const w = await build();
+      const foreign = await commit(w.main, { "README.md": "by hand\n" }, "by hand");
+      const scratch = await scratchOf();
+      try {
+        await checkMain({ work: scratch.dir, baseSha: w.base, env: scratch.env });
+        const fetched = await runCommand(["git", "fetch", "--quiet", "origin", foreign], {
+          cwd: scratch.dir,
+          env: scratch.env,
+        });
+        expect(fetched.exitCode).toBe(0);
+        expect(await recognizeResynthesis({ scratch, row: w.row, head: foreign })).toBeNull();
+      } finally {
+        scratch.close();
+      }
+    });
+  }, 30000);
+
+  test("a matching re-synthesis on a foreign parent is refused", async () => {
+    await withIsolatedGit(async () => {
+      const w = await build();
+      const foreignMain = await commit(w.main, { "README.md": "by hand\n" }, "by hand");
+      const scratch = await scratchOf();
+      try {
+        await checkMain({ work: scratch.dir, baseSha: w.base, env: scratch.env });
+        const fetched = await runCommand(["git", "fetch", "--quiet", "origin", foreignMain], {
+          cwd: scratch.dir,
+          env: scratch.env,
+        });
+        expect(fetched.exitCode).toBe(0);
+
+        const candidate = await resynthesizedCommit({ scratch, row: w.row, newMain: foreignMain });
+        expect(
+          await recognizeResynthesis({ scratch, row: w.row, head: candidate.synthSha }),
+        ).toBeNull();
+      } finally {
+        scratch.close();
+      }
+    });
+  }, 30000);
+
   test("is recognized from the head, beneath an enrichment commit too; a foreign commit is not", async () => {
     await withIsolatedGit(async () => {
       const w = await build();
@@ -320,5 +428,5 @@ describe("a re-synthesis pushed and not recorded", () => {
         scratch.close();
       }
     });
-  });
+  }, 30000);
 });

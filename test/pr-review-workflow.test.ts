@@ -9,6 +9,8 @@
  * NEMAR_PR_REVIEW_WORKFLOW_LIVE to it, which turns a missing copy into a failure. Without the
  * variable (a developer machine) it looks for a sibling checkout of `nemarDatasets/.github` and
  * SKIPS VISIBLY when there is none, so the check is enforced in CI and optional locally.
+ * On a pull request, unchanged authoring files skip parity visibly (#3154). Changed files
+ * and pushes are checked strictly against the deployed copy.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -40,6 +42,7 @@ import {
 } from "../scripts/ci/pr-review";
 import { EVIDENCE_BUDGET_MS } from "../scripts/ci/pr-review-evidence";
 import { isRunError, parseCallbackOutcome } from "../shared/pr-review";
+import { deployedMatch, skipUnchangedParity } from "./helpers/deployed-dataset-workflows";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const LOCAL = join(REPO_ROOT, ".github", "dataset-workflows", "run-pr-review.yml");
@@ -1120,20 +1123,13 @@ describe("the deployed copy", () => {
     ).toBe(true);
   });
 
-  describe.skipIf(found === null)("is byte-identical to the authoring copy", () => {
-    test("the two files match exactly", () => {
-      const live = readFileSync(found ?? "", "utf8");
-      if (SRC !== live) {
-        const a = SRC.split("\n");
-        const b = live.split("\n");
-        const i = a.findIndex((line, idx) => line !== b[idx]);
-        throw new Error(
-          `run-pr-review.yml has drifted from nemarDatasets/.github (first difference at line ${
-            i + 1
-          }). The deploy is a whole-file copy, so any difference is a difference in what runs.`,
-        );
-      }
-      expect(SRC).toBe(live);
-    });
-  });
+  describe.skipIf(found === null || skipUnchangedParity(LOCAL))(
+    "matches the authoring copy byte for byte",
+    () => {
+      test("the authoring copy matches a deployed copy", () => {
+        const result = deployedMatch(LOCAL, found ?? "");
+        expect(result.ok, result.ok ? undefined : result.message).toBe(true);
+      });
+    },
+  );
 });

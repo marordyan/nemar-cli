@@ -1,5 +1,5 @@
 /**
- * The CLI host's {@link CopySource} (ADR 0185 decision 7): the downloaded copy under one data
+ * The CLI host's {@link CopySource} (ADR 0196 decision 7): the downloaded copy under one data
  * root. The version choice, coverage and the file-backed fetcher are `../zarr-copy/`; this adds
  * the per-version in-memory caches the tools read through, and nothing here is written to disk.
  * The caches are dropped when the version's manifest changes, as a repair changes it.
@@ -13,6 +13,7 @@ import type { CopyAnswer, CopySource, LocalVersion } from "../../../shared/mcp/c
 import { type UsableCopy, chooseCopy, localVersionsOf } from "../zarr-copy/choose.js";
 import { covers, hasEvents, recheck } from "../zarr-copy/coverage.js";
 import { createCopyFetcher } from "../zarr-copy/fetcher.js";
+import { datasetDirOf } from "../zarr-copy/layout.js";
 import type { ResolvedDataRoot } from "../zarr-data-root.js";
 import { type MemoryProjectionStore, memoryProjectionStore } from "./projection-store.js";
 
@@ -80,7 +81,7 @@ export function dataRootCopySource(
 
   return {
     holds(datasetId) {
-      return localVersionsOf(join(root, datasetId), warn).length > 0;
+      return localVersionsOf(datasetDirOf(root, datasetId), warn).length > 0;
     },
     choose(datasetId, live: ZarrIndex | "offline"): CopyAnswer {
       let choice: ReturnType<typeof chooseCopy>;

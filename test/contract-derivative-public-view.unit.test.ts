@@ -14,7 +14,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { PIPELINE_RELEASE_LABEL_RE } from "../shared/contract/compute.js";
 import {
+  DERIVATIVE_RELEASE_LABEL_RE,
+  DERIVATIVE_RELEASE_PROVIDER_RE,
   FULL_DESCRIPTION_FORMAT,
   GRANDFATHERED_RECIPES,
   PRIVATE_FILES,
@@ -32,6 +35,7 @@ import {
   publicDescriptionText,
   runnerFactProblems,
 } from "../shared/contract/derivative-public-view.js";
+import { PIPELINE_MANIFEST_PROVIDER_RE } from "../shared/contract/pipeline-release.js";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "derivative-public-view");
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -451,12 +455,49 @@ describe("publicDescription", () => {
     };
     expect(refused(full)).toBe("accepted");
     expect(refused({ ...full, format: PUBLIC_DESCRIPTION_FORMAT })).toBe("description");
-    const { job_id: _dropped, ...lacking } = full.GeneratedBy;
-    expect(refused({ ...full, GeneratedBy: lacking })).toBe("description");
+    for (const required of [
+      "recipe",
+      "recipe_version",
+      "engine",
+      "image_digest",
+      "job_id",
+    ] as const) {
+      const { [required]: _dropped, ...lacking } = full.GeneratedBy;
+      expect(refused({ ...full, GeneratedBy: lacking })).toBe("description");
+    }
     expect(refused({ ...full, files: [...files, files[1]] })).toBe("description");
     expect(refused({ ...full, files: [{ path: "a", size: -1, sha256: "c".repeat(64) }] })).toBe(
       "description",
     );
     expect(refused({ ...full, files: undefined })).toBe("description");
+  });
+
+  const release = { provider: "nemar", release: "0.1.12", manifest_sha256: "a".repeat(64) };
+  const withRelease = (value: unknown) => ({
+    ...full,
+    GeneratedBy: { ...full.GeneratedBy, release: value },
+  });
+
+  test("release provenance patterns match the manifest provider and compute release label", () => {
+    expect(DERIVATIVE_RELEASE_PROVIDER_RE).toEqual(PIPELINE_MANIFEST_PROVIDER_RE);
+    expect(DERIVATIVE_RELEASE_LABEL_RE).toEqual(PIPELINE_RELEASE_LABEL_RE);
+  });
+
+  test("keeps optional release provenance after the required public fields", () => {
+    const result = publicDescription(withRelease(release)).GeneratedBy;
+    expect(result.release).toEqual(release);
+    expect(Object.keys(result)).toEqual([...PUBLIC_GENERATED_BY, "release"]);
+    expect(publicDescription(full).GeneratedBy).not.toHaveProperty("release");
+  });
+
+  test.each([
+    ["an extra key", { ...release, internal: "private" }],
+    ["a short hash", { ...release, manifest_sha256: "a".repeat(63) }],
+    ["an invalid provider", { ...release, provider: "NEMAR" }],
+    ["a hyphenated provider", { ...release, provider: "ne-mar" }],
+    ["an invalid version label", { ...release, release: "0.1 12" }],
+    ["a null value", null],
+  ])("refuses release provenance with %s", (_name, value) => {
+    expect(() => publicDescription(withRelease(value))).toThrow(PublicViewError);
   });
 });

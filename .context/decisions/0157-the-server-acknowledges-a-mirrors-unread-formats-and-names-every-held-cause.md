@@ -3,7 +3,7 @@
 **Status:** accepted
 **Date:** 2026-12-03
 **Owner:** Seyed Yahya Shirazi
-**Superseded in part by:** [An OpenNeuro mirror's license is its upstream's](0181-an-openneuro-mirrors-license-is-its-upstreams.md) (the `license-unknown` hold when neither mirror record supplies a tag)
+**Superseded in part by:** [An OpenNeuro mirror's license is its upstream's](0181-an-openneuro-mirrors-license-is-its-upstreams.md) (the `license-unknown` hold when neither mirror record supplies a tag) and [ADR 0188, The server acknowledges a mirror's unchecked FIF recordings only by their attested annex keys](0188-the-server-acknowledges-a-mirrors-unchecked-fif-recordings-only-by-their-attested-annex-keys.md) (the hold for an unread person field or corrupt FIF, when the exact annex key set matches).
 **Amends:** ADR 0086 (the batch acknowledgment is an administrator's act; and, by the lead ruling of 2026-12-03, its credited partial reads, which no longer include `time` or `recordings-unread`) and ADR 0089 (a held import is published only by a person), for OpenNeuro mirrors (`on` ids) only
 
 Epic #2713, issue #2715.

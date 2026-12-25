@@ -18,7 +18,7 @@
 
 import { README_CANDIDATES } from "../../../shared/readme-candidates.js";
 import { getFileContent } from "./github";
-import { LOOKUP_ONCE } from "./github/contents";
+import { LOOKUP_ONCE, getMainBranchSha } from "./github/contents";
 import { describesEthicsApproval, evaluateSubmissionMinimums } from "./submission-minimums";
 
 /** Why a gate could not reach a verdict. */
@@ -31,7 +31,7 @@ export type SubmissionGateOutcome =
   /** Exempt, or the files were read and every minimum is met. */
   | { kind: "clear" }
   /** A stated minimum is missing, or the blind is not in place: block as `min_requirements_failed`. */
-  | { kind: "blocked"; reasons: string[] }
+  | { kind: "blocked"; reasons: string[]; head: string }
   /**
    * No verdict: there was nothing to read, or a file could not be (or, for the
    * sweep, was not allowed to be: `budget`). Nothing is known about the data, so
@@ -86,6 +86,8 @@ export async function checkSubmissionGate(args: {
    */
   caller: "publish-request" | "publish-sweep";
   budget?: GateReadBudget;
+  /** Already resolved by the sweep, charged to its read budget. */
+  head?: string;
 }): Promise<SubmissionGateOutcome> {
   const { datasetId, repoName, pat, anonymous, caller, budget } = args;
   if (!submissionGateApplies(args.dataset, anonymous)) return { kind: "clear" };
@@ -94,12 +96,13 @@ export async function checkSubmissionGate(args: {
   }
   const sweep = caller === "publish-sweep";
 
+  let head = args.head;
   const read = async (path: string): Promise<string | null> => {
     if (budget) {
       if (budget.remaining <= 0) throw new ReadBudgetSpent();
       budget.remaining -= 1;
     }
-    return getFileContent(repoName, path, pat, "main", sweep ? LOOKUP_ONCE : undefined);
+    return getFileContent(repoName, path, pat, head ?? "main", sweep ? LOOKUP_ONCE : undefined);
   };
   const unverified = (err: unknown): SubmissionGateOutcome => {
     if (!(err instanceof ReadBudgetSpent)) {
@@ -117,6 +120,13 @@ export async function checkSubmissionGate(args: {
 
   let descriptionJson: string | null;
   try {
+    if (!head) {
+      if (budget) {
+        if (budget.remaining <= 0) throw new ReadBudgetSpent();
+        budget.remaining -= 1;
+      }
+      head = await getMainBranchSha(repoName, "main", pat, sweep ? LOOKUP_ONCE : undefined);
+    }
     descriptionJson = await read("dataset_description.json");
   } catch (err) {
     return unverified(err);
@@ -153,5 +163,5 @@ export async function checkSubmissionGate(args: {
     // is what orders de-anonymization before publication.
     anonymousRelease: anonymous,
   });
-  return reasons.length > 0 ? { kind: "blocked", reasons } : { kind: "clear" };
+  return reasons.length > 0 ? { kind: "blocked", reasons, head } : { kind: "clear" };
 }

@@ -86,9 +86,9 @@ describe("manifestIntegritySweep reads before attempting recovery", () => {
     insertVersion(db, datasetId, "1.0.0", new Date().toISOString().slice(0, 19).replace("T", " "));
 
     const s3 = startS3ManifestStandin();
-    if (status === 403) s3.setFixedStatus(path, 403, "GET");
-    // On the 404 control, an upload lands between the scan and recovery re-check.
-    else s3.setFixedStatus(path, 200, "GET", undefined, { after: 1 });
+    if (status === 403) s3.setFixedStatus(path, 403, "HEAD");
+    // On the 404 control, an upload lands between the presence HEAD and the recovery re-check.
+    else s3.setFixedStatus(path, 200, "GET");
 
     const upstreams: string[] = [];
     const logs: string[] = [];
@@ -124,19 +124,70 @@ describe("manifestIntegritySweep reads before attempting recovery", () => {
       if (status === 403) {
         expect(logs.at(-1)).toContain("candidates=1 missing=0 check_failures=1");
         expect(s3.log.map((r) => [r.method, r.path, r.signed, r.status])).toEqual([
-          ["GET", path, false, 403],
-          ["GET", path, true, 403],
+          ["HEAD", path, false, 403],
+          ["HEAD", path, true, 403],
         ]);
       } else {
         expect(logs.at(-1)).toContain(
           "candidates=1 missing=1 fixed=0 skipped=1 failed=0 check_failures=0",
         );
         expect(s3.log.map((r) => [r.method, r.path, r.signed, r.status])).toEqual([
-          ["GET", path, false, 404],
+          ["HEAD", path, false, 404],
           ["GET", path, false, 200],
         ]);
       }
       expect(upstreams).toEqual([]);
+    } finally {
+      globalThis.fetch = realFetch;
+      console.log = realLog;
+      console.error = realError;
+      s3.stop();
+    }
+  });
+});
+
+describe("manifestIntegritySweep checks presence without reading the manifest (#3300)", () => {
+  test("a present manifest is answered by a HEAD: none of its bytes move", async () => {
+    using db = freshDb();
+    const datasetId = "nm000211";
+    const path = `/${datasetId}/version/v1.0.0.json`;
+    insertDataset(db, { dataset_id: datasetId, github_repo: `nemarDatasets/${datasetId}` });
+    insertVersion(db, datasetId, "1.0.0", new Date().toISOString().slice(0, 19).replace("T", " "));
+    const s3 = startS3ManifestStandin();
+    // A large manifest: a GET would move all of it into the invocation.
+    s3.put(path, JSON.stringify({ files: { pad: "x".repeat(4 * 1024 * 1024) } }));
+
+    const logs: string[] = [];
+    const realFetch = globalThis.fetch;
+    const realLog = console.log;
+    const realError = console.error;
+    globalThis.fetch = new Proxy(realFetch, {
+      apply(target, thisArg, args) {
+        const req = new Request(args[0], args[1]);
+        const url = new URL(req.url);
+        if (url.origin === "https://cron-fixture.s3.us-east-1.amazonaws.com") {
+          return Reflect.apply(target, thisArg, [new Request(`${s3.url}${url.pathname}`, req)]);
+        }
+        throw new Error(`Unexpected upstream call: ${url.origin}`);
+      },
+    });
+    console.log = console.error = (...args: unknown[]) => {
+      logs.push(args.join(" "));
+    };
+    try {
+      await manifestIntegritySweep({
+        DB: realD1(db),
+        ENVIRONMENT: "production",
+        S3_BUCKET: "cron-fixture",
+        AWS_REGION: "us-east-1",
+        AWS_ACCESS_KEY_ID: "test-access-key",
+        AWS_SECRET_ACCESS_KEY: "test-secret-key",
+        GITHUB_ADMIN_PAT: "test-pat",
+      } as Bindings);
+      expect(logs.at(-1)).toContain("candidates=1 missing=0 check_failures=0");
+      expect(s3.log.map((r) => [r.method, r.path, r.status, r.bytesSent])).toEqual([
+        ["HEAD", path, 200, 0],
+      ]);
     } finally {
       globalThis.fetch = realFetch;
       console.log = realLog;

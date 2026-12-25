@@ -11,11 +11,11 @@ import { assertLoopbackApi } from "../../test/helpers/loopback-api";
 import { SCREEN_REPORT_DEADLINE_MINUTES } from "../src/services/identifier-screen";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { SCREENED_HEAD, mainRefAnswer } from "./helpers/identifier-screen";
 import { miniflareD1ForFile } from "./helpers/miniflare-d1";
 import { screenReportBodyFor } from "./helpers/publication-review";
 import { makePublicationReviewApp } from "./helpers/publication-review-app";
-import { withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "repeat-admin-key-0123456789abcdef0123456789abcdef";
 const OTHER_HEAD = "d".repeat(40);
@@ -75,8 +75,7 @@ function env(): Bindings {
     PRESCREEN_CALLBACK_SECRET: "repeat-callback-secret",
     PUBLICATION_REVIEW_ENABLED: "1",
     GITHUB_ADMIN_PAT: "ghp_repeat_test",
-    // With no EMAIL binding, this fails before fetch even if a request tries to send mail.
-    EMAIL_PROVIDER: "cloudflare",
+    // With no EMAIL binding, an attempted send fails before calling the service.
   } as Bindings;
 }
 
@@ -319,8 +318,8 @@ for (const [index, operation] of OPERATIONS.entries()) {
     const dataset = `nm00096${index}`;
     await seedRequest(dataset);
     const endpoint = `/admin/publish/${dataset}/${path}`;
-    await withFakeResend(async (calls) => {
-      const bindings = { ...env(), EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_repeat_test" };
+    await withMailCapture(async (calls) => {
+      const bindings = { ...env(), EMAIL: CAPTURE_EMAIL };
       failNext = true;
       try {
         const failed = await post(endpoint, bindings);
@@ -332,11 +331,8 @@ for (const [index, operation] of OPERATIONS.entries()) {
         await app.settled();
         expect(calls).toEqual([
           expect.objectContaining({
-            path: "/emails",
-            body: expect.objectContaining({
-              to: ["repeatadmin@example.org"],
-              subject: expect.stringContaining(dataset),
-            }),
+            to: "repeatadmin@example.org",
+            subject: expect.stringContaining(dataset),
           }),
         ]);
         const next = await post(endpoint);

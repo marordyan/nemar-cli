@@ -109,8 +109,8 @@ describe("the members shared with the launch specification", () => {
   });
 
   test("zod takes the shared members from LaunchSpecSchema", () => {
-    const launchShape = LaunchSpecSchema.innerType().shape;
-    const localShape = LocalLaunchSpecSchema.innerType().shape;
+    const launchShape = LaunchSpecSchema.shape;
+    const localShape = LocalLaunchSpecSchema.shape;
     for (const key of SHARED) {
       expect(localShape[key as keyof typeof localShape], key).toBe(
         launchShape[key as keyof typeof launchShape],

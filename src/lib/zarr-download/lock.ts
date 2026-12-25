@@ -1,5 +1,5 @@
 /**
- * One downloader per dataset per data root (ADR 0185 decision 5).
+ * One downloader per dataset per data root (ADR 0196 decision 5).
  *
  * The lock is the directory `<root>/<id>/.nemar/download.lock`, taken with an atomic `mkdir`
  * (`flock` is unreliable on the network filesystems clusters use, and `mkdir` is atomic on
@@ -45,6 +45,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { version as nemarVersion } from "../version.js";
+import { datasetDirOf } from "../zarr-copy/layout.js";
 
 export const LOCK_DIR_NAME = "download.lock";
 
@@ -80,7 +81,7 @@ export class ZarrLockError extends Error {
 }
 
 export const lockPathFor = (root: string, datasetId: string): string =>
-  join(root, datasetId, ".nemar", LOCK_DIR_NAME);
+  join(datasetDirOf(root, datasetId), ".nemar", LOCK_DIR_NAME);
 
 // ---------------------------------------------------------------------------
 // What this machine and process are
@@ -444,7 +445,7 @@ async function recoverLock(lock: string, options: AcquireOptions): Promise<void>
  */
 export async function acquireDownloadLock(options: AcquireOptions): Promise<DownloadLock> {
   const lock = lockPathFor(options.root, options.datasetId);
-  mkdirSync(join(options.root, options.datasetId, ".nemar"), { recursive: true });
+  mkdirSync(join(datasetDirOf(options.root, options.datasetId), ".nemar"), { recursive: true });
   const mine = currentOwner(options.command, options.owner);
   for (let round = 0; round < 8; round++) {
     try {

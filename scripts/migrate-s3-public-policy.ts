@@ -11,7 +11,9 @@
  *   - every dataset that is private today stays private (no anonymous grant;
  *     reads keep flowing through the existing IAM identity policies).
  *
- * Source of truth for "currently public" is the LIVE bucket policy, not D1.
+ * Source of truth for "currently public" is the LIVE bucket policy, not D1. An entry the live policy has is
+ * kept whether or not a listing shows its prefix: the old files of a dataset that moves to `prepublish/` may
+ * all be deleted while one can still arrive (ADR 0194, #3323), and only the end of its move takes the entry out.
  *
  * Usage:
  *   ./scripts/migrate-s3-public-policy.ts            # dry run (default)
@@ -30,7 +32,7 @@ import {
   MAX_BUCKET_POLICY_BYTES,
   PUBLIC_ACCESS_SID,
   type PolicyStatement,
-  STAGING_PREFIX,
+  STATIC_PRIVATE_PREFIXES,
   buildMigratedPolicy,
   derivePublicPrefixes,
   isDatasetPrivate,
@@ -130,9 +132,15 @@ function main(): void {
 
   // Anything that is not currently public becomes a private carve-out. This is
   // the strict equal-access rule: anonymous callers that could not read a
-  // prefix before still cannot after. `staging/` is excluded by the base
-  // statement, so drop it from the per-dataset list.
-  const privateIds = allPrefixes.filter((p) => p !== STAGING_PREFIX && !publicSet.has(p));
+  // prefix before still cannot after. The static prefixes (`staging/`, `prepublish/`) are
+  // excluded by the base statement, so drop them from the per-dataset list.
+  // An entry with nothing listed under it is kept: a listing never makes anything public.
+  const privateIds = [
+    ...new Set([
+      ...listPrivateDatasets(current, bucket),
+      ...allPrefixes.filter((p) => !STATIC_PRIVATE_PREFIXES.includes(p) && !publicSet.has(p)),
+    ]),
+  ].sort();
 
   // Preserve any unrelated statements that already exist on the live policy.
   const preserved = basePolicyStatements(current);
@@ -142,7 +150,9 @@ function main(): void {
 
   console.log(`Top-level prefixes : ${allPrefixes.length}`);
   console.log(`Currently public   : ${publicSet.size}`);
-  console.log(`Private carve-outs : ${privateIds.length} (+ staging)`);
+  console.log(
+    `Private carve-outs : ${privateIds.length} (+ ${STATIC_PRIVATE_PREFIXES.join(", ")})`,
+  );
   console.log(`Preserved statements: ${preserved.length}`);
   console.log(`New policy size    : ${size} / ${MAX_BUCKET_POLICY_BYTES} bytes`);
   console.log("");

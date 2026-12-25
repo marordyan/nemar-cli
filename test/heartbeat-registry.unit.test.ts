@@ -19,6 +19,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
+import { DEV_CRON_ALLOWLIST } from "../backend/src/services/cron-safety";
 import {
   HEARTBEAT_REGISTRY,
   type HeartbeatEntry,
@@ -66,7 +67,8 @@ function cadenceOf(cron: string): number {
   if (month !== "*") throw new Error(`a cron with a month field: ${cron}`);
   const stepMinutes = every(minute);
   if (stepMinutes && hour === "*" && day === "*" && weekday === "*") return Number(stepMinutes);
-  if (minute === "15,45" && hour === "*" && day === "*" && weekday === "*") return 30;
+  if ((minute === "15,45" || minute === "10,40") && hour === "*" && day === "*" && weekday === "*")
+    return 30;
   if (num(minute) && hour === "*" && day === "*" && weekday === "*") return 60;
   const stepHours = every(hour);
   if (num(minute) && stepHours && day === "*" && weekday === "*") return Number(stepHours) * 60;
@@ -115,20 +117,35 @@ describe("the registry's entries", () => {
     }
   });
 
-  test("49 Worker jobs: 18 on auto-import, 29 on daily, 1 on MeSH and 1 on held-import release", () => {
-    expect(workerJobIds("30m")).toHaveLength(18);
-    expect(workerJobIds("daily")).toHaveLength(29);
+  test("Worker jobs are registered for each trigger, including the runner feed", () => {
+    expect(workerJobIds("30m")).toHaveLength(19);
+    // pr-merge-tag-sweep joined the daily trigger; availability-report-sweep left it for its own;
+    // promotion-late-check, staged-copy-cleanup and moved-datasets-look joined it.
+    expect(workerJobIds("daily")).toHaveLength(30 + 1 - 1 + 1 + 1 + 1);
     expect(workerJobIds("mesh")).toEqual(["mesh-sync"]);
-    expect(workerJobIds("import-release")).toEqual(["import-release-sweep"]);
+    expect(workerJobIds("import-release")).toEqual([
+      "import-release-sweep",
+      "publication-pending-sweep",
+    ]);
+    expect(workerJobIds("runner-feed")).toEqual(["compute-runner-feed"]);
+    expect(workerJobIds("availability-report")).toEqual(["availability-report-sweep"]);
     const workers = HEARTBEAT_REGISTRY.filter((e) => e.source === "worker");
-    // The 49 jobs and four triggers.
-    expect(workers).toHaveLength(53);
+    // The existing jobs and triggers, plus compute-runner-feed, tick-runner-feed, pr-merge-tag-sweep
+    // tick-availability-report, promotion-late-check, staged-copy-cleanup and moved-datasets-look.
+    expect(workers).toHaveLength(56 + 2 + 1 + 1 + 1 + 1 + 1);
     expect(workers.filter((e) => e.crons).map((e) => e.id)).toEqual([
       "tick-30m",
       "tick-daily",
       "tick-mesh",
       "tick-import-release",
+      "tick-runner-feed",
+      "tick-availability-report",
     ]);
+  });
+
+  test("the merge tag sweep is a production-only daily job", () => {
+    expect(workerJobIds("daily")).toContain("pr-merge-tag-sweep");
+    expect(DEV_CRON_ALLOWLIST).not.toContain("sweepUntaggedMerges");
   });
 
   test("each source carries its own fields and no other source's", () => {
@@ -233,8 +250,9 @@ describe("cadence follows the cron", () => {
         checked.push(e.id);
       }
     }
-    // Four triggers, ten workflows and two host lines.
-    expect(new Set(checked).size).toBe(16);
+    // Four existing triggers, eleven workflows and two host lines, plus tick-runner-feed and
+    // tick-availability-report.
+    expect(new Set(checked).size).toBe(17 + 1 + 1);
   });
 
   test("a Worker job follows its trigger's cadence, unless named sparser", () => {
@@ -267,20 +285,28 @@ describe("cadence follows the cron", () => {
 });
 
 describe("the class guard: every trigger and scheduled workflow has an entry", () => {
-  test("the Worker's trigger tables hold exactly production's four crons and the dev environment's one", () => {
+  test("the Worker's trigger tables hold exactly production's six crons and the dev environment's one", () => {
     const tables = Object.fromEntries(
       Object.entries(triggerTables()).map(([path, crons]) => [path, [...crons].sort()]),
     );
     expect(tables).toEqual({
-      triggers: ["*/30 * * * *", "0 3 * * *", "15,45 * * * *", "20 5 * * *"],
+      triggers: [
+        "*/30 * * * *",
+        "0 3 * * *",
+        "10,40 * * * *",
+        "15,45 * * * *",
+        "20 5 * * *",
+        "50 3 * * *",
+      ],
       "env.dev.triggers": ["0 4 * * *"],
     });
   });
 
   test("every cron in backend/wrangler-sccn.toml (every environment) fires a trigger entry, and every trigger entry's cron is there", () => {
     const crons = wranglerCrons();
-    // Production's four and `[env.dev]`'s one, as read.
-    expect(crons).toHaveLength(5);
+    // Four existing production triggers and one dev trigger, plus the production runner-feed and
+    // availability report triggers.
+    expect(crons).toHaveLength(5 + 1 + 1);
     for (const cron of crons)
       expect({ cron, entry: triggerEntryFor(cron)?.id ?? null }).not.toEqual({
         cron,

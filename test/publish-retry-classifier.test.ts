@@ -73,6 +73,14 @@ describe("isRetryablePublishError - non-retryable client errors", () => {
     expect(isRetryablePublishError(new ApiError(404, "Dataset not found"))).toBe(false);
   });
 
+  test("does NOT retry 409 bucket_policy_full", () => {
+    expect(
+      isRetryablePublishError(
+        new ApiError(409, "The bucket policy is full", { code: "bucket_policy_full" }),
+      ),
+    ).toBe(false);
+  });
+
   test("does NOT retry 422 (CI failure - admin must act)", () => {
     expect(
       isRetryablePublishError(new ApiError(422, "CI check failed: BIDS validation is failing")),

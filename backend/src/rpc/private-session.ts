@@ -86,7 +86,10 @@ export async function exchangePrivateGrant(
     typeof fields.userAgent === "string" && fields.userAgent.length > 0
       ? fields.userAgent.slice(0, MAX_USER_AGENT_LENGTH)
       : null;
-  const ipHash = await hashIp(boundedString(fields.clientIp, MAX_CLIENT_IP_LENGTH));
+  const ipHash = await hashIp(
+    env.ENCRYPTION_KEY,
+    boundedString(fields.clientIp, MAX_CLIENT_IP_LENGTH),
+  );
 
   const results = await env.DB.batch([
     env.DB.prepare(PRIVATE_MINT_INSERT_SQL).bind(

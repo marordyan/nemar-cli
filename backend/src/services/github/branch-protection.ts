@@ -10,12 +10,7 @@
  * it is the code that moved and that section is not.
  */
 
-import {
-  BIDS_CHECK_NAME,
-  LEGACY_BIDS_CHECK_NAME,
-  LEGACY_INLINE_BIDS_REPOS,
-  VERSION_CHECK_NAME,
-} from "../../../../shared/dataset-checks.js";
+import { BIDS_CHECK_NAME, VERSION_CHECK_NAME } from "../../../../shared/dataset-checks.js";
 import { NEMAR_APP_ID } from "../../../../shared/nemar-app.js";
 import { PR_REVIEW_CHECK_NAME } from "../../../../shared/pr-review.js";
 import { isDevOwnedDatasetId } from "../datasetId";
@@ -113,15 +108,6 @@ export {
 export const BRANCH_RULESET_NAME = "NEMAR branch protection";
 
 /**
- * Dataset repos created before the centralized-BIDS migration (#601) that still
- * run the OLD inline `bids-validation.yml`, whose check-run is literally named
- * `bids-validation`. Everything else is on the central shim that posts
- * `Run BIDS Validation`. Named once in `shared/dataset-checks.ts` with the two
- * check names, which the CLI's re-pull gates read too, and re-exported here.
- */
-export { LEGACY_INLINE_BIDS_REPOS } from "../../../../shared/dataset-checks.js";
-
-/**
  * A required status check. `integration_id` pins the check to a specific
  * GitHub App so only that App's check-run satisfies it (spoof-resistant); omit
  * it to accept the check from any source.
@@ -132,22 +118,16 @@ export interface RequiredCheck {
 }
 
 /**
- * Required status checks for a dataset repo's branch protection (published model
- * = BIDS green + version bump). Two checks:
- *  - BIDS: central-flow repos require `Run BIDS Validation`, posted cross-repo by
- *    the NEMAR App, so it is pinned to the App. The four legacy-inline repos still
- *    emit `bids-validation` from github-actions (not the App), so it is unpinned.
- *  - `version-check`: on central-flow repos the shim dispatches the central
- *    `run-version-check`, and the NEMAR App posts the check (measured on
- *    `nm000527#1`, 2026-10-25); the rulesets still leave it unpinned, a gap ADR
- *    0111's Phase 7 amendment names. The automatic re-pull's machine-clean reader
- *    pins both checks to the App itself (`upstream-repull-facts.ts`).
+ * Every dataset repository requires `Run BIDS Validation` pinned to the NEMAR App.
+ * The ruleset leaves `version-check` unpinned, as "An upstream re-pull is a reviewed
+ * delta on a release branch" records. The automatic re-pull's machine-clean reader
+ * pins both checks to the App itself (`upstream-repull-facts.ts`).
  */
-export function deriveContexts(repo: string): RequiredCheck[] {
-  const bids: RequiredCheck = LEGACY_INLINE_BIDS_REPOS.has(repo)
-    ? { context: LEGACY_BIDS_CHECK_NAME }
-    : { context: BIDS_CHECK_NAME, integration_id: NEMAR_APP_ID };
-  return [bids, { context: VERSION_CHECK_NAME }];
+export function deriveContexts(_repo: string): RequiredCheck[] {
+  return [
+    { context: BIDS_CHECK_NAME, integration_id: NEMAR_APP_ID },
+    { context: VERSION_CHECK_NAME },
+  ];
 }
 
 export interface BranchRulesetPayload {
@@ -524,6 +504,16 @@ function isNewerCheckRun(run: GitHubCheckRun, latest: GitHubCheckRun): boolean {
   return (run.id ?? 0) > (latest.id ?? 0);
 }
 
+function checkRunResult(
+  latest: GitHubCheckRun | undefined,
+): Exclude<CheckRunAtRef, { kind: "fetch_error" }> {
+  if (!latest) return { kind: "absent" };
+  const url = latest.html_url ?? null;
+  return latest.status === "completed"
+    ? { kind: "completed", conclusion: latest.conclusion, url }
+    : { kind: "in_progress", url, id: latest.id ?? null, startedAt: latest.started_at ?? null };
+}
+
 /**
  * The App's latest check on this ref. A depositor's same-named check cannot supply the verdict.
  * Used by the publish request, the approval's `ci_check` step, both dataset and admin CI status
@@ -549,21 +539,25 @@ export async function readCheckRunAtRef(
       if (run.app?.id !== NEMAR_APP_ID || run.name !== name) continue;
       if (!latest || isNewerCheckRun(run, latest)) latest = run;
     }
-    if (!latest) return { kind: "absent" };
-    const url = latest.html_url ?? null;
-    return latest.status === "completed"
-      ? { kind: "completed", conclusion: latest.conclusion, url }
-      : { kind: "in_progress", url, id: latest.id ?? null, startedAt: latest.started_at ?? null };
+    return checkRunResult(latest);
   } catch (err) {
     return { kind: "fetch_error", detail: errText(err) };
   }
 }
 
-/** Map the central BIDS check into the fields shared with the old workflow-run readers. */
-export async function readCentralBidsRun(repo: string, pat: string, ref = "main") {
-  const result = await readCheckRunAtRef(repo, ref, BIDS_CHECK_NAME, pat);
-  if (result.kind === "fetch_error")
-    throw new Error(`Central BIDS check lookup failed: ${result.detail}`);
+export type CentralCheckRun =
+  | {
+      status: "in_progress" | "completed";
+      conclusion: string | null;
+      html_url: string | null;
+      check_run_id: number | null;
+      started_at: string | null;
+    }
+  | undefined;
+
+function toCentralCheckRun(
+  result: Exclude<CheckRunAtRef, { kind: "fetch_error" }>,
+): CentralCheckRun {
   if (result.kind === "absent") return undefined;
   return {
     status: result.kind,
@@ -572,6 +566,63 @@ export async function readCentralBidsRun(repo: string, pat: string, ref = "main"
     check_run_id: result.kind === "in_progress" ? result.id : null,
     started_at: result.kind === "in_progress" ? result.startedAt : null,
   };
+}
+
+/** Map the central BIDS check into the fields shared with the old workflow-run readers. */
+export async function readCentralBidsRun(
+  repo: string,
+  pat: string,
+  ref = "main",
+): Promise<CentralCheckRun> {
+  const result = await readCheckRunAtRef(repo, ref, BIDS_CHECK_NAME, pat);
+  if (result.kind === "fetch_error")
+    throw new Error(`Central BIDS check lookup failed: ${result.detail}`);
+  return toCentralCheckRun(result);
+}
+
+/** Read both central checks at the PR head, including the App's BIDS check on legacy repos. */
+export async function readCentralChecksAtSha(
+  repo: string,
+  sha: string,
+  pat: string,
+): Promise<
+  | { kind: "ok"; bids: CentralCheckRun; version: CentralCheckRun }
+  | { kind: "fetch_error"; detail: string }
+> {
+  try {
+    const response = await githubFetchWithRetry(
+      `${GITHUB_API()}/repos/${ORG_NAME}/${repo}/commits/${encodeURIComponent(sha)}/check-runs?app_id=${NEMAR_APP_ID}&per_page=100`,
+      { headers: ghHeaders(pat) },
+      { retryOn404: true, kind: "interactive", maxAttempts: 2 },
+    );
+    if (!response.ok) return { kind: "fetch_error", detail: `HTTP ${response.status}` };
+    const { check_runs: runs, total_count: total } = (await response.json()) as {
+      check_runs: GitHubCheckRun[];
+      total_count: number;
+    };
+    if (!Array.isArray(runs) || !Number.isSafeInteger(total) || total < 0) {
+      return { kind: "fetch_error", detail: "Unrecognized check-runs response" };
+    }
+    if (total > runs.length)
+      return { kind: "fetch_error", detail: "Incomplete check-runs response" };
+    const latest = new Map<string, GitHubCheckRun>();
+    for (const run of runs) {
+      if (!run || typeof run.name !== "string" || typeof run.status !== "string") {
+        return { kind: "fetch_error", detail: "Unrecognized check run" };
+      }
+      if (run.app?.id !== NEMAR_APP_ID) continue;
+      if (run.name !== BIDS_CHECK_NAME && run.name !== VERSION_CHECK_NAME) continue;
+      const previous = latest.get(run.name);
+      if (!previous || isNewerCheckRun(run, previous)) latest.set(run.name, run);
+    }
+    return {
+      kind: "ok",
+      bids: toCentralCheckRun(checkRunResult(latest.get(BIDS_CHECK_NAME))),
+      version: toCentralCheckRun(checkRunResult(latest.get(VERSION_CHECK_NAME))),
+    };
+  } catch (err) {
+    return { kind: "fetch_error", detail: errText(err) };
+  }
 }
 
 // ===========================================================================
@@ -1149,7 +1200,7 @@ export async function ensureRepoToSpec(
       });
       steps.collaborators = {
         status: "ok",
-        detail: `+${a.toAdd.length} ^${a.toPromote.length} -${a.toRemove.length}`,
+        detail: `+${a.toAdd.length} ^${a.toPromote.length} v${a.toDemote.length} -${a.toRemove.length}`,
       };
     }
     return { repo, visibility: opts.visibility, defaultBranch, steps };
@@ -1282,7 +1333,7 @@ export async function ensureRepoToSpec(
     );
     steps.collaborators = {
       status: reconcile.errors.length ? "failed" : "ok",
-      detail: `+${reconcile.added.length} ^${reconcile.promoted.length} -${reconcile.removed.length}${reconcile.errors.length ? ` errors:${reconcile.errors.length}` : ""}`,
+      detail: `+${reconcile.added.length} ^${reconcile.promoted.length} v${reconcile.demoted.length} -${reconcile.removed.length}${reconcile.errors.length ? ` errors:${reconcile.errors.length}` : ""}`,
     };
   }
 

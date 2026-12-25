@@ -36,6 +36,15 @@ const BAD_KEYS = [
   "nm000132/objects/SHA256E-s10--abcd%3Fevil=1.set",
   "#leading",
   "trailing?",
+  // Control characters and half of a surrogate pair have no faithful form in an address.
+  "nm000132/objects/a\tb.set",
+  "nm000132/objects/a\nb.set",
+  "nm000132/objects/a\rb.set",
+  "nm000132/objects/a%09b.set",
+  "nm000132/objects/a\u0001b.set",
+  "nm000132/objects/a\u007fb.set",
+  "nm000132/objects/a\ud800b.set",
+  "nm000132/objects/a\udc00b.set",
 ];
 
 async function rejection(run: () => unknown): Promise<Error | undefined> {
@@ -57,22 +66,22 @@ describe("the hazard is real", () => {
 
 describe("assertValidS3Key refuses # and ?", () => {
   for (const bad of BAD_KEYS) {
-    test(`buildPublicObjectUrl: ${bad}`, async () => {
+    test(`buildPublicObjectUrl: ${JSON.stringify(bad)}`, async () => {
       const err = await rejection(() => buildPublicObjectUrl(options(), bad));
       expect(err?.message).toBe(`Invalid S3 key: ${bad}`);
     });
 
-    test(`generatePresignedGetUrl: ${bad}`, async () => {
+    test(`generatePresignedGetUrl: ${JSON.stringify(bad)}`, async () => {
       const err = await rejection(() => generatePresignedGetUrl(options(), bad));
       expect(err?.message).toBe(`Invalid S3 key: ${bad}`);
     });
 
-    test(`fetchS3Object: ${bad}`, async () => {
+    test(`fetchS3Object: ${JSON.stringify(bad)}`, async () => {
       const err = await rejection(() => fetchS3Object(options(), bad, { method: "HEAD" }));
       expect(err?.message).toBe(`Invalid S3 key: ${bad}`);
     });
 
-    test(`generatePresignedPutUrls keeps its own wording: ${bad}`, async () => {
+    test(`generatePresignedPutUrls keeps its own wording: ${JSON.stringify(bad)}`, async () => {
       const err = await rejection(() =>
         generatePresignedPutUrls(options(), { prefix: "xx000001/objects", files: [bad] }),
       );
@@ -90,6 +99,21 @@ describe("assertValidS3Key refuses # and ?", () => {
       files: ["sub-01/eeg/sub-01_task-rest_eeg.edf"],
     });
     expect(Object.keys(urls)).toEqual(["sub-01/eeg/sub-01_task-rest_eeg.edf"]);
+  });
+
+  test("names that are only unusual still sign, each to its own address", async () => {
+    const files = [
+      "sub 01/a b.edf",
+      "sub-01/caf\u00e9+1.edf",
+      "sub-01/\u{1f9e0}.edf",
+      "a%20b.txt",
+      "a:b.txt",
+    ];
+    const urls = await generatePresignedPutUrls(options(), { prefix: "xx000001/objects", files });
+    expect(Object.keys(urls)).toEqual(files);
+    const paths = files.map((f) => new URL(urls[f] as string).pathname);
+    for (const path of paths) expect(path.startsWith("/xx000001/objects/")).toBe(true);
+    expect(new Set(paths).size).toBe(files.length);
   });
 
   test("a twice-encoded # or ? is accepted: new URL does not decode it, so it stays one segment", async () => {

@@ -345,7 +345,7 @@ if (SCENARIO === "in-flight" || SCENARIO === "idle") {
     expect(run.output).toContain("this test timed out after 300ms");
     expect(run.output, run.output).toContain(`(pass) ${next}`);
     expect(run.output).toMatch(
-      /\[miniflare-lifecycle\] test\/miniflare-lifecycle\.test\.ts: the Miniflare instance did not answer its probe \(.+\); it was replaced and its setup ran again/,
+      /\[miniflare-lifecycle\] test\/miniflare-lifecycle\.test\.ts: \d{4}-\d{2}-\d{2}T[\d:.]+Z the Miniflare instance did not answer its probe \(.+\); workerd PID \d+ (exited at \S+ with (signal \w+ \(sender unknown\)|exit code \d+)|still alive); replacing the instance and rerunning setup/,
     );
     expect(run.output).toMatch(/\b1 pass\b/);
     expect(run.output).toMatch(/\b1 fail\b/);
@@ -375,8 +375,8 @@ if (SCENARIO === "in-flight" || SCENARIO === "idle") {
     expect(run.output, run.output).toContain(`(pass) ${NEXT_R2}`);
     expect(run.output).toContain(`(fail) ${LOST_REPLY}`);
     expect(run.output).toContain("message?.id === id");
-    expect(run.output).toContain(
-      "the Miniflare instance did not answer its probe (AssertionError: false == true); it was replaced and its setup ran again",
+    expect(run.output).toMatch(
+      /the Miniflare instance did not answer its probe \(AssertionError: false == true\); workerd PID \d+ still alive; replacing the instance and rerunning setup/,
     );
     expect(run.output.match(/\[miniflare-lifecycle\]/g)).toHaveLength(1);
     expect(run.output).toMatch(/\b1 pass\b/);

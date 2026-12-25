@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { BIDS_CHECK_NAME, LEGACY_BIDS_CHECK_NAME, bidsCheckName } from "../shared/dataset-checks";
+import { BIDS_CHECK_NAME } from "../shared/dataset-checks";
 import { NEMAR_APP_ID } from "../shared/nemar-app";
 import {
   bidsOnlyFault,
@@ -306,19 +306,20 @@ describe("bidsOnlyFault: the whole rule, which resume's gates record on", () => 
     expect(ask({ statuses: null })).toEqual({ fault: "unreadable" });
   });
 
-  test("a legacy repository's BIDS check is GitHub Actions', so it is never the App's failure", () => {
-    expect(bidsCheckName("nm000103")).toBe(LEGACY_BIDS_CHECK_NAME);
-    expect(bidsCheckName(DS)).toBe(BIDS_CHECK_NAME);
+  test("an early repository's BIDS check is the App's like any other", () => {
+    const datasetId = "nm000103";
+    expect(ask({ datasetId })).toBeNull();
     const runs = answer([
+      bidsFailed,
+      versionPassed,
       {
-        id: 31,
-        name: LEGACY_BIDS_CHECK_NAME,
+        id: 41,
+        name: "bids-validation",
         status: "completed",
         conclusion: "failure",
         app: ACTIONS,
       },
-      versionPassed,
     ]);
-    expect(ask({ datasetId: "nm000103", runs })).toEqual({ fault: "bids" });
+    expect(ask({ datasetId, runs })).toEqual({ fault: "others", others: ["bids-validation"] });
   });
 });

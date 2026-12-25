@@ -45,14 +45,14 @@ afterEach(() => {
 
 async function runCli(args: string[]) {
   const env = {
-    ...process.env,
+    PATH: process.env.PATH,
+    TMPDIR: process.env.TMPDIR,
     NEMAR_CONFIG_DIR: configDir,
     TEST_API_URL: `http://localhost:${server.port}`,
     NEMAR_NO_UPDATE_CHECK: "1",
+    NEMAR_NO_BROWSER: "1",
     NO_COLOR: "1",
   };
-  env.FORCE_COLOR = undefined;
-  env.CLICOLOR_FORCE = undefined;
   const proc = spawn({
     cmd: ["bun", "run", CLI_ENTRY, ...args],
     cwd: REPO_ROOT,
@@ -82,7 +82,7 @@ describe("user and dataset id arguments", () => {
   }
 
   test("a swapped pair reaches the API with the dataset id in the path", async () => {
-    await runCli(["dataset", "invite", "nm000289", "alice"]);
+    await runCli(["dataset", "invite", "nm000289", "alice", "--attest"]);
     expect(requests.some((p) => p.includes("nm000289"))).toBe(true);
     expect(requests.some((p) => p.includes("alice") && !p.includes("nm000289"))).toBe(false);
   });

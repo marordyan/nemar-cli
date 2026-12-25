@@ -79,7 +79,7 @@ afterAll(async () => {
 const db = (): Database => fx.harness.db;
 
 function routeEnv(): Bindings {
-  return fx.env({ ENVIRONMENT: "test", RESEND_API_KEY: "", WEB_SESSION_COOKIE_DOMAIN: "" });
+  return fx.env({ ENVIRONMENT: "test", EMAIL: undefined, WEB_SESSION_COOKIE_DOMAIN: "" });
 }
 
 function call(key: string, method: string, path: string, body?: unknown): Promise<Response> {

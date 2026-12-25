@@ -39,6 +39,7 @@ import {
 import { type ConfirmResult, YES_OPTION, confirm } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
 import { decisionCardLines } from "../lib/decision-card-display.js";
+import { writeJson } from "../lib/json-output.js";
 import {
   NON_PRODUCTION_NOTE,
   reviewDetailLines,
@@ -95,7 +96,7 @@ Examples:
         const detail = await getPublicationReview(datasetId, { closed: true });
         spinner?.stop();
         if (json) {
-          console.log(JSON.stringify(detail, null, 2));
+          await writeJson(detail, 2);
           return;
         }
         console.log();
@@ -297,7 +298,7 @@ async function startOne(datasetId: string, json: boolean, again: boolean): Promi
   switch (answer.kind) {
     case "started": {
       if (json) {
-        console.log(JSON.stringify(answer.body, null, 2));
+        await writeJson(answer.body, 2);
         return;
       }
       console.log(chalk.green(startedSentence(answer.body.reason, datasetId)));
@@ -316,7 +317,7 @@ async function startOne(datasetId: string, json: boolean, again: boolean): Promi
     }
     case "has_review":
       // The review exists, which is what was asked for: said, and not a failure.
-      if (json) console.log(JSON.stringify(answer.body, null, 2));
+      if (json) await writeJson(answer.body, 2);
       else {
         console.log(chalk.yellow(withWord(`${datasetId}: ${answer.sentence}`, answer.word)));
         if (answer.word === "has_result" && !again) {
@@ -425,14 +426,14 @@ async function startAll(options: {
         requested_by: r.requested_by_username,
         reasons: r.publication_review?.reasons ?? [],
       }));
-      console.log(JSON.stringify({ dry_run: true, would_start: would }, null, 2));
+      await writeJson({ dry_run: true, would_start: would }, 2);
     } else if (candidates.length > 0) {
       console.log(chalk.dim("\nThis was a dry run: nothing was started."));
     }
     return;
   }
   if (candidates.length === 0) {
-    if (json) console.log(JSON.stringify(summaryDocument([], 0), null, 2));
+    if (json) await writeJson(summaryDocument([], 0), 2);
     return;
   }
 
@@ -482,7 +483,7 @@ async function startAll(options: {
 
   const doc = summaryDocument(results, notTried);
   if (json) {
-    console.log(JSON.stringify(doc, null, 2));
+    await writeJson(doc, 2);
   } else {
     console.log();
     console.log(

@@ -200,6 +200,37 @@ describe("admin users collaborations: what is sent", () => {
     expect(r.exitCode).toBe(0);
   });
 
+  test.each([false, true])("prints GitHub role changes and drift (apply=%s)", async (apply) => {
+    const dataset = fixture[0]?.id ?? "";
+    override = () =>
+      Response.json({
+        ...page({ apply }),
+        demoted: 1,
+        promoted: 1,
+        untouched: 2,
+        role_errors: 0,
+        role_changes: [
+          { dataset_id: dataset, demoted: ["c2r-reader-"], promoted: ["c2r-writer-"] },
+        ],
+        accepted_below_tier: { count: 1, dataset_ids: [dataset] },
+      });
+
+    const r = await cli.run([
+      "admin",
+      "users",
+      "collaborations",
+      USERNAME,
+      ...(apply ? ["--apply"] : []),
+    ]);
+
+    const demote = apply ? "demoted" : "would_demote";
+    const promote = apply ? "promoted" : "would_promote";
+    expect(r.stdout).toContain(`${demote}=1 ${promote}=1 untouched=2 role_errors=0`);
+    expect(r.stdout).toContain(`${dataset} ${demote}=c2r-reader- ${promote}=c2r-writer-`);
+    expect(r.stdout).toContain(`Accepted below tier: ${dataset}`);
+    expect(r.exitCode).toBe(0);
+  });
+
   test("--dataset, --limit and --after reach the server as dataset_id, limit and after", async () => {
     const [first] = fixture;
     await cli.run([
@@ -324,12 +355,34 @@ describe("admin users collaborations: the exit code", () => {
     outcomeOf = (state, body) =>
       state === middle?.state ? "github_unavailable" : defaultOutcome(state, body);
     const r = await cli.run(["admin", "users", "collaborations", USERNAME]);
-    expect(r.stdout).toContain(`GitHub could not be read for: ${middle?.id}`);
+    expect(r.stderr).toContain(`GitHub could not be read for: ${middle?.id}`);
+    expect(r.stdout).not.toContain("GitHub could not be read for:");
     // Counted as finished: the dataset after it was read and nothing remains.
     expect(r.stdout).toMatch(new RegExp(`${fixture[2]?.id}\\s+${USERNAME}\\s+\\S+\\s+read`));
     expect(r.stdout).toContain("remaining=0");
     expect(r.stdout).not.toContain("Next batch:");
     expect(r.exitCode).toBe(1);
+  });
+
+  test("prints the reason for a repository that needs repair and documents the scoped retry", async () => {
+    const [first] = fixture;
+    const id = first?.id ?? "";
+    const reason = "invitations_list_forbidden (invitations page 1: HTTP 403)";
+    outcomeOf = (state, body) =>
+      state === first?.state ? "github_unavailable" : defaultOutcome(state, body);
+    override = () =>
+      Response.json(
+        collaboratorReconcileResponseSchema.parse({
+          ...page({}),
+          unavailable_reasons: { [id]: reason },
+        }),
+      );
+
+    const r = await cli.run(["admin", "users", "collaborations", USERNAME]);
+    expect(r.stderr).toContain(`GitHub could not be read for: ${id} (${reason})`);
+    expect(r.exitCode).toBe(1);
+    const help = await cli.run(["admin", "users", "collaborations", "--help-all"]);
+    expect(help.stdout).toContain("repair it and rerun with --dataset");
   });
 
   test("a call stopped before any grant names the stop, not 'nothing matched'", async () => {

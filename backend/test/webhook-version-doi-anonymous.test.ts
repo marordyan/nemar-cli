@@ -142,6 +142,30 @@ describe("a pushed version tag does not mint a DOI for a concealed deposit", () 
     db.close();
   });
 
+  test.each(["prepublish", "promoting"])(
+    "a dataset still stored at %s is refused the same way",
+    async (location) => {
+      const db = freshDb();
+      seed(db, "xx090895", 0);
+      db.query("UPDATE datasets SET storage_location = ?, visibility = 'private'").run(location);
+      const answer = await post(db, tagPush("xx090895"));
+      expect(answer.status).toBe(200);
+      expect(answer.errors?.version_doi).toBe("prepublish_not_promotable");
+      db.close();
+    },
+  );
+
+  test("a private dataset at its public root is dispatched: the run also builds its archive", async () => {
+    // The mint itself refuses a dataset that is not public (callbacks/version-doi.ts).
+    const db = freshDb();
+    seed(db, "xx090896", 0);
+    db.query("UPDATE datasets SET visibility = 'private'").run();
+    const answer = await post(db, tagPush("xx090896"));
+    expect(answer.errors?.version_doi).toBeUndefined();
+    expect(answer.status).toBe(500);
+    db.close();
+  });
+
   test("a dataset row that cannot be read is refused too", async () => {
     // Fail closed. Unreadable state is not permission to mint: a version DOI
     // is permanent, and skipping one costs a re-pushed tag. A row that is

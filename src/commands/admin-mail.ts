@@ -72,6 +72,7 @@ import { isAuthenticated } from "../lib/config.js";
 import { confirm } from "../lib/confirm.js";
 import { markReportedExit, markUsageExit, unmarkReportedExit } from "../lib/debug-log.js";
 import { terminalSafeText } from "../lib/display-name.js";
+import { writeJson } from "../lib/json-output.js";
 import { USERNAME_ARG_RE } from "../lib/username-arg.js";
 
 /**
@@ -306,8 +307,8 @@ function oneLine(value: unknown): string {
     .replace(/\t/g, "\\t");
 }
 
-function printJson(body: unknown): void {
-  console.log(JSON.stringify(body, null, 2));
+async function printJson(body: unknown): Promise<void> {
+  await writeJson(body, 2);
 }
 
 /** Indent every line of a block of text. */
@@ -747,7 +748,7 @@ const listCommand = new MailCommand("list")
         }
       }
       if (o.json) {
-        printJson(o.all ? { tickets, next_cursor: null } : page);
+        await printJson(o.all ? { tickets, next_cursor: null } : page);
         return;
       }
       await renderList(tickets, people);

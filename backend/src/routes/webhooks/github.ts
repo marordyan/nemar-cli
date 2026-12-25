@@ -23,6 +23,7 @@ import {
   triggerVersionDoiRun,
 } from "../../services/github.js";
 import { handlePullRequestEvent } from "../../services/pr-review.js";
+import { type PromotionRefusal, refuseUnpromoted } from "../../services/prepublish.js";
 import { ZARR_REQUEUE_AT_PATH } from "../../services/sweep-stamps.js";
 import type { Bindings } from "../../types/bindings.js";
 
@@ -761,7 +762,10 @@ export function registerGithubWebhookRoutes(webhooks: WebhookRouter): void {
     // `shouldDispatchVersionDoi`, which is a pure predicate over the webhook
     // payload -- and the payload cannot be trusted to say anything about
     // anonymity. The state is read from the dataset row.
-    let anonymousDeposit = false;
+    // The same refusal, for the same reason, covers a dataset still stored under `prepublish/`
+    // (ADR 0194). The workflow would besides start an archive and a records file for it. A private
+    // dataset at `<id>/` IS dispatched: the mint refuses it, and it still gets its archive.
+    let versionDoiRefusal: "anonymous_deposit" | PromotionRefusal["code"] | null = null;
     // Carried to the triggerVersionDoiRun call below (#1514): the row is
     // already being read here for the anonymity check, so its declared size
     // rides along for free rather than costing the archive workflow's
@@ -774,38 +778,41 @@ export function registerGithubWebhookRoutes(webhooks: WebhookRouter): void {
     if (versionDoiDecision.dispatch) {
       try {
         const row = await c.env.DB.prepare(
-          "SELECT anonymous, file_size, total_files FROM datasets WHERE dataset_id = ?",
+          "SELECT dataset_id, storage_location, anonymous, file_size, total_files FROM datasets WHERE dataset_id = ?",
         )
           .bind(versionDoiDecision.datasetId)
           .first<{
+            dataset_id: string;
+            storage_location: string;
             anonymous: number | null;
             file_size: number | null;
             total_files: number | null;
           }>();
         // A row that is absent is refused for the same reason an unreadable
         // one is: nothing here knows it is safe to mint.
-        anonymousDeposit = row?.anonymous !== 0;
+        if (row?.anonymous !== 0) versionDoiRefusal = "anonymous_deposit";
+        else versionDoiRefusal = refuseUnpromoted(row)?.code ?? null;
         versionDoiTotalBytes = row?.file_size ?? null;
         versionDoiTotalFiles = row?.total_files ?? null;
       } catch (err) {
         // Unreadable state is not permission to mint. A version DOI is
         // permanent; skipping one is a re-push away.
         console.error(
-          `[github-webhook] anonymity check failed for ${versionDoiDecision.datasetId} delivery=${deliveryId}; skipping version-doi dispatch:`,
+          `[github-webhook] anonymity and storage check failed for ${versionDoiDecision.datasetId} delivery=${deliveryId}; skipping version-doi dispatch:`,
           err instanceof Error ? err.message : err,
         );
-        anonymousDeposit = true;
+        versionDoiRefusal = "anonymous_deposit";
       }
-      if (anonymousDeposit) {
+      if (versionDoiRefusal) {
         console.warn(
-          `[github-webhook] version-doi NOT dispatched for ${versionDoiDecision.datasetId}@${versionDoiDecision.tag} delivery=${deliveryId}: anonymous deposit (or its state was unreadable)`,
+          `[github-webhook] version-doi NOT dispatched for ${versionDoiDecision.datasetId}@${versionDoiDecision.tag} delivery=${deliveryId}: ${versionDoiRefusal === "anonymous_deposit" ? "anonymous deposit (or its state was unreadable)" : "not in public storage"}`,
         );
-        errors.version_doi = "anonymous_deposit";
+        errors.version_doi = versionDoiRefusal;
       }
     }
 
     // Nothing left that needs credentials.
-    if (!enrichmentDecision.dispatch && !(versionDoiDecision.dispatch && !anonymousDeposit)) {
+    if (!enrichmentDecision.dispatch && !(versionDoiDecision.dispatch && !versionDoiRefusal)) {
       return c.json({
         ok: true,
         dispatched: centralDispatched,
@@ -824,7 +831,7 @@ export function registerGithubWebhookRoutes(webhooks: WebhookRouter): void {
       if (!centralChecks?.errors) throw err;
       const due = [
         ...(enrichmentDecision.dispatch ? (["enrichment"] as const) : []),
-        ...(versionDoiDecision.dispatch && !anonymousDeposit ? (["version_doi"] as const) : []),
+        ...(versionDoiDecision.dispatch && !versionDoiRefusal ? (["version_doi"] as const) : []),
       ];
       for (const name of due) errors[name] = "token_unavailable";
       console.error(
@@ -864,7 +871,7 @@ export function registerGithubWebhookRoutes(webhooks: WebhookRouter): void {
       }
     }
 
-    if (versionDoiDecision.dispatch && !anonymousDeposit) {
+    if (versionDoiDecision.dispatch && !versionDoiRefusal) {
       try {
         await triggerVersionDoiRun(versionDoiDecision.datasetId, versionDoiDecision.tag, pat, {
           totalBytes: versionDoiTotalBytes,

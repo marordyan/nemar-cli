@@ -1,6 +1,6 @@
 /**
  * What an `index.json` read answers, and the size bound every reader enforces
- * (moved from the Worker's `mcp/index-reader.ts` to `shared/mcp/` by ADR 0185
+ * (moved from the Worker's `mcp/index-reader.ts` to `shared/mcp/` by ADR 0196
  * phase 1). The reading itself stays host-side behind {@link IndexSource}
  * (`deps.ts`): the Worker reads through the zarr sub-app, the CLI engine will
  * read from disk or S3.

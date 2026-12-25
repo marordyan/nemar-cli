@@ -90,7 +90,7 @@ const refuse = (
 ) => c.json({ error: COMPUTE_ROUTE_SENTENCES[code], code }, COMPUTE_REFUSAL_STATUS[code]);
 
 computeRoutes.post("/jobs/:id/cancel", authMiddleware, cookieOriginGuard, async (c) => {
-  const job = await ownJob(c.env, c.req.param("id"), c.get("user").id);
+  const job = await ownJob(c.env, c.req.param("id") as string, c.get("user").id);
   if (!job) return refuse(c, "job_not_found");
   const result = await requestComputeCancel(c.env, job.id, "user");
   if (!result.ok) {
@@ -108,7 +108,7 @@ computeRoutes.post("/jobs/:id/cancel", authMiddleware, cookieOriginGuard, async 
 });
 
 computeRoutes.post("/jobs/:id/links", authMiddleware, cookieOriginGuard, async (c) => {
-  const job = await ownJob(c.env, c.req.param("id"), c.get("user").id);
+  const job = await ownJob(c.env, c.req.param("id") as string, c.get("user").id);
   if (!job) return refuse(c, "job_not_found");
   // An optional JSON body `{ "after": "<an output path>" }` asks for the page that starts after it. Read
   // under a small bound like every other compute route's body: a cursor is at most 512 characters.

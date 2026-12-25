@@ -106,7 +106,7 @@ export const SCREEN_EMAIL_RETRY_AFTER_MINUTES = 5;
 
 /**
  * Rows the watchdog handles per tick, in EACH of its two passes. Each row costs a
- * few D1 statements and one Resend call per admin; the tick it rides also runs
+ * few D1 statements and one binding call per admin; the tick it rides also runs
  * the auto-import, so the bound keeps a backlog from spending that tick's budget.
  */
 export const SCREEN_SWEEP_LIMIT = 10;
@@ -253,7 +253,6 @@ export async function mailPublicationRequest(
     adminEmails,
     args.datasetId,
     args.username,
-    env.RESEND_API_KEY,
     fromEmail,
     replyTo,
     isDev,
@@ -784,7 +783,6 @@ async function blockForFindings(
         requester.username ?? "there",
         datasetId,
         { headline: d.headline, tone: d.tone, lines: d.lines },
-        env.RESEND_API_KEY,
         fromEmail,
         replyTo,
         isDev,

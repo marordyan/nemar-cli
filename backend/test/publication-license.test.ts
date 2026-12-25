@@ -435,7 +435,7 @@ describe("addPublicationLicense: the root, a BOM, and GitHub's refusals", () => 
 // The step, through the approve route
 // ---------------------------------------------------------------------------------------------
 
-describe("the add_license step of an approval", () => {
+describe("dataset metadata steps of an approval", () => {
   let db: Database;
   let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 
@@ -483,6 +483,29 @@ describe("the add_license step of an approval", () => {
         }
       ).steps_completed,
     ) as string[];
+
+  test("publishes the DOI with a checkable commit on main", async () => {
+    github.files.set("dataset_description.json", description(undefined));
+    const id = seedResumed("update_metadata");
+    await approve();
+
+    expect(stepsOf(id)).toContain("update_metadata");
+    expect(github.puts.find(({ path }) => path === "dataset_description.json")).toMatchObject({
+      message: "Update DatasetDOI with concept DOI: 10.82901/nemar.test",
+      branch: "main",
+    });
+  });
+
+  test("resuming after the DOI commit preserves existing JSON and writes nothing to it", async () => {
+    const current = '{"Name":"A fixture","DatasetDOI":"10.82901/nemar.test","Version":"1.0.0"}\n';
+    github.files.set("dataset_description.json", current);
+    const id = seedResumed("update_metadata");
+    await approve();
+
+    expect(stepsOf(id)).toContain("update_metadata");
+    expect(github.puts.filter(({ path }) => path === "dataset_description.json")).toEqual([]);
+    expect(github.files.get("dataset_description.json")).toBe(current);
+  });
 
   test("adds LICENSE before the tag, and records it", async () => {
     github.files.set("dataset_description.json", description("CC-BY-NC-4.0"));

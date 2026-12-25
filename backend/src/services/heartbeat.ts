@@ -6,7 +6,7 @@
  * INSIDE `guardD1Handlers`, so the D1 guard's per-invocation state and counts are in place:
  *  1. at the start, one `batch` writes the tick's row in `scheduled_tick_runs` and, when the registry
  *     knows the trigger, the trigger's own heartbeat (`tick-30m`, `tick-daily`, `tick-mesh`,
- *     `tick-import-release`) as `ok`.
+ *     `tick-import-release`, `tick-runner-feed`, `tick-availability-report`) as `ok`.
  *     It is sent and NOT awaited: a slow or hung ledger write never delays the jobs;
  *  2. the handler runs at once, inside the tick's `AsyncLocalStorage` (env, clock, the beats it starts);
  *  3. after the handler returns (or throws), one `ctx.waitUntil` waits for the start's write and every
@@ -46,6 +46,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { currentD1Counts, trackD1 } from "../lib/d1-guard";
+import { toSqlDatetime } from "../lib/sql-time";
 import type { NonFetchHandlers } from "../middleware/server-errors";
 import type { Bindings } from "../types/bindings";
 import { type HeartbeatSource, triggerEntryFor } from "./heartbeat-registry";
@@ -140,7 +141,7 @@ export interface CredentialStateRow {
 
 /** A time in the form `datetime()` writes: `YYYY-MM-DD HH:MM:SS`, UTC. */
 export function ledgerTime(date: Date): string {
-  return date.toISOString().slice(0, 19).replace("T", " ");
+  return toSqlDatetime(date.getTime());
 }
 
 /**

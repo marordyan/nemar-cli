@@ -31,6 +31,7 @@ Usage:
   python3 patch_power_line_frequency.py --dataset on007139 [--dataset nm000132] --apply
   python3 patch_power_line_frequency.py --all --apply          # every converted dataset
   (omit --apply for a dry run; nothing is written.)
+Public datasets only: one the public catalog does not list as public is refused.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from generate_zarr import (  # type: ignore[import-not-found]  # noqa: E402  (si
     event_descriptions_for,
     git_ls_files,
     power_line_frequency_for,
+    public_dataset_refusal,
 )
 
 DATASET_ID_RE = re.compile(r"^(nm|on)[0-9]{6}$")
@@ -146,9 +148,15 @@ def s3_get_text(bucket: str, key: str) -> str | None:
 def s3_put_text(bucket: str, key: str, text: str, content_type: str) -> None:
     subprocess.run(
         [
-            "aws", "s3", "cp", "-", f"s3://{bucket}/{key}",
-            "--content-type", content_type,
-            "--cache-control", "public, max-age=86400",
+            "aws",
+            "s3",
+            "cp",
+            "-",
+            f"s3://{bucket}/{key}",
+            "--content-type",
+            content_type,
+            "--cache-control",
+            "public, max-age=86400",
             "--only-show-errors",
         ],
         check=True,
@@ -314,7 +322,9 @@ def patch_dataset(
                 e["power_line_frequency"] = plf
                 changed_index = True
         if changed_index and apply:
-            s3_put_text(bucket, f"{dataset_id}/zarr/index.json", json.dumps(index), "application/json")
+            s3_put_text(
+                bucket, f"{dataset_id}/zarr/index.json", json.dumps(index), "application/json"
+            )
             urls.append(f"{purge_base.rstrip('/')}/{dataset_id}/zarr/index.json")
 
     if apply and urls:
@@ -331,10 +341,14 @@ def patch_dataset(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Backfill power_line_frequency into converted zarr stores")
+    ap = argparse.ArgumentParser(
+        description="Backfill power_line_frequency into converted zarr stores"
+    )
     ap.add_argument("--bucket", default=os.environ.get("ZARR_BUCKET", "nemar"))
     ap.add_argument("--api-base", default=os.environ.get("NEMAR_API_BASE", "https://api.nemar.org"))
-    ap.add_argument("--purge-base", default=os.environ.get("ZARR_CACHE_BASE_URL", "https://zarr.nemar.org"))
+    ap.add_argument(
+        "--purge-base", default=os.environ.get("ZARR_CACHE_BASE_URL", "https://zarr.nemar.org")
+    )
     ap.add_argument("--dataset", action="append", default=[], help="dataset id (repeatable)")
     ap.add_argument("--all", action="store_true", help="every public converted dataset")
     ap.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
@@ -349,8 +363,14 @@ def main() -> int:
     mode = "APPLY" if args.apply else "DRY-RUN"
     print(f"[{mode}] patching {len(datasets)} dataset(s) on bucket {args.bucket}")
     totals = {"datasets": 0, "plf": 0, "desc": 0, "elec": 0}
+    refused = 0
     with tempfile.TemporaryDirectory() as tmp:
         for did in datasets:
+            refusal = public_dataset_refusal(args.api_base, did)
+            if refusal is not None:
+                print(f"  {did}: REFUSED {refusal[1]}")
+                refused += 1
+                continue
             try:
                 res = patch_dataset(did, args.bucket, args.purge_base, args.apply, tmp)
             except subprocess.CalledProcessError as exc:
@@ -364,9 +384,10 @@ def main() -> int:
                 totals["elec"] += res.get("elec_patched", 0)
     print(
         f"[{mode}] done: {totals['plf']} PLF + {totals['desc']} description + "
-        f"{totals['elec']} electrode patch(es) across {totals['datasets']} dataset(s)"
+        f"{totals['elec']} electrode patch(es) across {totals['datasets']} dataset(s), "
+        f"{refused} refused"
     )
-    return 0
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":

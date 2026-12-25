@@ -32,6 +32,7 @@ import {
   failureWord,
 } from "../../../../scripts/scrub/s3/s3-lib.js";
 import type { RepullRow, RepullStatus } from "../../../../shared/repull-state.js";
+import { objectsPrefix, publicStorageRoot } from "../../../../shared/storage-location.js";
 import { UPSTREAM_BUCKET } from "../../fleet-content-recovery.js";
 import { fleetCloneEnv } from "../../fleet-key-registration.js";
 import { verifyManifestObjects } from "../../import-finalize-gate.js";
@@ -133,7 +134,7 @@ async function nemarRemote(work: string, datasetId: string) {
   // can have both.
   if (remote.problem !== null) throw new ExecuteRefused("nemar-s3-invalid", remote.problem);
   const bucket = remote.record?.bucket;
-  const prefix = `${datasetId}/objects/`;
+  const prefix = objectsPrefix(publicStorageRoot(datasetId));
   if (!remote.uuid || !bucket) {
     throw new ExecuteRefused("no-nemar-s3", "NEMAR's remote.log names no single nemar-s3 bucket.");
   }

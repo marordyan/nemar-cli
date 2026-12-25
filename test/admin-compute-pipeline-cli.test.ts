@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
 import { Miniflare } from "miniflare";
+import { registerRunner } from "../backend/src/services/compute-runners";
 import type { Bindings } from "../backend/src/types/bindings";
 import {
   COMPUTE_KEYS,
@@ -58,8 +59,10 @@ import {
   ComputePipelineRunResponseSchema,
   ComputePipelineStatusResponseSchema,
   ComputeRunQualityResponseSchema,
+  PIPELINE_RELEASE_REFUSALS,
+  PIPELINE_RUN_RELEASE_REFUSALS,
 } from "../shared/contract/compute-admin";
-import { cellText } from "../src/commands/admin-compute-pipeline";
+import { cellText, refusalText } from "../src/commands/admin-compute-pipeline";
 
 const CLI_ENTRY = join(import.meta.dir, "..", "src", "index.ts");
 const REPO_ROOT = join(import.meta.dir, "..");
@@ -74,6 +77,7 @@ let configDir: string;
 /** Requests the server saw (the `/notices` call of the CLI is not counted). */
 let seen: string[] = [];
 let augment = false;
+let returnRefusalAsResult = false;
 /** What the Worker's environment is for a request: production with compute on, unless a test says. */
 let workerEnv: Partial<Bindings> = {};
 
@@ -84,6 +88,23 @@ const server = Bun.serve({
     if (url.pathname === "/notices") return Response.json({ notices: [] });
     seen.push(`${req.method} ${url.pathname}${url.search}`);
     const res = await handle(req, fx.env(workerEnv));
+    if (
+      returnRefusalAsResult &&
+      res.status === 409 &&
+      url.pathname === "/admin/compute/pipeline/run"
+    ) {
+      // The current runner route returns a named refusal as HTTP 409. Exercise the CLI's result
+      // formatter by carrying that real refusal in the run response's results array.
+      return Response.json({
+        ok: true,
+        dry_run: false,
+        recipe: "nemar-floor",
+        executor: "runner",
+        results: [await res.json()],
+        dispatched: 0,
+        stopped_by: null,
+      });
+    }
     if (augment && res.ok) {
       const body = (await res.json()) as Record<string, any>;
       body.future_top_level = { added: "by a newer worker" };
@@ -111,6 +132,7 @@ beforeEach(async () => {
   await seedComputeUsers(fx.harness.db);
   seen = [];
   augment = false;
+  returnRefusalAsResult = false;
   workerEnv = {};
   configDir = mkdtempSync(join(tmpdir(), "nemar-compute-pipeline-cli-"));
 }, COMPUTE_RESET_BUDGET_MS);
@@ -137,20 +159,14 @@ async function runCli(who: ComputeWho | null, args: string[]): Promise<Ran> {
       }),
     );
   }
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries({
-    ...process.env,
+  const env = {
     NEMAR_CONFIG_DIR: configDir,
     TEST_API_URL: API,
     NEMAR_NO_UPDATE_CHECK: "1",
     NO_COLOR: "1",
-    FORCE_COLOR: undefined,
-    CLICOLOR_FORCE: undefined,
-  })) {
-    if (v !== undefined) env[k] = v;
-  }
+  };
   const proc = spawn({
-    cmd: ["bun", "run", CLI_ENTRY, "admin", "compute", "pipeline", ...args],
+    cmd: [process.execPath, "run", CLI_ENTRY, "admin", "compute", "pipeline", ...args],
     cwd: REPO_ROOT,
     env,
     stdin: "ignore",
@@ -692,6 +708,42 @@ describe("status: the grid (ADR 0134 decision 5, epic #2324 phase 4a)", () => {
     expect(page.stdout).toContain("more: --after nm000104");
   });
 
+  test("status filters interrupted runs and shows I in the cells", async () => {
+    const env = await finishedOne();
+    await env.DB.prepare(
+      "UPDATE compute_pipeline_stamps SET state = 'failed', refusal_code = 'runner_interrupted' WHERE dataset_id = 'nm000104'",
+    ).run();
+    const r = await runCli("admin", ["status", "--status", "interrupted", "--no-sync"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("interrupted 1");
+    expect(r.stdout).toContain("I interrupted");
+    expect(r.stdout.split("\n").find((line) => line.startsWith("nm000104"))).toMatch(
+      /\sinterrupted\s+(?:\d+\/\d+ )?I\s/,
+    );
+    expect(r.stdout).not.toContain("nm000105");
+  });
+
+  test("status filters held tuples and shows H in the cells", async () => {
+    const env = await finishedOne();
+    await env.DB.prepare(
+      "UPDATE compute_pipeline_stamps SET state = 'failed', refusal_code = 'runner_interrupted' WHERE dataset_id = 'nm000104'",
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO compute_pipeline_stamps
+         (dataset_id, version, recipe, recipe_version, engine, input, attempt, state, refusal_code)
+       SELECT s.dataset_id, s.version, s.recipe, s.recipe_version, s.engine, s.input,
+              s.attempt + copies.value, s.state, s.refusal_code
+         FROM compute_pipeline_stamps s CROSS JOIN json_each('[1,2,3,4]') copies
+        WHERE s.dataset_id = 'nm000104'`,
+    ).run();
+    const r = await runCli("admin", ["status", "--status", "held", "--no-sync"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("held 1");
+    expect(r.stdout.split("\n").find((line) => line.startsWith("nm000104"))).toMatch(
+      /\sheld\s+(?:\d+\/\d+ )?H\s/,
+    );
+  });
+
   test("a cell's mark that is an Object prototype word is printed as the word, not looked up (MUTATION: index the table)", () => {
     for (const mark of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       const text = cellText({
@@ -881,6 +933,15 @@ describe("quality <stamp-id>", () => {
 });
 
 describe("what is printed", () => {
+  test("every release word a run is refused with prints its shared sentence; any other word prints plainly", () => {
+    for (const code of PIPELINE_RUN_RELEASE_REFUSALS)
+      expect([code, refusalText(code)]).toEqual([code, PIPELINE_RELEASE_REFUSALS[code].sentence]);
+    // A release word a run is never refused with, and a word that is not a release word, print as words.
+    expect(refusalText("release_exists")).toBe("release_exists");
+    expect(refusalText("over_concurrency")).toBe("over_concurrency");
+    expect(refusalText("toString")).toBe("toString");
+  });
+
   test("an answer with keys the CLI does not know is shown, not refused", async () => {
     await world(["nm000104"]);
     augment = true;
@@ -943,18 +1004,20 @@ describe("run --executor runner (portable compute, ADR 0121)", () => {
     seams.NEMAR_ZARR_INDEX_BASE = previousSeams.index;
   });
 
-  async function zarrWorld() {
+  async function zarrWorld(datasets = ["nm000104"]) {
     const env = fx.env();
     await seedPipelinesAccount(env);
-    await seedEegDataset(env, "nm000104");
     github.reset();
-    github.tag("nm000104", "v1.0.0", COMMIT);
-    github.index("nm000104", sizedServingIndex(COMMIT));
-    await env.DB.prepare(
-      "UPDATE datasets SET zarr_source_commit = ?1, zarr_status = 'ready', zarr_store_count = 3 WHERE dataset_id = 'nm000104'",
-    )
-      .bind(COMMIT)
-      .run();
+    for (const id of datasets) {
+      await seedEegDataset(env, id);
+      github.tag(id, "v1.0.0", COMMIT);
+      github.index(id, sizedServingIndex(COMMIT));
+      await env.DB.prepare(
+        "UPDATE datasets SET zarr_source_commit = ?1, zarr_status = 'ready', zarr_store_count = 3 WHERE dataset_id = ?2",
+      )
+        .bind(COMMIT, id)
+        .run();
+    }
     return env;
   }
 
@@ -1054,6 +1117,50 @@ describe("run --executor runner (portable compute, ADR 0121)", () => {
     const json = JSON.parse((await runCli("admin", [...args, "--json"])).stdout);
     expect(json.would_dispatch).toEqual([
       { dataset_id: "nm000104", version: "v1.0.0", memory_mb: 3072, memory_basis: "sized" },
+    ]);
+  });
+
+  async function oversizedRunArgs() {
+    workerEnv = { ...ZARR_WORKER, COMPUTE_RUNNERS_ENABLED: "1" };
+    await zarrWorld();
+    github.index("nm000104", sizedServingIndex(COMMIT, { channels: 46, samples: 21_595_500 }));
+    return ["run", "nemar-floor", "--dataset", "nm000104", "--executor", "runner"];
+  }
+
+  test("a runner refusal prints the required memory", async () => {
+    const args = await oversizedRunArgs();
+    const r = await runCli("admin", args);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout).toContain("(needs_runner_memory, needs 104,960 MiB)");
+    const json = await runCli("admin", [...args, "--json"]);
+    expect(json.exitCode).toBe(1);
+    expect(json.stdout).toBe("");
+    expect(json.stderr.trim().endsWith("(needs_runner_memory)")).toBe(true);
+  });
+
+  test("a blocked runner dry run prints the required memory", async () => {
+    const args = [...(await oversizedRunArgs()), "--dry-run"];
+    const r = await runCli("admin", args);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("blocked: needs_runner_memory, needs 104,960 MiB");
+    const json = await runCli("admin", [...args, "--json"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).blocked).toMatchObject({
+      code: "needs_runner_memory",
+      memory_mb: 104_960,
+    });
+  });
+
+  test("a refused result line prints the required memory", async () => {
+    returnRefusalAsResult = true;
+    const args = await oversizedRunArgs();
+    const r = await runCli("admin", args);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("nm000104 v1.0.0: refused, needs_runner_memory, needs 104,960 MiB");
+    const json = await runCli("admin", [...args, "--json"]);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).results).toMatchObject([
+      { dataset_id: "nm000104", ok: false, code: "needs_runner_memory", memory_mb: 104_960 },
     ]);
   });
 
@@ -1226,15 +1333,111 @@ describe("run --executor runner (portable compute, ADR 0121)", () => {
     );
   });
 
-  test("a runner run over --eligible, an executor that is not a word and an input that is not a word are refused before anything is sent (MUTATION: drop the local check)", async () => {
+  async function runnerQueueWorld(extraIds: string[] = []) {
+    workerEnv = { ...ZARR_WORKER, COMPUTE_RUNNERS_ENABLED: "1" };
+    const env = await zarrWorld([
+      "nm000104",
+      "nm000105",
+      "nm000106",
+      "nm000107",
+      "nm000108",
+      ...extraIds,
+    ]);
+    github.index("nm000104", {
+      source_commit: COMMIT,
+      store_count: 1,
+      stores: [{ groups: [{ modality: "EEG" }] }],
+    });
+    github.index("nm000105", sizedServingIndex(COMMIT, { channels: 46, samples: 21_595_500 }));
+    await registerRunner(env.DB, fx.ownerId, {
+      name: "queue_cpu",
+      pool: "cpu",
+      cores: 16,
+      memory_mb: 64_000,
+      gpus: 0,
+      scratch_gb: 500,
+      backend: "local",
+      runtimes: ["docker"],
+      arch: "amd64",
+      accounting: "none",
+      site: "lab_a",
+      trust: "lab",
+    });
+    return env;
+  }
+
+  test("runner --eligible --limit 2 --dry-run prints memory, skipped counts and free live slots", async () => {
+    const env = await runnerQueueWorld();
+    const r = await runCli("admin", [
+      "run",
+      "nemar-floor",
+      "--executor",
+      "runner",
+      "--eligible",
+      "--limit",
+      "2",
+      "--dry-run",
+    ]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("runner room now: 64 left of the runners' live cap of 64");
+    expect(r.stdout).toContain("skipped 1 with unsized serving indexes");
+    expect(r.stdout).toContain("skipped 1: needs_runner_memory");
+    expect(r.stdout).toContain("nm000106 v1.0.0, memory");
+    expect(r.stdout).toContain("nm000107 v1.0.0, memory");
+    expect(r.stdout).not.toContain("nm000108");
+    expect(r.stdout + r.stderr).not.toContain("A runner run names one dataset with --dataset");
+    expect(await count(env, "compute_jobs")).toBe(0);
+  });
+
+  test("runner --eligible --dry-run reports scan_budget alongside a partial preview", async () => {
+    const datasets = Array.from({ length: 51 }, (_, i) => `nm${String(104 + i).padStart(6, "0")}`);
+    const env = await runnerQueueWorld(datasets.slice(5));
+    for (const id of datasets.slice(1)) {
+      github.index(id, {
+        source_commit: COMMIT,
+        store_count: 1,
+        stores: [{ groups: [{ modality: "EEG" }] }],
+      });
+    }
+    github.index("nm000104", sizedServingIndex(COMMIT));
+    const r = await runCli("admin", [
+      "run",
+      "nemar-floor",
+      "--executor",
+      "runner",
+      "--eligible",
+      "--limit",
+      "2",
+      "--dry-run",
+    ]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("nm000104 v1.0.0, memory");
+    expect(r.stdout).toContain("skipped 49 with unsized serving indexes");
+    expect(r.stdout).toContain(
+      "The run read its 50 serving indexes without filling the room; run it again, or repair the unsized indexes it skipped. (scan_budget)",
+    );
+    expect(await count(env, "compute_pipeline_stamps")).toBe(0);
+  });
+
+  test("runner --eligible prints the live_cap stop and the room before dispatch", async () => {
+    const env = await runnerQueueWorld();
+    await setPolicy(env.DB, fx.ownerId, { runners: { maxLiveJobs: { cpu: 1, gpu: 8 } } });
+    const r = await runCli("admin", ["run", "nemar-floor", "--eligible", "--executor", "runner"]);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toContain("dispatched 1");
+    expect(r.stdout).toContain("The runner pool has reached its live cap. (live_cap)");
+    expect(r.stdout).toContain("runner room before the run: 1 left of the runners' live cap of 1");
+    expect(await count(env, "compute_jobs")).toBe(1);
+  });
+
+  test("an executor that is not a word and an input that is not a word are refused before anything is sent (MUTATION: drop the local check)", async () => {
     for (const args of [
-      ["run", "nemar-floor", "--eligible", "--executor", "runner"],
       ["run", "nemar-floor", "--dataset", "nm000104", "--executor", "ssh"],
       ["run", "nemar-floor", "--dataset", "nm000104", "--input", "parquet"],
     ]) {
       const r = await runCli("admin", args);
       expect([args, r.exitCode]).toEqual([args, 1]);
-      expect(r.stderr + r.stdout).toMatch(/--executor|--input|runner run names one dataset/);
+      expect(r.stderr + r.stdout).toMatch(/--executor|--input/);
     }
     expect(seen).toEqual([]);
   });

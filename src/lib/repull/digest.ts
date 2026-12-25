@@ -37,8 +37,10 @@ export const PLAN_FILE_VERSION = 1;
  * pipeline added and lists in `.nemar/ieeg-geometry.json` is `pipeline-owned`, not a correction.
  * 4: the LICENSE the publication adds where upstream ships none is a standard edit
  * (`license-generated`, ADR 0142's owner amendment of 2026-11-28).
+ * 5: "A mirror's FIF recording the scrub cannot read is imported unchecked, with an attestation":
+ * the README note and provenance `import_unchecked` key are standard edits carried into N.0.0 (#3152).
  */
-export const PLANNER_VERSION = 4;
+export const PLANNER_VERSION = 5;
 
 /** The fields of a plan file that are NOT part of the digested body. */
 export const VOLATILE_FIELDS = [

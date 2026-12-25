@@ -1,6 +1,7 @@
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { resolveEmailPrefsTarget } from "../src/routes/admin/users";
+import { freshDb } from "./helpers/d1";
 
 // Thin real-SQLite -> D1 passthrough so the production code runs its exact
 // .prepare().bind().first() against a real database (no mocks; bun:sqlite
@@ -35,16 +36,13 @@ describe("resolveEmailPrefsTarget", () => {
   let db: D1Database;
 
   beforeEach(() => {
-    const raw = new Database(":memory:");
+    const raw = freshDb();
     raw.run(
-      "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role TEXT, deleted_at TEXT);",
-    );
-    raw.run(
-      `INSERT INTO users (id, username, role, deleted_at) VALUES
-        (2, 'yahya', 'owner', NULL),
-        (7, 'test-admin', 'admin', NULL),
-        (13, 'arnodelorme', 'owner', NULL),
-        (99, 'gone', 'admin', '2026-01-01');`,
+      `INSERT INTO users (id, username, email, role, deleted_at) VALUES
+        (2, 'yahya', 'owner@example.test', 'owner', NULL),
+        (7, 'test-admin', 'admin@example.test', 'admin', NULL),
+        (13, 'arnodelorme', 'other-owner@example.test', 'owner', NULL),
+        (99, 'gone', 'gone@example.test', 'admin', '2026-01-01');`,
     );
     db = asD1(raw);
   });

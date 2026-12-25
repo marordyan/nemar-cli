@@ -11,7 +11,7 @@
  * Mutation check (turns the test red): drop any of these sentences from the help of `deny`.
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 

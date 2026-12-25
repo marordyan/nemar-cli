@@ -15,7 +15,7 @@
  *
  * Non-production delivery is fenced, for the reason recorded in AGENTS.md: the
  * dev D1 holds roughly 609 real addresses and the dev worker holds a live
- * RESEND_API_KEY. Outside production a code is only ever issued for a
+ * EMAIL binding, which restricts senders, not recipients. Outside production a code is only ever issued for a
  * synthetic test address, and there it is echoed in the response instead of
  * mailed — the same rule /auth/email/change/request follows, with no
  * admin/owner bypass, because this endpoint's target is an address chosen by
@@ -52,7 +52,7 @@ export type VerificationCodeIssue =
   | { ok: true; devCode: null; skipped: true }
   /** The per-address or per-account bucket is full; no code was written. */
   | { ok: false; error: "rate_limited" }
-  /** Resend refused the send. The row is rolled back so the per-minute cap
+  /** The binding refused the send. The row is rolled back so the per-minute cap
    *  does not punish the retry. */
   | { ok: false; error: "send_failed" };
 
@@ -89,14 +89,13 @@ export async function issueEmailVerificationCode(
 
   const code = generateAuthCode();
   const codeHash = await hashAuthCode(code, env);
-  const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000).toISOString();
 
   const insertResult = await db
     .prepare(USER_BOUND_CODE_INSERT_SQL)
     .bind(
       email,
       codeHash,
-      expiresAt,
+      CODE_TTL_MINUTES * 60,
       userId,
       EMAIL_VERIFY_PURPOSE,
       email,
@@ -127,15 +126,7 @@ export async function issueEmailVerificationCode(
   if (!echoOnly) {
     try {
       const { fromEmail, replyTo, isDev } = resolveEmailConfig(env);
-      await sendEmailVerificationCodeEmail(
-        email,
-        code,
-        env.RESEND_API_KEY,
-        fromEmail,
-        replyTo,
-        isDev,
-        env,
-      );
+      await sendEmailVerificationCodeEmail(email, code, fromEmail, replyTo, isDev, env);
     } catch (emailError) {
       // Named: this is per-user work, and "a code failed to send" with no
       // account attached cannot be chased. The address is MASKED rather than
@@ -299,7 +290,6 @@ export async function notifyAdminsOfVerifiedAccount(
         github_username: user.github_username,
         description: user.description,
       },
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

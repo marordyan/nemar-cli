@@ -58,7 +58,7 @@ import {
   s3PublicUrl,
 } from "../src/routes/zarr-data";
 import { ZARR_DATASET_DOCUMENTS, zarrPurgeTargets } from "../src/services/cloudflare";
-import { hashIp } from "../src/services/web-session";
+import { hashCookieId } from "../src/services/web-session";
 import type { Bindings } from "../src/types/bindings";
 import { InMemoryCache, keyFor } from "./helpers/cache";
 import { freshDb, realD1 } from "./helpers/d1";
@@ -2022,7 +2022,7 @@ describe("rate limiter exemption for redirect candidates (#1181 phase 6 / issue 
       // SHA-256, which anyone can reverse for an IPv4 address (#1713).
       expect(payload.ipHash).toMatch(/^[0-9a-f]{64}$/);
       expect(payload.ipHash).not.toBe(ip);
-      expect(payload.ipHash).not.toBe(await hashIp(ip));
+      expect(payload.ipHash).not.toBe(await hashCookieId(ip));
 
       // A third, still-over-cap redirect in the SAME window does not warn
       // again -- "never per request".

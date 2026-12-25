@@ -10,6 +10,7 @@
 import { Command } from "commander";
 import { failMessage, requireSignedIn } from "../lib/admin-command.js";
 import { ApiError, errorDetail } from "../lib/api/errors.js";
+import { writeJson } from "../lib/json-output.js";
 import { type AutoView, autoJson, autoLines, readAuto } from "../lib/repull/auto-view.js";
 
 const AUTO_HELP = `
@@ -56,7 +57,7 @@ export const autoCommand = new Command("auto")
       return;
     }
     if (json) {
-      console.log(JSON.stringify(autoJson(view), null, 2));
+      await writeJson(autoJson(view), 2);
       return;
     }
     for (const line of autoLines(view)) console.log(line);

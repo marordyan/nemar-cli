@@ -78,7 +78,7 @@ describe("search_datasets declares the whole filter surface", () => {
     expect(SEARCH_DATASETS_NARROWING_FILTERS.includes("include_unknown")).toBe(false);
   });
 
-  test("the zod4 wire mirror declares the same keys as the contract", () => {
+  test("the registration mirror declares the same keys as the contract", () => {
     // The mirror is what `registerTool` advertises, so it is what the model
     // reads. Both schemas are `.passthrough()`, so the existing parity tests --
     // which feed sample objects to both -- cannot see a key missing from one

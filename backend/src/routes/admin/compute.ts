@@ -52,6 +52,7 @@ import {
   type ComputeAdminErrorCode,
   type ComputeLedgerEntryView,
   type ComputePoolView,
+  PIPELINE_RELEASE_REFUSALS,
   isComputePlatformKey,
 } from "../../../../shared/contract/compute-admin";
 import {
@@ -71,6 +72,7 @@ import {
 } from "../../services/compute-ledger";
 import {
   ComputePolicyUnreadable,
+  POLICY_CHANGED_SENTENCE,
   type PolicyIssue,
   fieldPath,
   getPolicy,
@@ -90,7 +92,7 @@ export const SENTENCES: Record<ComputeAdminErrorCode, string> = {
   idempotency_key_required: "An Idempotency-Key header is required.",
   idempotency_key_invalid: "Idempotency-Key is 8 to 100 letters, digits or . _ -.",
   idempotency_conflict: "That Idempotency-Key was used for a different request.",
-  owner_only: "Only an owner can do that.",
+  owner_only: PIPELINE_RELEASE_REFUSALS.owner_only.sentence,
   account_not_found: "There is no such account.",
   pool_not_found: "There is no such pool.",
   would_go_negative: "That would make a stored total negative, so nothing was written.",
@@ -114,6 +116,10 @@ export const SENTENCES: Record<ComputeAdminErrorCode, string> = {
   already_moved: "That job's charge was moved already.",
   target_not_in_good_standing: "That account is deleted or not in good standing.",
   target_has_no_pool: "That account has no pool of the word the charge is in.",
+  release_pointer_changed:
+    "Change the pipeline release, canary or revocations through the release commands.",
+  release_revoked_while_current: PIPELINE_RELEASE_REFUSALS.release_revoked_while_current.sentence,
+  policy_changed: POLICY_CHANGED_SENTENCE,
   partner_reservations_open:
     "This policy turns the partner contract off (freezing the open reservations counted in `open`) or changes what bound jobs are verified against (the jobs counted in `bound`). Send force_partner_off to do it anyway.",
   owner_not_proven:
@@ -428,10 +434,17 @@ export function registerComputeAdminRoutes(admin: AdminRouter): void {
         parsed.data.policy,
         parsed.data.note,
         "policy",
-        { forcePartnerOff: parsed.data.force_partner_off === true },
+        { forcePartnerOff: parsed.data.force_partner_off === true, protectReleaseSettings: true },
       );
       if (!result.ok) {
         if (result.code === "not_owner") return refuse(c, "owner_only");
+        if (
+          result.code === "release_pointer_changed" ||
+          result.code === "policy_changed" ||
+          result.code === "release_revoked_while_current"
+        ) {
+          return refuse(c, result.code);
+        }
         if (result.code === "partner_reservations_open") {
           return refuse(c, "partner_reservations_open", undefined, {
             open: result.open,
@@ -441,7 +454,8 @@ export function registerComputeAdminRoutes(admin: AdminRouter): void {
         if (result.code === "invalid_note") {
           return invalidBody(c, [{ path: "note", code: "invalid_string" }]);
         }
-        return invalidBody(c, result.issues);
+        if (result.code === "invalid_policy") return invalidBody(c, result.issues);
+        throw new Error("policy PUT received an inapplicable release refusal");
       }
       const written = await getPolicyVersion(c.env.DB, result.version);
       if (!written) throw new Error("a policy version that was just written could not be read");

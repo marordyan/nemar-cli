@@ -40,6 +40,9 @@ const SETTLE_TIMEOUT_MS = 20_000;
 
 let server: Server;
 let dispatches: string[] = [];
+let ciReads: string[] = [];
+let contentReads = 0;
+let missingEthics = false;
 let offHost: string[] = [];
 let db: Database;
 let requestId: number;
@@ -60,6 +63,24 @@ beforeAll(() => {
           object: { sha: SCREENED_HEAD, type: "commit" },
         });
       }
+      if (p.endsWith("/actions/workflows/bids-validation.yml/runs")) {
+        ciReads.push(p);
+        return Response.json({ workflow_runs: [{ status: "completed", conclusion: "success" }] });
+      }
+      if (p.endsWith("/contents/dataset_description.json")) {
+        contentReads++;
+        return Response.json({
+          encoding: "base64",
+          content: btoa(
+            JSON.stringify({
+              Name: "A sufficiently descriptive dataset title",
+              Authors: ["Ada Lovelace"],
+              EthicsApprovals: missingEthics ? [] : ["Approved by the institutional review board"],
+            }),
+          ),
+        });
+      }
+      if (p.includes("/contents/README")) contentReads++;
       return new Response("not found", { status: 404 });
     },
   });
@@ -116,6 +137,9 @@ beforeEach(() => {
 
 afterEach(() => {
   dispatches = [];
+  ciReads = [];
+  contentReads = 0;
+  missingEthics = false;
   offHost = [];
 });
 
@@ -183,7 +207,8 @@ function releaseHeartbeats() {
   return db
     .query(
       `SELECT job_id, last_outcome FROM job_heartbeats
-       WHERE job_id IN ('import-release-sweep', 'tick-import-release') AND last_outcome IS NOT NULL
+       WHERE job_id IN ('import-release-sweep', 'publication-pending-sweep', 'tick-import-release')
+         AND last_outcome IS NOT NULL
        ORDER BY job_id`,
     )
     .all();
@@ -201,7 +226,7 @@ describe("scheduled() and the release sweep's own cron", () => {
     expect(HELD_IMPORT_SWEEP_CRON).not.toBe(AUTO_IMPORT_CRON);
   });
 
-  test("in production, releases the held mirror and records exactly one trigger and job", async () => {
+  test("in production, releases the held mirror and records the trigger and both release-cron jobs", async () => {
     const handed = await fire(HELD_IMPORT_SWEEP_CRON, "production");
     expect(handed).toHaveLength(2);
     expect(triedAt()).not.toBeNull();
@@ -210,9 +235,10 @@ describe("scheduled() and the release sweep's own cron", () => {
     expect(offHost).toEqual([]);
     expect(releaseHeartbeats()).toEqual([
       { job_id: "import-release-sweep", last_outcome: "ok" },
+      { job_id: "publication-pending-sweep", last_outcome: "ok" },
       { job_id: "tick-import-release", last_outcome: "ok" },
     ]);
-    expect(releaseTicks()).toEqual([{ jobs: 1, jobs_failed: 0 }]);
+    expect(releaseTicks()).toEqual([{ jobs: 2, jobs_failed: 0 }]);
   });
 
   for (const environment of ["staging", "development", "test"]) {
@@ -238,5 +264,99 @@ describe("scheduled() and the release sweep's own cron", () => {
     // The registry check may seed first-seen rows, but it cannot report a release invocation.
     expect(releaseHeartbeats()).toEqual([]);
     expect(releaseTicks()).toEqual([]);
+  }, 30_000);
+});
+
+function seedPending(
+  id: string,
+  reason = "bids_validation_pending",
+  source: string | null = null,
+): void {
+  db.run(
+    "INSERT INTO datasets (dataset_id, name, owner_user_id, github_repo, source) VALUES (?, ?, 1, ?, ?)",
+    [id, id, `nemarDatasets/${id}`, source],
+  );
+  db.run(
+    "INSERT INTO publication_requests (dataset_id, requested_by, status, block_reason, min_requirements_head) VALUES (?, 1, 'blocked', ?, ?)",
+    [id, reason, "a".repeat(40)],
+  );
+}
+function state(id: string): string | undefined {
+  return db
+    .query<{ status: string }, [string]>(
+      "SELECT status FROM publication_requests WHERE dataset_id = ?",
+    )
+    .get(id)?.status;
+}
+
+describe("the release sweep's cron retries CI-pending publication requests", () => {
+  test("caps releases, starts screens, and leaves other blocks alone", async () => {
+    for (let i = 0; i < 12; i++)
+      seedPending(
+        `nm000${700 + i}`,
+        i % 2 ? "bids_validation_in_progress" : "bids_validation_pending",
+      );
+    seedPending("nm000720", "min_requirements_failed");
+    seedPending("nm000721", "bids_validation_failed");
+    await fire(HELD_IMPORT_SWEEP_CRON, "production");
+    expect(
+      Array.from({ length: 12 }, (_, i) => state(`nm000${700 + i}`)).filter(
+        (s) => s === "requested",
+      ),
+    ).toHaveLength(10);
+    expect(dispatches.filter((d) => d === "run-identifier-screen")).toHaveLength(10);
+    expect(state("nm000720")).toBe("blocked");
+    expect(state("nm000721")).toBe("blocked");
+    expect(ciReads.some((p) => /nm00072[01]/.test(p))).toBe(false);
+    expect(
+      db
+        .query<{ last_outcome: string }, []>(
+          "SELECT last_outcome FROM job_heartbeats WHERE job_id = 'publication-pending-sweep'",
+        )
+        .get()?.last_outcome,
+    ).toBe("ok");
+  }, 30_000);
+
+  test("shares the gate budget across pending rows", async () => {
+    missingEthics = true;
+    for (let i = 0; i < 25; i++) seedPending(`nm000${700 + i}`);
+    await fire(HELD_IMPORT_SWEEP_CRON, "production");
+    // Each completed gate costs a head plus five file reads. 100 reads allow
+    // sixteen verdicts and a partial seventeenth, not twenty-five verdicts.
+    expect(
+      db
+        .query<{ n: number }, []>(
+          "SELECT COUNT(*) AS n FROM publication_requests WHERE block_reason = 'min_requirements_failed'",
+        )
+        .get()?.n,
+    ).toBe(16);
+    expect(contentReads).toBe(83);
+    expect(dispatches).not.toContain("run-identifier-screen");
+  }, 30_000);
+
+  test("a pending mirror skips CI but an inconsistent mirror row keeps the gate", async () => {
+    seedPending("on000700", "bids_validation_pending", "openneuro");
+    seedPending("on000701", "bids_validation_pending", null);
+    await fire(HELD_IMPORT_SWEEP_CRON, "production");
+    expect(state("on000700")).toBe("requested");
+    expect(state("on000701")).toBe("requested");
+    expect(ciReads.some((p) => p.includes("/on000700/"))).toBe(false);
+    expect(ciReads.some((p) => p.includes("/on000701/"))).toBe(true);
+    expect(dispatches.filter((d) => d === "run-identifier-screen")).toHaveLength(2);
+  }, 30_000);
+
+  test("staging does not run the pending-publication job", async () => {
+    seedPending("nm000700");
+    await fire(HELD_IMPORT_SWEEP_CRON, "staging");
+    expect(state("nm000700")).toBe("blocked");
+    expect(ciReads).toEqual([]);
+    expect(
+      db
+        .query<{ last_outcome: string | null }, []>(
+          "SELECT last_outcome FROM job_heartbeats WHERE job_id = 'publication-pending-sweep'",
+        )
+        .get()?.last_outcome ?? null,
+    ).toBeNull();
+    expect(dispatches).not.toContain("run-identifier-screen");
   }, 30_000);
 });

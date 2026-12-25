@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mergeObjectSizesPage } from "../src/services/s3";
+import { listObjectSizeTally, mergeObjectSizesPage } from "../src/services/s3";
 
 const PREFIX = "on000001/objects/";
 
@@ -98,5 +98,59 @@ describe("mergeObjectSizesPage", () => {
     mergeObjectSizesPage(page([], false), PREFIX, sizes);
     expect(sizes.size).toBe(1);
     expect(sizes.get("existing")).toBe(5);
+  });
+});
+
+// #3300: the integrity check holds only the objects it looks up, never a whole large listing.
+describe("listObjectSizeTally", () => {
+  test("every page is counted and summed, and only the objects `keep` accepts are held", async () => {
+    const pages = [
+      page(
+        [
+          { key: PREFIX, size: 0 }, // the prefix placeholder: neither counted nor held
+          { key: `${PREFIX}SHA256E-s10--a.edf`, size: 10 },
+          { key: `${PREFIX}SHA256E-s20--b.edf`, size: 20 },
+        ],
+        true,
+      ),
+      page(
+        [
+          { key: `${PREFIX}SHA256E-s30--c.edf`, size: 30 },
+          { key: `${PREFIX}SHA256E-s40--d.edf`, size: 40 },
+        ],
+        false,
+      ),
+    ];
+    const tokens: (string | null)[] = [];
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const token = new URL(req.url).searchParams.get("continuation-token");
+        tokens.push(token);
+        return new Response(token === "tok" ? pages[1] : pages[0]);
+      },
+    });
+    try {
+      const tally = await listObjectSizeTally(
+        {
+          bucket: "b",
+          region: "us-east-1",
+          accessKeyId: "k",
+          secretAccessKey: "s",
+          endpointUrl: `http://127.0.0.1:${server.port}`,
+        },
+        PREFIX,
+        (key) => key === "SHA256E-s20--b.edf" || key === "SHA256E-s40--d.edf",
+      );
+      expect(tokens).toEqual([null, "tok"]);
+      expect(tally.count).toBe(4);
+      expect(tally.bytes).toBe(100);
+      expect([...tally.sizes]).toEqual([
+        ["SHA256E-s20--b.edf", 20],
+        ["SHA256E-s40--d.edf", 40],
+      ]);
+    } finally {
+      server.stop(true);
+    }
   });
 });

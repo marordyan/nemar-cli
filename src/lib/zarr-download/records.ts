@@ -1,7 +1,7 @@
 /**
  * The per-store object records (`.nemar/stores/<zarr>.json`): what was verified, how, and the
  * size and mtime resume trusts. A record is written AFTER the rename of the object it describes,
- * so a file renamed but not yet recorded is simply re-hashed on resume (ADR 0185 decision 5), and
+ * so a file renamed but not yet recorded is simply re-hashed on resume (ADR 0196 decision 5), and
  * writing is debounced to at most once a second per store, and once more at the end of the
  * store, so a store of thousands of objects does not rewrite its file for each one.
  */

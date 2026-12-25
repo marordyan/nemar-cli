@@ -897,6 +897,8 @@ describe("the zarr summary survives callback -> D1 -> GET /datasets/:id -> the c
     "index_publish_conflict",
     "index_publish_failed",
     "invalid_scratch_setting",
+    "dataset_not_public",
+    "public_check_failed",
   ]) {
     test(`a coded refusal ${code} is stored as itself, and its detail is not stored`, async () => {
       expect(
@@ -1006,8 +1008,8 @@ describe("the declared contract shape of zarr_data_failures.codes (#1805)", () =
   // about what is DECLARED: an undeclared `codes` would round-trip unchanged.
   // These assert the declaration itself, and that it rejects what it must.
   const summarySchema = (
-    datasetDetailSchema._def.schema.shape.zarr_data_failures as unknown as {
-      unwrap(): { unwrap(): z.AnyZodObject };
+    datasetDetailSchema.shape.zarr_data_failures as unknown as {
+      unwrap(): { unwrap(): z.ZodObject };
     }
   )
     .unwrap()
@@ -1063,9 +1065,7 @@ describe("parseZarrDataFailures: malformed input logs and returns null (PR #1201
       "nm044006",
     );
     expect(result).toEqual({ count: 1, detail_ref: "zarr/index.json", codes: { ok: 2 } });
-    expect(datasetDetailSchema._def.schema.shape.zarr_data_failures.safeParse(result).success).toBe(
-      true,
-    );
+    expect(datasetDetailSchema.shape.zarr_data_failures.safeParse(result).success).toBe(true);
   });
 
   for (const [label, codes] of [

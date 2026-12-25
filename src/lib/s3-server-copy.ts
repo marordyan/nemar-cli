@@ -20,6 +20,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { annexKeyDeclaredSize, isKeyPresentAtDeclaredSize } from "../../shared/annex-key.js";
+import { publicStorageRoot } from "../../shared/storage-location.js";
 import { SIGNED_READ_REFUSAL } from "../../shared/upstream-refusal.js";
 import { runCommand } from "./git-annex/run-command.js";
 
@@ -693,7 +694,7 @@ export interface ImportManifest {
 }
 
 function manifestUri(bucket: string, nemarId: string): string {
-  return `s3://${bucket}/${nemarId}/staging/import-manifest.json`;
+  return `s3://${bucket}/${publicStorageRoot(nemarId)}staging/import-manifest.json`;
 }
 
 /** Write a JSON value to an S3 key via a temp file (`runCommand` has no stdin). */
@@ -755,7 +756,15 @@ export async function cleanupStaging(
   // manifest); don't fail the import, but do surface a non-zero exit so the
   // operator can sweep it (e.g. creds expired during a long run).
   const result = await runCommand(
-    ["aws", "s3", "rm", `s3://${bucket}/${nemarId}/staging/`, "--recursive", "--region", region],
+    [
+      "aws",
+      "s3",
+      "rm",
+      `s3://${bucket}/${publicStorageRoot(nemarId)}staging/`,
+      "--recursive",
+      "--region",
+      region,
+    ],
     {},
   );
   if (result.exitCode !== 0) {

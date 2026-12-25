@@ -75,7 +75,7 @@ const BESPOKE: Record<string, { set: unknown; sql: string }> = {
  */
 const INERT_VALUES: Record<string, unknown> = {
   // `parseLicenseTierFilter` keeps only declared tiers and drops the rest, and
-  // the zod4 mirror's own description tells a model exactly that -- so an SPDX
+  // the registration mirror's own description tells a model exactly that -- so an SPDX
   // identifier here is a caller doing what the schema invited.
   license: "CC0-1.0",
   // Whitespace: `narrows` used to trim and see "unset" while the builder's

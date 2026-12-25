@@ -23,6 +23,7 @@ import {
   getMeshStatus,
   postMeshSyncStep,
 } from "../lib/api/admin.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 /**
@@ -142,7 +143,7 @@ const statusCommand = new Command("status")
       failWith(err, null, "Failed to read the MeSH mirror's state", undefined, { json });
       return;
     }
-    if (json) console.log(JSON.stringify(res, null, 2));
+    if (json) await writeJson(res, 2);
     else printStatus(res);
   });
 
@@ -166,17 +167,17 @@ Exit codes: 0 when the last step is idle, checked_unchanged or activated; 1 othe
     if (!requireSignedIn()) return;
     const steps: MeshSyncStepResponse[] = [];
     let last: MeshSyncStepResponse | null = null;
-    const printJson = () => {
+    const printJson = async () => {
       if (!json) return;
       const summary = steps.map(({ step, detail, generation }) => ({ step, detail, generation }));
-      console.log(JSON.stringify({ steps: summary, state: last?.state ?? null }, null, 2));
+      await writeJson({ steps: summary, state: last?.state ?? null }, 2);
     };
     let force = options.force === true;
     for (let i = 1; i <= MAX_SYNC_STEPS; i++) {
       try {
         last = await postMeshSyncStep(force);
       } catch (err) {
-        printJson();
+        await printJson();
         failWith(err, null, `Sync step ${i} failed`, undefined, { json });
         return;
       }
@@ -185,7 +186,7 @@ Exit codes: 0 when the last step is idle, checked_unchanged or activated; 1 othe
       out(stepLine(i, last));
       if (ENDING_STEPS.has(last.step)) break;
     }
-    printJson();
+    await printJson();
     if (last && SUCCESS_STEPS.has(last.step)) return;
     if (last && !ENDING_STEPS.has(last.step)) {
       failMessage(

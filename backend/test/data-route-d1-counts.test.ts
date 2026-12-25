@@ -6,6 +6,7 @@
  * statements are counted through the real D1 binding by `countD1`.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { publicStorageRoot } from "../../shared/storage-location";
 import backend from "../src/index";
 import { countD1, guardD1Env } from "../src/lib/d1-guard";
 import type { VersionManifest } from "../src/services/manifest";
@@ -241,7 +242,7 @@ test("without DATA_HOSTNAME nothing is cached: every gate reads D1, and no key f
   expect(publicGateKey(env, DATASET)).toBeNull();
   for (let i = 0; i < 3; i++) {
     const { value, statements } = await countD1(() => loadPublicGate(env, DATASET));
-    expect(value).toEqual({ dataset_id: DATASET });
+    expect(value).toEqual({ dataset_id: DATASET, root: publicStorageRoot(DATASET) });
     expect(statements).toBe(1);
   }
   const latest = await countD1(() => resolveVersionCached(env, DATASET, "latest"));

@@ -23,6 +23,9 @@
 import { describe, expect, test } from "bun:test";
 import { validateMeshTerms } from "../backend/src/services/llm-enrich";
 import type { NemarMetadataV2 } from "../shared/datacite-constants";
+import { allowLiveHosts } from "./helpers/network-guard";
+
+allowLiveHosts(["id.nlm.nih.gov", "www.ebi.ac.uk"], "Look up live MeSH terms and their fallback.");
 
 // CI has seen one NLM answer take 25 seconds, so the default 30-second budget leaves no margin.
 // Only the two tests that reach the live API get this budget; their assertions are unchanged.

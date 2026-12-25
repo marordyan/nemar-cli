@@ -18,12 +18,16 @@ import {
   LEGAL_CODE_DIGESTS,
   type LineageInputs,
   type LineageOutcome,
+  MAX_COLLECTION_MEMBERS,
   NO_RETRY,
+  RESOLVER_VERSION,
   type ResolveOptions,
+  type SourceRecord,
   githubRepoOfUrl,
   isAccessRightsUri,
   licenseStatedInFile,
   lineageLines,
+  mapCache,
   refFromIdentifier,
   resolveLicenseLineage,
 } from "../shared/license-lineage";
@@ -181,7 +185,7 @@ describe("the ticket's twelve datasets", () => {
     const [, license, sources, outcome, extra] = row;
     const r = await run(inputs(license, sources, extra));
     expect(r.outcome).toBe(outcome);
-    expect(r.resolver_version).toBe("license-lineage/8");
+    expect(r.resolver_version).toBe("license-lineage/9");
     expect(standIn.misses).toEqual([]);
   });
 });
@@ -771,5 +775,368 @@ describe("OSF child component DOIs (#2920)", () => {
     expect(standIn.requests.filter((k) => k.includes("osf /v2/nodes/"))).toHaveLength(2);
     expect(count(`/v2/nodes/${child.id}`)).toBe(0);
     expect(standIn.misses).toEqual([]);
+  });
+});
+
+describe("Figshare collections of up to 100 members and the DataCite rightsList fallback (ADR 0139 amendment 2026-12-14, #2880/#2949)", () => {
+  const CC_BY_FIGSHARE = {
+    name: "CC BY 4.0",
+    url: "https://creativecommons.org/licenses/by/4.0/",
+  };
+  const CC_BY_RIGHTS = [
+    {
+      rightsIdentifier: "CC-BY-4.0",
+      rightsIdentifierScheme: "SPDX",
+      rightsUri: "https://creativecommons.org/licenses/by/4.0/legalcode",
+    },
+  ];
+
+  function dataciteRights(rightsList: unknown[], resourceTypeGeneral = "Dataset"): string {
+    return JSON.stringify({
+      data: { attributes: { types: { resourceTypeGeneral }, rightsList } },
+    });
+  }
+
+  function figshareArticleBody(
+    id: number,
+    opts: { doi?: string; license?: unknown; type?: string } = {},
+  ) {
+    return {
+      id,
+      defined_type_name: opts.type ?? "dataset",
+      ...(opts.doi ? { doi: opts.doi } : {}),
+      title: `Member ${id}`,
+      authors: [{ full_name: "Test Author" }],
+      license: opts.license ?? null,
+    };
+  }
+
+  function overrideFigshareArticle(id: number, body: unknown) {
+    standIn.override(`/v2/articles/${id}?`, { status: 200, body: JSON.stringify(body) });
+  }
+
+  /** Serve a figshare collection's DataCite record and its two member pages. */
+  function setupCollectionPages(
+    collectionId: number,
+    memberIds: number[],
+    page2: unknown[] = [],
+  ): string {
+    const doi = `10.6084/m9.figshare.c.${collectionId}`;
+    standIn.override(`datacite /dois/${doi}?`, {
+      status: 200,
+      body: JSON.stringify({
+        data: {
+          attributes: {
+            types: { resourceTypeGeneral: "Collection" },
+            titles: [{ title: `Collection ${collectionId}` }],
+            creators: [{ name: "Test Author" }],
+            publisher: "figshare",
+            rightsList: [],
+          },
+        },
+      }),
+    });
+    standIn.override(`/v2/collections/${collectionId}/articles?page=1&`, {
+      status: 200,
+      body: JSON.stringify(memberIds.map((id) => ({ id }))),
+    });
+    standIn.override(`/v2/collections/${collectionId}/articles?page=2&`, {
+      status: 200,
+      body: JSON.stringify(page2),
+    });
+    return doi;
+  }
+
+  const figshareUrlInput = (id: number, license = "CC-BY-4.0") =>
+    inputs(license, [{ URL: `https://figshare.com/articles/dataset/test/${id}` }]);
+
+  test("MAX_COLLECTION_MEMBERS is 100", () => {
+    expect(MAX_COLLECTION_MEMBERS).toBe(100);
+  });
+
+  test("a 100-member collection resolves from its members' figshare licenses", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => 910000 + i);
+    const doi = setupCollectionPages(880100, ids);
+    for (const id of ids) {
+      overrideFigshareArticle(id, figshareArticleBody(id, { license: CC_BY_FIGSHARE }));
+    }
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: doi }]));
+    expect(r.outcome).toBe("compatible_attribution");
+    expect(r.sources[0]).toMatchObject({
+      resolver: "figshare",
+      license: "cc-by",
+      status: "resolved",
+    });
+    // The second page is read (and empty); no member needs a DataCite read.
+    expect(count("/v2/collections/880100/articles?page=2")).toBe(1);
+    expect(count("datacite /dois/")).toBe(1);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a collection of 101 members is unresolved (a non-empty second page)", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => 911000 + i);
+    const doi = setupCollectionPages(880101, ids, [{ id: 911999 }]);
+    for (const id of ids) {
+      overrideFigshareArticle(id, figshareArticleBody(id, { license: CC_BY_FIGSHARE }));
+    }
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: doi }]));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    // A collection known to be too big is never read member by member.
+    expect(count("/v2/articles/911000?")).toBe(0);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a short first page with a non-empty second page is unresolved", async () => {
+    const doi = setupCollectionPages(880102, [912000, 912001], [{ id: 912002 }]);
+    overrideFigshareArticle(912000, figshareArticleBody(912000, { license: CC_BY_FIGSHARE }));
+    overrideFigshareArticle(912001, figshareArticleBody(912001, { license: CC_BY_FIGSHARE }));
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: doi }]));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    expect(count("/v2/articles/912000?")).toBe(0);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a failed member read leaves the collection unresolved, naming the first failure", async () => {
+    const doi = setupCollectionPages(880103, [913000, 913001, 913002]);
+    overrideFigshareArticle(913000, figshareArticleBody(913000, { license: CC_BY_FIGSHARE }));
+    standIn.override("/v2/articles/913001?", { status: 503 });
+    overrideFigshareArticle(913002, figshareArticleBody(913002, { license: CC_BY_FIGSHARE }));
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: doi }]), { retry: NO_RETRY });
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: null, status: "fetch_failed" });
+    expect(r.sources[0].evidence_url).toContain("/v2/articles/913001");
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a figshare dataset with no figshare license resolves from the DataCite rightsList, with the DataCite evidence_url", async () => {
+    const id = 920001;
+    const doi = "10.25452/figshare.plus.920001.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, { status: 200, body: dataciteRights(CC_BY_RIGHTS) });
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("compatible_attribution");
+    expect(r.sources[0]).toMatchObject({
+      id: doi,
+      resolver: "figshare",
+      license: "cc-by",
+      status: "resolved",
+    });
+    expect(r.sources[0].evidence_url).toContain("/datacite/dois/");
+    expect(r.sources[0].evidence_url).toContain("920001");
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a DataCite rightsList of InC/1.0 alone leaves the figshare dataset unresolved", async () => {
+    const id = 920002;
+    const doi = "10.25452/figshare.plus.920002.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, {
+      status: 200,
+      body: dataciteRights([
+        { rightsUri: "http://rightsstatements.org/vocab/InC/1.0/", rights: "In Copyright" },
+      ]),
+    });
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("InC/1.0 beside CC0 leaves the figshare dataset unresolved", async () => {
+    const id = 920003;
+    const doi = "10.25452/figshare.plus.920003.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, {
+      status: 200,
+      body: dataciteRights([
+        {
+          rightsIdentifier: "CC0-1.0",
+          rightsUri: "https://creativecommons.org/publicdomain/zero/1.0/legalcode",
+        },
+        { rightsUri: "http://rightsstatements.org/vocab/InC/1.0/", rights: "In Copyright" },
+      ]),
+    });
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("an unrecognized DataCite rights text leaves the figshare dataset unresolved", async () => {
+    const id = 920004;
+    const doi = "10.25452/figshare.plus.920004.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, {
+      status: 200,
+      body: dataciteRights([
+        { rights: "Custom data use agreement", rightsUri: "https://example.org/terms" },
+      ]),
+    });
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a DataCite 404 leaves the figshare dataset unresolved", async () => {
+    const id = 920005;
+    const doi = "10.25452/figshare.plus.920005.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, { status: 404 });
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null });
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a DataCite 503 leaves the figshare dataset unresolved and is not cached", async () => {
+    const id = 920006;
+    const doi = "10.25452/figshare.plus.920006.v1";
+    overrideFigshareArticle(id, figshareArticleBody(id, { doi, license: null }));
+    standIn.override(`datacite /dois/${doi}?`, { status: 503 });
+    const cache = mapCache();
+    const r1 = await run(figshareUrlInput(id), { cache, retry: NO_RETRY });
+    expect(r1.outcome).toBe("unresolved");
+    expect(count(`/dois/${doi}`)).toBe(1);
+    const r2 = await run(figshareUrlInput(id), { cache, retry: NO_RETRY });
+    expect(r2.outcome).toBe("unresolved");
+    // The failed DataCite read was not cached, so the next run asks again.
+    expect(count(`/dois/${doi}`)).toBe(2);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a figshare dataset with a figshare license makes no DataCite request", async () => {
+    const id = 920007;
+    overrideFigshareArticle(
+      id,
+      figshareArticleBody(id, { doi: "10.25452/figshare.plus.920007.v1", license: CC_BY_FIGSHARE }),
+    );
+    const r = await run(figshareUrlInput(id));
+    expect(r.outcome).toBe("compatible_attribution");
+    expect(r.sources[0]).toMatchObject({
+      resolver: "figshare",
+      license: "cc-by",
+      status: "resolved",
+    });
+    expect(count("datacite /dois/")).toBe(0);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("a 100-member collection whose members all lack a figshare license makes 203 first requests and resolves", async () => {
+    const ids = Array.from({ length: 100 }, (_, i) => 930000 + i);
+    const doi = setupCollectionPages(880104, ids);
+    for (const id of ids) {
+      const memberDoi = `10.25452/figshare.plus.${id}.v1`;
+      overrideFigshareArticle(id, figshareArticleBody(id, { doi: memberDoi, license: null }));
+      standIn.override(`datacite /dois/${memberDoi}?`, {
+        status: 200,
+        body: dataciteRights(CC_BY_RIGHTS),
+      });
+    }
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: doi }]));
+    expect(r.outcome).toBe("compatible_attribution");
+    expect(r.sources[0]).toMatchObject({
+      resolver: "figshare",
+      license: "cc-by",
+      status: "resolved",
+    });
+    // 1 collection DataCite + 2 list pages + 100 member articles + 100 member DataCite reads.
+    expect(standIn.requests.length).toBe(203);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("collection member without figshare license: DataCite InC/1.0 alone leaves collection unresolved", async () => {
+    const memberId = 990101;
+    const memberDoi = "10.6084/m9.figshare.990101.v1";
+    const colDoi = setupCollectionPages(8887530, [memberId]);
+    overrideFigshareArticle(
+      memberId,
+      figshareArticleBody(memberId, { doi: memberDoi, license: null }),
+    );
+    standIn.override(`datacite /dois/${memberDoi}?`, {
+      status: 200,
+      body: dataciteRights([
+        {
+          rights: "Copyright (C) 2026 The Authors.",
+          rightsUri: "http://rightsstatements.org/vocab/InC/1.0/",
+        },
+      ]),
+    });
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: colDoi }]));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null, status: "resolved" });
+  });
+
+  test("collection member without figshare license: DataCite 503 fails the collection and is not cached", async () => {
+    const memberId = 990102;
+    const memberDoi = "10.6084/m9.figshare.990102.v1";
+    const colDoi = setupCollectionPages(8887531, [memberId]);
+    overrideFigshareArticle(
+      memberId,
+      figshareArticleBody(memberId, { doi: memberDoi, license: null }),
+    );
+    standIn.override(`datacite /dois/${memberDoi}?`, { status: 503, body: "unavailable" });
+    const store = new Map<string, SourceRecord>();
+    const cache = {
+      get: async (k: string) => store.get(k),
+      put: async (k: string, r: SourceRecord) => {
+        store.set(k, r);
+      },
+    };
+    const r1 = await run(inputs("CC-BY-4.0", [{ DOI: colDoi }]), { cache, retry: NO_RETRY });
+    expect(r1.outcome).toBe("unresolved");
+    expect(r1.sources[0]).toMatchObject({ resolver: null, status: "fetch_failed" });
+    expect(r1.sources[0].evidence_url).toContain("990102");
+    expect(count(`/dois/${memberDoi}`)).toBe(1);
+    expect(await cache.get(`${RESOLVER_VERSION}:doi4:${colDoi.toLowerCase()}`)).toBeUndefined();
+    expect(store.size).toBe(0);
+    const r2 = await run(inputs("CC-BY-4.0", [{ DOI: colDoi }]), { cache, retry: NO_RETRY });
+    expect(r2.outcome).toBe("unresolved");
+    expect(r2.sources[0]).toMatchObject({ resolver: null, status: "fetch_failed" });
+    expect(count(`/dois/${memberDoi}`)).toBe(2);
+    expect(standIn.misses).toEqual([]);
+  });
+
+  test("collection member without figshare license: DataCite 404 leaves collection unresolved", async () => {
+    const memberId = 990103;
+    const memberDoi = "10.6084/m9.figshare.990103.v1";
+    const colDoi = setupCollectionPages(8887532, [memberId]);
+    overrideFigshareArticle(
+      memberId,
+      figshareArticleBody(memberId, { doi: memberDoi, license: null }),
+    );
+    standIn.override(`datacite /dois/${memberDoi}?`, { status: 404, body: "{}" });
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: colDoi }]));
+    expect(r.outcome).toBe("unresolved");
+    expect(r.sources[0]).toMatchObject({ resolver: "figshare", license: null, status: "resolved" });
+  });
+
+  test("collection member without figshare license: DataCite CC0 resolves the collection", async () => {
+    const memberId = 990104;
+    const memberDoi = "10.6084/m9.figshare.990104.v1";
+    const colDoi = setupCollectionPages(8887533, [memberId]);
+    overrideFigshareArticle(
+      memberId,
+      figshareArticleBody(memberId, { doi: memberDoi, license: null }),
+    );
+    standIn.override(`datacite /dois/${memberDoi}?`, {
+      status: 200,
+      body: dataciteRights([
+        {
+          rightsIdentifier: "CC0-1.0",
+          rightsIdentifierScheme: "SPDX",
+          rightsUri: "https://creativecommons.org/publicdomain/zero/1.0/",
+        },
+      ]),
+    });
+    const r = await run(inputs("CC-BY-4.0", [{ DOI: colDoi }]));
+    expect(r.outcome).toBe("compatible");
+    expect(r.sources[0]).toMatchObject({
+      resolver: "figshare",
+      license: "cc0",
+      status: "resolved",
+    });
   });
 });

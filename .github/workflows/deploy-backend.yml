@@ -324,6 +324,11 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      # Process-tier files spawn the CLI, and a spawned `dataset` command runs git-annex
+      # (test/dataset-push-gh013.test.ts), so this job installs it as test.yml's process-tier job does.
+      - name: Install git-annex
+        uses: ./.github/actions/install-git-annex
+
       # The process tier (files whose header says `CI TIER: process`) is not in the list above,
       # so the gate runs it here: the same files as test.yml's `process-tier` job, from the same
       # lister, with the same refusal of an empty list. They are skipped by the pure list because

@@ -3,7 +3,7 @@
  *
  * The helper used to exist three times (routes/data.ts, services/page-bundle.ts,
  * services/manifest-coverage.ts) and two of the copies dropped `S3_ENDPOINT_URL`; on top of
- * that `loadVersionJson` (behind `loadSummary` and `loadRecords`) ignored `endpointUrl` and built
+ * that `loadVersionJson` (behind `loadSummary` and `loadRecordsWithEtag`) ignored `endpointUrl` and built
  * the real bucket host itself, so no stand-in could catch the page bundle's summary read.
  *
  * Pinned here: the helper's shape and that it forwards the override only outside production
@@ -17,7 +17,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { loadRecords, loadSummary, s3OptionsFromEnv } from "../src/services/s3";
+import { publicStorageRoot } from "../../shared/storage-location";
+import { loadRecordsWithEtag, loadSummary, s3OptionsFromEnv } from "../src/services/s3";
 import type { Bindings } from "../src/types/bindings";
 import { type S3ManifestStandin, startS3ManifestStandin } from "./helpers/s3-manifest-standin";
 
@@ -78,15 +79,19 @@ describe("the summary and records reads honor the override", () => {
     s3.stop();
   });
 
-  test("loadSummary and loadRecords read the stand-in, not the bucket host", async () => {
+  test("loadSummary and loadRecordsWithEtag read the stand-in, not the bucket host", async () => {
     s3.put("/nm000901/version/v1.0.0-summary.json", '{"kind":"summary"}');
     s3.put("/nm000901/version/v1.0.0-records.json", '{"kind":"records"}');
     const opts = s3OptionsFromEnv(env({ ENVIRONMENT: "test", S3_ENDPOINT_URL: s3.url }));
 
-    expect(await loadSummary(opts, "nm000901", "1.0.0")).toBe('{"kind":"summary"}');
-    expect(await loadRecords(opts, "nm000901", "1.0.0")).toBe('{"kind":"records"}');
+    expect(await loadSummary(opts, publicStorageRoot("nm000901"), "1.0.0")).toBe(
+      '{"kind":"summary"}',
+    );
+    const records = await loadRecordsWithEtag(opts, publicStorageRoot("nm000901"), "1.0.0");
+    expect(records?.body).toBeInstanceOf(ArrayBuffer);
+    expect(new TextDecoder().decode(records?.body as ArrayBuffer)).toBe('{"kind":"records"}');
     // An absent object is a 404 on the stand-in, which is `null`, not a throw.
-    expect(await loadSummary(opts, "nm000902", "1.0.0")).toBeNull();
+    expect(await loadSummary(opts, publicStorageRoot("nm000902"), "1.0.0")).toBeNull();
     expect(s3.log.map((r) => r.path)).toEqual([
       "/nm000901/version/v1.0.0-summary.json",
       "/nm000901/version/v1.0.0-records.json",
@@ -111,7 +116,7 @@ describe("production derives the bucket's own host", () => {
     }) as typeof fetch;
 
     const opts = s3OptionsFromEnv(env({ ENVIRONMENT: "production" }));
-    expect(await loadSummary(opts, "nm000901", "1.0.0")).toBeNull();
+    expect(await loadSummary(opts, publicStorageRoot("nm000901"), "1.0.0")).toBeNull();
     expect(urls).toEqual([
       "https://bucket-under-test.s3.us-east-2.amazonaws.com/nm000901/version/v1.0.0-summary.json",
     ]);

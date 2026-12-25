@@ -29,9 +29,9 @@
  * class findings as a COUNT.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import { auditLogStatement } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { isValidDatasetId } from "../../services/datasetId";
 import { neurobagelStatus } from "../../services/neurobagel-status";
 import { runNeurobagelVerificationSweep } from "../../services/neurobagel-verify";

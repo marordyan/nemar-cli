@@ -21,6 +21,7 @@ import { request } from "../lib/api/client.js";
 import { errorDetail } from "../lib/api/errors.js";
 import { requireAuth } from "../lib/cli-output.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 
 /**
  * Causes the server acknowledges itself on a mirror, as an unacknowledged request carries them only
@@ -81,7 +82,7 @@ export const importHeldCommand = new Command("held")
       return;
     }
     if (options.json) {
-      console.log(JSON.stringify(res, null, 2));
+      await writeJson(res, 2);
       return;
     }
     console.log();

@@ -14,11 +14,31 @@ import {
   DEVICE_GRANT_MESSAGES,
   USER_CODE_ALPHABET,
   USER_CODE_LENGTH,
+  apiKeySummarySchema,
   deviceAuthRefusalCodeSchema,
   deviceGrantErrorSchema,
   formatUserCode,
   normalizeUserCode,
 } from "../shared/contract/index.js";
+
+describe("apiKeySummarySchema", () => {
+  const key = {
+    id: 1,
+    name: "m1",
+    prefix: "nm_test",
+    created_at: "2026-01-01",
+    last_used_at: null,
+    current: false,
+  };
+
+  test("accepts summaries from before name_live_count was added", () => {
+    expect(apiKeySummarySchema.parse(key)).toEqual(key);
+  });
+
+  test("refuses a count that excludes the key itself", () => {
+    expect(apiKeySummarySchema.safeParse({ ...key, name_live_count: 0 }).success).toBe(false);
+  });
+});
 
 describe("USER_CODE_ALPHABET", () => {
   test("excludes every vowel and 0/O/1/I", () => {

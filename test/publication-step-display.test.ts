@@ -79,7 +79,7 @@ describe("PUBLICATION_STEP_LABELS", () => {
 
   test("no label claims the git repository is published", () => {
     // The general form of the above, across every label: an anonymous release
-    // runs 12 of the 16 steps and the repository stays private through all of
+    // runs a part of the steps and the repository stays private through all of
     // them, so no step may describe itself as publishing a repo.
     for (const step of PUBLICATION_STEPS) {
       expect(PUBLICATION_STEP_LABELS[step].toLowerCase()).not.toMatch(/repo(sitory)?\b/);
@@ -96,7 +96,7 @@ describe("neither display builds its own step list", () => {
     expect(ADMIN).toContain("read.detail.anonymous");
     expect(ADMIN).toContain("getPublishStatus(datasetId)");
     // The hand-numbered literal that drifted. Its absence is the fix.
-    expect(ADMIN).not.toContain("16-step orchestrator:");
+    expect(ADMIN).not.toMatch(/\d+-step orchestrator:/);
     expect(ADMIN).not.toContain("4. Make repo public");
   });
 

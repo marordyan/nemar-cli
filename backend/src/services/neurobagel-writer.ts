@@ -100,6 +100,7 @@ import {
   sha256OfBytes,
 } from "./neurobagel-store.js";
 import { BOUNDED_LIST_MAX_PAGES, headManifestObject, s3OptionsFromEnv } from "./s3.js";
+import { storageRootOf } from "./storage-root.js";
 
 // ----------------------------------------------------------------------------
 // Configuration
@@ -314,6 +315,8 @@ function clip(text: string, n = 300): string {
 // ----------------------------------------------------------------------------
 
 interface DatasetDetail {
+  dataset_id: string;
+  storage_location: string;
   name: string | null;
   subject_count: number | null;
   license: string | null;
@@ -327,7 +330,7 @@ interface DatasetDetail {
 async function loadDetail(db: D1Database, id: string): Promise<DatasetDetail | null> {
   return db
     .prepare(
-      `SELECT d.name, d.subject_count, d.license, ${CONCEPT_DOI_SQL} AS concept_doi,
+      `SELECT d.dataset_id, d.storage_location, d.name, d.subject_count, d.license, ${CONCEPT_DOI_SQL} AS concept_doi,
               d.enrichment_json, length(d.enrichment_json) AS enrichment_length,
               (SELECT dv.version FROM dataset_versions dv
                 WHERE dv.dataset_id = d.dataset_id
@@ -371,7 +374,7 @@ async function prepareDataset(
   let head: Awaited<ReturnType<typeof headManifestObject>>;
   try {
     ops.add("http");
-    head = await headManifestObject(s3OptionsFromEnv(env), id, latestVersion);
+    head = await headManifestObject(s3OptionsFromEnv(env), storageRootOf(detail), latestVersion);
   } catch (err) {
     return {
       kind: "transient",
@@ -736,10 +739,7 @@ async function processDataset(rc: RunContext, row: PlanRow): Promise<DatasetResu
 
   const flags = needsReviewFlags(built.report);
   // From the row read for THIS fingerprint (`prepared.detail`), not the plan's earlier one.
-  const signature = await currentSignature(
-    { dataset_id: id, ...prepared.detail },
-    prepared.curationHash,
-  );
+  const signature = await currentSignature(prepared.detail, prepared.curationHash);
   const { wrote, now: written } = await writeSet(rc.bucket, id, built.files, stored, {
     [META.fingerprint]: prepared.fingerprint,
     [META.rowFingerprint]: prepared.rowFp,

@@ -386,8 +386,8 @@ describe("detail schema: zarr_data_failures (#1191, fixes #1188)", () => {
 
   // PR #1201 review, item 3: datasetDetailSchema carries the same
   // zarr_index_url/zarr_status invariant as catalogItemSchema -- re-applied
-  // via superRefine after `.extend()`, since `.extend()` is not available on
-  // a ZodEffects. Proven here so a future refactor that drops the reapply
+  // via superRefine after `.extend()` of the pre-refine object (under zod 3
+  // `.extend()` was not available on a refined schema). Proven here so a future refactor that drops the reapply
   // (e.g. reordering the chain) fails this test, not just the list schema's.
   test("also REJECTS zarr_index_url set when zarr_status is not 'ready'", () => {
     expect(() =>
@@ -653,6 +653,8 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
    */
   const STRICT_BY_DESIGN = new Set([
     "compute.ts",
+    // The owner admits an immutable release document whose stored fields are validated strictly.
+    "pipeline-release.ts",
     "compute-launch.ts",
     "compute-observation.ts",
     // The person's job submission REQUESTS (phase D3, #2024): validated by the Worker as they come in, and
@@ -709,6 +711,16 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
     ComputePolicySchema: {
       side: "strict",
       valid: () => ({ ...computeModule.DEFAULT_COMPUTE_POLICY }),
+    },
+    ComputePolicyReadSchema: {
+      side: "strict",
+      valid: () => ({ ...computeModule.DEFAULT_COMPUTE_POLICY }),
+    },
+    // The candidate command accepts owner policy settings. Refuse misspelled keys
+    // before writing a policy version that determines which runs a canary dispatches.
+    PipelineCanarySettingsSchema: {
+      side: "strict",
+      valid: () => ({ datasets: ["nm099996"], recipes: ["nemar-floor"], input: "zarr" }),
     },
     ComputeCeilingSchema: {
       side: "strict",
@@ -814,35 +826,45 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
     },
   };
 
-  type ZodDef = { typeName?: string } & Record<string, unknown>;
-  const defOf = (schema: z.ZodTypeAny): ZodDef => schema._def as ZodDef;
+  type ZodDef = { type: string } & Record<string, unknown>;
+  const defOf = (schema: z.ZodTypeAny): ZodDef => schema.def as unknown as ZodDef;
 
-  /** A zod schema, seen through the effects (a `superRefine`, a `refine`) around it. */
+  /**
+   * A zod schema, seen through the effects around it. zod 4 keeps a `refine` or `superRefine` on the
+   * schema itself, so only a transform is a wrapper: a pipe into a `transform` (`.transform()`) or out
+   * of one (`z.preprocess`).
+   */
   function withoutEffects(schema: z.ZodTypeAny): z.ZodTypeAny {
     let current = schema;
-    while (defOf(current).typeName === "ZodEffects")
-      current = defOf(current).schema as z.ZodTypeAny;
-    return current;
+    for (;;) {
+      const def = defOf(current);
+      if (def.type !== "pipe") return current;
+      const into = def.in as z.ZodTypeAny;
+      const out = def.out as z.ZodTypeAny;
+      if (defOf(out).type === "transform") current = into;
+      else if (defOf(into).type === "transform") current = out;
+      else return current;
+    }
   }
 
   /** The kinds of zod schema that hold no other schema. */
   const LEAF_KINDS = new Set([
-    "ZodString",
-    "ZodNumber",
-    "ZodBigInt",
-    "ZodBoolean",
-    "ZodDate",
-    "ZodNaN",
-    "ZodLiteral",
-    "ZodEnum",
-    "ZodNativeEnum",
-    "ZodNull",
-    "ZodUndefined",
-    "ZodVoid",
-    "ZodAny",
-    "ZodUnknown",
-    "ZodNever",
-    "ZodSymbol",
+    "string",
+    "number",
+    "bigint",
+    "boolean",
+    "date",
+    "nan",
+    "literal",
+    "enum",
+    "null",
+    "undefined",
+    "void",
+    "any",
+    "unknown",
+    "never",
+    "symbol",
+    "transform",
   ]);
 
   /**
@@ -853,36 +875,34 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
   function innerSchemas(schema: z.ZodTypeAny): z.ZodTypeAny[] {
     const def = defOf(schema);
     const at = (key: string) => def[key] as z.ZodTypeAny;
-    const kind = String(def.typeName);
+    const kind = String(def.type);
     if (LEAF_KINDS.has(kind)) return [];
     switch (kind) {
-      case "ZodArray":
-      case "ZodPromise":
-      case "ZodBranded":
-        return [at("type")];
-      case "ZodSet":
+      case "array":
+        return [at("element")];
+      case "set":
         return [at("valueType")];
-      case "ZodMap":
-      case "ZodRecord":
+      case "map":
+      case "record":
         return [at("keyType"), at("valueType")];
-      case "ZodTuple":
+      case "tuple":
         return [...(def.items as z.ZodTypeAny[]), ...(def.rest ? [at("rest")] : [])];
-      case "ZodUnion":
-      case "ZodDiscriminatedUnion":
+      case "union":
         return [...(def.options as Iterable<z.ZodTypeAny>)];
-      case "ZodIntersection":
+      case "intersection":
         return [at("left"), at("right")];
-      case "ZodOptional":
-      case "ZodNullable":
-      case "ZodDefault":
-      case "ZodCatch":
-      case "ZodReadonly":
+      case "optional":
+      case "nullable":
+      case "default":
+      case "prefault":
+      case "nonoptional":
+      case "catch":
+      case "readonly":
+      case "promise":
         return [at("innerType")];
-      case "ZodEffects":
-        return [at("schema")];
-      case "ZodLazy":
+      case "lazy":
         return [(def.getter as () => z.ZodTypeAny)()];
-      case "ZodPipeline":
+      case "pipe":
         return [at("in"), at("out")];
       default:
         throw new Error(`cannot classify a ${kind}: teach innerSchemas about it`);
@@ -893,7 +913,7 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
   function containsObject(schema: z.ZodTypeAny, seen = new Set<z.ZodTypeAny>()): boolean {
     if (seen.has(schema)) return false;
     seen.add(schema);
-    if (defOf(schema).typeName === "ZodObject") return true;
+    if (defOf(schema).type === "object") return true;
     return innerSchemas(schema).some((inner) => containsObject(inner, seen));
   }
 
@@ -924,7 +944,7 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
 
   /** What is wrong with how `schema` is classified as `entry`, or null if nothing is. */
   function classificationProblem(schema: z.ZodTypeAny, entry: Classified): string | null {
-    if (defOf(withoutEffects(schema)).typeName !== "ZodObject" && entry.withUnknown === undefined) {
+    if (defOf(withoutEffects(schema)).type !== "object" && entry.withUnknown === undefined) {
       return "is not an object itself: say where its unknown key goes";
     }
     const side = sideOf(schema, entry.valid, entry.withUnknown);
@@ -967,10 +987,13 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
         ["a record of objects", z.record(z.string(), strictObject)],
         ["a tuple holding an object", z.tuple([z.string(), strictObject])],
         ["a tuple whose rest is an object", z.tuple([z.string()]).rest(strictObject)],
-        ["an intersection ending in an object", z.intersection(z.record(z.string()), strictObject)],
+        [
+          "an intersection ending in an object",
+          z.intersection(z.record(z.string(), z.string()), strictObject),
+        ],
         [
           "an intersection starting with an object",
-          z.intersection(strictObject, z.record(z.string())),
+          z.intersection(strictObject, z.record(z.string(), z.string())),
         ],
         ["a map keyed by objects", z.map(strictObject, z.string())],
         ["a pipe from an object", strictObject.pipe(z.unknown())],
@@ -1042,12 +1065,10 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
     });
 
     test("a kind it does not know fails the test instead of being skipped", () => {
-      class Mystery extends z.ZodType {
-        _parse(): never {
-          throw new Error("never parsed");
-        }
-      }
-      const mystery = new Mystery({ typeName: "ZodMystery" } as never);
+      // A schema of a kind zod does not have: the base type, built on a definition of its own.
+      const mystery = new (z.ZodType as unknown as new (def: { type: string }) => z.ZodTypeAny)({
+        type: "ZodMystery",
+      });
       expect(() => containsObject(mystery)).toThrow(/cannot classify a ZodMystery/);
       expect(() => containsObject(z.array(mystery))).toThrow(/cannot classify a ZodMystery/);
       expect(() => containsObject(z.union([mystery, strictObject]))).toThrow(/ZodMystery/);
@@ -1180,6 +1201,7 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
       .map(([name]) => name),
     ...RUNNER_REQUEST_NAMES,
     ...PROGRESS_REQUEST_NAMES,
+    "PipelineReleaseObjectSchema",
   ];
 
   /**
@@ -1518,10 +1540,22 @@ describe("old-CLI compatibility: no schema in the contract is strict", () => {
       false,
     ],
     ["a function whose name ends in import", "x.ts", "reimport(name);", false],
+    [
+      "the stored release schema",
+      "x.ts",
+      `import { PipelineReleaseObjectSchema } from "./pipeline-release.js";`,
+      true,
+    ],
+    [
+      "the candidate command's canary settings",
+      "x.ts",
+      `import { PipelineCanarySettingsSchema } from "./compute.js";`,
+      true,
+    ],
   ];
 
   test("the import guard flags every shape of taking a strict compute schema, and only those", () => {
-    expect(STRICT_NAMES).toHaveLength(38);
+    expect(STRICT_NAMES).toHaveLength(41);
     expect(IMPORT_PROBES.length).toBeGreaterThan(55);
     for (const [label, file, text, offends] of IMPORT_PROBES) {
       const found = strictComputeTakes(CONTRACT_DIR, file, text, STRICT_NAMES);

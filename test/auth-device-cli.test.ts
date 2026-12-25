@@ -25,7 +25,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "bun";
-import { accountCopy } from "../shared/contract/account-copy";
+import { accountCopy, fillCopy } from "../shared/contract/account-copy";
 import {
   type ApiKeySummary,
   DEVICE_AUTH_MESSAGES,
@@ -977,6 +977,31 @@ describe("nemar auth login: the recovery ladder (#2691)", () => {
 });
 
 describe("nemar auth login: success writes the account", () => {
+  test.each([2, 1])(
+    "reports a stored key's shared name only when the count is above one (%i)",
+    async (count) => {
+      const server = startDeviceServer({
+        interval: 1,
+        token: [{ kind: "success" }],
+        key: { name: "m1", name_live_count: count },
+      });
+      try {
+        const result = await run(["auth", "login", "--no-open"], server.url);
+        expect(result.exitCode).toBe(0);
+        expect(activeAccount().keyName).toBe("m1");
+        const sentence = fillCopy(accountCopy("cli.keys.same_name_live"), {
+          name: "m1",
+          count: String(count),
+        });
+        const notices = result.stdout
+          .split("\n")
+          .filter((line) => /live keys share the name/.test(line));
+        expect(notices).toEqual(count === 2 ? [`  ${sentence}`] : []);
+      } finally {
+        server.stop();
+      }
+    },
+  );
   test("username: null is keyed by email, keySource device, mode 0600", async () => {
     const server = startDeviceServer({
       interval: 1,
@@ -1134,6 +1159,68 @@ describe("nemar auth login: stale-probe re-login", () => {
 // ---------------------------------------------------------------------------
 
 describe("nemar auth login: an already-active account", () => {
+  const replacementCases = [
+    { label: "same name, count 2", name: "m1", count: 2, valid: true, revoked: true, remaining: 1 },
+    { label: "same name, count 3", name: "m1", count: 3, valid: true, revoked: true, remaining: 2 },
+    { label: "different name", name: "m2", count: 2, valid: true, revoked: true, remaining: 2 },
+    { label: "already dead", name: "m1", count: 2, valid: false, revoked: true, remaining: 2 },
+    { label: "revoke fails", name: "m1", count: 2, valid: true, revoked: false, remaining: 2 },
+  ];
+
+  for (const { label, name, count, valid, revoked, remaining } of replacementCases) {
+    test(`reports remaining shared-name keys after the revoke attempt (${label})`, async () => {
+      seedConfig({
+        activeAccount: "ada",
+        accounts: {
+          ada: {
+            apiKey: "nm_previous_device_key_01234567",
+            username: "ada",
+            email: "ada@example.org",
+            keySource: "device",
+            keyId: 99,
+            keyName: name,
+          },
+        },
+      });
+
+      const revokedIds: string[] = [];
+      const server = startDeviceServer({
+        interval: 1,
+        token: [{ kind: "success" }],
+        key: { name: "m1", name_live_count: count },
+        login: () =>
+          valid
+            ? { status: 200, body: { valid: true, user: defaultUser() } }
+            : { status: 401, body: { error: "Invalid or expired API key" } },
+        keysRevoke: (id) => {
+          revokedIds.push(id);
+          return revoked
+            ? { status: 200, body: { ok: true } }
+            : { status: 500, body: { error: "Revoke failed" } };
+        },
+      });
+
+      try {
+        const result = await run(["auth", "login", "--no-open"], server.url);
+        expect(result.exitCode).toBe(0);
+        expect(revokedIds).toEqual(["99"]);
+        const lines = result.stdout.split("\n");
+        const replaced = lines.indexOf("  (replaced this machine's previous key)");
+        const notice = `  ${fillCopy(accountCopy("cli.keys.same_name_live"), {
+          name: "m1",
+          count: String(remaining),
+        })}`;
+        expect(replaced >= 0).toBe(valid && revoked);
+        expect(lines.filter((line) => /live keys share the name/.test(line))).toEqual(
+          remaining > 1 ? [notice] : [],
+        );
+        if (replaced >= 0 && remaining > 1) expect(lines.indexOf(notice)).toBeGreaterThan(replaced);
+      } finally {
+        server.stop();
+      }
+    });
+  }
+
   test("prints one notice, asks nothing, and a different email lands as a second entry", async () => {
     seedConfig({
       activeAccount: "ada",
@@ -1935,6 +2022,45 @@ describe("nemar auth logout", () => {
 // ---------------------------------------------------------------------------
 
 describe("nemar auth keys", () => {
+  test("marks every shared-name row and prints the shared-name sentence once", async () => {
+    seedConfig({
+      activeAccount: "ada",
+      accounts: { ada: { apiKey: "nm_key_0123456789abcdefghij", username: "ada" } },
+    });
+    const server = startDeviceServer({
+      interval: 1,
+      token: [{ kind: "success" }],
+      keysList: {
+        keys: [
+          defaultKey({ id: 1, name: "m1", name_live_count: 3 }),
+          defaultKey({ id: 2, name: "m1", name_live_count: 3, current: false }),
+          defaultKey({ id: 3, name: "m1", name_live_count: 3, current: false }),
+          defaultKey({ id: 4, name: "m2", name_live_count: 1, current: false }),
+          defaultKey({ id: 5, name: null, name_live_count: 1, current: false }),
+        ],
+      },
+    });
+    try {
+      const result = await run(["auth", "keys"], server.url);
+      expect(result.exitCode).toBe(0);
+      const lines = result.stdout.split("\n");
+      const names = lines.filter((line) => /^ {2}\d+ {2}/.test(line));
+      expect(names).toEqual([
+        "  1  m1 (this machine) (3 live keys share this name)",
+        "  2  m1 (3 live keys share this name)",
+        "  3  m1 (3 live keys share this name)",
+        "  4  m2",
+        "  5  (unnamed)",
+      ]);
+      const notices = lines.filter((line) => /live keys share the name/.test(line));
+      expect(notices).toEqual([
+        fillCopy(accountCopy("cli.keys.same_name_live"), { name: "m1", count: "3" }),
+      ]);
+      expect(lines.indexOf(notices[0])).toBeGreaterThan(lines.indexOf(names[4]));
+    } finally {
+      server.stop();
+    }
+  });
   test("list marks the current key '(this machine)'", async () => {
     seedConfig({
       activeAccount: "ada",

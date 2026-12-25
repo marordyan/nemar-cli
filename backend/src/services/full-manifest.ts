@@ -36,6 +36,11 @@
  * exists) before it calls this module, and the answer is a short-lived signed redirect.
  */
 
+import {
+  type StorageRoot,
+  storageRootDatasetId,
+  versionKey,
+} from "../../../shared/storage-location.js";
 import type { PublicManifestEntry } from "./data-router";
 import { toVersionTag } from "./data-router";
 import type { ManifestFile } from "./manifest";
@@ -59,8 +64,8 @@ export const FULL_MANIFEST_FORMAT = "v1";
 export const FULL_MANIFEST_SIGNED_SECONDS = 300;
 
 /** The S3 key of a version's stored full list. */
-export function fullManifestKey(datasetId: string, version: string): string {
-  return `${datasetId}/version/${toVersionTag(version)}-files.json.gz`;
+export function fullManifestKey(root: StorageRoot, version: string): string {
+  return versionKey(root, `${toVersionTag(version)}-files.json.gz`);
 }
 
 /** Serialized entries are handed to the compressor in pieces of about this many characters. */
@@ -83,7 +88,7 @@ export type BuildResult =
  * write so far has been compressed, which is what the scan waits on between chunks.
  */
 class GzipSink {
-  private readonly writer: WritableStreamDefaultWriter<Uint8Array>;
+  private readonly writer: ReturnType<CompressionStream["writable"]["getWriter"]>;
   private readonly collected: Promise<Uint8Array[]>;
   private last: Promise<void> = Promise.resolve();
   private failure: unknown = null;
@@ -433,15 +438,16 @@ async function awaitFlight(flight: Flight): Promise<EnsureOutcome> {
  */
 export async function ensureFullList(args: {
   s3: PresignedUrlOptions;
-  datasetId: string;
+  root: StorageRoot;
   version: string;
   dataOrigin: string;
   entryOf: EntryBuilder;
   /** `executionCtx.waitUntil` in a Worker: a build outlives the request that started it. */
   defer?: (work: Promise<unknown>) => void;
 }): Promise<EnsureOutcome> {
-  const { s3, datasetId, version, dataOrigin } = args;
-  const key = fullManifestKey(datasetId, version);
+  const { s3, root, version, dataOrigin } = args;
+  const datasetId = storageRootDatasetId(root);
+  const key = fullManifestKey(root, version);
   // A key S3 cannot be asked for is permanent: checked once, before any request, so it is never
   // mistaken for a transient fault of the HEAD or the PUT that would otherwise throw on it.
   try {
@@ -470,8 +476,8 @@ export async function ensureFullList(args: {
   try {
     fetched = await fetchManifestObject(
       s3,
-      datasetId,
-      version,
+      root,
+      toVersionTag(version),
       reusable !== null ? { ifNoneMatch: reusable } : undefined,
     );
   } catch (err) {

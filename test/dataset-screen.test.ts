@@ -117,6 +117,7 @@ describe("the same report as the publication screen", () => {
       const server = await screenDataset(
         parseScreenConfig(["--clone-origin", repo.origin, "--no-callback"], {
           DATASET_ID: "nm000186",
+          STORAGE_ROOT: "nm000186/",
         }),
       );
       expect(server.scan).toBeDefined();
@@ -434,7 +435,7 @@ describe("earlier commits", () => {
     });
     const text = renderLocalScreen(gone).body.join("\n");
     expect(text).toContain(LOCAL_COPY.supersededAbsent(1).statement);
-    expect(text).toContain("git annex get --all");
+    expect(text).toContain("nemar dataset get --all");
     // The clean twin says nothing of the kind.
     const none = await committed(make(true));
     expect(renderLocalScreen(none).body.join("\n")).not.toContain(

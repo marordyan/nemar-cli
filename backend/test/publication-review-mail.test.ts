@@ -10,7 +10,7 @@
  *
  * Real engine only: bun:sqlite behind realD1 with every migration applied, review rows seeded
  * through the production parser (`helpers/publication-review.ts`), the real `/webhooks` route,
- * and Resend captured at the network boundary (`helpers/resend.ts`), so the mail checked is the
+ * and binding captured at the network boundary (`helpers/cloudflare-email.ts`), so the mail checked is the
  * mail that would go. Mail goes only to the seeded admin; nothing leaves the machine.
  */
 
@@ -47,6 +47,7 @@ import {
 } from "../src/services/publication-review";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1, yieldingD1 } from "./helpers/d1";
 import { SCREENED_HEAD, cleanScreenReportBody } from "./helpers/identifier-screen";
 import { logged } from "./helpers/logs";
@@ -61,7 +62,6 @@ import {
   seedScreenedRequest,
   textOf,
 } from "./helpers/publication-review";
-import { type CapturedEmail, type ResendSendBody, asSend, withFakeResend } from "./helpers/resend";
 
 const ADMIN_EMAIL = "reviewadmin@example.org";
 const SECRET = "publication-review-mail-secret";
@@ -85,7 +85,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "production",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     PUBLICATION_REVIEW_ENABLED: "1",
@@ -109,11 +109,8 @@ function unmailed(over: Partial<SeedScreenedRequest> = {}) {
   return { requestId, datasetId };
 }
 
-function sends(calls: CapturedEmail[]): ResendSendBody[] {
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((b) => b.to.includes(ADMIN_EMAIL));
+function sends(calls: SentMail[]): SentMail[] {
+  return calls.filter((b) => b.to === ADMIN_EMAIL);
 }
 
 function mailState(requestId: number) {
@@ -133,7 +130,7 @@ function failingReviewReads(error: Error): D1Database {
   });
 }
 
-const RESEND_KEY = "resend-owner-key-0123456789abcdef0123456789abcdef";
+const REMINDER_KEY = "resend-owner-key-0123456789abcdef0123456789abcdef";
 const resendApp = new Hono<{ Bindings: Bindings; Variables: Variables }>();
 resendApp.route("/datasets", datasetRoutes);
 /** Each depositor's key, by dataset: a key's hash is unique. */
@@ -143,7 +140,7 @@ const resendKeys = new Map<string, string>();
 async function resendable(over: Partial<SeedScreenedRequest> = {}) {
   const datasetId = over.datasetId ?? nextDataset();
   const { requestId, userId } = seedScreenedRequest(db, { ...over, datasetId, mailed: false });
-  const key = `${RESEND_KEY}-${datasetId}`;
+  const key = `${REMINDER_KEY}-${datasetId}`;
   resendKeys.set(datasetId, key);
   db.query("INSERT INTO tokens (user_id, api_key_hash, api_key_prefix) VALUES (?, ?, ?)").run(
     userId,
@@ -171,7 +168,7 @@ describe("the mail waits for a review that is in flight", () => {
   test("a young dispatched review of the screened commit and flag holds the mail, and takes no lease", async () => {
     const { requestId, datasetId } = unmailed();
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 2 });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("not-claimed");
       expect(calls).toHaveLength(0);
     });
@@ -181,7 +178,7 @@ describe("the mail waits for a review that is in flight", () => {
   test("the review reporting releases it, and the mail carries the review's headline and the next command", async () => {
     const { requestId, datasetId } = unmailed();
     seedPublicationReview(db, { requestId, datasetId, state: "reported" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       const mail = sends(calls);
       expect(mail).toHaveLength(1);
@@ -271,7 +268,7 @@ describe("the mail waits for a review that is in flight", () => {
     test(`${c.name}: the mail goes once, with each reason's sentence and cure and the next command`, async () => {
       const { requestId, datasetId } = unmailed();
       seedPublicationReview(db, { requestId, datasetId, ...c.seed });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
         expect(await notifyAdminsOfScreen(env(), requestId)).toBe("not-claimed");
         const mail = sends(calls);
@@ -299,7 +296,7 @@ describe("the mail waits for a review that is in flight", () => {
       state: "dispatched",
       createdMinutesAgo: 2,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       const text = textOf(sends(calls)[0].html);
       // The other commit's row is history: this commit has no review.
@@ -317,7 +314,7 @@ describe("the mail waits for a review that is in flight", () => {
       state: "dispatched",
       createdMinutesAgo: 2,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       expect(textOf(sends(calls)[0].html)).toContain(REASONS.review_not_started.sentence);
     });
@@ -332,7 +329,7 @@ describe("the mail waits for a review that is in flight", () => {
       state: "dispatched",
       createdMinutesAgo: 2,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), first.requestId)).toBe("sent");
       expect(await notifyAdminsOfScreen(env(), second.requestId)).toBe("not-claimed");
       expect(sends(calls)).toHaveLength(1);
@@ -345,7 +342,7 @@ describe("the mail waits for a review that is in flight", () => {
       blockReason: "min_requirements_failed",
     });
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 2 });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       const text = textOf(sends(calls)[0].html);
       // Never an in-flight wait for a request that is not reviewed: it reads as not reported.
@@ -362,7 +359,7 @@ describe("the mail waits for a review that is in flight", () => {
       state: "dispatched",
       createdMinutesAgo: 2,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("not-claimed");
       expect(calls).toHaveLength(0);
       db.run("DELETE FROM publication_reviews WHERE id = ?", [reviewId]);
@@ -393,7 +390,7 @@ describe("with the review off, the mail is what it was before the review existed
         "UPDATE publication_requests SET identifier_screen_emailed_at = NULL, identifier_screen_mail_claimed_at = NULL WHERE id = ?",
         [requestId],
       );
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(
           await notifyAdminsOfScreen(env({ PUBLICATION_REVIEW_ENABLED: flag }), requestId),
         ).toBe("sent");
@@ -450,16 +447,15 @@ describe("with the review off, the mail is what it was before the review existed
 
   for (const c of MAIL_BEFORE_THE_REVIEW) {
     test(`the template is byte for byte what it was before the review existed: ${c.name}`, async () => {
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         await sendPublicationRequestEmail(
           [ADMIN_EMAIL],
           "nm000450",
           "ada",
-          "re_test",
           "NEMAR <noreply@nemar.org>",
           undefined,
           false,
-          { ENVIRONMENT: "production" },
+          { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
           c.opts,
         );
         const mail = sends(calls)[0];
@@ -476,17 +472,16 @@ describe("with the review off, the mail is what it was before the review existed
         "SELECT identifier_screen_status AS s, identifier_screen_report AS r FROM publication_requests WHERE id = ?",
       )
       .get(requestId) as { s: string; r: string };
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The same mail, built directly from the screen's section alone.
       await sendPublicationRequestEmail(
         [ADMIN_EMAIL],
         datasetId,
         `depositor_${datasetId}`,
-        "re_test",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
-        { ENVIRONMENT: "production" },
+        { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
         { anonymous: false, screen: screenEmailSection(datasetId, row.s, row.r) },
       );
       expect(
@@ -509,16 +504,15 @@ describe("with the review off, the mail is what it was before the review existed
       )
       .get(requestId) as { s: string; r: string };
     const failing = failingReviewReads(new Error("no such table: publication_reviews"));
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await sendPublicationRequestEmail(
         [ADMIN_EMAIL],
         datasetId,
         `depositor_${datasetId}`,
-        "re_test",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
-        { ENVIRONMENT: "production" },
+        { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
         { anonymous: false, screen: screenEmailSection(datasetId, row.s, row.r) },
       );
       let outcome: string | undefined;
@@ -546,12 +540,12 @@ describe("with the review off, the mail is what it was before the review existed
     for (const apply of exempt) {
       const on = unmailed(apply);
       const off = unmailed(apply);
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await notifyAdminsOfScreen(env(), on.requestId)).toBe("sent");
         expect(textOf(sends(calls)[0].html)).toContain("Publication review: not applicable");
         expect(textOf(sends(calls)[0].html)).toContain(NOT_ASSESSED_LINE);
       });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(
           await notifyAdminsOfScreen(env({ PUBLICATION_REVIEW_ENABLED: undefined }), off.requestId),
         ).toBe("sent");
@@ -581,7 +575,7 @@ describe("the watchdog's unmailed pass", () => {
       state: "dispatched",
       createdMinutesAgo: 2,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const held = await sweepIdentifierScreens(env());
       expect(held.emailed).toBe(0);
       expect(held.undelivered).toBe(0);
@@ -614,7 +608,7 @@ describe("the watchdog's unmailed pass", () => {
     }
     const ready = unmailed();
     ageScreen(ready.requestId);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const result = await sweepIdentifierScreens(env());
       expect(result.emailed).toBe(1);
       expect(sends(calls)).toHaveLength(1);
@@ -626,7 +620,7 @@ describe("the watchdog's unmailed pass", () => {
     const { requestId, datasetId } = unmailed();
     ageScreen(requestId);
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 31 });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // No watchdog marked the row, and it is past the deadline: the mail goes.
       expect((await sweepIdentifierScreens(env())).emailed).toBe(1);
       expect(sends(calls)).toHaveLength(1);
@@ -637,7 +631,7 @@ describe("the watchdog's unmailed pass", () => {
     const { requestId, datasetId } = unmailed();
     ageScreen(requestId);
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 2 });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(
         (await sweepIdentifierScreens(env({ PUBLICATION_REVIEW_ENABLED: undefined }))).emailed,
       ).toBe(1);
@@ -668,7 +662,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
     return r;
   }
 
-  const mailsOf = (calls: CapturedEmail[], datasetId: string) =>
+  const mailsOf = (calls: SentMail[], datasetId: string) =>
     sends(calls).filter((m) => m.subject.includes(datasetId));
 
   test("at the deadline the lease frees the mail, and the mail says the review did not report", async () => {
@@ -688,7 +682,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
       state: "dispatched",
       createdMinutesAgo: 31,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), young.requestId)).toBe("not-claimed");
       expect(await notifyAdminsOfScreen(env(), old.requestId)).toBe("sent");
       const text = textOf(mailsOf(calls, old.datasetId)[0].html);
@@ -700,7 +694,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
 
   test("the identifier sweep alone mails it once, as did not report, and the review sweep then adds nothing", async () => {
     const { requestId, datasetId } = neverReporting();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await sweepIdentifierScreens(env())).emailed).toBe(1);
       const first = mailsOf(calls, datasetId);
       expect(first).toHaveLength(1);
@@ -717,7 +711,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
 
   test("the review sweep first mails it once, as did not report, and the identifier sweep then adds nothing", async () => {
     const { datasetId } = neverReporting();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await sweepPublicationReviews(env())).toMatchObject({ timedOut: 1, mailed: 1 });
       const first = mailsOf(calls, datasetId);
       expect(first).toHaveLength(1);
@@ -737,7 +731,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
         }
       }),
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       let swept: Awaited<ReturnType<typeof sweepPublicationReviews>> | undefined;
       await logged(async () => {
         swept = await sweepPublicationReviews(broken);
@@ -757,7 +751,7 @@ describe("a review that never reports is mailed once, and the mail says so", () 
     // requests are left for the next tick.
     const requests = Array.from({ length: 25 }, () => neverReporting());
     const racing = env({ DB: yieldingD1(realD1(db)) });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await Promise.all([sweepIdentifierScreens(racing), sweepPublicationReviews(racing)]);
       for (const r of requests) expect(mailsOf(calls, r.datasetId).length).toBeLessThanOrEqual(1);
       // The next tick finishes the rest, and nothing is ever mailed twice.
@@ -788,7 +782,7 @@ describe("the depositor's resend carries the review's section", () => {
       // The job took its claim, as every real run does before it reports.
       claimed: true,
     });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await resend(datasetId)).status).toBe(200);
       const [reminder] = sends(calls);
       const text = textOf(reminder.html);
@@ -831,7 +825,7 @@ describe("the depositor's resend carries the review's section", () => {
       `-${deadlineSeconds + 1} seconds`,
       reviewId,
     ]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       try {
         // The Worker's clock reads five seconds earlier than the database's.
         setSystemTime(new Date(Date.now() - 5_000));
@@ -864,7 +858,7 @@ describe("the depositor's resend carries the review's section", () => {
   test("a review that has reported is in the reminder, and the reminder counts as the mail", async () => {
     const { requestId, datasetId } = await resendable();
     seedPublicationReview(db, { requestId, datasetId, state: "reported" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await resend(datasetId)).status).toBe(200);
       const mail = sends(calls);
       expect(mail).toHaveLength(1);
@@ -879,7 +873,7 @@ describe("the depositor's resend carries the review's section", () => {
   test("a review past its deadline is in the reminder as one that did not report", async () => {
     const { requestId, datasetId } = await resendable();
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 31 });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await resend(datasetId)).status).toBe(200);
       const text = textOf(sends(calls)[0].html);
       expect(text).toContain(REASONS.review_did_not_report.sentence.replace(/\.$/, ""));
@@ -891,7 +885,7 @@ describe("the depositor's resend carries the review's section", () => {
     const { requestId, datasetId } = await resendable();
     seedPublicationReview(db, { requestId, datasetId, state: "dispatched", createdMinutesAgo: 2 });
     const other = await resendable();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // A stored row shows as advice, as in the screen's own mail; no row, no section at all.
       expect((await resend(datasetId, env({ PUBLICATION_REVIEW_ENABLED: undefined }))).status).toBe(
         200,
@@ -911,7 +905,7 @@ describe("what the mail may carry", () => {
   test("never a nonce, never the model's summary, never a finding's note", async () => {
     const { requestId, datasetId } = unmailed();
     seedPublicationReview(db, { requestId, datasetId, state: "reported", report: failingReport() });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       const html = sends(calls)[0].html;
       expect(html).toContain("Publication review: FAIL");
@@ -935,7 +929,7 @@ describe("what the mail may carry", () => {
         .query<{ nonce: string }, [number]>("SELECT nonce FROM publication_reviews WHERE id = ?")
         .get(reviewId)?.nonce,
     ).toBe("NONCE-SENTINEL-0123456789abcdef");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       expect(sends(calls)[0].html).not.toContain("NONCE-SENTINEL");
     });
@@ -965,7 +959,7 @@ describe("what the mail may carry", () => {
   test("an anonymous release's notice is unchanged, and its review is the anonymous one", async () => {
     const { requestId, datasetId } = unmailed({ anonymous: true });
     seedPublicationReview(db, { requestId, datasetId, anonymous: true, state: "reported" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       const text = textOf(sends(calls)[0].html);
       expect(text).toContain(
@@ -986,7 +980,7 @@ describe("what the mail may carry", () => {
     for (const [error, words] of cases) {
       const { requestId } = unmailed();
       const failing = env({ DB: failingReviewReads(error) });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const lines = await logged(async () => {
           expect(await notifyAdminsOfScreen(failing, requestId)).toBe("sent");
         });
@@ -1012,7 +1006,7 @@ describe("what the mail may carry", () => {
           throw new Error("D1_ERROR: simulated");
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(failing, requestId)).toBe("sent");
       const text = textOf(sends(calls)[0].html);
       expect(text).toContain("Publication review: could not be read");
@@ -1044,7 +1038,7 @@ describe("through the real screen callback", () => {
       { datasetId, requestId, nonce: "n" },
       SECRET,
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await app.request(
         "/webhooks/identifier-screen-result",
         {
@@ -1197,7 +1191,7 @@ describe("from a development Worker, no review mail is sent unless DEV_ADMIN_NOT
 
   for (const trigger of triggers) {
     test(`${trigger.name}: sends nothing without the opt-in`, async () => {
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         let lines: string[] = [];
         lines = await logged(async () => {
           await trigger.run(dev());
@@ -1209,7 +1203,7 @@ describe("from a development Worker, no review mail is sent unless DEV_ADMIN_NOT
     });
 
     test(`${trigger.name}: ${trigger.sendsWhenOptedIn ? "is sent once the Worker opts in" : "still sends nothing when the Worker opts in"}`, async () => {
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         await trigger.run(optedIn());
         expect(sends(calls)).toHaveLength(trigger.sendsWhenOptedIn ? 1 : 0);
       });
@@ -1220,7 +1214,7 @@ describe("from a development Worker, no review mail is sent unless DEV_ADMIN_NOT
     // The fence turns on the environment alone: this is the contrast the cases above rest on.
     const { requestId, datasetId } = unmailed();
     seedPublicationReview(db, { requestId, datasetId, state: "reported" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), requestId)).toBe("sent");
       expect(sends(calls)).toHaveLength(1);
     });

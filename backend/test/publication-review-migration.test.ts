@@ -41,8 +41,8 @@ import {
   toRow,
 } from "../src/services/publication-review-rows";
 import { freshDb, realD1 } from "./helpers/d1";
-import { MIGRATIONS_DIR, applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { MIGRATIONS_DIR, startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 import {
   SCREENED_HEAD,
   evidenceFor,
@@ -518,12 +518,13 @@ describe("the SQL fragments select what their names promise (bun:sqlite)", () =>
 });
 
 describe("the SQL fragments on Miniflare D1", () => {
-  // The start has no setup of its own: the test applies the migrations itself.
   const kept = keepMiniflareForFile({
     start: () =>
-      startMiniflare(
-        () =>
+      startMiniflareWithD1Template(
+        ["DB1"],
+        (d1Persist) =>
           new Miniflare({
+            d1Persist,
             modules: true,
             script: "export default { fetch() { return new Response(null, { status: 204 }); } };",
             compatibilityDate: "2024-12-01",
@@ -535,7 +536,6 @@ describe("the SQL fragments on Miniflare D1", () => {
 
   test("json_extract and EXISTS inside a conditional UPDATE behave as on bun:sqlite", async () => {
     const d1 = (await kept.current.mf.getD1Database("DB1")) as unknown as D1Database;
-    await applyMigrations(d1, migrationFiles());
     // D1 enforces the requests' foreign key to users, which bun:sqlite leaves off.
     await d1
       .prepare(

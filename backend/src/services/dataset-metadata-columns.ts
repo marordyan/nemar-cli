@@ -78,23 +78,14 @@ export interface MetadataColumnInputs {
   /**
    * Modalities resolved truncation-immune via `getBidsTreeStats` (#820).
    * When provided (non-empty) this is authoritative and replaces detection from
-   * `treePaths` -- which can be a truncated git tree missing every raw
-   * `sub-<id>/<datatype>/` path. Omit/empty to fall back to the path-list detector.
+   * a complete `treePaths` listing. Omit/empty to fall back to the path-list detector.
    */
   modalities?: string[];
-  /**
-   * Complete root-level `sub-*` count from `getBidsTreeStats` (#827). The
-   * truncated `treePaths` can drop every raw subject dir (on006110 -> NULL), so
-   * when provided (> 0) this wins over `countSubjectDirs(treePaths)`. Omit/0 to
-   * fall back to the tree-path count (then participants.tsv).
-   */
+  /** The whole tree could not be read. Path-based detection is withheld. */
+  treeUnchecked?: boolean;
+  /** Root-level subject count from getBidsTreeStats. A positive count takes precedence. */
   subjectCount?: number;
-  /**
-   * Task labels from `getBidsTreeStats` (#827, sampled subjects). UNIONed with
-   * the tree-path tasks rather than replacing them: the sample can miss a task
-   * present only in unsampled subjects, and the (possibly truncated) tree still
-   * carries derivative task labels, so union never loses one.
-   */
+  /** Sampled task labels from getBidsTreeStats, combined with tasks from a complete tree. */
   tasks?: string[];
   /**
    * Representative EEG channel count from `getBidsTreeStats` (#858, exemplar
@@ -171,8 +162,7 @@ export interface MetadataColumnInputs {
  * Pure transformation from collected inputs to the column shape.
  *
  * The truncation-immune `getBidsTreeStats` overrides (#827, #820) take
- * precedence over the `treePaths`-derived values when supplied, since a
- * truncated git tree can drop every raw `sub-*` path:
+ * precedence over values derived from a complete `treePaths` listing:
  * - subject_count: the `subjectCount` override when > 0; else the count of
  *   root-level `sub-*` dirs via `countSubjectDirs` (#759); else the
  *   participants.tsv row count. age_min / age_max derive from participants.tsv
@@ -180,8 +170,8 @@ export interface MetadataColumnInputs {
  * - modalities: the `modalities` override when non-empty; else
  *   `detectModalitiesFromTree` (`backend/src/services/datacite.ts`), sorted CSV.
  * - tasks: the `tasks` override UNIONed with `extractTasks(treePaths)`
- *   (`backend/src/services/bids-tree.ts`) so neither a missed sample subject
- *   nor a truncated tree loses one; else just the tree-path tasks. Sorted, deduped.
+ *   (`backend/src/services/bids-tree.ts`) to include labels from unsampled subjects.
+ *   Sorted, deduped. An unchecked tree with no independent measurement withholds the column.
  * - file_size / total_files / bytes_present / data_complete: the honest
  *   `manifestVerification` result (#970) when available; else
  *   `getDatasetS3Stats` output (`backend/src/services/s3.ts:251`) for
@@ -189,16 +179,14 @@ export interface MetadataColumnInputs {
  *   data_complete stays null (not audited).
  */
 export function computeDatasetMetadataColumns(input: MetadataColumnInputs): DatasetMetadataColumns {
-  // Prefer the truncation-immune walk result (#820); fall back to detecting
-  // from the (possibly truncated) tree path list when it wasn't supplied.
+  const treePaths = input.treeUnchecked ? [] : input.treePaths;
+  // Prefer the raw BIDS walk; fall back to detection from the complete tree.
   const modalitiesArr = input.modalities?.length
     ? [...new Set(input.modalities)].sort()
-    : input.treePaths.length
-      ? [...detectModalitiesFromTree(input.treePaths)].sort()
+    : treePaths.length
+      ? [...detectModalitiesFromTree(treePaths)].sort()
       : [];
-  // tasks: union the truncation-immune walk result (#827) with the tree-path
-  // tasks so neither a missed sample subject nor a truncated tree loses one.
-  const treeTasks = input.treePaths.length ? extractTasks(input.treePaths) : [];
+  const treeTasks = treePaths.length ? extractTasks(treePaths) : [];
   const tasksArr = input.tasks?.length
     ? [...new Set([...input.tasks, ...treeTasks])].sort()
     : treeTasks;
@@ -209,14 +197,11 @@ export function computeDatasetMetadataColumns(input: MetadataColumnInputs): Data
   // so it is only the fallback when the tree has no resolvable subjects (e.g.
   // the placeholder-participants path). age_min/age_max still come from
   // participants.tsv, which carries the per-subject demographics.
-  // Prefer the complete walk count (#827): the truncated treePaths can drop
-  // every raw sub-* dir (on006110 -> 0/NULL). Fall back to the tree-path count
-  // (then participants.tsv) only when the walk didn't supply one.
   const subjectDirCount =
     input.subjectCount && input.subjectCount > 0
       ? input.subjectCount
-      : input.treePaths.length
-        ? countSubjectDirs(input.treePaths)
+      : treePaths.length
+        ? countSubjectDirs(treePaths)
         : 0;
 
   let ageMin: number | null = null;
@@ -233,6 +218,7 @@ export function computeDatasetMetadataColumns(input: MetadataColumnInputs): Data
   const subjectCount: number | null =
     subjectDirCount > 0 ? subjectDirCount : participantsRowCount > 0 ? participantsRowCount : null;
 
+  // The writer's COALESCE keeps stored values for columns with no measurement.
   return {
     subject_count: subjectCount,
     modalities: modalitiesArr.length ? modalitiesArr.join(",") : null,
@@ -566,7 +552,9 @@ export const DERIVATIVE_REWRITE_FAILED_TAG = "[bucket-policy:derivatives]";
  * policy) the `derivatives_rewrite_failed` alert (naming the first dataset of
  * the day, one daily stamp), and the
  * next policy write (any visibility transition, or the administrator's
- * rewrite) corrects the entries, since every write rebuilds them from D1.
+ * rewrite) corrects the derivative entries, since every write rebuilds them
+ * from D1. The entry of a private dataset itself is rebuilt by none: when the
+ * failed rewrite lost one, it has put it back or mailed `entries_lost`.
  */
 async function rewriteCarveOutsAfterTierChange(env: Bindings, datasetId: string): Promise<void> {
   try {
@@ -583,7 +571,7 @@ async function rewriteCarveOutsAfterTierChange(env: Bindings, datasetId: string)
     await notifyIfPolicyNearCap(env, result.written ? result.bytesAfter : null);
   } catch (err) {
     console.error(
-      `${DERIVATIVE_REWRITE_FAILED_TAG} rewrite after the license-tier change of ${datasetId} failed; the next policy write corrects it:`,
+      `${DERIVATIVE_REWRITE_FAILED_TAG} rewrite after the license-tier change of ${datasetId} failed; the next policy write rebuilds the derivative entries, and not the entry of a private dataset itself:`,
       err instanceof Error ? err.message : err,
     );
     if (err instanceof BucketPolicyFullError) {

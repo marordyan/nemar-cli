@@ -6,3 +6,11 @@
 
 /** A pipeline stamp id in a path or an argument: a whole number of up to 16 digits (and a safe integer). */
 export const COMPUTE_PIPELINE_STAMP_ID_RE = /^[1-9][0-9]{0,15}$/;
+
+/** A failed stamp attributed to a runner service stop or another platform fault. */
+export const RUNNER_INTERRUPTED_WORD = "runner_interrupted";
+export const PLATFORM_FAILURE_WORD = "platform_failure";
+export const PIPELINE_INTERRUPTION_WORDS = [
+  RUNNER_INTERRUPTED_WORD,
+  PLATFORM_FAILURE_WORD,
+] as const;

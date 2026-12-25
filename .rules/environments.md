@@ -10,7 +10,7 @@ Where this file and an ADR disagree, the ADR wins.
 It was purged to the curated fixtures only (the seven `xx0999NN` exemplars, the private E2E dataset `nm099999`, and the dev-owned `nm`-band fixtures listed in `.rules/datasets-and-fixtures.md`) and must stay that way.
 **Do not re-seed production `nm`/`ds` rows into dev D1.**
 
-But the `users` table was **not** purged: it still holds roughly 609 real email addresses, and the dev worker holds a live `RESEND_API_KEY`.
+But the `users` table was **not** purged: it still holds roughly 609 real email addresses, and the dev worker holds a live `send_email` binding (`EMAIL`) that restricts its senders, not its recipients.
 The `nemarDatasets` GitHub org is also **shared** between prod and dev, since the org name is hardcoded rather than environment-scoped.
 So a dev-side job that selects users by a generic predicate can still email real people, and a cascade delete can still destroy a real repo.
 The catalog purge removed one blast-radius vector; it did not remove the reason these fences exist.

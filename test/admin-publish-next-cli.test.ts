@@ -5,7 +5,7 @@
  * The real command (`bun run src/index.ts ...`) against the real backend app, over a real D1
  * (`helpers/admin-publish-cli.ts`). The answers are the command's standard input, so each one lines
  * up with the question it was written for; what the command printed, what it posted and what the
- * backend recorded are read from where they really are. GitHub and Resend are the only stand-ins,
+ * backend recorded are read from where they really are. GitHub and the EMAIL binding are the only stand-ins,
  * and no NEMAR answer is canned, so a refusal in these tests is one the Worker or the command made.
  *
  * What a person at a terminal has that a pipe does not is type-ahead: a line pressed while the
@@ -26,7 +26,7 @@
  * `finally` of the walk; drop the SIGINT listener of an approval (Ctrl+C then kills the walk silently).
  *
  * CI TIER: unit-pure. Hermetic: an in-process backend over a local database, the CLI spawned
- * against it, stand-ins only at GitHub and Resend, no live network; it sets its own default
+ * against it, stand-ins only at GitHub and the EMAIL binding, no live network; it sets its own default
  * timeout.
  */
 
@@ -44,7 +44,6 @@ import {
   setOverride,
   textOf,
 } from "../backend/test/helpers/publication-review";
-import { asSend } from "../backend/test/helpers/resend";
 import { REQUEST_MISMATCH_MESSAGE } from "../shared/contract/publication";
 import {
   NOT_ASSESSED_LINE,
@@ -534,9 +533,9 @@ describe("n denies, with a reason the depositor is mailed", () => {
     });
     expect(requestRow(requestId)?.status).toBe("denied");
     expect(requestRow(requestId)?.denied_reason).toBe("Please add a CHANGES entry.");
-    const sends = h.mail.filter((m) => m.path === "/emails").map((m) => asSend(m));
+    const sends = h.mail;
     expect(sends).toHaveLength(1);
-    expect(sends[0]?.to).toEqual([`depositor_${A}@example.org`]);
+    expect(sends[0]?.to).toBe(`depositor_${A}@example.org`);
     expect(textOf(sends[0]?.html ?? "")).toContain("Please add a CHANGES entry.");
   });
 
@@ -635,9 +634,9 @@ describe("c mails the depositor a message and leaves the request open", () => {
       approved_by: null,
       denied_reason: null,
     });
-    const sends = h.mail.filter((m) => m.path === "/emails").map((m) => asSend(m));
+    const sends = h.mail;
     expect(sends).toHaveLength(1);
-    expect(sends[0]?.to).toEqual([`depositor_${A}@example.org`]);
+    expect(sends[0]?.to).toBe(`depositor_${A}@example.org`);
     expect(textOf(sends[0]?.html ?? "")).toContain(
       "Could you say which task the new subjects ran?",
     );
@@ -669,14 +668,16 @@ describe("c mails the depositor a message and leaves the request open", () => {
     const { requestId } = seed(A);
 
     // A 5xx can leave the mail accepted, so the Worker says it may or may not have gone.
-    const r = await next("c\nCould you check the README?\n", [], { resend: { status: 503 } });
+    const r = await next("c\nCould you check the README?\n", [], {
+      mail: { code: "E_INTERNAL_SERVER_ERROR" },
+    });
 
     expect(r.exitCode).toBe(1);
     expect(output(r)).toContain(PUBLICATION_COMMENT_SENTENCES.comment_not_confirmed);
     expect(output(r)).not.toMatch(/nothing was sent/i);
     expect(r.stdout).toContain("Done: 1 failed.");
     // The Worker did try, and the request is as it was.
-    expect(h.mail.filter((m) => m.path === "/emails")).toHaveLength(1);
+    expect(h.mail).toHaveLength(1);
     expect(requestRow(requestId)?.status).toBe("requested");
     // A refusal the Worker made is the command's answer, not a crash to report.
     expect(output(r)).not.toContain("attach the log to a new issue");
@@ -686,7 +687,9 @@ describe("c mails the depositor a message and leaves the request open", () => {
     const { requestId } = seed(A);
 
     // A 4xx is a refusal before any delivery, so the Worker can say so.
-    const r = await next("c\nCould you check the README?\n", [], { resend: { status: 422 } });
+    const r = await next("c\nCould you check the README?\n", [], {
+      mail: { code: "E_VALIDATION_ERROR" },
+    });
 
     expect(r.exitCode).toBe(1);
     expect(output(r)).toContain(PUBLICATION_COMMENT_SENTENCES.comment_not_sent);

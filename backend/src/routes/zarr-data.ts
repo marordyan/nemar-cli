@@ -48,6 +48,7 @@
 
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { type StorageRoot, publicStorageRoot, zarrKey } from "../../../shared/storage-location.js";
 import { rateLimiter } from "../middleware/rateLimit.js";
 import { exceptionReason, withErrorReason } from "../middleware/server-errors.js";
 import { recordAccess, zarrObjectType } from "../services/access-metrics";
@@ -55,6 +56,7 @@ import { ZARR_DATASET_DOCUMENTS } from "../services/cloudflare.js";
 import { isNemarWebOrigin, isOscOrigin } from "../services/cors-origins";
 import { normalizeBidsPath } from "../services/data-router";
 import { isValidDatasetId } from "../services/datasetId";
+import { type StorageLocationRow, storageRootOf } from "../services/storage-root.js";
 import { ZarrCatalogForbiddenError, fetchZarrCatalogObject } from "../services/zarr-catalog";
 import type { Bindings } from "../types/bindings.js";
 
@@ -132,7 +134,7 @@ const ZARR_OBJECT_PATH_RE = /^(?:\/zarrproxy)?\/([a-z]{2}\d+)\/zarr(?:\/(.*))?$/
  * regex and got redirected to a garbage S3 URL -- with `recordAccess`
  * writing an invalid dataset id into Analytics Engine -- while the exact
  * same request with a browser Origin correctly 404'd via serve()'s
- * isPublicDataset -> isValidDatasetId gate. A malformed id must fall
+ * publicDatasetRoot -> isValidDatasetId gate. A malformed id must fall
  * through to that SAME 404 path regardless of Origin, not take a
  * different, D1-free branch of its own.
  *
@@ -394,12 +396,15 @@ export function parseCacheableRange(header: string): NormalizedRange | null {
   return /^bytes=(\d+-\d+|\d+-|-\d+)$/.test(normalized) ? (normalized as NormalizedRange) : null;
 }
 
-async function isPublicDataset(env: Bindings, datasetId: string): Promise<boolean> {
-  if (!isValidDatasetId(datasetId)) return false;
-  const row = await env.DB.prepare("SELECT visibility FROM datasets WHERE dataset_id = ?")
+/** The gate: the storage root of a public dataset, else null. */
+async function publicDatasetRoot(env: Bindings, datasetId: string): Promise<StorageRoot | null> {
+  if (!isValidDatasetId(datasetId)) return null;
+  const row = await env.DB.prepare(
+    "SELECT dataset_id, storage_location, visibility FROM datasets WHERE dataset_id = ?",
+  )
     .bind(datasetId)
-    .first<{ visibility: string }>();
-  return row?.visibility === "public";
+    .first<StorageLocationRow & { visibility: string }>();
+  return row?.visibility === "public" ? storageRootOf(row) : null;
 }
 
 /** Minimal shape of the Workers Cache API surface this route uses, so tests
@@ -509,11 +514,15 @@ function respondFromCache(
  * GET/HEAD /<id>/zarr/<path> -> proxied, CORS'd, edge-cached S3 object.
  *
  * `*` captures everything after `/<id>/zarr/`, so the S3 key is exactly
- * `<id>/zarr/<rest>` (the producer writes index.json + every store under that
+ * `<storage root>zarr/<rest>` (the producer writes index.json + every store under that
  * prefix). The full path is re-derived from the URL rather than the `*` param
  * so encoded segments survive intact.
  */
-async function serve(c: Context<{ Bindings: Bindings }>, isHead: boolean, deps: ZarrDataDeps) {
+async function serve(
+  c: Context<{ Bindings: Bindings }, "/:datasetId/zarr/*">,
+  isHead: boolean,
+  deps: ZarrDataDeps,
+) {
   const origin = c.req.header("origin") ?? null;
   const cors = corsHeaders(origin);
   const datasetId = c.req.param("datasetId");
@@ -531,7 +540,10 @@ async function serve(c: Context<{ Bindings: Bindings }>, isHead: boolean, deps: 
   if (rest === null || rest === "") {
     return c.body(null, 404, { ...cors, "Cache-Control": NOT_FOUND_CACHE_CONTROL });
   }
-  const key = `${datasetId}/zarr/${rest}`;
+  // An id that is not a dataset id has no storage root, so it is refused here, not at the gate.
+  if (!isValidDatasetId(datasetId)) {
+    return c.body(null, 404, { ...cors, "Cache-Control": NOT_FOUND_CACHE_CONTROL });
+  }
 
   // Redirect branch (#1181 phase 6 / issue #1061): a non-browser GET for a
   // store object never touches D1, the edge cache, or an upstream fetch
@@ -566,7 +578,9 @@ async function serve(c: Context<{ Bindings: Bindings }>, isHead: boolean, deps: 
     return new Response(null, {
       status: 302,
       headers: {
-        Location: s3PublicUrl(c.env, key, deps.s3Base),
+        // The public root by definition: this branch reads no D1, and only a public object can be
+        // fetched from S3 without a signature. A dataset stored elsewhere is refused by the bucket.
+        Location: s3PublicUrl(c.env, zarrKey(publicStorageRoot(datasetId), rest), deps.s3Base),
         // The redirect TARGET is stable for a given key (bucket/region/key
         // never change shape), unlike the proxied branch's per-object-class
         // TTL from cacheControlFor() -- an hour is a reasonable middle
@@ -606,9 +620,11 @@ async function serve(c: Context<{ Bindings: Bindings }>, isHead: boolean, deps: 
   // here. The bucket's own NotResource deny-list (services/bucket-policy.ts)
   // is the enforcement point on that path instead -- a redirect to a URL
   // that 403s at S3 for a private dataset leaks nothing this 404 does not.
-  if (!(await isPublicDataset(c.env, datasetId))) {
+  const root = await publicDatasetRoot(c.env, datasetId);
+  if (!root) {
     return c.body(null, 404, { ...cors, "Cache-Control": NOT_FOUND_CACHE_CONTROL });
   }
+  const key = zarrKey(root, rest);
 
   const reqUrl = new URL(c.req.url);
   const v = reqUrl.searchParams.get("v");

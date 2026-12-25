@@ -16,9 +16,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateRawSync, gzipSync } from "node:zlib";
 import {
+  LimitExceeded,
   READERS,
   type RangeSource,
+  ReadFailure,
   type ReaderLimits,
+  type ReaderResult,
   bufferSource,
   cachedSource,
   formatCoverage,
@@ -471,6 +474,122 @@ describe("constant names across subjects", () => {
     expect(outcome.findings.filter((finding) => finding.kind === "fif-subject-name")).toHaveLength(
       4,
     );
+  });
+});
+
+describe("short FIF reads retain their key in the recording tally", () => {
+  const path = "sub-01/meg/sub-01_task-rest_meg.fif";
+  const key = "WORM--recording.fif";
+  const readable = fifFile(...meas());
+  const corrupt = new Uint8Array([1, 2, 3, 4, 5]);
+
+  test.each([
+    ["dataset clock", "time"],
+    ["thrown limit", "limit"],
+    ["file clock", "time"],
+    ["missing companion", "companion-missing"],
+    ["limited source", "limit"],
+    ["incomplete result", "corrupt"],
+    ["thrown read", null],
+    ["invalid result", null],
+  ] as const)("%s records one short entry", async (branch, reason) => {
+    const bytes = branch === "incomplete result" ? corrupt : readable;
+    const source = bufferSource(bytes);
+    let ticks = 0;
+    const outcome = await readRecordings({
+      entries: [{ path, size: bytes.length, key: branch === "thrown read" ? null : key }],
+      keyOf: (entry) => entry.key,
+      open: () => ({
+        ...source,
+        async read(offset, length) {
+          if (branch === "file clock") await Bun.sleep(20);
+          if (branch === "thrown read") throw new ReadFailure("http-403", { status: 403 });
+          return source.read(offset, length);
+        },
+      }),
+      readers: [
+        {
+          ...FIF_READER,
+          limits: {
+            ...FIF_READER.limits,
+            maxBytes: branch === "thrown limit" ? 16 : 256,
+            timeMs: branch === "file clock" ? 1 : FIF_READER.limits.timeMs,
+          },
+          async scan(src, path, limits) {
+            // The real FIF reader reports its own limit and has no companion or invalid result.
+            // Exercise the builder's generic reader contract for those edges using the same bytes.
+            if (branch === "thrown limit") await src.read(0, 17);
+            if (branch === "limited source") {
+              try {
+                await src.read(0, limits.maxBytes + 1);
+              } catch (error) {
+                if (!(error instanceof LimitExceeded)) throw error;
+              }
+            }
+            const result = await FIF_READER.scan(src, path, limits);
+            if (branch === "missing companion") return { ...result, needs: ["companion"] };
+            if (branch === "invalid result") return {} as ReaderResult;
+            return result;
+          },
+        },
+      ],
+      concurrency: 1,
+      now: () => ticks++,
+      datasetTimeMs: branch === "dataset clock" ? 1 : 60_000,
+      failureClass: () => "http-403",
+    });
+    expect(outcome.tallies.fif).toEqual({
+      files: 1,
+      read: 0,
+      partial: reason ? 1 : 0,
+      failed: reason ? 0 : 1,
+    });
+    if (reason) expect(outcome.reasons.has(reason)).toBe(true);
+    else
+      expect(outcome.failures[branch === "invalid result" ? "fif/internal" : "fif/http-403"]).toBe(
+        1,
+      );
+    expect(outcome.fifShort).toEqual({
+      keys: branch === "thrown read" ? new Set() : new Set([key]),
+      unkeyed: branch === "thrown read" ? 1 : 0,
+      entries: 1,
+    });
+  });
+
+  test("an absent superseded FIF leaves the tally and the key set", async () => {
+    const outcome = await readRecordings({
+      entries: [],
+      superseded: [{ path, size: 42, key }],
+      keyOf: (entry) => entry.key,
+      open: () => {
+        throw new ReadFailure("http-404", { status: 404 });
+      },
+      isAbsent: (error) => error instanceof ReadFailure && error.status === 404,
+      concurrency: 1,
+      now: () => 0,
+      datasetTimeMs: 60_000,
+      failureClass: () => "unexpected",
+    });
+    expect(outcome.tallies.fif).toEqual({ files: 0, read: 0, partial: 0, failed: 0 });
+    expect(outcome.fifShort).toEqual({ keys: new Set(), unkeyed: 0, entries: 0 });
+  });
+
+  test("two short entries with the same key each count toward the tally", async () => {
+    const outcome = await readRecordings({
+      entries: [path, "sub-02/meg/sub-02_task-rest_meg.fif"].map((path) => ({
+        path,
+        size: corrupt.length,
+        key,
+      })),
+      keyOf: (entry) => entry.key,
+      open: () => bufferSource(corrupt),
+      concurrency: 2,
+      now: () => 0,
+      datasetTimeMs: 60_000,
+      failureClass: () => "unexpected",
+    });
+    expect(outcome.tallies.fif.partial).toBe(2);
+    expect(outcome.fifShort).toEqual({ keys: new Set([key]), unkeyed: 0, entries: 2 });
   });
 });
 

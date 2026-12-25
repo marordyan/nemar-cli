@@ -107,11 +107,16 @@ const FIRST_VERSION_ID = `(SELECT fv.id FROM dataset_versions fv
        WHERE fv.dataset_id = d.dataset_id
        ORDER BY fv.created_at ASC, fv.id ASC LIMIT 1)`;
 
-/** One row per mirror: its first version's tag, its first publication, and its visibility. */
+/**
+ * One row per mirror: its first version's tag, its first publication, and its visibility.
+ *
+ * `+pr.status`, here and below: the plus keeps SQLite off `idx_pub_req_status`, which it otherwise takes
+ * over the dataset's index and then reads every published request for every mirror. D1 bills rows read.
+ */
 export const PUBLISH_METRICS_MIRRORS_SQL = `SELECT d.dataset_id, d.source_id, d.visibility,
        (SELECT v.source_version FROM dataset_versions v WHERE v.id = ${FIRST_VERSION_ID}) AS first_tag,
        (SELECT MIN(pr.approved_at) FROM publication_requests pr
-         WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published') AS approved_at
+         WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published') AS approved_at
   FROM datasets d
  WHERE ${MIRROR_WHERE}`;
 
@@ -137,7 +142,7 @@ export const PUBLISH_METRICS_SCANS_SQL =
 export const PUBLISH_METRICS_SOURCE_ROWS_SQL = `SELECT d.dataset_id, d.source_id, d.visibility, d.withdrawn_at,
        (d.is_sandbox IS NOT NULL AND d.is_sandbox != 0) AS sandbox,
        EXISTS (SELECT 1 FROM publication_requests pr
-                WHERE pr.dataset_id = d.dataset_id AND pr.status = 'published') AS published
+                WHERE pr.dataset_id = d.dataset_id AND +pr.status = 'published') AS published
   FROM datasets d
  WHERE d.source = 'openneuro' AND d.source_id IS NOT NULL
    AND d.owner_user_id != ${SYSTEM_USER_ID}`;

@@ -43,6 +43,7 @@ import { errorDetail } from "../lib/api/errors.js";
 import { getRepullSwitches } from "../lib/api/repull.js";
 import { requireAuth } from "../lib/cli-output.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import {
   type Measurement,
   type OpenCapReading,
@@ -223,22 +224,19 @@ export const upstreamStatusCommand = new Command("upstream-status")
       }
 
       if (options.json) {
-        console.log(
-          JSON.stringify(
-            {
-              examined: summary.examined,
-              population: summary.population,
-              counts: summary.counts,
-              rows: summary.rows,
-              errors: summary.errors,
-              complete: summary.complete,
-              could_not_see: summary.could_not_see,
-              ...(options.measure ? { measurement, measurement_skipped: measurementSkipped } : {}),
-              failure,
-            },
-            null,
-            2,
-          ),
+        await writeJson(
+          {
+            examined: summary.examined,
+            population: summary.population,
+            counts: summary.counts,
+            rows: summary.rows,
+            errors: summary.errors,
+            complete: summary.complete,
+            could_not_see: summary.could_not_see,
+            ...(options.measure ? { measurement, measurement_skipped: measurementSkipped } : {}),
+            failure,
+          },
+          2,
         );
       } else {
         // After a failed first read there is nothing to report: a table of zeros would be a

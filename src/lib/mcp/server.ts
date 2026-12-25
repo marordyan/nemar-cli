@@ -1,5 +1,5 @@
 /**
- * `nemar mcp serve` (ADR 0185 decision 2): the four recording tools over stdio, answered
+ * `nemar mcp serve` (ADR 0196 decision 2): the four recording tools over stdio, answered
  * from the public catalog API, `index.json` and the Zarr serving copy through the CLI's fetch
  * stack and disk cache.
  *
@@ -7,9 +7,11 @@
  * their schemas and their registration are the Worker's own shared code (`shared/mcp/`).
  */
 
+import { PassThrough } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
 import { getZarrDataRoot } from "../config.js";
@@ -32,7 +34,7 @@ import { type ConversionIdentity, createToolFetch } from "./tool-fetch.js";
 const DATASET_ORG = "nemarDatasets";
 const RAW_GITHUB_BASE = "https://raw.githubusercontent.com";
 
-/** What `read_window` appends to a read recipe (ADR 0185 decision 3). */
+/** What `read_window` appends to a read recipe (ADR 0196 decision 3). */
 export const RECIPE_HINT =
   "Reading the same recordings repeatedly, or without a network? `nemar zarr download <dataset_id>` copies the Zarr serving copy to this machine.";
 
@@ -90,7 +92,12 @@ export function buildLocalDeps(
 export function buildLocalServer(deps: RecordingToolDeps): McpServer {
   const server = new McpServer(
     { name: "nemar", version },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    {
+      capabilities: { tools: {} },
+      instructions: SERVER_INSTRUCTIONS,
+      // The Worker's limit, from the same constant: a call over it is refused before any fetch.
+      maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS,
+    },
   );
   registerRecordingTools(server, deps, identityWrap);
   return server;
@@ -137,7 +144,12 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
     return 1;
   }
   const { deps } = buildLocalDeps(process.env, dataRoot);
-  const wire = new PendingRequestsTransport(new StdioServerTransport());
+  // SDK 2.3 closes its stdio transport itself when stdin ends, aborting requests in flight.
+  // This server drains them first, so the transport reads a stream that never ends; the end of
+  // `process.stdin` is handled below.
+  const input = new PassThrough();
+  process.stdin.pipe(input, { end: false });
+  const wire = new PendingRequestsTransport(new StdioServerTransport(input, process.stdout));
   const handle = serveStdio(() => buildLocalServer(deps), {
     transport: wire,
     onerror: (err) => console.error(`[nemar mcp] ${err.message}`),
@@ -157,6 +169,8 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
       closing = true;
       let code = 0;
       if (drain) {
+        // Let what stdin delivered last reach the transport, so it counts as pending.
+        await new Promise<void>((r) => setImmediate(r));
         const outcome = await Promise.race([wire.idle(DRAIN_MS), interrupted]);
         if (outcome === false) {
           code = 1;
@@ -186,6 +200,11 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
     };
     process.stdin.once("end", () => void stop(true));
     process.stdin.once("close", () => void stop(true));
+    // The pipe does not forward a read error, and an unheard one is an uncaught exception.
+    process.stdin.on("error", (err) => {
+      console.error(`[nemar mcp] stdin: ${err.message}`);
+      void stop(true);
+    });
     process.on("SIGINT", () => void stop(false));
     process.on("SIGTERM", () => void stop(false));
   });

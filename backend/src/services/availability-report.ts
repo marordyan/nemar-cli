@@ -10,9 +10,14 @@
  * (verifyDatasetVersionS3) instead of recomputing it.
  */
 
+import { readCappedText } from "../lib/capped-read.js";
 import { D1_QUERIES_PER_INVOCATION } from "../lib/invocation-budget.js";
 import type { Bindings } from "../types/bindings.js";
-import { datasetHasVersionSql } from "./archive-retry.js";
+import {
+  datasetHasVersionSql,
+  latestRecordedVersionSql,
+  resolveCurrentVersion,
+} from "./archive-retry.js";
 import { isNonProductionEnv } from "./environment.js";
 import { exemplarOrFragment } from "./exemplar.js";
 import { getDatasetsToken } from "./github-auth.js";
@@ -21,13 +26,17 @@ import { GITHUB_RAW_ORIGIN, rawContentUrl } from "./github/shared.js";
 import {
   type DatasetVersionIntegrityResult,
   type ExpectedManifestFile,
-  parseManifestFiles,
-  verifyDatasetVersionS3,
-  versionReadS3Options,
+  ManifestTooLargeError,
+  SCHEDULED_VERSION_READ,
+  verifyDatasetVersionS3WithManifest,
 } from "./import-integrity.js";
 import { errorMessage } from "./repo-metadata.js";
-import { getManifest } from "./s3.js";
-import { AVAILABILITY_REPORT_AT_PATH, AVAILABILITY_SUMMARY_TRIED_AT_PATH } from "./sweep-stamps.js";
+import { DatasetRowMissingError } from "./storage-root.js";
+import {
+  AVAILABILITY_REPORT_ATTEMPTED_AT_PATH,
+  AVAILABILITY_REPORT_AT_PATH,
+  AVAILABILITY_SUMMARY_TRIED_AT_PATH,
+} from "./sweep-stamps.js";
 
 /** One manifest PATH whose declared annex key is not present in S3 at its
  *  declared size. Entries are built by walking manifest PATHS (not annex
@@ -153,12 +162,40 @@ export function buildAvailabilityReport(args: BuildAvailabilityReportArgs): Avai
 const REPORT_BRANCH = "main";
 
 /**
+ * The largest report the write path commits, in bytes of UTF-8 (#3300). A larger one is refused
+ * unwritten as `report_too_large` (status 413, with its byte size), reported like
+ * `manifest_too_large` and never stamped as reported. The report's format is unchanged: every
+ * missing path is still listed in a report that is written.
+ *
+ * Why 4 MiB: the write holds the report, its JSON text, the text's UTF-8 bytes and their base64
+ * (built 32 KiB at a time, `base64OfBytes`), and the request body at once, on top of what the read
+ * left, in an isolate of 128 MB. A report is about 250 bytes per missing path, so this is about
+ * 16,800 missing paths. Measured in workerd under Miniflare with the whole backend bundle loaded
+ * (45.4 to 46.1 MB committed after a collection), against local S3 and GitHub stand-ins, for one
+ * dataset whose manifest is just under SCHEDULED_MANIFEST_MAX_BYTES (48,600 files). The metric is
+ * the isolate's committed V8 heap (`totalSize + backingStorageSize`, inspector
+ * `Runtime.getHeapUsage`), read only at the isolate's yield points (8 to 14 samples per request),
+ * so a peak inside a synchronous stretch can be missed. With 16,770 files missing, a 4.19 MB
+ * report just under this bound, written: 104.4 to 104.9 MB committed (92.0 MB used) over three
+ * runs, at or under the 110 MB this job keeps to; the workerd process's resident memory grew by
+ * 119.5 to 123.7 MB, which also counts the runtime's own allocations. A bound of 6 MiB measured
+ * 96.0 to 99.5 MB used and an 8 MiB bound 117.8 MB used (committed heap not recorded then). With
+ * every file missing, a 12.1 MB report refused here: 91.2 to 91.7 MB committed. Below
+ * SUMMARY_READ_MAX_BYTES, so the summary backfill can always read a committed report back.
+ */
+export const AVAILABILITY_REPORT_MAX_BYTES = 4 * 1024 * 1024;
+
+/**
  * Thrown by {@link writeAvailabilityReport} for failures the admin route maps
  * to a specific HTTP status instead of a generic 500:
  *   - 404: no such dataset row;
  *   - 400: no GitHub repository, or a malformed `github_repo`;
  *   - 409: the repository has no `main` branch (empty, or never pushed), so the
  *     report is refused rather than creating `main` as a root commit (#1643);
+ *   - 413: `manifest_too_large`, the version manifest is over
+ *     SCHEDULED_MANIFEST_MAX_BYTES and was not read; or `report_too_large`, the
+ *     serialized report is over {@link AVAILABILITY_REPORT_MAX_BYTES} and was not
+ *     written (#3300);
  *   - 500: a failure that is not the dataset's own state, wrapped with its
  *     `cause`: GitHub auth, or a branch lookup that failed or could not be
  *     trusted (including a repository not visible to NEMAR).
@@ -167,7 +204,7 @@ const REPORT_BRANCH = "main";
 export class AvailabilityReportError extends Error {
   constructor(
     message: string,
-    public readonly statusCode: 400 | 404 | 409 | 500,
+    public readonly statusCode: 400 | 404 | 409 | 413 | 500,
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -273,13 +310,22 @@ export async function writeAvailabilityReportDetailed(
   env: Bindings,
   datasetId: string,
   opts?: WriteAvailabilityReportOptions,
-): Promise<{ report: AvailabilityReport; summaryError: string | null }> {
+): Promise<{ report: AvailabilityReport; summaryError: string | null; versionSource: string }> {
   const db = env.DB;
 
   const dataset = await db
-    .prepare("SELECT dataset_id, github_repo FROM datasets WHERE dataset_id = ?")
+    .prepare(`SELECT dataset_id, github_repo, latest_version_doi,
+       ${latestRecordedVersionSql("datasets")} AS recorded_version,
+       ${AVAILABILITY_VERSION_SOURCE_SQL} AS version_source
+       FROM datasets WHERE dataset_id = ?`)
     .bind(datasetId)
-    .first<{ dataset_id: string; github_repo: string | null }>();
+    .first<{
+      dataset_id: string;
+      github_repo: string | null;
+      latest_version_doi: string | null;
+      recorded_version: string | null;
+      version_source: string;
+    }>();
   if (!dataset) {
     throw new AvailabilityReportError(`Dataset not found: ${datasetId}`, 404);
   }
@@ -296,36 +342,26 @@ export async function writeAvailabilityReportDetailed(
     .bind(datasetId)
     .first<{ source: string; source_id: string; blocklist_reason: string | null }>();
 
-  const integrity = await verifyDatasetVersionS3(env, datasetId);
-
-  // Re-fetch + re-parse the same manifest verifyDatasetVersionS3 already
-  // resolved (integrity.version) so the path <-> key mapping is available for
-  // buildAvailabilityReport -- verifyDatasetVersionS3 only returns the
-  // comparison result, not the parsed files map itself.
-  let manifest: Record<string, ExpectedManifestFile> | null = null;
-  if (integrity.version) {
-    const manifestJson = await getManifest(versionReadS3Options(env), datasetId, integrity.version);
-    if (manifestJson) {
-      manifest = parseManifestFiles(manifestJson);
-    }
-  }
-
-  const generatedAt = opts?.generatedAt ?? new Date().toISOString();
-  const report = buildAvailabilityReport({
-    datasetId,
-    version: integrity.version,
+  const versionSource = dataset.version_source;
+  const report = await readAvailabilityReport(env, datasetId, resolveCurrentVersion(dataset), {
     source: importJob ? { type: importJob.source, id: importJob.source_id } : null,
-    integrity,
-    manifest,
-    generatedAt,
+    generatedAt: opts?.generatedAt ?? new Date().toISOString(),
     blocklistReason: importJob?.blocklist_reason ?? null,
   });
 
   if (target) {
+    const content = JSON.stringify(report, null, 2);
+    const bytes = utf8ByteLength(content);
+    if (bytes > AVAILABILITY_REPORT_MAX_BYTES) {
+      throw new AvailabilityReportError(
+        `report_too_large: ${datasetId}@${report.version} report is ${bytes} bytes, over the ${AVAILABILITY_REPORT_MAX_BYTES}-byte bound; not written`,
+        413,
+      );
+    }
     await createOrUpdateFile(
       target.repoName,
       ".nemar/availability-report.json",
-      JSON.stringify(report, null, 2),
+      content,
       "Update NEMAR availability report",
       target.pat,
       REPORT_BRANCH,
@@ -338,11 +374,74 @@ export async function writeAvailabilityReportDetailed(
         .run();
     } catch (err) {
       console.error(`[availability-report] summary for ${datasetId} not stored:`, err);
-      return { report, summaryError: errorMessage(err) };
+      return { report, versionSource, summaryError: errorMessage(err) };
     }
   }
 
-  return { report, summaryError: null };
+  return { report, versionSource, summaryError: null };
+}
+
+/**
+ * The report of `datasetId` at `version` (its current one) from one read of the bucket. A function
+ * of its own so that the parsed manifest and the integrity result, the largest things the read
+ * holds, are unreachable once it returns: the write path serializes and encodes the report after
+ * it, never beside them (#3300).
+ *
+ * One manifest read: the integrity check hands back the files it parsed, which carry the path <->
+ * key mapping buildAvailabilityReport needs. A second read and parse of the same manifest doubled
+ * this job's peak memory on a large dataset. The read takes the scheduled limits
+ * (SCHEDULED_VERSION_READ): a manifest over the cap is refused unread as `manifest_too_large`
+ * (413), and each S3 read is bounded in time.
+ */
+async function readAvailabilityReport(
+  env: Bindings,
+  datasetId: string,
+  version: string | null,
+  rest: Pick<BuildAvailabilityReportArgs, "source" | "generatedAt" | "blocklistReason">,
+): Promise<AvailabilityReport> {
+  let verified: Awaited<ReturnType<typeof verifyDatasetVersionS3WithManifest>>;
+  try {
+    verified = await verifyDatasetVersionS3WithManifest(
+      env,
+      datasetId,
+      version ?? undefined,
+      SCHEDULED_VERSION_READ,
+    );
+  } catch (err) {
+    if (err instanceof ManifestTooLargeError) {
+      throw new AvailabilityReportError(err.message, 413, { cause: err });
+    }
+    // Deleted since the caller loaded its row.
+    if (err instanceof DatasetRowMissingError) {
+      throw new AvailabilityReportError(`Dataset not found: ${datasetId}`, 404, { cause: err });
+    }
+    throw err;
+  }
+  return buildAvailabilityReport({
+    datasetId,
+    version: verified.integrity.version,
+    integrity: verified.integrity,
+    manifest: verified.files,
+    ...rest,
+  });
+}
+
+/** The UTF-8 length of `text` in bytes, counted without encoding it. */
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+    } else bytes += 3;
+  }
+  return bytes;
 }
 
 /**
@@ -399,19 +498,38 @@ export function datasetAvailabilityParams(
  *
  *  A dataset with no version yet (no version DOI, no dataset_versions row) is
  *  not a candidate: its report has nothing to compare against, and its
- *  repository may still be empty mid-upload. A never-versioned row would hold
- *  one of the LIMIT slots on every pass (ORDER BY dataset_id), as it would in
- *  ARCHIVE_RETRY_SWEEP_QUERY. This predicate removes only that case.
+ *  repository may still be empty mid-upload. This predicate removes that case.
  *
- *  KNOWN LIMITATION (tracked as a follow-up to #1643): a row the write REFUSES
- *  (the repository has no `main`, or is not visible to NEMAR) stays a candidate
- *  and unstamped, so it is retried on every pass and holds a LIMIT slot, and
- *  because candidates are ordered by dataset_id it starves the valid rows behind
- *  it. The version rule is `datasetHasVersionSql`, which that query also builds
- *  from. */
+ *  A row the write REFUSES (the repository has no `main`, is not visible to
+ *  NEMAR, or its manifest or report is too large) stays a candidate without a
+ *  report stamp (`availability_report_at`), so `remaining`, which counts the
+ *  candidates without one, keeps counting it. It no longer starves the rows
+ *  behind it: candidates are ordered never-tried first, then by the attempt
+ *  stamp (AVAILABILITY_REPORT_ATTEMPT_SQL, #3300), so a refused row is tried
+ *  again only after every other candidate. The version rule is
+ *  `datasetHasVersionSql`, which that query also builds from. */
+// Compare version identity, never updated_at: writing a stamp advances that timestamp.
+// Capture both version sources so anonymous releases (which have no DOI) are covered too.
+const AVAILABILITY_VERSION_SOURCE_SQL = `json_array(latest_version_doi,
+  ${latestRecordedVersionSql("datasets")})`;
+
 const AVAILABILITY_REPORT_SWEEP_BASE_WHERE = `github_repo IS NOT NULL
      AND (is_sandbox = 0 OR is_sandbox IS NULL OR ${exemplarOrFragment("")})
-     AND json_extract(sweep_stamps, '$.availability_report_at') IS NULL
+     AND (
+       json_extract(sweep_stamps, '$.availability_report_at') IS NULL
+       OR (
+         json_extract(sweep_stamps, '$.availability_report_version_source') IS NULL
+         AND EXISTS (
+           SELECT 1 FROM dataset_versions dv
+            WHERE dv.dataset_id = datasets.dataset_id
+              AND dv.created_at > json_extract(sweep_stamps, '$.availability_report_at')
+         )
+       )
+       OR (
+         json_extract(sweep_stamps, '$.availability_report_version_source') IS NOT NULL
+         AND json_extract(sweep_stamps, '$.availability_report_version_source') IS NOT ${AVAILABILITY_VERSION_SOURCE_SQL}
+       )
+     )
      AND ${datasetHasVersionSql("datasets")}`;
 
 /** Appended to the base predicate when `?missing-only=1` narrows candidacy to
@@ -431,9 +549,20 @@ export function availabilityReportSweepWhere(missingOnly: boolean): string {
 export function availabilityReportSweepCandidateQuery(missingOnly: boolean): string {
   return `SELECT dataset_id FROM datasets
      WHERE ${availabilityReportSweepWhere(missingOnly)}
-     ORDER BY dataset_id
+     ORDER BY json_extract(sweep_stamps, '${AVAILABILITY_REPORT_ATTEMPTED_AT_PATH}') IS NOT NULL,
+              json_extract(sweep_stamps, '${AVAILABILITY_REPORT_ATTEMPTED_AT_PATH}') ASC,
+              dataset_id
      LIMIT ?`;
 }
+
+/**
+ * Stamp that the sweep is about to try a candidate, written BEFORE its reads (#3300). Candidates
+ * are ordered never-tried first, then by this stamp, oldest first, so a dataset that fails every
+ * pass, or whose run is cut off (the daily invocation ended by the platform), moves behind the
+ * others instead of being tried first on every pass. Never a verdict: candidacy is unchanged.
+ * Bind: the dataset id. The COALESCE is load-bearing (#1183).
+ */
+export const AVAILABILITY_REPORT_ATTEMPT_SQL = `UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '${AVAILABILITY_REPORT_ATTEMPTED_AT_PATH}', datetime('now')) WHERE dataset_id = ?`;
 
 /**
  * The stamp write on a successful report commit. Exported so a test can
@@ -444,7 +573,7 @@ export function availabilityReportSweepCandidateQuery(missingOnly: boolean): str
  * re-sweep candidate.
  */
 export const AVAILABILITY_REPORT_STAMP_SQL =
-  "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.availability_report_at', datetime('now')) WHERE dataset_id = ?";
+  "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.availability_report_at', datetime('now'), '$.availability_report_version', ?, '$.availability_report_version_source', ?) WHERE dataset_id = ?";
 
 /** `remaining` COUNT for the sweep -- identical scoping to the candidate query. */
 export function availabilityReportSweepRemainingQuery(missingOnly: boolean): string {
@@ -478,7 +607,9 @@ export interface AvailabilityReportSweepError {
   error: string;
   /** The HTTP status the single-dataset route answers for this failure, so a
    *  refusal reads differently from a fault without parsing `error`: 409 =
-   *  refused because the repository has no `main`; 400/404 = the dataset's own
+   *  refused because the repository has no `main`; 413 = `manifest_too_large` (the version
+   *  manifest is over SCHEDULED_MANIFEST_MAX_BYTES and was not read) or `report_too_large` (the
+   *  report is over AVAILABILITY_REPORT_MAX_BYTES and was not written); 400/404 = the dataset's own
    *  configuration; 500 = anything else (S3, GitHub or auth failure, a
    *  repository not visible to NEMAR, the stamp write). */
   status: number;
@@ -490,9 +621,10 @@ export interface AvailabilityReportSweepResult {
   /** Per-dataset failures. A report that was committed and stamped but whose summary could not
    *  be stored is listed too (its `error` says so), and is still counted in `written`. */
   errors: AvailabilityReportSweepError[];
-  /** Candidates still unstamped after this run, refused and failed rows
-   *  included (see AVAILABILITY_REPORT_SWEEP_BASE_WHERE); 0 means nothing is left
-   *  to try. Null if the count query failed. */
+  /** Candidates still without a report stamp (`availability_report_at`) after this run,
+   *  refused and failed rows included, whatever their attempt stamp (see
+   *  availabilityReportSweepWhere); 0 means nothing is left to try. Null if the count query
+   *  failed. */
   remaining: number | null;
   /** The summary backfill this pass ran after its candidates ({@link backfillAvailabilitySummaries}). */
   summaries: AvailabilitySummaryBackfillResult;
@@ -503,11 +635,15 @@ export interface AvailabilityReportSweepResult {
  * unstamped candidates, regenerate each one's `.nemar/availability-report.json`,
  * and stamp `availability_report_at` on success.
  *
- * Shared by the admin route and the daily cron so the two can never drift.
- * The stamp is written ONLY after a successful commit — a failure leaves the
- * row unstamped, so it stays a candidate and the next pass simply retries it.
- * That is also what makes this safe to run repeatedly: it is self-limiting,
- * draining `limit` per pass until nothing is stale.
+ * Shared by the admin route and the scheduled run so the two can never drift.
+ * The report stamp (`availability_report_at`) is written ONLY after a
+ * successful commit: a failure leaves the row without it, so it stays a
+ * candidate and a later pass retries it. That is also what makes this safe to
+ * run repeatedly: it is self-limiting, draining `limit` per pass until nothing
+ * is stale. The attempt stamp (`availability_report_attempted_at`) is written
+ * first, before each candidate's reads, and orders the candidates never-tried
+ * first, then oldest attempt first, so a row that fails every pass, or whose
+ * pass is cut off, is retried only after the others (#3300).
  *
  * Throws only if the candidate query itself fails (e.g. migration 0061 not
  * applied). Per-dataset failures are collected into `errors`, never thrown, so
@@ -529,9 +665,22 @@ export async function runAvailabilityReportSweep(
   let written = 0;
   const errors: AvailabilityReportSweepError[] = [];
   for (const { dataset_id } of candidates) {
+    // Before the reads, so that a pass cut off inside this dataset still moves it to the back of
+    // the queue (AVAILABILITY_REPORT_ATTEMPT_SQL). Best-effort: a failed stamp costs one unfair
+    // pass, never a report.
     try {
-      const { summaryError } = await writeAvailabilityReportDetailed(env, dataset_id);
-      await env.DB.prepare(AVAILABILITY_REPORT_STAMP_SQL).bind(dataset_id).run();
+      await env.DB.prepare(AVAILABILITY_REPORT_ATTEMPT_SQL).bind(dataset_id).run();
+    } catch (err) {
+      console.error(`[availability-report-sweep] attempt stamp failed for ${dataset_id}:`, err);
+    }
+    try {
+      const { summaryError, report, versionSource } = await writeAvailabilityReportDetailed(
+        env,
+        dataset_id,
+      );
+      await env.DB.prepare(AVAILABILITY_REPORT_STAMP_SQL)
+        .bind(report.version, versionSource, dataset_id)
+        .run();
       written++;
       if (summaryError !== null) {
         errors.push({
@@ -610,30 +759,7 @@ function parseUtc(ts: string | null): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** The text of `response`, or null once it passes `max` bytes (the read is cancelled there). */
-export async function readCappedText(response: Response, max: number): Promise<string | null> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > max) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
-  return new TextDecoder().decode(bytes);
-}
+export { readCappedText };
 const SUMMARY_READ_TIMEOUT_MS = 10_000;
 
 export interface AvailabilitySummaryBackfillResult {
@@ -852,6 +978,16 @@ export async function runAvailabilitySummaryPasses(
 }
 
 /**
+ * The availability report sweep's own trigger (production's `[triggers]` in wrangler-sccn.toml),
+ * daily at 03:50 UTC (#3300). It ran in the shared 03:00 invocation until that invocation died of
+ * `exceededMemory` (128 MB): its manifest read and report write are the heaviest of the daily jobs,
+ * so it runs in its own invocation. The 128 MB limit is per isolate, not per invocation, so what
+ * keeps the daily jobs' memory out of its way is time: fifty minutes after the daily tick, which is
+ * done by then, and on a minute no other trigger uses.
+ */
+export const AVAILABILITY_REPORT_SWEEP_CRON = "50 3 * * *";
+
+/**
  * Cron-only wrapper (issue #1166, Option 2). `runAvailabilityReportSweep`
  * itself stays UNGUARDED on purpose: `POST
  * /admin/datasets/availability-report-sweep` calls it directly and is not
@@ -860,7 +996,7 @@ export async function runAvailabilitySummaryPasses(
  * `exemplarOrFragment()` carve-out (issue #1168) reaches the exemplar fleet
  * in addition to `nm099999`, since the fleet is inserted `is_sandbox = 1`
  * but is exempted from the sandbox exclusion via `is_exemplar = 1`. Only
- * the recurring daily-cron caller needs the production fence, so the guard
+ * the recurring scheduled caller needs the production fence, so the guard
  * lives here instead of inside the sweep -- guarding the sweep itself would
  * quietly take the admin route down outside production too.
  *

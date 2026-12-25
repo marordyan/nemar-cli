@@ -132,7 +132,8 @@ Files 94 and 96 to 101 were fetched the same day for the access check of that ac
 | `40-crossref-plos-parent.json` | plos-component | crossref | GET https://api.crossref.org/works/10.1371%2Fjournal.pone.0303144 | 200 | 2026-11-27 |
 | `41-datacite-zenodo-article.json` | zenodo-article | datacite | GET https://api.datacite.org/dois/10.5281%2Fzenodo.6529724 | 200 | 2026-11-27 |
 | `42-datacite-figshare-article.json` | figshare-article | datacite | GET https://api.datacite.org/dois/10.6084%2Fm9.figshare.28309157 | 200 | 2026-11-27 |
-| `43-figshare-collection-articles.json` | figshare-collection-v1 | figshare | GET https://api.figshare.com/v2/collections/6979581/articles?page_size=11 | 200 | 2026-11-27 |
+| `43-figshare-collection-articles.json` | figshare-collection-v1 | figshare | GET https://api.figshare.com/v2/collections/6979581/articles?page_size=100&page=1 | 200 | 2026-11-27 |
+| `figshare-collection-page2-empty.json` | figshare-collection-v1 | figshare | GET https://api.figshare.com/v2/collections/6979581/articles?page_size=100&page=2 | 200 | 2026-11-27 |
 | `44-figshare-article-24803499.json` | figshare-collection-v1 | figshare | GET https://api.figshare.com/v2/articles/24803499 | 200 | 2026-11-27 |
 | `45-osf-children-f8sq3.json` | osf-project | osf | GET https://api.osf.io/v2/nodes/f8sq3/children/?embed=license&page[size]=50&related_counts=children | 200 | 2026-11-27 |
 | `46-osf-osf-f8sq3.json` | osf-project | osf | GET https://api.osf.io/v2/nodes/f8sq3/?embed=license | 200 | 2026-11-27 |
@@ -147,7 +148,8 @@ Files 94 and 96 to 101 were fetched the same day for the access check of that ac
 | `55-osf-children-yb3pq.json` | osf-project-children | osf | GET https://api.osf.io/v2/nodes/yb3pq/children/?embed=license&page[size]=50&related_counts=children | 200 | 2026-11-27 |
 | `56-osf-osf-wpkrz.json` | osf-datacite-cc-by | osf | GET https://api.osf.io/v2/nodes/wpkrz/?embed=license | 200 | 2026-11-27 |
 | `57-osf-children-wpkrz.json` | osf-datacite-cc-by | osf | GET https://api.osf.io/v2/nodes/wpkrz/children/?embed=license&page[size]=50&related_counts=children | 200 | 2026-11-27 |
-| `58-figshare-collection-3307977-articles.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/collections/3307977/articles?page_size=11 | 200 | 2026-11-27 |
+| `58-figshare-collection-3307977-articles.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/collections/3307977/articles?page_size=100&page=1 | 200 | 2026-11-27 |
+| `figshare-collection-page2-empty.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/collections/3307977/articles?page_size=100&page=2 | 200 | 2026-11-27 |
 | `59-figshare-article-3563034.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/articles/3563034 | 200 | 2026-11-27 |
 | `60-figshare-article-3563031.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/articles/3563031 | 200 | 2026-11-27 |
 | `61-figshare-article-3563028.json` | figshare-collection | figshare | GET https://api.figshare.com/v2/articles/3563028 | 200 | 2026-11-27 |

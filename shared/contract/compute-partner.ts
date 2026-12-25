@@ -220,7 +220,7 @@ export const ComputePartnerReportUploadSchema = z
     path: z.string(),
     url: z.string(),
     method: z.literal("PUT"),
-    headers: z.record(z.string()),
+    headers: z.record(z.string(), z.string()),
   })
   .passthrough();
 

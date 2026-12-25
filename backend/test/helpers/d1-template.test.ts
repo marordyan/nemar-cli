@@ -1,8 +1,10 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { Miniflare } from "miniflare";
 import { freshDb, freshDbWithForeignKeys } from "./d1";
+import { MiniflareKeeper, selectOne, startMiniflare } from "./miniflare-lifecycle";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "../../src/db/migrations");
 
@@ -49,3 +51,42 @@ describe("freshDb template copies", () => {
     expect(freshDb().query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 0 });
   });
 });
+
+test("the Miniflare keeper reports the signal that killed its workerd", async () => {
+  const keeper = await MiniflareKeeper.start({
+    file: import.meta.path,
+    start: () =>
+      startMiniflare(
+        () =>
+          new Miniflare({
+            modules: true,
+            script: "export default { fetch() { return new Response('ok'); } };",
+            d1Databases: ["DB"],
+          }),
+        async (mf) => ({ d1: await mf.getD1Database("DB") }),
+      ),
+    probe: ({ d1 }) => selectOne(d1),
+  });
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args) => {
+    warnings.push(String(args[0]));
+    originalWarn(...args);
+  };
+  try {
+    const pid = keeper.workerdPid;
+    if (pid === undefined) throw new Error("No workerd PID for the keeper's instance");
+    process.kill(pid, "SIGKILL");
+    expect(await keeper.ensureAlive()).toBe(true);
+
+    const file = relative(process.cwd(), import.meta.path);
+    const warning = warnings.find((line) => line.startsWith(`[miniflare-lifecycle] ${file}:`));
+    expect(warning).toContain(`workerd PID ${pid} exited at `);
+    expect(warning).toContain("signal SIGKILL");
+    expect(keeper.workerdPid).not.toBe(pid);
+    expect(await keeper.ensureAlive()).toBe(false);
+  } finally {
+    console.warn = originalWarn;
+    await keeper.dispose();
+  }
+}, 20_000);

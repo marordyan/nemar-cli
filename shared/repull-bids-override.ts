@@ -28,7 +28,7 @@
  * Pure: it reads nothing and writes nothing. The check names are `shared/dataset-checks.ts`'s.
  */
 
-import { VERSION_CHECK_NAME, bidsCheckName } from "./dataset-checks.js";
+import { BIDS_CHECK_NAME, VERSION_CHECK_NAME } from "./dataset-checks.js";
 import { NEMAR_APP_ID } from "./nemar-app.js";
 import type { CheckFact } from "./repull-machine-clean.js";
 
@@ -176,13 +176,13 @@ export interface HeadChecks {
 export function othersNotPassing(h: HeadChecks): string[] | "unreadable" {
   const runs = runsOf(h.runs);
   if (runs === "unreadable") return "unreadable";
-  const bidsName = bidsCheckName(h.datasetId);
   const latest = new Map<string, RunRead & { name: string }>();
   for (const run of runs) {
     if (run.headSha !== h.sha) continue;
     if (typeof run.name !== "string" || !posInt(run.appId)) return "unreadable";
     const own =
-      run.appId === NEMAR_APP_ID && (run.name === bidsName || run.name === VERSION_CHECK_NAME);
+      run.appId === NEMAR_APP_ID &&
+      (run.name === BIDS_CHECK_NAME || run.name === VERSION_CHECK_NAME);
     if (own) continue;
     const key = `${run.appId}/${run.name}`;
     const seen = latest.get(key);
@@ -214,7 +214,7 @@ export function bidsOnlyFault(
   const fault = bidsOverrideFault({
     origin: f.origin,
     mergeableState: f.mergeableState,
-    bids: checkFactOf(f.runs, bidsCheckName(f.datasetId), f.sha),
+    bids: checkFactOf(f.runs, BIDS_CHECK_NAME, f.sha),
     versionCheck: checkFactOf(f.runs, VERSION_CHECK_NAME, f.sha),
   });
   if (fault !== null) return { fault };

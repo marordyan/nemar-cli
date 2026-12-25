@@ -124,7 +124,7 @@ async function tryMail(env: Bindings, requestId: number): Promise<"sent" | "othe
 
 /**
  * Try the mail after the caller's answer when it can be deferred (the job's POST must not wait on
- * Resend), and now when it cannot.
+ * the mail binding), and now when it cannot.
  */
 async function tryMailAfterAnswer(
   env: Bindings,

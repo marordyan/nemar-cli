@@ -19,6 +19,7 @@ import {
   deriveArchiveCompleteness,
 } from "../src/routes/callbacks/archive-ready.js";
 import {
+  AVAILABILITY_REPORT_STAMP_SQL,
   AVAILABILITY_REPORT_SWEEP_MAX,
   availabilityReportSweepCandidateQuery,
   availabilityReportSweepRemainingQuery,
@@ -354,9 +355,11 @@ describe("archive-ready 'ready' UPDATE persists completeness", () => {
       "UPDATE datasets SET github_repo = ?, latest_version_doi = ? WHERE dataset_id = ?",
     ).run("nemarDatasets/on004624", "10.82901/nemar.on004624.v1.0.0", "on004624");
     // Already reported at some point in the past -> not a candidate.
-    db.prepare(
-      "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.availability_report_at', ?) WHERE dataset_id = ?",
-    ).run("2026-07-23 00:00:00", "on004624");
+    db.prepare(AVAILABILITY_REPORT_STAMP_SQL).run(
+      "1.0.0",
+      JSON.stringify(["10.82901/nemar.on004624.v1.0.0", null]),
+      "on004624",
+    );
     const candidates = () =>
       (
         db.prepare(availabilityReportSweepCandidateQuery(false)).all(50) as Array<{
@@ -373,9 +376,11 @@ describe("archive-ready 'ready' UPDATE persists completeness", () => {
     ).toBeGreaterThan(0);
 
     // The sweep stamps on success -> drained, and it does not come back.
-    db.prepare(
-      "UPDATE datasets SET sweep_stamps = json_set(COALESCE(sweep_stamps, '{}'), '$.availability_report_at', datetime('now')) WHERE dataset_id = ?",
-    ).run("on004624");
+    db.prepare(AVAILABILITY_REPORT_STAMP_SQL).run(
+      "1.0.0",
+      JSON.stringify(["10.82901/nemar.on004624.v1.0.0", null]),
+      "on004624",
+    );
     expect(candidates()).not.toContain("on004624");
   });
 

@@ -47,13 +47,13 @@
  * through the claim's release (`expired`), which `nemar admin repull resume` sends.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import {
   DISPATCH_STATUSES,
   type DispatchStatus,
   REPULL_ORIGINS,
   type RepullOrigin,
 } from "../../../../shared/repull-state";
+import { zValidator } from "../../middleware/validator";
 import { isValidDatasetId } from "../../services/datasetId";
 import { repullSwitchesReport } from "../../services/repull-switches";
 import {

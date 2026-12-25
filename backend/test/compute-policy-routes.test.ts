@@ -415,6 +415,19 @@ describe("PUT /admin/compute/policy", () => {
     expect(audits("compute.policy.set")).toEqual([]);
   });
 
+  // zod 4 refuses an absent z.unknown() key, so the body schema now refuses an empty body itself;
+  // zod 3 let it through to the policy's own parse, which answered the same. The answer is pinned
+  // whichever layer gives it.
+  test("an empty body names the missing policy", async () => {
+    const r = await call("owner", "PUT", {});
+    expect([r.status, r.body.code, r.body.fields]).toEqual([
+      400,
+      "invalid_body",
+      [{ path: "policy", code: "invalid_type" }],
+    ]);
+    expect(rows("compute_policy")).toBe(0);
+  });
+
   test("names the fields that are wrong", async () => {
     const r = await call("owner", "PUT", {
       policy: { ...policy(), defaultGrantMilli: { cpu: "x", gpu: 1 } },

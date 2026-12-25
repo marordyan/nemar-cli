@@ -23,13 +23,8 @@ import { Miniflare } from "miniflare";
 import type { Bindings } from "../../src/types/bindings";
 import { type ComputeS3Standin, startComputeS3Standin } from "./compute-s3-standin";
 import { freshDb, realD1 } from "./d1";
-import { applyMigrations, migrationFiles } from "./miniflare-d1";
-import {
-  MINIFLARE_RECOVERY_BUDGET_MS,
-  MiniflareKeeper,
-  selectOne,
-  startMiniflare,
-} from "./miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./miniflare-d1";
+import { MINIFLARE_RECOVERY_BUDGET_MS, MiniflareKeeper, selectOne } from "./miniflare-lifecycle";
 import { retryInfrastructure } from "./neurobagel-harness";
 
 export const HARNESS_BUCKETS = {
@@ -115,9 +110,11 @@ export async function startComputeHarness(
 ): Promise<ComputeHarness> {
   const start = () =>
     retryInfrastructure("miniflare", async (): Promise<ComputeHarnessInstance> => {
-      return startMiniflare(
-        () =>
+      return startMiniflareWithD1Template(
+        opts.withD1 ? ["DB"] : undefined,
+        (d1Persist) =>
           new Miniflare({
+            d1Persist,
             modules: true,
             script: "export default { fetch() { return new Response('ok') } }",
             compatibilityDate: "2024-12-01",
@@ -132,7 +129,6 @@ export async function startComputeHarness(
           let d1: D1Database | undefined;
           if (opts.withD1) {
             d1 = (await mf.getD1Database("DB")) as unknown as D1Database;
-            await applyMigrations(d1, migrationFiles());
           }
           const instance = { mf, records, results, d1 };
           await opts.setup?.(instance);

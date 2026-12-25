@@ -138,6 +138,15 @@ describe("createOrUpdateFile", () => {
     expect(put?.body?.branch).toBe("main");
   });
 
+  test("the same bytes on the target branch require no write", async () => {
+    // The Git blob ID of the bytes {}, as reported by git hash-object --stdin.
+    repoState.blobs.set("main", "9e26dfeeb6e641a33dae4961196235bdb965b21b");
+
+    await createOrUpdateFile("ds", "dataset_description.json", "{}", "msg", "pat");
+
+    expect(seen.map(({ method }) => method)).toEqual(["GET"]);
+  });
+
   test("an explicitly named branch is still honored", async () => {
     await createOrUpdateFile("ds", "x.json", "{}", "msg", "pat", "release/1.0.0");
     const put = seen.find((r) => r.method === "PUT");

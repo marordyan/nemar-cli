@@ -8,10 +8,10 @@
 
 import { describe, expect, test } from "bun:test";
 import { sendAdminNotificationEmail, sendUploadAccessRequestEmail } from "../src/services/email";
-import { type CapturedEmail, asSend, withFakeResend } from "./helpers/resend";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 
 const ADMIN = "admin@example.org";
-const PRODUCTION = { ENVIRONMENT: "production" };
+const PRODUCTION = { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL };
 
 /** The mail's visible text: tags removed, entities for `<` and `>` restored, spaces collapsed. */
 function visibleText(html: string): string {
@@ -22,15 +22,15 @@ function visibleText(html: string): string {
     .replace(/\s+/g, " ");
 }
 
-function onlyBody(calls: CapturedEmail[]): string {
-  const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+function onlyBody(calls: SentMail[]): string {
+  const sends = calls;
   expect(sends).toHaveLength(1);
   return visibleText(sends[0].html);
 }
 
 describe("the approval command in admin mail", () => {
   test("a new verified account with a username: nemar admin users approve <username>", async () => {
-    const body = await withFakeResend(async (calls) => {
+    const body = await withMailCapture(async (calls) => {
       await sendAdminNotificationEmail(
         [ADMIN],
         {
@@ -40,7 +40,6 @@ describe("the approval command in admin mail", () => {
           github_username: null,
           description: "",
         },
-        "re_test",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
@@ -53,7 +52,7 @@ describe("the approval command in admin mail", () => {
   });
 
   test("an account with no username is addressed by id: nemar admin users approve --id <id>", async () => {
-    const body = await withFakeResend(async (calls) => {
+    const body = await withMailCapture(async (calls) => {
       await sendAdminNotificationEmail(
         [ADMIN],
         {
@@ -63,7 +62,6 @@ describe("the approval command in admin mail", () => {
           github_username: null,
           description: "",
         },
-        "re_test",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,
@@ -76,7 +74,7 @@ describe("the approval command in admin mail", () => {
   });
 
   test("an upload-access request: nemar admin users approve <username>", async () => {
-    const body = await withFakeResend(async (calls) => {
+    const body = await withMailCapture(async (calls) => {
       await sendUploadAccessRequestEmail(
         [ADMIN],
         {
@@ -92,7 +90,6 @@ describe("the approval command in admin mail", () => {
           affiliation: null,
           why: "EEG recordings",
         },
-        "re_test",
         "NEMAR <noreply@nemar.org>",
         undefined,
         false,

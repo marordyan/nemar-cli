@@ -5,14 +5,14 @@
  * precondition checks.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Server } from "bun";
+import { describe, expect, test } from "bun:test";
 import {
   broadcastRequestSchema,
   buildBroadcastHtml,
   markdownToEmailHtml,
   sendBroadcast,
 } from "../backend/src/services/broadcast";
+import { CAPTURE_EMAIL, withMailCapture } from "../backend/test/helpers/cloudflare-email";
 
 // ---------------------------------------------------------------------------
 // Minimal D1Database stub. The precondition check in sendBroadcast returns
@@ -218,10 +218,10 @@ describe("broadcastRequestSchema (issue #381)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// sendBroadcast precondition: RESEND_API_KEY validation (issue #478)
+// sendBroadcast binding precondition (issue #478)
 // ---------------------------------------------------------------------------
 
-describe("sendBroadcast RESEND_API_KEY precondition", () => {
+describe("sendBroadcast binding precondition", () => {
   const baseParams = {
     sentById: 1,
     group: "user:broadcastadmin" as const,
@@ -230,83 +230,31 @@ describe("sendBroadcast RESEND_API_KEY precondition", () => {
     recipients: ["user@example.com"],
   };
 
-  let fakeResend: Server;
-  let resendCalls: Request[];
-  let originalFetch: typeof globalThis.fetch;
-
-  beforeEach(() => {
-    resendCalls = [];
-    // Spin up a local server that acts as the Resend batch endpoint.
-    fakeResend = Bun.serve({
-      port: 0,
-      fetch(req) {
-        resendCalls.push(req.clone());
-        return Response.json({
-          data: [{ id: "fake-id-1" }],
-        });
-      },
+  test("no binding returns email_service_unconfigured", async () => {
+    await withMailCapture(async (mail) => {
+      const result = await sendBroadcast(makeD1Stub(), "from@nemar.org", baseParams);
+      expect(result.error).toBe("email_service_unconfigured");
+      expect(result.broadcast_id).toBe(-1);
+      expect(result.recipient_count).toBe(0);
+      expect(result.failure_count).toBe(0);
+      expect(mail).toHaveLength(0);
     });
-
-    // Intercept fetch calls to api.resend.com and redirect to our fake server.
-    originalFetch = globalThis.fetch;
-    const fakePort = fakeResend.port;
-    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(typeof input === "object" && "url" in input ? input.url : input);
-      if (url.includes("api.resend.com")) {
-        const redirected = url.replace("https://api.resend.com", `http://localhost:${fakePort}`);
-        return originalFetch(redirected, init);
-      }
-      return originalFetch(input, init);
-    }) as typeof fetch;
   });
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    fakeResend.stop(true);
-  });
-
-  test("missing key (undefined-like empty string) returns email_service_unconfigured", async () => {
-    const db = makeD1Stub();
-    const result = await sendBroadcast(db, "", "from@nemar.org", baseParams);
-
-    expect(result.error).toBe("email_service_unconfigured");
-    expect(result.broadcast_id).toBe(-1);
-    expect(result.recipient_count).toBe(0);
-    expect(result.failure_count).toBe(0);
-    // No Resend call should have been made
-    expect(resendCalls).toHaveLength(0);
-  });
-
-  test("whitespace-only key returns email_service_unconfigured", async () => {
-    const db = makeD1Stub();
-    const result = await sendBroadcast(db, "   ", "from@nemar.org", baseParams);
-
-    expect(result.error).toBe("email_service_unconfigured");
-    expect(result.broadcast_id).toBe(-1);
-    expect(resendCalls).toHaveLength(0);
-  });
-
-  test("valid key proceeds to call Resend and returns broadcast_id", async () => {
-    // The DB stub returns id: 1 from the RETURNING clause. ENVIRONMENT:
-    // "production" opts this call out of the #957 non-production delivery
-    // fence (services/email.ts's isEmailDeliveryAllowed) -- this test is
-    // about the RESEND_API_KEY precondition, not the fence, and fetch is
-    // already fully redirected to the local fake server above either way.
-    const db = makeD1Stub();
-    const result = await sendBroadcast(
-      db,
-      "re_valid_key_abc123",
-      "from@nemar.org",
-      baseParams,
-      undefined,
-      undefined,
-      { ENVIRONMENT: "production" },
-    );
-
-    expect(result.error).toBeUndefined();
-    expect(result.broadcast_id).toBe(1);
-    expect(result.recipient_count).toBe(1);
-    // Resend was called exactly once (1 recipient fits in 1 batch)
-    expect(resendCalls).toHaveLength(1);
+  test("a binding proceeds and returns broadcast_id", async () => {
+    await withMailCapture(async (mail) => {
+      const result = await sendBroadcast(
+        makeD1Stub(),
+        "from@nemar.org",
+        baseParams,
+        undefined,
+        undefined,
+        { ENVIRONMENT: "production", EMAIL: CAPTURE_EMAIL },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.broadcast_id).toBe(1);
+      expect(result.recipient_count).toBe(1);
+      expect(mail).toHaveLength(1);
+    });
   });
 });

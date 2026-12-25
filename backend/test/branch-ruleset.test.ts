@@ -109,10 +109,10 @@ describe("deriveContexts", () => {
     }
   });
 
-  test("legacy-inline repos: unpinned 'bids-validation' (github-actions) + version-check", () => {
+  test("the four early repositories get the App-pinned BIDS check like every other", () => {
     for (const repo of ["nm000103", "nm000105", "nm000106", "nm000107"]) {
       expect(deriveContexts(repo)).toEqual([
-        { context: "bids-validation" },
+        { context: "Run BIDS Validation", integration_id: NEMAR_APP_ID },
         { context: "version-check" },
       ]);
     }

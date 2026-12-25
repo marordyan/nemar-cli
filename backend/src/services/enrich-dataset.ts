@@ -18,7 +18,7 @@
 import { formatFileSize } from "../../../shared/bytes.js";
 import { accountCopy } from "../../../shared/contract/account-copy.js";
 import { type NemarMetadataV2, datasetLandingUrl } from "../../../shared/datacite-constants.js";
-import { findReadmePath } from "../../../shared/readme-candidates.js";
+import { LEGACY_README_NAME, README_CANDIDATES } from "../../../shared/readme-candidates.js";
 import type { Bindings } from "../types/bindings.js";
 import { ANONYMOUS_DEPOSIT_REASON, blindEnrichmentMetadata, isAnonymous } from "./anonymity.js";
 import { countSessionDirs } from "./bids-tree.js";
@@ -61,7 +61,10 @@ import {
   EnrichmentCommitError,
   commitEnrichmentWithBidsignore,
   ensureMainBranch,
+  findTreeBlob,
+  getBidsTreeStats,
   getBlobContent,
+  getFileContent,
   getTreeAtRef,
   setRepoDescription,
 } from "./github.js";
@@ -83,6 +86,7 @@ import { recordLlmUsage } from "./llm-metrics.js";
 import { ensureParticipantsTsv } from "./participants-tsv.js";
 import { errorMessage, extractRepoName } from "./repo-metadata.js";
 import { extractExtensions, getDatasetS3Stats } from "./s3.js";
+import { loadStorageRoot } from "./storage-root.js";
 import {
   OWNER_NAME_MISSING_REASON,
   refreshWouldStripAttribution,
@@ -146,6 +150,7 @@ export interface EnrichmentSuccessBody {
   bidsignore_entries?: string[];
   commit_message?: string;
   commit_error?: string;
+  participants_skipped?: "tree_unchecked";
   bidsignore_error?: string;
   cache_error?: string;
   metadata_columns_error?: string;
@@ -187,6 +192,7 @@ export interface EnrichmentSkippedBody {
   error?: string;
   dataset_id?: string;
   skipped: true;
+  participants_skipped?: "tree_unchecked";
   pipeline_stage?: NemarMetadataV2["pipeline_stage"];
 }
 
@@ -623,23 +629,48 @@ export async function enrichDataset(
   try {
     const tree = await getTreeAtRef(repoName, ref, pat, refreshGitHubToken);
 
-    // The one README name list (shared/readme-candidates.ts): a `.rst` or `.txt` README is a README,
-    // and a lowercase `readme.md` still is one for enrichment, as it always was.
-    const readmeName = findReadmePath(tree.map((f) => f.path));
-    const readmeFile = readmeName ? tree.find((f) => f.path === readmeName) : undefined;
-    if (!readmeFile) {
+    const treeUnchecked = tree.status === "unchecked";
+    const completeEntries = tree.status === "complete" ? tree.entries : null;
+    const treePaths = completeEntries?.map((entry) => entry.path) ?? [];
+    const participantsSkipped = treeUnchecked
+      ? { participants_skipped: "tree_unchecked" as const }
+      : {};
+    if (treeUnchecked) {
+      console.warn(
+        `[llm-enrich] ${datasetId}: the repository tree is unchecked (${tree.reason}, ${tree.treeRequests} tree requests); tree-derived fields withheld`,
+      );
+    }
+
+    // Exact path reads preserve source metadata and lookup precedence when the
+    // walk cannot answer whether a particular input exists.
+    const readEnrichmentInput = async (...paths: string[]): Promise<string | null> => {
+      for (const path of paths) {
+        const result = findTreeBlob(tree, path);
+        if (result.kind === "found") {
+          return getBlobContent(repoName, result.entry.sha, pat, refreshGitHubToken);
+        }
+        if (result.kind === "unknown") {
+          const content = await getFileContent(repoName, path, pat, ref, {
+            refreshTokenOn401: refreshGitHubToken,
+          });
+          if (content !== null) return content;
+        }
+      }
+      return null;
+    };
+
+    const readmeContent = await readEnrichmentInput(...README_CANDIDATES, LEGACY_README_NAME);
+    if (readmeContent === null) {
       return {
         ok: true,
         status: 200,
-        body: { error: "No README found in repository", skipped: true },
+        body: { error: "No README found in repository", skipped: true, ...participantsSkipped },
       };
     }
-    const readmeContent = await getBlobContent(repoName, readmeFile.sha, pat, refreshGitHubToken);
 
     let bidsDescription: Record<string, unknown> = {};
-    const descFile = tree.find((f) => f.path === "dataset_description.json");
-    if (descFile) {
-      const descContent = await getBlobContent(repoName, descFile.sha, pat, refreshGitHubToken);
+    const descContent = await readEnrichmentInput("dataset_description.json");
+    if (descContent !== null) {
       try {
         bidsDescription = JSON.parse(descContent) as Record<string, unknown>;
       } catch (parseErr) {
@@ -689,16 +720,8 @@ export async function enrichDataset(
 
     // Read existing .nemar/metadata.json to preserve author ORCIDs
     let existingMetadata: NemarMetadataV2 | null = null;
-    const nemarMetaFile =
-      tree.find((f) => f.path === ".nemar/metadata.json") ||
-      tree.find((f) => f.path === "nemar_metadata.json");
-    if (nemarMetaFile) {
-      const nemarContent = await getBlobContent(
-        repoName,
-        nemarMetaFile.sha,
-        pat,
-        refreshGitHubToken,
-      );
+    const nemarContent = await readEnrichmentInput(".nemar/metadata.json", "nemar_metadata.json");
+    if (nemarContent !== null) {
       existingMetadata = readExistingMetadata(nemarContent, datasetId);
     }
 
@@ -729,6 +752,7 @@ export async function enrichDataset(
           dataset_id: datasetId,
           skipped: true,
           pipeline_stage: existingMetadata?.pipeline_stage,
+          ...participantsSkipped,
         },
       };
     }
@@ -739,7 +763,6 @@ export async function enrichDataset(
     // Stage 1: Seed from BIDS (deterministic, no LLM call). Prune DOI
     // related-identifiers that no longer appear in the source material so
     // hallucinated DOIs from past runs self-heal on re-enrichment.
-    const treePaths = tree.map((f) => f.path);
     const prunedDois: string[] = [];
     const logPrune = (stage: string, outcome: { pruned: { identifier: string }[] }) => {
       if (outcome.pruned.length === 0) return;
@@ -798,7 +821,7 @@ export async function enrichDataset(
           accessKeyId: env.AWS_ACCESS_KEY_ID,
           secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
         },
-        datasetId,
+        await loadStorageRoot(env.DB, datasetId),
       );
 
       // formatFileSize returns null for a non-positive total (shared/bytes.ts),
@@ -840,22 +863,15 @@ export async function enrichDataset(
     let autoParticipantsToCommit: string | null = null;
     // Case-sensitive by design — see comment in shared/standard-edits/participants.ts.
     // BIDS canonical filename is lowercase `participants.tsv`.
-    const participantsFile = tree.find((f) => f.path === "participants.tsv");
-    if (participantsFile) {
-      try {
-        participantsTsv = await getBlobContent(
-          repoName,
-          participantsFile.sha,
-          pat,
-          refreshGitHubToken,
-        );
-      } catch (partErr) {
-        console.warn(
-          `[llm-enrich] Failed to read participants.tsv for ${datasetId}, continuing: ${errorMessage(partErr)}`,
-        );
-      }
-    } else {
-      const ensured = ensureParticipantsTsv(tree);
+    try {
+      participantsTsv = await readEnrichmentInput("participants.tsv");
+    } catch (partErr) {
+      console.warn(
+        `[llm-enrich] Failed to read participants.tsv for ${datasetId}, continuing: ${errorMessage(partErr)}`,
+      );
+    }
+    if (participantsTsv === null && completeEntries) {
+      const ensured = ensureParticipantsTsv(completeEntries);
       if (ensured.contentToCommit) {
         autoParticipantsToCommit = ensured.contentToCommit;
         participantsTsv = ensured.contentToCommit;
@@ -1315,8 +1331,20 @@ export async function enrichDataset(
     // human-readable `seeded.sizes` LLM-prompt field, unrelated to these columns.
     let metadataColumnsError: string | undefined;
     try {
+      let stats: Awaited<ReturnType<typeof getBidsTreeStats>> | undefined;
+      if (treeUnchecked) {
+        try {
+          stats = await getBidsTreeStats(repoName, ref, pat, refreshGitHubToken);
+        } catch (err) {
+          console.warn(`[llm-enrich] BIDS tree walk failed for ${datasetId}: ${errorMessage(err)}`);
+        }
+      }
       const cols = computeDatasetMetadataColumns({
         treePaths,
+        treeUnchecked,
+        modalities: stats?.modalities,
+        subjectCount: stats?.subjectCount,
+        tasks: stats?.tasks,
         participantsTsv,
         s3Stats: null,
       });
@@ -1496,6 +1524,7 @@ export async function enrichDataset(
             }
           : null,
         commit_mode: commitMode,
+        ...participantsSkipped,
         // Returned only when the caller requested `client_commits: true`.
         // The Action picks up these fields and performs the commit itself
         // using GITHUB_TOKEN. See buildEnrichmentCommitPayload for the

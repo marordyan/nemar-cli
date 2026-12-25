@@ -35,7 +35,7 @@ import {
   signalJourneyLink,
   storedCounts,
 } from "../shared/compute-checkpoints";
-import { RECORD_STEP, declaredCheckpoints, findRecipe } from "../shared/compute-recipes";
+import { RECORD_STEP, declaredCheckpoints } from "../shared/compute-recipes";
 import { PROGRESS_FORMAT, type Progress } from "../shared/contract/compute-progress";
 import { NEUROSCHEMA_VERSION } from "../shared/contract/index";
 import {
@@ -43,10 +43,10 @@ import {
   compileNeuroschemaValidator,
   formatAjvErrors,
 } from "./contract/neuroschema-validator.js";
+import { requiredFrozenRecipe } from "./helpers/frozen-recipes";
 
-const floor = findRecipe("nemar-floor");
-const ica = findRecipe("nemar-ica");
-if (!floor || !ica) throw new Error("registry");
+const floor = requiredFrozenRecipe("nemar-floor");
+const ica = requiredFrozenRecipe("nemar-ica");
 const F = floor.checkpoints;
 const I = ica.checkpoints;
 
@@ -412,12 +412,18 @@ describe("pipelineRunStatus", () => {
   type In = Parameters<typeof pipelineRunStatus>[0];
   const c = (stampState: In["stampState"], jobState: In["jobState"], age: number | null) => ({
     stampState,
+    stampCode: null,
     jobState,
     reportedAt: age === null ? null : now - age,
   });
   test.each([
     ["succeeded stamp", c("succeeded", "finished", 9999), "finished"],
     ["failed stamp", c("failed", "failed", null), "failed"],
+    [
+      "platform stamp",
+      { ...c("failed", "failed", null), stampCode: "platform_failure" },
+      "interrupted",
+    ],
     ["refused stamp", c("refused", null, null), "failed"],
     ["dispatched stamp, finished job", c("dispatched", "finished", 9999), "finished"],
     ["dispatched stamp, failed job", c("dispatched", "failed", 9999), "failed"],
@@ -645,8 +651,8 @@ describe("the progress vectors file", () => {
       ],
     },
     {
-      // nemar-floor 1.0.0-b6 on the Zarr input: a recording that fails writing its signal (ADR 0176) passed every
-      // floor step and fails at `quality`, where the map counts `signal` (RECIPE_ZARR_STEPS)
+      // A Zarr recording that fails to write its packed biosig-zarr derivative passed the earlier floor
+      // steps and fails at `quality`, where the map counts `signal` (RECIPE_ZARR_STEPS).
       name: "floor_zarr_signal",
       recipe: "nemar-floor",
       rows: [
@@ -983,6 +989,11 @@ describe("pipelineCellMark: what a grid cell shows", () => {
     ).toBe("waiting");
   });
 
+  test("an interruption or hold marks a cell even if all recording counts arrived", () => {
+    expect(mark("interrupted", c(1, 1, 0, 2), true, true)).toBe("interrupted");
+    expect(mark("held", c(1, 1, 0, 2), true, true)).toBe("held");
+  });
+
   test("failed wins over passed and skipped in a complete cell", () => {
     expect(mark("finished", c(5, 1, 0, 6), true, true)).toBe("failed");
     expect(mark("finished", c(0, 1, 5, 6), true, true)).toBe("failed");
@@ -997,6 +1008,8 @@ describe("pipelineCellMark: what a grid cell shows", () => {
       "stalled",
       "finished",
       "failed",
+      "interrupted",
+      "held",
     ];
     for (const status of statuses) {
       for (const counts of [

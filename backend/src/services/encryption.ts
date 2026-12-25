@@ -23,7 +23,7 @@ export class EncryptionError extends Error {
 /**
  * Derive an encryption key from a secret string and salt
  */
-async function deriveKey(secret: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKey(secret: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const encoder = new TextEncoder();
 
   const keyMaterial = await crypto.subtle.importKey(

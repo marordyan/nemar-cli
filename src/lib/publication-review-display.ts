@@ -437,6 +437,12 @@ export function reviewDetailLines(
 
   const noteLines = resubmissionNoteLines(d);
   if (noteLines.length > 0) out.push("", ...noteLines);
+  if (d.attestation_upstream) {
+    const { attested, current, derived_at } = d.attestation_upstream;
+    out.push(
+      `Upstream source: ${plain(current)} (set from SourceDatasets on ${plain(derived_at)}; attested at upload: ${attested === null ? "not set" : plain(attested)})`,
+    );
+  }
 
   out.push("");
   out.push(...screenViewLines(d.identifier_screen, 0));

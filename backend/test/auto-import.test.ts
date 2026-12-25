@@ -8,9 +8,9 @@
  * the destination); the import-state callback that ends a lease is the real route.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { OPENNEURO_MIRROR_LAG_MARKER } from "../../shared/import-markers";
@@ -234,10 +234,7 @@ describe("AUTO_IMPORT_GATE_QUERY against a real audit_log", () => {
   // `created_at` -- the wrong name made the gate query throw and the tick never
   // fire. Run the real query against the real audit_log shape.
   test("reads the latest auto_import_dispatch timestamp and feeds the brake", () => {
-    const db = new Database(":memory:");
-    db.run(
-      "CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL DEFAULT (datetime('now')), user_id INTEGER, action TEXT NOT NULL, resource_type TEXT, resource_id TEXT, details TEXT, ip_address TEXT)",
-    );
+    const db = freshDb();
     db.run(
       "INSERT INTO audit_log (timestamp, action, resource_id) VALUES ('2026-06-17 10:00:00','auto_import_dispatch','ds1'), ('2026-06-17 11:00:00','other','x')",
     );
@@ -253,16 +250,16 @@ describe("AUTO_IMPORT_GATE_QUERY against a real audit_log", () => {
 });
 
 describe("migration 0047: import_jobs.auto_attempts", () => {
-  let db: Database;
-  beforeEach(() => {
-    db = new Database(":memory:");
-    const m = (n: string) =>
-      readFileSync(join(import.meta.dir, "..", "src/db/migrations", n), "utf8");
-    db.exec(m("0044_import_jobs.sql"));
-    db.exec(m("0047_import_jobs_auto_attempts.sql"));
-  });
+  const migrations = join(import.meta.dir, "../src/db/migrations");
+  const migration = "0047_import_jobs_auto_attempts.sql";
+  const earlierMigrations = readdirSync(migrations)
+    .filter((file) => file.endsWith(".sql") && file < migration)
+    .sort();
+  const migrationSql = readFileSync(join(migrations, migration), "utf8");
 
   test("column defaults 0 and increments", () => {
+    const db = freshDb(earlierMigrations);
+    db.exec(migrationSql);
     db.run(
       "INSERT INTO import_jobs (dataset_id, source, source_id, status) VALUES ('on1','openneuro','ds1','failed')",
     );
@@ -279,6 +276,7 @@ describe("migration 0047: import_jobs.auto_attempts", () => {
       auto_attempts: number;
     };
     expect(after.auto_attempts).toBe(1);
+    db.close();
   });
 });
 

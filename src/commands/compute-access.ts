@@ -29,6 +29,7 @@ import { failMessage, failWith, requireSignedIn } from "../lib/admin-command.js"
 import { requestComputeAccess } from "../lib/api/compute.js";
 import { ApiError } from "../lib/api/errors.js";
 import { getConfig } from "../lib/config.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 /** Characters as the database counts them (code points), not UTF-16 units. */
@@ -184,7 +185,7 @@ export const requestAccessCommand = new Command("request-access")
         accept_terms_version: COMPUTE_TERMS_VERSION,
       });
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       if (res.already_requested) {

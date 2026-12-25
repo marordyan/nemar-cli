@@ -55,6 +55,7 @@ import {
   confirm,
 } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import { LineReader } from "../lib/prompt-lines.js";
 import { readReview } from "../lib/publication-review-approve.js";
 import {
@@ -172,7 +173,7 @@ Examples:
 
         const rows = options.needsMe ? result.requests.filter(needsAdministrator) : result.requests;
         if (json) {
-          console.log(JSON.stringify({ ...result, requests: rows, count: rows.length }, null, 2));
+          await writeJson({ ...result, requests: rows, count: rows.length }, 2);
           return;
         }
 
@@ -636,7 +637,7 @@ Examples:
     if (!datasetId) return;
     try {
       const result = await getLicenseLineage(datasetId);
-      if (options.json) console.log(JSON.stringify(result, null, 2));
+      if (options.json) await writeJson(result, 2);
       else {
         console.log(`Dataset: ${result.dataset_id}`);
         for (const line of lineageLines(result)) console.log(line);
@@ -715,29 +716,29 @@ Examples:
       if (!requireSignedIn()) return;
       const datasetId = checkedDatasetId(rawId, options.json);
       if (!datasetId) return;
-      const bad = (message: string) => {
-        if (options.json) console.log(JSON.stringify({ error: message }));
+      const bad = async (message: string) => {
+        if (options.json) await writeJson({ error: message });
         else console.log(chalk.red(message));
         process.exitCode = 1;
         markReportedExit();
       };
       const ticketId = requestNumber(options.ticket);
       if (ticketId === undefined) {
-        bad(
+        await bad(
           `--ticket needs a ticket number (a positive whole number); "${plain(options.ticket)}" is not one.`,
         );
         return;
       }
       const named = options.requestId === undefined ? undefined : requestNumber(options.requestId);
       if (options.requestId !== undefined && named === undefined) {
-        bad(
+        await bad(
           `--request-id needs a request number (a positive whole number); "${plain(options.requestId)}" is not one.`,
         );
         return;
       }
       const evidence = options.evidence.trim();
       if (evidence === "" || evidence.length > LICENSE_PERMISSION_EVIDENCE_MAX) {
-        bad(
+        await bad(
           `--evidence needs 1 to ${LICENSE_PERMISSION_EVIDENCE_MAX} characters; it has ${evidence.length}.`,
         );
         return;
@@ -750,7 +751,7 @@ Examples:
           apply: options.apply === true,
         });
         if (options.json) {
-          console.log(JSON.stringify(out, null, 2));
+          await writeJson(out, 2);
           return;
         }
         console.log(
@@ -855,7 +856,7 @@ Examples:
         const dry = await dryRun(acknowledgeBatch, selection);
         const applied = options.apply ? await applyEligible(acknowledgeBatch, dry) : null;
         if (options.json) {
-          console.log(JSON.stringify({ dry_run: dry, applied }, null, 2));
+          await writeJson({ dry_run: dry, applied }, 2);
         } else {
           for (const line of resultLines("Dry run:", dry)) console.log(plain(line));
           for (const line of policyLines()) console.log(plain(line));

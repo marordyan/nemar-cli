@@ -25,6 +25,7 @@ import { join } from "node:path";
 import { spawn } from "bun";
 import { BUNDLE_MAX_FILES } from "../shared/contract/compute-bundle";
 import { collectFolder, packCollected } from "../src/lib/compute/pack";
+import { jobSpecIssueLines } from "../src/lib/compute/prepare";
 
 const CLI_ENTRY = join(import.meta.dir, "..", "src", "index.ts");
 const REPO_ROOT = join(import.meta.dir, "..");
@@ -451,6 +452,35 @@ describe("a local refusal is exit 2 with nothing sent", () => {
       expect((await run(args)).exitCode).toBe(1);
     }
     expect(requests).toEqual([]);
+  });
+});
+
+describe("a job specification's problems name the field and the rule, never the value", () => {
+  // A command job with no bundle: the smallest specification JobSpecSchema takes.
+  const job = {
+    name: "tool",
+    runtime: "image",
+    image: `docker://ghcr.io/example/tool@sha256:${"b".repeat(64)}`,
+    command: ["tool"],
+    partition: "shared",
+    minutes: 30,
+  };
+
+  test("a valid specification has none", () => {
+    expect(jobSpecIssueLines(job)).toBeNull();
+  });
+
+  test("a field with one allowed value says that value; a wrong output_dir is not echoed", () => {
+    expect(jobSpecIssueLines({ ...job, output_dir: "elsewhere-typed" })).toEqual([
+      "output_dir: must be outputs",
+    ]);
+  });
+
+  test("a field with several allowed values lists them", () => {
+    const lines = jobSpecIssueLines({ ...job, partition: "nowhere-typed" }) ?? [];
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toStartWith("partition: must be one of ");
+    expect(lines[0]).not.toContain("nowhere-typed");
   });
 });
 

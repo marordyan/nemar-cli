@@ -119,7 +119,12 @@ async function postModern(
     "/mcp",
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Mcp-Method": method, ...extraHeaders },
+      headers: {
+        "Content-Type": "application/json",
+        "Mcp-Method": method,
+        "MCP-Protocol-Version": MODERN_META["io.modelcontextprotocol/protocolVersion"],
+        ...extraHeaders,
+      },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id,
@@ -513,6 +518,7 @@ describe("MCP sub-app: full protocol + tool surface (epic #1065 phase 2)", () =>
         headers: {
           "Content-Type": "application/json",
           "Mcp-Method": "server/discover",
+          "MCP-Protocol-Version": MODERN_META["io.modelcontextprotocol/protocolVersion"],
           Origin: "https://nemar.org",
         },
         body: JSON.stringify({

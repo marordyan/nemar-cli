@@ -168,6 +168,7 @@ const LOCAL_LABELS: Record<string, string> = {
   committed: "the committed tree",
   workingTree: "the working tree",
   noHistory: "a directory with no history",
+  partialCloneHistory: "a partial clone",
   supersededAbsent: "earlier recordings with no content here",
   server: "the server's own copy",
 };

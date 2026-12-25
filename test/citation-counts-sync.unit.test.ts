@@ -7,12 +7,13 @@
  * an on-* row), skip rows not in the catalog, and idempotency.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import {
   type CitationCountRow,
   syncCitationCounts,
 } from "../backend/src/services/citation-counts-sync";
+import { freshDb } from "../backend/test/helpers/d1";
 
 // Real-engine D1 shim with batch(): forwards to bun:sqlite.
 function realD1(db: Database): D1Database {
@@ -38,36 +39,19 @@ function realD1(db: Database): D1Database {
   } as unknown as D1Database;
 }
 
-// Minimal datasets schema with the citation columns as of migration 0073
-// (#1183): only the two addends are stored (the served num_citations total
-// is derived as their sum, see counts() below), and the sweep stamp lives
-// under sweep_stamps -> $.citations_updated_at rather than its own column.
-const SCHEMA = `
-CREATE TABLE datasets (
-  dataset_id TEXT NOT NULL UNIQUE,
-  source_id TEXT,
-  name TEXT NOT NULL,
-  num_dataset_citations INTEGER NOT NULL DEFAULT 0,
-  num_datapaper_citations INTEGER NOT NULL DEFAULT 0,
-  sweep_stamps TEXT CHECK (sweep_stamps IS NULL OR json_valid(sweep_stamps))
-);`;
-
 let db: Database;
 
 beforeEach(() => {
-  db = new Database(":memory:");
-  db.exec(SCHEMA);
+  db = freshDb();
   for (const [id, src] of [
     ["on005964", "ds005964"], // matches by dataset_id
     ["nm000207", null], // matches by dataset_id
     ["on007000", "ds007000"], // matched by source_id alias below
     ["ds999999", null], // legacy stored as ds-*, matches by dataset_id
   ] as const) {
-    db.query("INSERT INTO datasets (dataset_id, source_id, name) VALUES (?, ?, ?)").run(
-      id,
-      src,
-      `Dataset ${id}`,
-    );
+    db.query(
+      "INSERT INTO datasets (dataset_id, source_id, name, owner_user_id) VALUES (?, ?, ?, 1)",
+    ).run(id, src, `Dataset ${id}`);
   }
 });
 

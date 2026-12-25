@@ -1,5 +1,5 @@
 /**
- * Where downloaded Zarr copies live (ADR 0185): `--data-root` flag, then the
+ * Where downloaded Zarr copies live (ADR 0196): `--data-root` flag, then the
  * `NEMAR_ZARR_DATA_ROOT` environment variable, then the machine-wide
  * `zarrDataRoot` in config.json. A flag or the variable never writes config;
  * only `nemar zarr data-root <dir>` does.

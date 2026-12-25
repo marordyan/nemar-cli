@@ -7,7 +7,7 @@
  * applied, real routes (`/auth/logout`, the admin revoke and delete routes,
  * the self-service key routes) behind their real middleware, real sign-ins
  * through the real grant routes and exchanges. No mocks. The admin harness
- * (a target with no IAM user, no datasets, `RESEND_API_KEY` unset under
+ * (a target with no IAM user, no datasets, the EMAIL binding unset under
  * `ENVIRONMENT: "test"`) is the one `admin-credential-cascade.test.ts` uses,
  * so IAM, GitHub and email all no-op without a network call.
  *
@@ -61,7 +61,7 @@ function env(): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "",
+    EMAIL: undefined,
     APP_BASE_URL: APP,
     WEB_SESSION_COOKIE_DOMAIN: "",
   } as unknown as Bindings;

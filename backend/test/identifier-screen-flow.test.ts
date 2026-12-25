@@ -10,8 +10,8 @@
  * real auth middleware, the real routes (`/datasets`, `/admin`, `/webhooks`)
  * through Hono's `app.request()`. GitHub is a `Bun.serve()` stand-in for
  * api.github.com (NEMAR_GITHUB_API_URL) that answers the reads the request
- * route makes and records each dispatch; Resend is the shared real-boundary
- * capture (`helpers/resend.ts`), so the mail checked is the mail that would go.
+ * route makes and records each dispatch; The EMAIL binding is the shared real-boundary
+ * capture (`helpers/cloudflare-email.ts`), so the mail checked is the mail that would go.
  */
 
 import type { Database } from "bun:sqlite";
@@ -33,9 +33,9 @@ import {
 } from "../src/services/identifier-screen";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1, yieldingD1 } from "./helpers/d1";
 import { SCREENED_HEAD, cleanScreenReportBody, markScreen } from "./helpers/identifier-screen";
-import { type CapturedEmail, type ResendSendBody, asSend, withFakeResend } from "./helpers/resend";
 
 const SECRET = "screen-test-secret";
 const OWNER_KEY = "screen-owner-key-0123456789abcdef0123456789abcdef";
@@ -130,7 +130,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_screen_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...envOverrides,
   } as Bindings;
@@ -232,11 +232,8 @@ function row(id = DATASET): ScreenRow {
     .get(id) as ScreenRow;
 }
 
-function sendsTo(calls: CapturedEmail[], to: string): ResendSendBody[] {
-  return calls
-    .filter((c) => c.path === "/emails")
-    .map(asSend)
-    .filter((b) => b.to.includes(to));
+function sendsTo(calls: SentMail[], to: string): SentMail[] {
+  return calls.filter((b) => b.to === to);
 }
 
 /** Put a request's screen back to pending under a nonce the test chooses, and sign for it. */
@@ -256,7 +253,7 @@ async function armPending(requestId: number, datasetId: string, nonce: string): 
 
 describe("a dispatched screen holds the admin email until its report lands", () => {
   test("dispatch, no mail, then one mail stating the result; a replay is refused", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
       const body = (await res.json()) as { identifier_screen: { state: string; headline: string } };
@@ -313,7 +310,7 @@ describe("a dispatched screen holds the admin email until its report lands", () 
   test("an anonymous release's mail, sent when the screen lands, still says it is anonymous", async () => {
     // The mail waits for the screen, so the flag is read back off the request
     // row rather than from the request that asked for it.
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await app.request(
         `/datasets/${DATASET}/publish/request`,
         {
@@ -338,7 +335,7 @@ describe("a dispatched screen holds the admin email until its report lands", () 
       { datasetId: DATASET, requestId: r0.id, nonce: "anon-nonce" },
       SECRET,
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await postCallback(
         { dataset_id: DATASET, request_id: r0.id, report: cleanScreenReportBody(DATASET) },
         token,
@@ -352,7 +349,7 @@ describe("a dispatched screen holds the admin email until its report lands", () 
   });
 
   test("a finding is mailed with its kind and count in the subject's verdict", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const report = cleanScreenReportBody(DATASET, SCREENED_HEAD, "review");
@@ -377,7 +374,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   ] as const) {
     test(`dispatch impossible (${label}): error, dispatch-unconfigured, mailed at once`, async () => {
       envOverrides = override as Partial<Bindings>;
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         // Without a credential the CI readiness check cannot run and blocks
         // first (a recorded request, answered 503 because nothing promises it
         // continues); the screen cases that reach the dispatch are the other
@@ -406,7 +403,7 @@ describe("every way of not getting a report still mails the admins, and says so"
 
   test("dispatch impossible (no repository): error, dispatch-unconfigured, mailed at once", async () => {
     db.run("UPDATE datasets SET github_repo = NULL WHERE dataset_id = ?", [DATASET]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
       expect(row().identifier_screen_status).toBe("error");
@@ -419,7 +416,7 @@ describe("every way of not getting a report still mails the admins, and says so"
 
   test("dispatch refused by GitHub: error, dispatch-failed, mailed at once", async () => {
     dispatchStatus = 422;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
       const r = row();
@@ -433,7 +430,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   });
 
   test("the workflow reports an error: stored, never clear, mailed", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       await postCallback(
@@ -452,7 +449,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   });
 
   test("a report outside the contract is stored as workflow-failed and mailed", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const res = await postCallback(
@@ -473,7 +470,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   });
 
   test("a scan of a different dataset is stored as workflow-failed, never as that scan", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await requestPublication();
       const r0 = row();
       await postCallback(
@@ -486,7 +483,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   });
 
   test("the workflow never reports: the watchdog marks it unreported and mails it; a late report still lands", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       // Inside the deadline: the watchdog leaves it alone.
@@ -545,7 +542,7 @@ describe("every way of not getting a report still mails the admins, and says so"
   });
 
   test("a pending row with no dispatch time is overdue, not stuck forever", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await requestPublication();
       db.run(
         "UPDATE publication_requests SET identifier_screen_dispatched_at = NULL WHERE dataset_id = ?",
@@ -563,8 +560,8 @@ describe("the email is sent at most once per result, and never lost", () => {
     await requestPublication();
     const r0 = row();
     const token = dispatches[0].client_payload.callback_token;
-    // Resend refuses every send: the claim is released.
-    await withFakeResend(
+    // The binding refuses every send: the claim is released.
+    await withMailCapture(
       async () => {
         const res = await postCallback(
           { dataset_id: DATASET, request_id: r0.id, report: cleanScreenReportBody(DATASET) },
@@ -572,13 +569,13 @@ describe("the email is sent at most once per result, and never lost", () => {
         );
         expect(res.status).toBe(200);
       },
-      { status: 500 },
+      { code: "E_INTERNAL_SERVER_ERROR" },
     );
     expect(row().identifier_screen_status).toBe("clean");
     expect(row().identifier_screen_emailed_at).toBeNull();
     expect(row().identifier_screen_mail_claimed_at).toBeNull();
 
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // Too fresh: the path that stored it gets its chance first.
       let result = await sweepIdentifierScreens(env());
       expect(result.emailed).toBe(0);
@@ -604,7 +601,7 @@ describe("the email is sent at most once per result, and never lost", () => {
               identifier_screen_report = ?, identifier_screen_nonce = NULL WHERE id = ?`,
       [JSON.stringify(cleanScreenReportBody(DATASET)), r0.id],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // Statements interleave as on real D1: the claim must be atomic.
       const racing = { ...env(), DB: yieldingD1(realD1(db)) } as Bindings;
       const outcomes = await Promise.all([
@@ -619,7 +616,7 @@ describe("the email is sent at most once per result, and never lost", () => {
   });
 
   test("a report racing the watchdog is still stored, and mailed after the DID NOT REPORT mail", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const token = dispatches[0].client_payload.callback_token;
@@ -659,7 +656,7 @@ describe("the email is sent at most once per result, and never lost", () => {
   });
 
   test("two copies of one callback store once and mail once", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const token = dispatches[0].client_payload.callback_token;
@@ -691,7 +688,7 @@ describe("the email is sent at most once per result, and never lost", () => {
         WHERE id = ?`,
       [JSON.stringify(cleanScreenReportBody(DATASET)), r0.id],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // A live lease: nobody else sends.
       expect(await notifyAdminsOfScreen(env(), r0.id)).toBe("not-claimed");
       expect((await sweepIdentifierScreens(env())).emailed).toBe(0);
@@ -733,7 +730,7 @@ describe("the email is sent at most once per result, and never lost", () => {
               identifier_screen_report = ?, identifier_screen_nonce = NULL WHERE id = ?`,
       [JSON.stringify(cleanScreenReportBody(DATASET)), r0.id],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), r0.id)).toBe("sent");
       expect(sendsTo(calls, ADMIN_EMAIL)).toHaveLength(1);
       expect(sendsTo(calls, SECOND)).toHaveLength(0);
@@ -753,7 +750,7 @@ describe("the email is sent at most once per result, and never lost", () => {
         }
       }),
     } as Bindings;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await requestPublication(DATASET, failing);
       expect(res.status).toBe(200);
       expect(dispatches).toHaveLength(0);
@@ -768,7 +765,7 @@ describe("the email is sent at most once per result, and never lost", () => {
     await requestPublication();
     const r0 = row();
     expect(r0.identifier_screen_status).toBe("pending");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       // The race this is for: a re-run replaces a stored result while its mail is on the way.
       expect(await notifyAdminsOfScreen(env(), r0.id)).toBe("not-claimed");
       expect(calls).toHaveLength(0);
@@ -784,7 +781,7 @@ describe("the email is sent at most once per result, and never lost", () => {
               identifier_screen_report = ? WHERE id = ?`,
       [JSON.stringify(cleanScreenReportBody(DATASET)), r0.id],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect(await notifyAdminsOfScreen(env(), r0.id)).toBe("not-claimed");
       expect(calls).toHaveLength(0);
     });
@@ -912,7 +909,7 @@ describe("no value reaches D1, a mail, a log line or a response except through t
       (...args: unknown[]) =>
         sink.push(args.map((a) => (a instanceof Error ? a.message : String(a))).join(" "));
     const responses: string[] = [];
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       console.log = capture(logged);
@@ -1040,7 +1037,7 @@ describe("no value reaches D1, a mail, a log line or a response except through t
 
 describe("status surfaces show describeScreen's words and nothing stored", () => {
   test("the owner's status view and the admin list carry the headline, never the nonce or report", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await requestPublication();
       const nonce = row().identifier_screen_nonce as string;
 
@@ -1143,7 +1140,7 @@ function reportWith(status: string, kinds: Record<string, number>, flagged = 0) 
 
 describe("acquisition dates are warned about, in every place the screen's counts are shown (ADR 0090)", () => {
   test("dates only: the admin mail, the owner's status and the admin list carry the warning; nothing else changes", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const cb = await postCallback(
@@ -1203,7 +1200,7 @@ describe("acquisition dates are warned about, in every place the screen's counts
   });
 
   test("a resend carries the stored warning to the admins again", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       await postCallback(
@@ -1231,7 +1228,7 @@ describe("acquisition dates are warned about, in every place the screen's counts
   });
 
   test("a direct identifier beside dates: the depositor's blocked-request mail carries the warning too", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       await postCallback(
@@ -1260,7 +1257,7 @@ describe("acquisition dates are warned about, in every place the screen's counts
   });
 
   test("a screen with no date finding warns nobody, and says nothing about dates", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       await postCallback(
@@ -1327,7 +1324,7 @@ describe("acquisition dates are warned about, in every place the screen's counts
   });
 
   test("a hostile count never reaches the warning: the report is refused, and no date is mailed", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const report = reportWith("dates-only", {});
@@ -1349,7 +1346,7 @@ describe("acquisition dates are warned about, in every place the screen's counts
 
 describe("resend", () => {
   test("is refused while the screen runs, and carries the stored result after", async () => {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const resend = () =>
@@ -1384,7 +1381,7 @@ describe("resend", () => {
        VALUES (?, ?, 'requested', datetime('now', '-3 hours'), datetime('now', '-3 hours'))`,
       [DATASET, ownerId],
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await app.request(
         `/datasets/${DATASET}/publish/resend`,
         { method: "POST", headers: { Authorization: `Bearer ${OWNER_KEY}` } },
@@ -1409,7 +1406,7 @@ describe("re-requesting a blocked request resets the screen", () => {
                datetime('now'), ?, 'looked at it already', datetime('now'), 'old-nonce')`,
       [DATASET, ownerId, JSON.stringify(cleanScreenReportBody(DATASET)), ownerId],
     );
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
     });
@@ -1468,7 +1465,7 @@ type RequestBody = {
 
 describe("an accepted request answers with the neutral notice (ADR 0090, what an accepted request is told)", () => {
   test("a new request: the notice, for this dataset, beside a screen that is still running", async () => {
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
       const body = (await res.json()) as RequestBody;
@@ -1483,7 +1480,7 @@ describe("an accepted request answers with the neutral notice (ADR 0090, what an
   test("it does not depend on the screen: one that could not start and an exempt sandbox get the same words", async () => {
     // The screen runs after the request. Whatever state it is in when the
     // answer is written, the requester is told the same thing.
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       dispatchStatus = 500;
       const failed = (await (await requestPublication()).json()) as RequestBody;
       expect(failed.identifier_screen?.state).toBe("error");
@@ -1507,7 +1504,7 @@ describe("an accepted request answers with the neutral notice (ADR 0090, what an
       [DATASET, ownerId],
     );
     markScreen(db, row().id, DATASET, { status: "dates-only", findings: { "edf-startdate": 3 } });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       const res = await requestPublication();
       expect(res.status).toBe(200);
       const body = (await res.json()) as RequestBody;
@@ -1547,7 +1544,7 @@ describe("a request refused up front keeps its own text and carries no notice", 
 
   test("a dataset that does not exist, a requester who does not own it, a malformed flag", async () => {
     await seedUser("screenstranger", "member", "stranger@example.org", STRANGER_KEY);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await refused(await requestPublication("nm000999"), 404, { error: "Dataset not found" });
       const notOwner = await app.request(
         `/datasets/${DATASET}/publish/request`,
@@ -1624,7 +1621,7 @@ describe("what the screen exempts", () => {
 describe("dev and staging safety", () => {
   test("outside production a result mails nobody unless admin mail is opted in", async () => {
     envOverrides = { ENVIRONMENT: "staging" } as Partial<Bindings>;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       await requestPublication();
       const r0 = row();
       const res = await postCallback(
@@ -1652,7 +1649,7 @@ describe("dev and staging safety", () => {
       expect(row().identifier_screen_status).toBe("pending");
     }
     // The control: in production the same row IS swept.
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await sweepIdentifierScreens(env())).timedOut).toBe(1);
     });
   });
@@ -1665,7 +1662,7 @@ describe("dev and staging safety", () => {
       DEV_ADMIN_NOTIFICATIONS: "1",
       DEV_EMAIL_ALLOWLIST: ADMIN_EMAIL,
     } as Partial<Bindings>;
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await requestPublication(XX);
       expect(res.status).toBe(200);
       expect(dispatches).toHaveLength(0);

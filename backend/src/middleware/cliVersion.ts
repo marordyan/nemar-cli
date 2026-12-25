@@ -48,15 +48,26 @@ export const cliVersionGuard = async (
   c: Context<{ Bindings: Bindings; Variables: Variables }>,
   next: Next,
 ) => {
+  const refusal = refuseOldCli(c, MIN_CLI_VERSION);
+  if (refusal) return refusal;
+  await next();
+};
+
+/**
+ * The refusal of a client older than `minimum`, or null when it may go on. For a route whose minimum
+ * depends on what it is asked for, which a middleware cannot know; {@link cliVersionGuard} is this at
+ * the global minimum.
+ */
+export function refuseOldCli(
+  c: Context<{ Bindings: Bindings; Variables: Variables }>,
+  minimum: string,
+): Response | null {
   // Web-session (cookie) requests come from the dashboard's upload flow.
   // The browser fetches current site code on every page load, so it can
   // never be version-stale the way an installed CLI binary can, and it
   // sends no X-CLI-Version header. Only bearer-token (CLI) clients are
   // subject to the minimum-version gate.
-  if (c.get("authMethod") === "cookie") {
-    await next();
-    return;
-  }
+  if (c.get("authMethod") === "cookie") return null;
 
   const cliVersion = c.req.header("X-CLI-Version");
 
@@ -64,21 +75,21 @@ export const cliVersionGuard = async (
     return c.json(
       {
         error: "CLI version too old",
-        message: `This operation requires NEMAR CLI v${MIN_CLI_VERSION} or newer. Run: ${UPDATE_COMMAND}`,
-        minimum_version: MIN_CLI_VERSION,
+        message: `This operation requires NEMAR CLI v${minimum} or newer. Run: ${UPDATE_COMMAND}`,
+        minimum_version: minimum,
       },
       426,
     );
   }
 
-  const result = isVersionBelow(cliVersion, MIN_CLI_VERSION);
+  const result = isVersionBelow(cliVersion, minimum);
 
   if (result === null) {
     return c.json(
       {
         error: "Invalid CLI version",
         message: `Could not parse CLI version "${cliVersion}". Run: ${UPDATE_COMMAND}`,
-        minimum_version: MIN_CLI_VERSION,
+        minimum_version: minimum,
         current_version: cliVersion,
       },
       400,
@@ -89,13 +100,13 @@ export const cliVersionGuard = async (
     return c.json(
       {
         error: "CLI version too old",
-        message: `Your CLI version (${cliVersion}) is below the minimum required (${MIN_CLI_VERSION}). Run: ${UPDATE_COMMAND}`,
-        minimum_version: MIN_CLI_VERSION,
+        message: `Your CLI version (${cliVersion}) is below the minimum required (${minimum}). Run: ${UPDATE_COMMAND}`,
+        minimum_version: minimum,
         current_version: cliVersion,
       },
       426,
     );
   }
 
-  await next();
-};
+  return null;
+}

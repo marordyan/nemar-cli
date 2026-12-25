@@ -17,7 +17,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import type { Server } from "bun";
 import { CURSOR_RE, runUpstreamBackfill } from "../src/services/upstream-backfill";
 import type { Bindings } from "../src/types/bindings";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
 
 /** The raw content host: `/nemarDatasets/<repo>/<ref>/dataset_description.json`, and a log. */
@@ -49,7 +49,6 @@ beforeEach(async () => {
   files.clear();
   log.length = 0;
   d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
 }, MINIFLARE_RESET_BUDGET_MS);
 
 const env = () =>

@@ -5,7 +5,8 @@
  *
  * The expected figures are worked by hand from nemar-process's rule (`nemar_floor/parallel.py`):
  * `R = ceil(1.25 * (256 + 88 * channels * samples / 2^20))`, `M = 256 + W * R`, `W = min(8, cores * 100 // 31,
- * recordings)`, then rounded up to 512 and held between 2048 and 16384.
+ * recordings)`. The estimate for parallel work stops at 16384. One recording can lift the budget, which is
+ * rounded up to 512, at least 2048, and limited by the biggest live CPU registration.
  *
  * CI TIER: unit-pure.
  */
@@ -24,12 +25,13 @@ import {
 } from "../src/services/compute-floor-memory";
 
 const REGISTRY = 16384;
+const LIVE_MAX = 98304;
 const sizes = (n: number, channels: number, samples: number): FloorStoreSize[] =>
   Array.from({ length: n }, () => ({ channels, samples }));
 
 /** An hour of 64 channels at 250 Hz. */
 const HOUR_64 = { channels: 64, samples: 900_000 };
-/** A boundary case beyond the current Zarr read bound. */
+/** A recording whose width-one estimate exceeds 16 GiB. */
 const HUGE = { channels: 200, samples: 1_000_000 };
 
 describe("one worker's peak, as nemar-process computes it", () => {
@@ -40,24 +42,24 @@ describe("one worker's peak, as nemar-process computes it", () => {
     expect(floorWorkerMib(64 * 75_000)).toBe(824);
   });
 
-  test("the ceiling holds one worker at the documented Zarr input bound", () => {
-    const largestReadable = 89_478_485;
+  test("the documented maximum recording for a 16 GiB grant fits one worker", () => {
+    const largestReadable = 150_689_903;
     const one = FLOOR_PARENT_MIB + floorWorkerMib(largestReadable);
-    expect(one).toBe(9963);
-    expect(one).toBeLessThanOrEqual(FLOOR_MEMORY_MAX_MB);
-    // That store alone: 9,963 rounded up to 10,240, granted as it is.
-    expect(floorMemoryMb([{ channels: 1, samples: largestReadable }], 4, REGISTRY)).toEqual({
+    expect(one).toBe(FLOOR_MEMORY_MAX_MB);
+    expect(
+      floorMemoryMb([{ channels: 1, samples: largestReadable }], 4, REGISTRY, LIVE_MAX),
+    ).toEqual({
       basis: "sized",
-      memoryMb: 10240,
+      memoryMb: 16384,
       width: 1,
-      workerMib: 9707,
+      workerMib: 16128,
     });
   });
 });
 
 describe("the grant at its boundaries (MUTATION: each named line of floorMemoryMb)", () => {
   test("a small dataset gets the floor: one recording of 32 channels by 75,000 samples needs 828 MiB by the rule, granted 2048 (MUTATION: drop the floor)", () => {
-    expect(floorMemoryMb(sizes(1, 32, 75_000), 4, REGISTRY)).toEqual({
+    expect(floorMemoryMb(sizes(1, 32, 75_000), 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "sized",
       memoryMb: FLOOR_MEMORY_MIN_MB,
       width: 1,
@@ -67,7 +69,7 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
   });
 
   test("the width is the recording count when that is the least bound: three recordings at 824 MiB are 2728, rounded up to 3072 (MUTATION: drop the count from the width)", () => {
-    expect(floorMemoryMb(sizes(3, 64, 75_000), 4, REGISTRY)).toEqual({
+    expect(floorMemoryMb(sizes(3, 64, 75_000), 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "sized",
       memoryMb: 3072,
       width: 3,
@@ -76,7 +78,7 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
   });
 
   test("the width is at most 8, the job's read budget: twenty recordings at 824 MiB are 256 + 8 * 824 = 6848, rounded up to 7168 (MUTATION: drop the 8)", () => {
-    expect(floorMemoryMb(sizes(20, 64, 75_000), 4, REGISTRY)).toEqual({
+    expect(floorMemoryMb(sizes(20, 64, 75_000), 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "sized",
       memoryMb: 7168,
       width: 8,
@@ -85,11 +87,11 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
   });
 
   test("the width is what the cores keep busy, cores * 100 // 31: 1 core is 3 wide, 2 cores 6 (MUTATION: drop the cores bound)", () => {
-    expect(floorMemoryMb(sizes(20, 64, 75_000), 1, REGISTRY)).toMatchObject({
+    expect(floorMemoryMb(sizes(20, 64, 75_000), 1, REGISTRY, LIVE_MAX)).toMatchObject({
       width: 3,
       memoryMb: 3072,
     });
-    expect(floorMemoryMb(sizes(20, 64, 75_000), 2, REGISTRY)).toMatchObject({
+    expect(floorMemoryMb(sizes(20, 64, 75_000), 2, REGISTRY, LIVE_MAX)).toMatchObject({
       width: 6,
       // 256 + 6 * 824 = 5200, rounded up to 5632
       memoryMb: 5632,
@@ -103,12 +105,19 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
       { channels: 8, samples: 1000 },
     ];
     // 256 + 3 * 6363 = 19345: over the ceiling.
-    expect(floorMemoryMb(mixed, 4, REGISTRY)).toMatchObject({ workerMib: 6363, width: 3 });
-    expect(floorMemoryMb([...mixed].reverse(), 4, REGISTRY)).toMatchObject({ workerMib: 6363 });
+    expect(floorMemoryMb(mixed, 4, REGISTRY, LIVE_MAX)).toMatchObject({
+      workerMib: 6363,
+      width: 3,
+    });
+    expect(floorMemoryMb([...mixed].reverse(), 4, REGISTRY, LIVE_MAX)).toMatchObject({
+      workerMib: 6363,
+    });
   });
 
   test("long recordings are held at the ceiling, and the job fits its own width under it: twenty hours of 64 channels need 51,160 MiB, granted 16384 (MUTATION: drop the ceiling)", () => {
-    expect(floorMemoryMb(sizes(20, HOUR_64.channels, HOUR_64.samples), 4, REGISTRY)).toEqual({
+    expect(
+      floorMemoryMb(sizes(20, HOUR_64.channels, HOUR_64.samples), 4, REGISTRY, LIVE_MAX),
+    ).toEqual({
       basis: "sized",
       memoryMb: FLOOR_MEMORY_MAX_MB,
       width: 8,
@@ -118,20 +127,20 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
     expect(Math.floor((FLOOR_MEMORY_MAX_MB - FLOOR_PARENT_MIB) / 6363)).toBe(2);
   });
 
-  test("one store above the input's bound drives the grant to the ceiling (MUTATION: drop oversized stores)", () => {
-    expect(floorMemoryMb([HUGE], 4, REGISTRY)).toEqual({
+  test("one large store raises the grant above the parallel budget (MUTATION: drop oversized stores)", () => {
+    expect(floorMemoryMb([HUGE], 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "sized",
-      memoryMb: 16384,
+      memoryMb: 22016,
       width: 1,
       workerMib: 21301,
     });
   });
 
-  test("a huge store among small ones drives the grant to the ceiling and counts toward width (MUTATION: drop oversized stores)", () => {
+  test("a large store among small ones raises the grant only to its width-one need (MUTATION: drop oversized stores)", () => {
     const small = { channels: 64, samples: 75_000 };
-    expect(floorMemoryMb([small, HUGE, small], 4, REGISTRY)).toEqual({
+    expect(floorMemoryMb([small, HUGE, small], 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "sized",
-      memoryMb: 16384,
+      memoryMb: 22016,
       width: 3,
       workerMib: 21301,
     });
@@ -140,12 +149,80 @@ describe("the grant at its boundaries (MUTATION: each named line of floorMemoryM
 
 describe("the fallback to the registry's figure (MUTATION: size from the stores that are known)", () => {
   test("a store whose size the index does not state gives the registry's figure, as does no list of stores or an empty one", () => {
-    expect(floorMemoryMb([...sizes(3, 64, 75_000), null], 4, REGISTRY)).toEqual({
+    expect(floorMemoryMb([...sizes(3, 64, 75_000), null], 4, REGISTRY, LIVE_MAX)).toEqual({
       basis: "registry",
       memoryMb: REGISTRY,
     });
-    expect(floorMemoryMb(null, 4, REGISTRY)).toEqual({ basis: "registry", memoryMb: REGISTRY });
-    expect(floorMemoryMb([], 4, REGISTRY)).toEqual({ basis: "registry", memoryMb: REGISTRY });
+    expect(floorMemoryMb(null, 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "registry",
+      memoryMb: REGISTRY,
+    });
+    expect(floorMemoryMb([], 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "registry",
+      memoryMb: REGISTRY,
+    });
+  });
+});
+
+describe("the rounded width-one need and the live runner limit", () => {
+  test("one 514,438,750 channel-sample store is granted 54,784 MiB (MUTATION: cap the grant at 16 GiB)", () => {
+    expect(floorMemoryMb(sizes(1, 49, 10_498_750), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "sized",
+      memoryMb: 54784,
+      width: 1,
+      workerMib: 54287,
+    });
+  });
+
+  test("parallelism still stops at 16 GiB even when the largest runner has more memory", () => {
+    expect(floorMemoryMb(sizes(1, 128, 779_250), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "sized",
+      memoryMb: 11264,
+      width: 1,
+      workerMib: 10784,
+    });
+    expect(floorMemoryMb(sizes(3, 128, 779_250), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "sized",
+      memoryMb: 16384,
+      width: 3,
+      workerMib: 10784,
+    });
+    expect(floorMemoryMb(sizes(8, 60, 1_000_000), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "sized",
+      memoryMb: 16384,
+      width: 8,
+      workerMib: 6615,
+    });
+    expect(floorMemoryMb(sizes(8, 64, 100_000), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "sized",
+      memoryMb: 8192,
+      width: 8,
+      workerMib: 992,
+    });
+  });
+
+  test("parallel work fits a smaller runner if it can hold the rounded width-one need", () => {
+    expect(floorMemoryMb(sizes(8, 60, 1_000_000), 4, REGISTRY, 12_000)).toEqual({
+      basis: "sized",
+      memoryMb: 12_000,
+      width: 8,
+      workerMib: 6615,
+    });
+  });
+
+  test("a recording that exceeds the live limit reports the rounded width-one need (MUTATION: drop the refusal)", () => {
+    expect(floorMemoryMb(sizes(1, 46, 21_595_500), 4, REGISTRY, LIVE_MAX)).toEqual({
+      basis: "needs_runner",
+      memoryMb: 104960,
+      width: 1,
+      workerMib: 104532,
+    });
+    expect(floorMemoryMb(sizes(1, 49, 10_498_750), 4, REGISTRY, 16384)).toEqual({
+      basis: "needs_runner",
+      memoryMb: 54784,
+      width: 1,
+      workerMib: 54287,
+    });
   });
 });
 

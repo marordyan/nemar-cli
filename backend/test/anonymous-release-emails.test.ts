@@ -13,9 +13,7 @@
  *     venue: the single most likely thing they do with that line is paste it
  *     into a blinded manuscript, where it is a dead link for every reviewer.
  *
- * Real engine: the real `services/email.ts` builds real HTML and issues a real
- * `fetch`; only the destination moves (`helpers/resend.ts` redirects
- * api.resend.com to a local server). Every assertion has its non-anonymous
+ * The real services/email.ts builds HTML and uses the recording EMAIL binding. Every assertion has its non-anonymous
  * control, and the controls carry the NEGATIVES -- "does not contain
  * doi.org" is the one that would have caught the original bug, and a test
  * that only checked the anonymous branch's new sentences would not have.
@@ -28,28 +26,30 @@ import { datasetRoutes } from "../src/routes/datasets";
 import { sendPublicationApprovedEmail, sendPublicationRequestEmail } from "../src/services/email";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const ADMIN_EMAIL = "anonadmin@nemar.test";
 const OWNER_EMAIL = "anonowner@nemar.test";
 const DOI = "10.82901/FK2-reserved";
 
-const RESEND_KEY = "fake-resend-key";
 const FROM = "NEMAR <noreply@nemar.org>";
 
 describe("the admin notification names the run it is approving", () => {
   test("an anonymous release says so in the subject and explains the consequence", async () => {
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       await sendPublicationRequestEmail(
         [ADMIN_EMAIL],
         "nm000901",
         "depositor",
-        RESEND_KEY,
         FROM,
         undefined,
         true,
-        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test" } as unknown as Bindings,
+        {
+          ENVIRONMENT: "test",
+          DEV_EMAIL_ALLOWLIST: "@nemar.test",
+          EMAIL: CAPTURE_EMAIL,
+        } as unknown as Bindings,
         { anonymous: true },
       );
       return sendsTo(calls, ADMIN_EMAIL);
@@ -63,16 +63,19 @@ describe("the admin notification names the run it is approving", () => {
   test("an ordinary request reads exactly as it always did", async () => {
     // The control. Without it, a template that shouted "anonymous" at every
     // admin for every request would satisfy the assertions above.
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       await sendPublicationRequestEmail(
         [ADMIN_EMAIL],
         "nm000902",
         "depositor",
-        RESEND_KEY,
         FROM,
         undefined,
         true,
-        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test" } as unknown as Bindings,
+        {
+          ENVIRONMENT: "test",
+          DEV_EMAIL_ALLOWLIST: "@nemar.test",
+          EMAIL: CAPTURE_EMAIL,
+        } as unknown as Bindings,
         { anonymous: false },
       );
       return sendsTo(calls, ADMIN_EMAIL);
@@ -84,16 +87,19 @@ describe("the admin notification names the run it is approving", () => {
 
   test("an omitted option is treated as an ordinary request, never as anonymous", async () => {
     // Every caller that predates #1408 passes no options object at all.
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       await sendPublicationRequestEmail(
         [ADMIN_EMAIL],
         "nm000903",
         "depositor",
-        RESEND_KEY,
         FROM,
         undefined,
         true,
-        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test" } as unknown as Bindings,
+        {
+          ENVIRONMENT: "test",
+          DEV_EMAIL_ALLOWLIST: "@nemar.test",
+          EMAIL: CAPTURE_EMAIL,
+        } as unknown as Bindings,
       );
       return sendsTo(calls, ADMIN_EMAIL);
     });
@@ -103,17 +109,20 @@ describe("the admin notification names the run it is approving", () => {
 
 describe("the approval mail never offers a reserved DOI as citable", () => {
   async function approved(anonymous: boolean | undefined): Promise<string> {
-    const sent = await withFakeResend(async (calls) => {
+    const sent = await withMailCapture(async (calls) => {
       await sendPublicationApprovedEmail(
         OWNER_EMAIL,
         "depositor",
         "nm000904",
         DOI,
-        RESEND_KEY,
         FROM,
         undefined,
         true,
-        { ENVIRONMENT: "test", DEV_EMAIL_ALLOWLIST: "@nemar.test" } as unknown as Bindings,
+        {
+          ENVIRONMENT: "test",
+          DEV_EMAIL_ALLOWLIST: "@nemar.test",
+          EMAIL: CAPTURE_EMAIL,
+        } as unknown as Bindings,
         anonymous === undefined ? undefined : { anonymous },
       );
       return sendsTo(calls, OWNER_EMAIL);
@@ -192,7 +201,7 @@ describe("the resend reminder says the same thing the first mail said", () => {
       // opt-in for a deliberate test of admin notification content.
       DEV_ADMIN_NOTIFICATIONS: "1",
       DEV_EMAIL_ALLOWLIST: "@nemar.test",
-      RESEND_API_KEY: RESEND_KEY,
+      EMAIL: CAPTURE_EMAIL,
       FROM_EMAIL: FROM,
       API_BASE_URL: "https://api.test",
     } as unknown as Bindings;
@@ -201,7 +210,7 @@ describe("the resend reminder says the same thing the first mail said", () => {
   async function resend(db: Database): Promise<string[]> {
     const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
     app.route("/datasets", datasetRoutes);
-    return withFakeResend(async (calls) => {
+    return withMailCapture(async (calls) => {
       const res = await app.request(
         "/datasets/nm000905/publish/resend",
         { method: "POST", headers: { Authorization: `Bearer ${OWNER_KEY}` } },

@@ -48,8 +48,9 @@
  *
  * ## Bounds, and why the window rotates
  *
- * `verifyDatasetVersionS3` does one fully-paginated `listObjectSizes` walk per
- * dataset, i.e. O(pages) Worker subrequests. The existing `data-integrity-sweep`
+ * `verifyDatasetVersionS3` does one fully-paginated listing walk per
+ * dataset, i.e. O(pages) Worker subrequests, and reads the version manifest
+ * under the scheduled cap (`SCHEDULED_VERSION_READ`, #3300). The existing `data-integrity-sweep`
  * bounds itself to 15 per request (max 30) for exactly that reason and this uses
  * the same numbers.
  *
@@ -81,7 +82,12 @@ import {
   setIssueLabels,
 } from "./github.js";
 import { classifyImportFailure } from "./import-failure-cause.js";
-import { type DatasetVersionIntegrityResult, verifyDatasetVersionS3 } from "./import-integrity.js";
+import {
+  type DatasetVersionIntegrityResult,
+  ManifestTooLargeError,
+  SCHEDULED_VERSION_READ,
+  verifyImportJobS3,
+} from "./import-integrity.js";
 import {
   IMPORT_ROLLUP_ISSUE_LABEL,
   type ImportIssueAction,
@@ -258,7 +264,13 @@ export interface ImportIssueSweepDeps {
   close?: typeof closeIssue;
   setLabels?: typeof setIssueLabels;
   comment?: typeof addIssueComment;
-  verify?: (env: Bindings, datasetId: string) => Promise<DatasetVersionIntegrityResult>;
+  /** Called with SCHEDULED_VERSION_READ, which a stand-in passes on to the real read. */
+  verify?: (
+    env: Bindings,
+    datasetId: string,
+    version?: string,
+    limits?: typeof SCHEDULED_VERSION_READ,
+  ) => Promise<DatasetVersionIntegrityResult>;
   token?: (env: Bindings) => Promise<string>;
 }
 
@@ -310,7 +322,7 @@ export async function runImportIssueSweep(
   const close = deps.close ?? closeIssue;
   const setLabels = deps.setLabels ?? setIssueLabels;
   const comment = deps.comment ?? addIssueComment;
-  const verify = deps.verify ?? verifyDatasetVersionS3;
+  const verify = deps.verify ?? verifyImportJobS3;
   const token = deps.token ?? getDatasetsToken;
 
   const apply = opts.apply === true;
@@ -586,7 +598,18 @@ async function planOneIssue(
     return { ...base, kind: "keep", reason: "no import_jobs row for this dataset" };
   }
 
-  const integrity = await verify(env, datasetId);
+  // Capped like every scheduled manifest read (#3300). A manifest over the cap is unknown, never
+  // complete or incomplete: the issue is kept, and the plan says `manifest_too_large` with the
+  // byte size. Nothing is stamped, so nothing can hold a queue here: the window rotates by day.
+  let integrity: DatasetVersionIntegrityResult;
+  try {
+    integrity = await verify(env, datasetId, undefined, SCHEDULED_VERSION_READ);
+  } catch (err) {
+    if (err instanceof ManifestTooLargeError) {
+      return { ...base, kind: "keep", reason: err.message };
+    }
+    throw err;
+  }
   const classified = classifyImportFailure({ stage: job.stage, lastError: job.last_error });
   const verifyState: IssueVerifyState = {
     complete: integrity.complete,

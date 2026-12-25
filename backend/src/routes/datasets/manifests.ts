@@ -12,6 +12,7 @@ import { authMiddleware, optionalAuthMiddleware } from "../../middleware/auth";
 import { getFileContent } from "../../services/github";
 import { getDatasetsToken } from "../../services/github-auth";
 import { getManifest, listManifests, s3OptionsFromEnv } from "../../services/s3";
+import { storageRootOf } from "../../services/storage-root.js";
 import { hasRole } from "../../types/bindings";
 import { manifestUnavailable } from "../data";
 import { extractRepoName } from "./shared";
@@ -26,13 +27,20 @@ export function registerManifestRoutes(datasetRoutes: DatasetsRouter): void {
    * GET /datasets/:id/manifest - List available version manifests
    */
   datasetRoutes.get("/:id/manifest", optionalAuthMiddleware, async (c) => {
-    const datasetId = c.req.param("id");
+    const datasetId = c.req.param("id") as string;
     const db = c.env.DB;
 
     const dataset = await db
-      .prepare("SELECT dataset_id, visibility, owner_user_id FROM datasets WHERE dataset_id = ?")
+      .prepare(
+        "SELECT dataset_id, storage_location, visibility, owner_user_id FROM datasets WHERE dataset_id = ?",
+      )
       .bind(datasetId)
-      .first<{ dataset_id: string; visibility: string; owner_user_id: number }>();
+      .first<{
+        dataset_id: string;
+        storage_location: string;
+        visibility: string;
+        owner_user_id: number;
+      }>();
 
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
@@ -54,7 +62,7 @@ export function registerManifestRoutes(datasetRoutes: DatasetsRouter): void {
       secretAccessKey: c.env.AWS_SECRET_ACCESS_KEY,
     };
 
-    const versions = await listManifests(s3Options, datasetId);
+    const versions = await listManifests(s3Options, storageRootOf(dataset));
 
     return c.json({
       dataset_id: datasetId,
@@ -66,14 +74,21 @@ export function registerManifestRoutes(datasetRoutes: DatasetsRouter): void {
    * GET /datasets/:id/manifest/:version - Get a specific version manifest
    */
   datasetRoutes.get("/:id/manifest/:version", optionalAuthMiddleware, async (c) => {
-    const datasetId = c.req.param("id");
-    const version = c.req.param("version");
+    const datasetId = c.req.param("id") as string;
+    const version = c.req.param("version") as string;
     const db = c.env.DB;
 
     const dataset = await db
-      .prepare("SELECT dataset_id, visibility, owner_user_id FROM datasets WHERE dataset_id = ?")
+      .prepare(
+        "SELECT dataset_id, storage_location, visibility, owner_user_id FROM datasets WHERE dataset_id = ?",
+      )
       .bind(datasetId)
-      .first<{ dataset_id: string; visibility: string; owner_user_id: number }>();
+      .first<{
+        dataset_id: string;
+        storage_location: string;
+        visibility: string;
+        owner_user_id: number;
+      }>();
 
     if (!dataset) {
       return c.json({ error: "Dataset not found" }, 404);
@@ -90,7 +105,7 @@ export function registerManifestRoutes(datasetRoutes: DatasetsRouter): void {
     // that failed or was refused): 503 with Retry-After, as on the data plane.
     let manifestJson: string | null;
     try {
-      manifestJson = await getManifest(s3OptionsFromEnv(c.env), datasetId, version);
+      manifestJson = await getManifest(s3OptionsFromEnv(c.env), storageRootOf(dataset), version);
     } catch (err) {
       console.error(
         `[datasets] manifest unavailable dataset=${datasetId} version=${version}:`,
@@ -114,7 +129,7 @@ export function registerManifestRoutes(datasetRoutes: DatasetsRouter): void {
    * Authorization: Owner, collaborator, or admin
    */
   datasetRoutes.get("/:id/versions", authMiddleware, async (c) => {
-    const datasetId = c.req.param("id");
+    const datasetId = c.req.param("id") as string;
     const user = c.get("user");
     const db = c.env.DB;
 

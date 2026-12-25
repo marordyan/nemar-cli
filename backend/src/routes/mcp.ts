@@ -38,6 +38,10 @@ import { GITHUB_RAW_ORIGIN } from "../services/github/shared.js";
 import type { Bindings } from "../types/bindings.js";
 import { type CacheLike, allowedOrigin, corsHeaders, zarrDataRoutes } from "./zarr-data.js";
 
+// The largest legitimate call is tens of KiB. Lower the SDK's 4 MiB default
+// to bound how much of an HTTP body the transport reads (GHSA-46jr-4wx8-v453).
+export const MCP_MAX_REQUEST_BODY_BYTES = 256 * 1024;
+
 /**
  * CORS headers for the MCP transport: `corsHeaders(origin)` (zarr-data.ts)
  * supplies the shared `Vary`/`Access-Control-Max-Age`/
@@ -228,7 +232,7 @@ export function createMcpRoutes(deps: McpRoutesDeps = defaultDeps): Hono<{ Bindi
           zarrRoutes: deps.zarrRoutes,
           rawGithubBase: deps.rawGithubBase,
         }),
-      { onerror: deps.onerror },
+      { onerror: deps.onerror, maxRequestBodySize: MCP_MAX_REQUEST_BODY_BYTES },
     );
     const response = await handler.fetch(c.req.raw);
     const headers = new Headers(response.headers);

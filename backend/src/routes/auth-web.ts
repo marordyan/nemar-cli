@@ -44,7 +44,6 @@
  *     user_id count is unindexed, which is fine at auth_codes' size.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { ComputeAccessState } from "../../../shared/compute-access-state.js";
@@ -52,7 +51,9 @@ import type { AccountKind, AccountStatus } from "../../../shared/contract/user.j
 import { auditLogStatement } from "../db/audit-log";
 import { flag } from "../db/flag";
 import { timingSafeEqual } from "../lib/constant-time";
+import { SQL_EXPIRES_IN_SECONDS } from "../lib/sql-time";
 import { resolveActingAccount } from "../middleware/auth";
+import { zValidator } from "../middleware/validator";
 import { webSessionMiddleware } from "../middleware/webSession";
 import {
   CODE_TTL_MINUTES,
@@ -306,7 +307,7 @@ authWebRoutes.post("/code/request", zValidator("json", emailSchema), async (c) =
     // #595: only ever email a code to an address that already has a
     // users row. Previously this endpoint INSERT-OR-IGNOREd a phantom
     // 'pending'/'web' row for any valid-looking email and shipped a
-    // code, so a typo'd address still triggered a real Resend send
+    // code, so a typo'd address still triggered a real binding send
     // ("you have a NEMAR account") and littered the users table with
     // rows that could never sign in. Account creation now flows
     // through the CLI (`nemar auth signup`) exclusively; the dashboard
@@ -355,14 +356,13 @@ authWebRoutes.post("/code/request", zValidator("json", emailSchema), async (c) =
     // non-production responses echo `dev_code` below. Only issue codes
     // for admins/owners and the synthetic test accounts; everyone else
     // gets the same silent-ok shape as an unregistered address. Exits
-    // BEFORE code generation and the Resend send, like the #595 paths.
+    // BEFORE code generation and the binding send, like the #595 paths.
     if (isDevOrTest(c.env) && !nonProdCodeRequestAllowed(existing.role, email)) {
       return c.json({ ok: true, masked_email: maskEmail(email), dev_skip: "not_allowlisted" });
     }
 
     const code = generateAuthCode();
     const codeHash = await hashAuthCode(code, c.env);
-    const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000).toISOString();
 
     // Atomic rate-limited INSERT. SELECT-then-INSERT had a race window
     // where two concurrent requests both passed the gate before either
@@ -373,7 +373,7 @@ authWebRoutes.post("/code/request", zValidator("json", emailSchema), async (c) =
     const insertResult = await db
       .prepare(
         `INSERT INTO auth_codes (email, code_hash, expires_at)
-         SELECT ?, ?, ?
+         SELECT ?, ?, ${SQL_EXPIRES_IN_SECONDS}
          WHERE (SELECT COUNT(*) FROM auth_codes
                  WHERE email = ?
                    AND created_at > datetime('now','-1 minute')) < ?
@@ -381,7 +381,7 @@ authWebRoutes.post("/code/request", zValidator("json", emailSchema), async (c) =
                  WHERE email = ?
                    AND created_at > datetime('now','-1 hour')) < ?`,
       )
-      .bind(email, codeHash, expiresAt, email, PER_MINUTE_LIMIT, email, PER_HOUR_LIMIT)
+      .bind(email, codeHash, CODE_TTL_MINUTES * 60, email, PER_MINUTE_LIMIT, email, PER_HOUR_LIMIT)
       .run();
     if ((insertResult.meta?.changes ?? 0) === 0) {
       return c.json({ error: "Too many requests. Try again later." }, 429);
@@ -421,15 +421,7 @@ authWebRoutes.post("/code/request", zValidator("json", emailSchema), async (c) =
       // useful error rather than wait for a code that never arrives.
       try {
         const { fromEmail, replyTo, isDev } = resolveEmailConfig(c.env);
-        await sendPasswordlessCodeEmail(
-          email,
-          code,
-          c.env.RESEND_API_KEY,
-          fromEmail,
-          replyTo,
-          isDev,
-          c.env,
-        );
+        await sendPasswordlessCodeEmail(email, code, fromEmail, replyTo, isDev, c.env);
       } catch (emailError) {
         console.error("[auth-web] failed to send passwordless code email", emailError);
         await db
@@ -1389,7 +1381,7 @@ const SAME_EMAIL_REFUSAL = profileRefusal(
  * Returns that answer so the route can report `old_address_notified` rather
  * than leaving the caller to assume a send that may have been fenced (a
  * non-production worker refuses any recipient off DEV_EMAIL_ALLOWLIST) or
- * refused by Resend.
+ * refused by the binding.
  *
  * The new address is MASKED in the notice: whoever reads the old inbox may no
  * longer be the account owner -- that is precisely the case this mail exists
@@ -1406,7 +1398,6 @@ async function notifyOldAddressOfEmailChange(
     await sendEmailChangedNoticeEmail(
       oldEmail,
       maskEmail(newEmail),
-      c.env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,
@@ -1566,7 +1557,6 @@ authWebRoutes.post(
 
       const code = generateAuthCode();
       const codeHash = await hashAuthCode(code, c.env);
-      const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60 * 1000).toISOString();
 
       // Atomic rate-limited INSERT binding the code to THIS session's user:
       // only the account that asked for the change can redeem it, so a second
@@ -1577,7 +1567,7 @@ authWebRoutes.post(
         .bind(
           email,
           codeHash,
-          expiresAt,
+          CODE_TTL_MINUTES * 60,
           actor.id,
           EMAIL_CHANGE_PURPOSE,
           email,
@@ -1618,15 +1608,7 @@ authWebRoutes.post(
       if (!echoOnly) {
         try {
           const { fromEmail, replyTo, isDev } = resolveEmailConfig(c.env);
-          await sendEmailChangeCodeEmail(
-            email,
-            code,
-            c.env.RESEND_API_KEY,
-            fromEmail,
-            replyTo,
-            isDev,
-            c.env,
-          );
+          await sendEmailChangeCodeEmail(email, code, fromEmail, replyTo, isDev, c.env);
         } catch (emailError) {
           console.error("[auth-web] failed to send email-change code email", emailError);
           await db

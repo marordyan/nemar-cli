@@ -49,6 +49,7 @@ import { freshDb, realD1, wrapD1 } from "./helpers/d1";
 import { projectOnto } from "./helpers/graphql-select";
 import {
   type CheckSpec,
+  GITHUB_ACTIONS_APP_ID,
   type PrSpec,
   SHA_A,
   SHA_B,
@@ -525,8 +526,22 @@ describe("GET /admin/pr-reviews", () => {
       },
       { ds: "nm000203", n: 3, checks: null },
       { ds: "nm000204", n: 4, checks: [bidsOk("nm000204")], moreChecks: true },
-      // A legacy inline repository names its BIDS check differently.
-      { ds: "nm000103", n: 5, checks: [bidsOk("nm000103"), versionOk] },
+      // The old inline name no longer counts for any repository.
+      {
+        ds: "nm000103",
+        n: 5,
+        checks: [
+          {
+            type: "run",
+            name: "bids-validation",
+            appId: GITHUB_ACTIONS_APP_ID,
+            status: "COMPLETED",
+            conclusion: "SUCCESS",
+          },
+          versionOk,
+        ],
+      },
+      { ds: "nm000106", n: 7, checks: [bidsOk("nm000106"), versionOk] },
       // A status (not a check run) posted under the same name counts the same way.
       {
         ds: "nm000205",
@@ -541,7 +556,8 @@ describe("GET /admin/pr-reviews", () => {
     expect([by.nm000203.bids, by.nm000203.version]).toEqual(["missing", "missing"]);
     // The list of checks was cut short, so an absent check is not known to be absent.
     expect([by.nm000204.bids, by.nm000204.version]).toEqual(["pass", "unknown"]);
-    expect([by.nm000103.bids, by.nm000103.version]).toEqual(["pass", "pass"]);
+    expect([by.nm000103.bids, by.nm000103.version]).toEqual(["missing", "pass"]);
+    expect([by.nm000106.bids, by.nm000106.version]).toEqual(["pass", "pass"]);
     expect([by.nm000205.bids, by.nm000205.version]).toEqual(["pass", "fail"]);
   });
 

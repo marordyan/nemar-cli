@@ -26,7 +26,6 @@
  * services/device-auth.ts).
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -47,6 +46,7 @@ import {
 } from "../../../shared/contract/device-auth.js";
 import { auditLogStatement } from "../db/audit-log";
 import { flag } from "../db/flag";
+import { zValidator } from "../middleware/validator";
 import { webSessionMiddleware } from "../middleware/webSession";
 import { maskEmail } from "../services/auth-code";
 import {
@@ -62,6 +62,7 @@ import {
   type DeviceCodeRow,
   HTTP_STATUS_FOR_REFUSAL,
   KEY_BY_HASH_SQL,
+  KEY_NAME_LIVE_COUNT_SQL,
   LIVE_KEY_COUNT_SQL,
   USER_BLOCK_FOR_DEVICE_TOKEN_SQL,
   accountRefusal,
@@ -73,6 +74,7 @@ import {
   isLivePending,
   normalizeMachineName,
   readDeviceAuthAccount,
+  readMintedKeyNameCount,
   refusalForRow,
   sqliteUtcToIso,
   stampExpiredOnce,
@@ -242,7 +244,7 @@ authDeviceRoutes.post("/device/start", async (c) => {
     resourceId: userCode,
     details: JSON.stringify({
       machine_name: machineName,
-      ip_hash: await hashIp(clientIp(c)),
+      ip_hash: await hashIp(c.env.ENCRYPTION_KEY, clientIp(c)),
       cli_version: c.req.header("X-CLI-Version") ?? null,
     }),
   })
@@ -312,12 +314,9 @@ authDeviceRoutes.post("/device/token", zValidator("json", deviceTokenBodySchema)
   // `changes` is the only trustworthy signal, gated on `EXISTS` against the
   // hash this route just generated.
   //
-  // The two read-backs run INSIDE this same batch. D1 (and the `realD1`
-  // test double) run a batch as one transaction, so both SELECTs see the
-  // INSERT's row, and if anything after the batch throws, nothing in it
-  // was ever committed -- the CLI simply polls again for a code that is
-  // still perfectly usable, rather than this route minting a key it then
-  // fails to hand back.
+  // The key, user, and count reads run inside the mint transaction. The
+  // reads see the new key, and a statement error rolls back the batch.
+  // Once the batch commits, only the key and user rows are required.
   const { apiKey, apiKeyPrefix } = generateApiKey();
   const apiKeyHash = await hashApiKey(apiKey);
   const results = await db.batch<Record<string, unknown>>([
@@ -325,6 +324,7 @@ authDeviceRoutes.post("/device/token", zValidator("json", deviceTokenBodySchema)
     db.prepare(DEVICE_MINT_CONSUME_SQL).bind(apiKeyHash, hash, apiKeyHash),
     db.prepare(KEY_BY_HASH_SQL).bind(apiKeyHash),
     db.prepare(USER_BLOCK_FOR_DEVICE_TOKEN_SQL).bind(row.user_id),
+    db.prepare(KEY_NAME_LIVE_COUNT_SQL).bind(row.user_id, row.machine_name),
   ]);
 
   const consumeResult = results[1];
@@ -361,17 +361,16 @@ authDeviceRoutes.post("/device/token", zValidator("json", deviceTokenBodySchema)
       | undefined;
 
     if (!keyRow || !userRow) {
-      // Impossible inside one committed transaction: the INSERT just wrote
-      // the tokens row this SELECT reads back by the very hash it inserted,
-      // and `row.user_id` is the same account the mint's WHERE clause just
-      // matched. Ship nothing rather than a response built from fillers.
+      const message = "device token mint committed but the same batch returned no key or user";
       console.error(
-        `[auth-device] canary: mint committed (user_code=${row.user_code}, ` +
-          `hash prefix ${hash.slice(0, 8)}, user_id=${row.user_id}) but a read-back inside ` +
-          `the same batch came back empty (key=${Boolean(keyRow)}, user=${Boolean(userRow)})`,
+        `[auth-device] canary: ${message} (user_code=${row.user_code}, hash prefix ${hash.slice(0, 8)}, key=${Boolean(keyRow)}, user=${Boolean(userRow)})`,
       );
-      throw new Error("device token mint committed but its read-back was empty");
+      throw new Error(message);
     }
+    const nameLiveCount = readMintedKeyNameCount(
+      results[4]?.results?.[0]?.n,
+      `[auth-device] canary: device token mint committed for user_id=${row.user_id}`,
+    );
 
     await auditLogStatement(db, {
       userId: row.user_id,
@@ -391,7 +390,7 @@ authDeviceRoutes.post("/device/token", zValidator("json", deviceTokenBodySchema)
 
     const body: DeviceTokenSuccess = {
       api_key: apiKey,
-      key: buildApiKeySummary(keyRow, true),
+      key: buildApiKeySummary({ ...keyRow, name_live_count: nameLiveCount }, true),
       user: {
         username: userRow.username,
         email: userRow.email,

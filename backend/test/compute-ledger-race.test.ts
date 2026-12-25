@@ -1,8 +1,14 @@
 /**
- * The hold is one conditional INSERT (epic #2005 phase A2, #2007; ADR 0118, decision 3), proven on
- * Miniflare's D1, the implementation `wrangler --local` runs, because that is where statements from
- * concurrent requests interleave and where a read-then-write that is not atomic would show.
+ * The hold is one conditional INSERT (decision 3 of "The compute gateway records every tenant job
+ * and keeps the ledger in Expanse service units"), proven on Miniflare's D1, where statements from
+ * concurrent requests interleave and can expose a non-atomic read-then-write.
  * bun:sqlite runs a statement to completion before the next can start, which cannot show it.
+ *
+ * On 2026-12-17, 161 loaded runs (50+50+50+10+1) at one-minute load averages 28.08 to 298.88
+ * on 14 cores, plus 50 unloaded runs, recorded zero ledger assertion failures.
+ * The budgets cover a long tail at load averages up to about 300, not a bounded distribution.
+ * Each group gives its tests three times its slowest passing time in the 50 baseline and 50
+ * follow-up runs under load, rounded up to a multiple of 5 s.
  *
  * What is pinned: two concurrent holds for the last SU of one pool, and a crowd of them for a few,
  * leave exactly as many winners as the pool has room for, and every loser writes no ledger row and
@@ -18,7 +24,7 @@
  * against (the table says so), so a test that needs to know what is left sets it first.
  */
 
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, test as bunTest, describe, expect } from "bun:test";
 import {
   type HoldResult,
   type PoolRow,
@@ -42,6 +48,10 @@ import {
   seeded,
   totalsDisagreements,
 } from "./helpers/compute-ledger";
+
+function withTestBudget(timeoutMs: number) {
+  return (name: string, run: () => Promise<void>) => bunTest(name, run, timeoutMs);
+}
 
 // A test abandoned at its timeout takes workerd with it; the helper gives the next test a new D1.
 const ledger = miniflareD1ForFile();
@@ -139,6 +149,11 @@ async function holdRows(poolId: number): Promise<number> {
 }
 
 describe("two holds for the last SU", () => {
+  // Pair of holds took at most 15601.42 ms.
+  // Crowd of equal holds took at most 8995.49 ms.
+  // Crowd of different holds took at most 4039.24 ms.
+  const test = withTestBudget(40_000);
+
   test("exactly one is written, the other writes nothing and says insufficient_balance", async () => {
     // Several rounds: each is its own pool, so a non-atomic claim has many chances to show.
     for (let round = 0; round < 25; round++) {
@@ -195,6 +210,10 @@ describe("two holds for the last SU", () => {
 });
 
 describe("the platform budget", () => {
+  // Last platform SU took at most 2607.58 ms.
+  // Spent platform budget took at most 1469.40 ms.
+  const test = withTestBudget(10_000);
+
   test("the last SU of the budget goes to one of two people, and the other is platform_budget_exhausted", async () => {
     const budget = await budgetWith(1000);
     const a = await ensurePool(d1, "account", String(300000 + next()), "cpu");
@@ -224,6 +243,10 @@ describe("the platform budget", () => {
 });
 
 describe("a job has one hold, and its key is the job's", () => {
+  // Conflicting hold took at most 756.79 ms.
+  // Concurrent duplicate hold took at most 8559.00 ms.
+  const test = withTestBudget(30_000);
+
   test("a second request for a job's hold that differs is idempotency_conflict on D1 too, and writes nothing", async () => {
     const { person, budget } = await scene(9000, 100000);
     const job = jobId(next());
@@ -258,6 +281,9 @@ describe("a job has one hold, and its key is the job's", () => {
 });
 
 describe("a frozen pool", () => {
+  // Suspension and thaw took at most 1172.47 ms.
+  const test = withTestBudget(5_000);
+
   test("is suspended, and writes nothing, until it is thawed", async () => {
     const { person, budget } = await scene(5000, 100000);
     await d1.prepare("UPDATE compute_pools SET frozen = 1 WHERE id = ?").bind(person.id).run();
@@ -274,6 +300,11 @@ describe("a frozen pool", () => {
 });
 
 describe("a replayed hold or grant", () => {
+  // Replayed hold took at most 6835.52 ms.
+  // Replay at capacity took at most 3510.42 ms.
+  // Concurrent grants took at most 1960.04 ms.
+  const test = withTestBudget(25_000);
+
   test("a hold replayed by its job returns the first hold and moves no total", async () => {
     const { person, budget } = await scene(5000, 100000);
     const job = jobId(next());
@@ -317,6 +348,9 @@ describe("a replayed hold or grant", () => {
 });
 
 describe("a caller's own guard", () => {
+  // Caller's live-hold limit took at most 2415.46 ms.
+  const test = withTestBudget(10_000);
+
   test("is part of the statement, so a limit of one live hold holds under a race", async () => {
     const { person, budget } = await scene(100000, 1000000);
     const limit = {
@@ -344,6 +378,11 @@ describe("a caller's own guard", () => {
 });
 
 describe("closing a hold", () => {
+  // Concurrent settlements took at most 6425.84 ms.
+  // Release vs. settlement took at most 7283.60 ms.
+  // Concurrent final settlements took at most 771.53 ms.
+  const test = withTestBudget(25_000);
+
   test("two concurrent settlements of one job write one charge", async () => {
     for (let round = 0; round < 10; round++) {
       const { person, budget } = await scene(10000, 100000);
@@ -406,6 +445,9 @@ describe("closing a hold", () => {
 });
 
 describe("a crowd of mixed concurrent operations", () => {
+  // Mixed operations took at most 12437.39 ms.
+  const test = withTestBudget(30_000);
+
   test("leaves every pool's totals equal to its ledger's sums, and none negative", async () => {
     const rand = seeded(7);
     const budget = await budgetWith(80000);
@@ -444,6 +486,11 @@ describe("a crowd of mixed concurrent operations", () => {
 });
 
 describe("every operation runs on D1 as it does on SQLite", () => {
+  // Job lifecycle took at most 1409.34 ms.
+  // Administrator audit batch took at most 390.63 ms.
+  // Policy audit batch took at most 888.38 ms.
+  const test = withTestBudget(5_000);
+
   test("a whole life of a job, an adjustment and an expiry, with the totals equal to the ledger", async () => {
     const { person, budget } = await scene(20000, 100000);
     // The budget is shared by the file's tests, so what is pinned of it is what THIS test did.

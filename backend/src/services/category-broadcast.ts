@@ -104,7 +104,7 @@ interface DatasetRow {
 
 export async function handleCategorizedNotify(
   db: D1Database,
-  env: BroadcastEnv & { RESEND_API_KEY: string },
+  env: BroadcastEnv,
   actor: Actor,
   input: CategorizedNotifyInput,
 ): Promise<NotifyAnswer> {
@@ -234,7 +234,6 @@ export async function handleCategorizedNotify(
   );
   const result: BroadcastResult = await sendBroadcast(
     db,
-    env.RESEND_API_KEY,
     fromEmail,
     {
       sentById: actor.id,

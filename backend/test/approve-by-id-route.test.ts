@@ -20,7 +20,7 @@
  *
  * Real engine throughout: bun:sqlite behind realD1 (every migration
  * applied), real Hono dispatch through authMiddleware + adminMiddleware
- * with a real hashed token. RESEND_API_KEY is unset, so the routes take
+ * with a real hashed token. the EMAIL binding is absent, so the routes take
  * the email-unconfigured path (email_sent: false) without any network.
  */
 
@@ -141,7 +141,7 @@ describe("POST /admin/approve/by-id/:id (#1012)", () => {
       // Approval grants upload access in the same write (ADR 0040, #1251).
       service_access: true,
     });
-    expect(body.email_sent).toBe(false); // RESEND_API_KEY unset in tests
+    expect(body.email_sent).toBe(false); // no EMAIL binding in tests
 
     const row = userRow(id);
     expect(row?.status).toBe("approved");

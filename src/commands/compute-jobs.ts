@@ -47,6 +47,7 @@ import {
 import { type DownloadResult, caseCollision, downloadOne } from "../lib/compute/download.js";
 import { failCompute, refuseLocally } from "../lib/compute/fail.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 interface JsonOption {
@@ -166,18 +167,15 @@ export const logsCommand = new Command("logs")
           : lastLines(wholeLinesOfTail(log.text, log.window === "tail" && log.truncated), tail);
       const notes = logNotes(log, tail !== undefined);
       if (o.json) {
-        console.log(
-          JSON.stringify(
-            {
-              job_id: job,
-              truncated: log.truncated,
-              window: log.window,
-              copy_cut: log.copyCut,
-              text,
-            },
-            null,
-            2,
-          ),
+        await writeJson(
+          {
+            job_id: job,
+            truncated: log.truncated,
+            window: log.window,
+            copy_cut: log.copyCut,
+            text,
+          },
+          2,
         );
       } else {
         process.stdout.write(plainLog(text));
@@ -261,7 +259,7 @@ export const resultsCommand = new Command("results")
         return;
       }
       const say = (line: string) => (o.json ? console.error(line) : console.log(line));
-      if (o.json) console.log(JSON.stringify(results, null, 2));
+      if (o.json) await writeJson(results, 2);
       else {
         const total = results.files.reduce((n, f) => n + f.size, 0);
         console.log(
@@ -368,7 +366,7 @@ export const cancelCommand = new Command("cancel")
     try {
       const answer = await cancelComputeJob(job);
       if (o.json) {
-        console.log(JSON.stringify(answer, null, 2));
+        await writeJson(answer, 2);
         return;
       }
       const state = answer.state === null ? "unknown" : plain(answer.state);

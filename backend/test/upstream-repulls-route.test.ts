@@ -194,7 +194,7 @@ function plan(over: Record<string, unknown> = {}): Record<string, unknown> {
     from_version: "1.0.0",
     to_version: "2.0.0",
     plan_digest: DIGEST,
-    planner: 4,
+    planner: 5,
     base_sha: SHA,
     lineage_recordable: false,
     ...over,
@@ -403,7 +403,7 @@ describe("create", () => {
       status: "planned",
       origin: "administrator",
       actor_user_id: adminId,
-      planner: 4,
+      planner: 5,
       counts: { delta_paths: 4 },
       terminal_at: null,
     });
@@ -2498,7 +2498,7 @@ describe("create: the automatic path", () => {
     const id = seedRow("planned", {
       dataset_id: AUTO,
       origin: "automatic",
-      planner: 4,
+      planner: 5,
       upstream_ds: "ds099999",
     });
     const end = () =>
@@ -2521,6 +2521,7 @@ describe("create: the automatic path", () => {
     const cases: Array<[string, Record<string, unknown>, string]> = [
       ["planner 1", { planner: 1 }, "auto-planner-version"],
       ["planner 2", { planner: 2 }, "auto-planner-version"],
+      ["planner 4", { planner: 4 }, "auto-planner-version"],
       ["one unexplained path", { counts: { ...CLEAN, unexplained: 1 } }, "auto-not-clean-plan"],
       ["one conflict", { counts: { ...CLEAN, conflicts: 1 } }, "auto-not-clean-plan"],
       ["one correction", { counts: { ...CLEAN, corrections: 1 } }, "auto-not-clean-plan"],
@@ -2550,6 +2551,11 @@ describe("create: the automatic path", () => {
       // `counts: undefined` is left out of the JSON, so the body carries no counts at all.
       const res = await call("POST", "/repulls", autoPlan(c, over), prod());
       expect([name, res.status, res.body.code]).toEqual([name, 409, code]);
+      if (over.planner === 4) {
+        expect(res.body.error).toBe(
+          "An automatic re-pull takes only a plan of planner 5; this plan is planner 4: update the CLI that made it and plan again.",
+        );
+      }
     }
     nothingRecorded(c.id);
     // Exactly the bound is taken.
@@ -2605,7 +2611,7 @@ describe("create: the automatic path", () => {
     const id = seedRow("planned", {
       dataset_id: AUTO,
       origin: "automatic",
-      planner: 4,
+      planner: 5,
       upstream_ds: "ds099999",
     });
     const found = await call("POST", "/repulls", autoPlan(c), prod());
@@ -2628,7 +2634,7 @@ describe("create: the automatic path", () => {
     const next = seedRow("planned", {
       dataset_id: AUTO,
       origin: "automatic",
-      planner: 4,
+      planner: 5,
       upstream_ds: "ds099999",
       attempt: 2,
     });

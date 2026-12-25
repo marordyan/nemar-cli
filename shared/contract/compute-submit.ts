@@ -99,7 +99,7 @@ export const ComputeUploadSchema = z
   .object({
     url: z.string(),
     method: z.literal("PUT"),
-    headers: z.record(z.string()),
+    headers: z.record(z.string(), z.string()),
     expires_at: z.string(),
     size: z.number().int().nonnegative(),
   })

@@ -14,15 +14,14 @@ import { Miniflare } from "miniflare";
 import type { NemarMetadataV2 } from "../../shared/datacite-constants";
 import { validateMeshTerms } from "../src/services/llm-enrich";
 import { loadMeshFixture } from "./helpers/mesh-mirror";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 
 const NOW = new Date("2026-12-03T12:00:00Z");
 // The mirror holds desc2026, so in 2027 it is behind the year and therefore stale.
 const IN_2027 = new Date("2027-02-01T12:00:00Z");
 const EEG_URI = "http://id.nlm.nih.gov/mesh/D004569";
 const NONSENSE = "BrainWaveStuff123NotReal";
-const DB_COUNT = 4;
 
 type Answer = () => Response;
 const json = (status: number, body: unknown): Response =>
@@ -62,25 +61,28 @@ let ambiguous: D1Database;
  * The file's Miniflare: three databases with every migration applied. The start runs again on a
  * replacement, and each test reads the live handles in its `beforeEach`.
  */
+const d1Databases = {
+  DB1: "mesh-validate-1",
+  DB2: "mesh-validate-2",
+  DB3: "mesh-validate-3",
+  DB4: "mesh-validate-4",
+};
 const kept = keepMiniflareForFile({
   start: () =>
-    startMiniflare(
-      () =>
+    startMiniflareWithD1Template(
+      [d1Databases.DB1, d1Databases.DB2, d1Databases.DB4],
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           modules: true,
           script: "export default { fetch() { return new Response('ok'); } }",
-          d1Databases: Object.fromEntries(
-            Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-validate-${i + 1}`]),
-          ),
+          d1Databases,
         }),
       async (mf) => {
         const loadedDb = (await mf.getD1Database("DB1")) as unknown as D1Database;
-        await applyMigrations(loadedDb, migrationFiles());
         await loadMeshFixture(loadedDb, NOW);
         const emptyDb = (await mf.getD1Database("DB2")) as unknown as D1Database;
-        await applyMigrations(emptyDb, migrationFiles());
         const ambiguousDb = (await mf.getD1Database("DB4")) as unknown as D1Database;
-        await applyMigrations(ambiguousDb, migrationFiles());
         // desc2026 has no entry term naming two descriptors, so the second owner of "EEG" is synthetic;
         // its label holds "EEG" as a whole word, so a substring rung would have corrected to it.
         await loadMeshFixture(ambiguousDb, NOW, [

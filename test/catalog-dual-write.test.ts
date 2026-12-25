@@ -8,7 +8,7 @@
  * truncation, and the embed-text builder, rather than pinning source strings.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
   reembedDatasetVector,
 } from "../backend/src/services/dataset-search";
 import { buildDatasetSummaryText } from "../backend/src/services/dataset-summary-text";
+import { freshDb } from "../backend/test/helpers/d1";
 
 // Real-engine D1 shim: each method runs against the underlying bun:sqlite DB.
 // Not a mock — there are no canned return values; every result comes from
@@ -48,31 +49,11 @@ function realD1(db: Database): D1Database {
   } as unknown as D1Database;
 }
 
-const SCHEMA = `
-CREATE TABLE datasets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  dataset_id TEXT NOT NULL UNIQUE,
-  name TEXT NOT NULL,
-  description TEXT,
-  authors TEXT,
-  license TEXT,
-  license_tier TEXT NOT NULL DEFAULT 'unknown',
-  readme TEXT,
-  bids_version TEXT,
-  sessions_count INTEGER,
-  updated_at TEXT,
-  -- #1407: the real writer decides whether to withhold the authors value
-  -- from this column, so the fixture table has to carry it or the statement
-  -- no longer parses. Same default as migration 0085.
-  anonymous INTEGER NOT NULL DEFAULT 0
-);`;
-
 function seededDb(): Database {
-  const db = new Database(":memory:");
-  db.exec(SCHEMA);
+  const db = freshDb();
   db.exec(
-    `INSERT INTO datasets (dataset_id, name, description, authors, license, license_tier, readme, bids_version, sessions_count, updated_at)
-     VALUES ('nm000200', 'Old Name', 'old desc', 'Existing Author', 'CC0', 'public', 'old readme', '1.0.0', 2, '2020-01-01')`,
+    `INSERT INTO datasets (dataset_id, name, description, authors, license, license_tier, readme, bids_version, sessions_count, updated_at, owner_user_id)
+     VALUES ('nm000200', 'Old Name', 'old desc', 'Existing Author', 'CC0', 'public', 'old readme', '1.0.0', 2, '2020-01-01', 1)`,
   );
   return db;
 }
@@ -80,6 +61,10 @@ function seededDb(): Database {
 describe("writeDatasetCatalogFields", () => {
   test("COALESCE-preserves existing values when a field is null", async () => {
     const db = seededDb();
+    // Bun 1.4.3 includes trigger writes in the change count. Disable search maintenance
+    // on this fresh database so the count measures the catalog update alone.
+    db.exec("DROP TRIGGER datasets_fts_au");
+    db.exec("DROP TRIGGER datasets_embed_dirty_au");
     const res = await writeDatasetCatalogFields(realD1(db), "nm000200", {
       authors: "New Author", // updated
       license: null, // preserve

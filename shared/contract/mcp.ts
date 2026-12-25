@@ -659,7 +659,7 @@ const facetInputShape: Record<string, z.ZodOptional<z.ZodString>> = Object.fromE
  * rest of the surface reads. Three places still spell these names by hand and
  * each needs its own edit when one is added: the sentence in the tool
  * description (`server.ts`, which interpolates only the facet labels), the
- * zod4 mirror (`backend/src/mcp/schemas.ts`, which carries `.describe()` text
+ * registration mirror (`backend/src/mcp/schemas.ts`, which carries `.describe()` text
  * the contract does not), and `mcp-search-datasets.unit.test.ts`'s hand-written
  * list. The last of those fails on a mismatch, which is the reminder to do the
  * other two.

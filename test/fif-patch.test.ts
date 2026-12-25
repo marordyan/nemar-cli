@@ -14,11 +14,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { bufferSource } from "../shared/identifier-readers";
-import { FIF_BOUNDS, FIF_READER, julianToIso, readFif } from "../shared/readers/fif";
+import { type ReaderIncompleteReason, bufferSource } from "../shared/identifier-readers";
+import { FIF_BOUNDS, FIF_READER, fifCoverage, julianToIso, readFif } from "../shared/readers/fif";
 import {
   type PatchRange,
   applyPatchRanges,
@@ -480,7 +480,61 @@ const HOSTILE = (() => {
   return { overlap: fifFile(overlap), coversHeader: fifFile(coversHeader) };
 })();
 
+// Build fields on both sides of the text rules' bound, well within the tag walk's byte limit.
+const overlongNumericLastName = fifFile(tag(403, 10, latin1("1".repeat(4097))));
+const textBoundCases: {
+  name: string;
+  bytes: Uint8Array;
+  incomplete?: ReaderIncompleteReason;
+  tagCount: number;
+}[] = [
+  {
+    name: "overlong numeric last name",
+    bytes: overlongNumericLastName,
+    incomplete: "person-field-unread",
+    tagCount: 0,
+  },
+  {
+    name: "overlong last name with an identifier",
+    bytes: fifFile(tag(403, 10, latin1(`Marlow${" ".repeat(4091)}`))),
+    incomplete: "person-field-unread",
+    tagCount: 1,
+  },
+  {
+    name: "overlong subject comment",
+    bytes: fifFile(tag(409, 10, latin1("a".repeat(4097)))),
+    incomplete: "person-field-unread",
+    tagCount: 0,
+  },
+  {
+    name: "numeric last name at the text bound",
+    bytes: fifFile(tag(403, 10, latin1("1".repeat(4096)))),
+    tagCount: 0,
+  },
+];
+const builtPath = "sub-07/meg/sub-07_meg.fif";
+
 describe("built files", () => {
+  test("FIF coverage reports a text cut without modifying the read", async () => {
+    const read = await readFif(bufferSource(overlongNumericLastName), FIF_READER.limits);
+    const cutSize = read.cut.size;
+    const { incomplete } = fifCoverage(read, builtPath);
+    expect(read.cut.size).toBe(cutSize);
+    expect(incomplete).toBe("person-field-unread");
+  });
+
+  test.each(textBoundCases)("reports text coverage for $name", async (fixture) => {
+    const { bytes, incomplete, tagCount } = fixture;
+    const plan = await planFifPatch(bufferSource(bytes), builtPath);
+    expect(plan.incomplete).toBe(incomplete);
+    expect(plan.tags).toHaveLength(tagCount);
+
+    const screen = await FIF_READER.scan(bufferSource(bytes), builtPath, FIF_READER.limits);
+    expect(screen).toMatchObject(
+      incomplete ? { coverage: "partial", incomplete } : { coverage: "complete" },
+    );
+  });
+
   test("a duplicated name tag is a person field the reader cannot vouch for: never patched", async () => {
     // The header keeps the last copy (a placeholder) while the first still holds the name; the
     // reader (card S3) calls the read `person-field-unread`, and every caller refuses an
@@ -520,6 +574,26 @@ describe("built files", () => {
     expect(plan.refused).toBe("fif-range-covers-tag-header");
     expect(plan.ranges).toEqual([]);
   });
+});
+
+describe("scrub and screen FIF coverage parity", () => {
+  const files: { name: string; path: string; bytes?: Uint8Array }[] = readdirSync(DIR, {
+    withFileTypes: true,
+  })
+    .filter((file) => file.isFile() && /\.fif(?:\.gz)?$/.test(file.name))
+    .map(({ name }) => ({ name, path: at(name) }));
+  const built = textBoundCases.map(({ name, bytes }) => ({ name, path: builtPath, bytes }));
+
+  test.each([...files, ...built])(
+    "reports the same incomplete reason for $name",
+    async (fixture) => {
+      const { name, path } = fixture;
+      const bytes = fixture.bytes ?? load(name);
+      const plan = await planFifPatch(bufferSource(bytes), path);
+      const screen = await FIF_READER.scan(bufferSource(bytes), path, FIF_READER.limits);
+      expect(plan.incomplete).toBe(screen.coverage === "partial" ? screen.incomplete : undefined);
+    },
+  );
 });
 
 describe("the proofs catch a patch that is wrong", () => {

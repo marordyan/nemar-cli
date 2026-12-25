@@ -77,19 +77,6 @@ export function versionFromDoi(latestVersionDoi: string | null | undefined): str
 }
 
 /**
- * Strip a leading `v`/`V` prefix, same normalization `routes/callbacks/
- * version-doi.ts` applies to an inbound version before using it. Two
- * sources compare a caller-supplied version against a stored one (that
- * file's own DOI-minting guard, and archive-ready.ts's latest-version
- * check, #1514 review) and both must agree on what "the same version"
- * means -- an unnormalized `"v1.0.0"` must not compare unequal to a stored
- * bare `"1.0.0"`.
- */
-export function normalizeVersion(version: string): string {
-  return version.replace(/^[vV]/, "");
-}
-
-/**
  * The two places a dataset's current version is recorded, resolved in one rule.
  *
  * `datasets.latest_version_doi` is the older of the two and was the only one
@@ -143,6 +130,16 @@ export function datasetHasVersionSql(table: "d" | "datasets"): string {
 }
 
 /**
+ * Latest recorded version string from `dataset_versions` for a `datasets` row.
+ * Shared by `ARCHIVE_RETRY_SWEEP_QUERY` and the availability-report sweep's
+ * version-source expression so all three subqueries stay identical.
+ */
+export function latestRecordedVersionSql(table: "d" | "datasets"): string {
+  return `(SELECT version FROM dataset_versions dv WHERE dv.dataset_id = ${table}.dataset_id
+          ORDER BY created_at DESC LIMIT 1)`;
+}
+
+/**
  * Candidate query for the daily sweep. Exported so the test asserts the exact
  * WHERE logic against a real SQLite db. Binds `MAX_ARCHIVE_RETRIES`.
  *
@@ -160,13 +157,16 @@ export function datasetHasVersionSql(table: "d" | "datasets"): string {
  * `shouldSkipArchive` before dispatching: a dataset that failed once and has
  * since grown over the archive-size policy must not be re-dispatched into
  * another doomed, oversized build.
+ *
+ * A dataset whose files are being moved is left out: its job would refuse to write, and the move clears its
+ * archive state at the end (ADR 0194).
  */
 export const ARCHIVE_RETRY_SWEEP_QUERY = `SELECT d.dataset_id, d.latest_version_doi, d.archive_retry_count,
          d.file_size, d.total_files,
-         (SELECT version FROM dataset_versions dv WHERE dv.dataset_id = d.dataset_id
-          ORDER BY created_at DESC LIMIT 1) AS recorded_version
+         ${latestRecordedVersionSql("d")} AS recorded_version
    FROM datasets d
   WHERE d.archive_status = 'failed'
+    AND d.storage_location IN ('public', 'prepublish')
     AND ${datasetHasVersionSql("d")}
     AND d.archive_retry_count < ?
     AND (json_extract(d.sweep_stamps, '$.archive_checked_at') IS NULL
@@ -247,9 +247,7 @@ export async function archiveRetrySweep(env: Bindings): Promise<void> {
     const policy = shouldSkipArchive({ totalBytes: row.file_size, totalFiles: row.total_files });
     if (policy.skip) {
       try {
-        await env.DB.prepare(ARCHIVE_SKIP_UPDATE_SQL)
-          .bind(policy.reason ?? "archive skipped (size policy)", row.dataset_id)
-          .run();
+        await env.DB.prepare(ARCHIVE_SKIP_UPDATE_SQL).bind(policy.reason, row.dataset_id).run();
         overPolicy++;
       } catch (err) {
         console.error(

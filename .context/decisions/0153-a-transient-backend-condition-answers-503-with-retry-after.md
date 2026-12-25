@@ -108,3 +108,12 @@ The missing-manifest recovery checks leave a refused version alone, the page bun
 
 `guardD1Requests` is now third on the entry point's `app`, after `recordServerErrors` and `dataUnavailableCors`, and still before the host fork.
 `dataUnavailableCors` wraps the guard so a data-plane 503, including one the guard converts from a transient D1 failure and one from maintenance mode, carries `Access-Control-Allow-Origin: *`, exposes `Retry-After`, and drops `Access-Control-Allow-Credentials`, so a browser on any origin can read the status and retry.
+
+## Amendment 2026-12-14 (#2950, contributor PR #3106): a short rate-limit refusal is waited out, writes included
+
+NEMAR's rate limiter (`backend/src/middleware/rateLimit.ts`) refuses a request with 429 and a numeric `Retry-After` before the route runs, and a refused request writes nothing.
+So the CLI's `request()` sends a request again, a write included, after a 429 whose `Retry-After` is a whole number of seconds from 0 to 30, at most twice.
+A longer wait fails at once and prints the wait it was given; a 429 without a numeric `Retry-After` fails at once.
+A route that answers 429 for a reason of its own (the resend cooldown of a publication request, the re-pull caps, an ORCID claim lock, the web sign-in limits) sends no `Retry-After`, so the client never repeats it; a route that has written anything before it answers 429 must not send one.
+A caller with a retry ladder of its own (upload credential renewal, publication approval, the compute wait loop) opts out with `retryTransient: false`.
+The rule for a 503 is unchanged: a write answered 503 is never sent again.

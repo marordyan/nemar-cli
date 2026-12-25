@@ -23,7 +23,7 @@
  *
  * Real engine only: bun:sqlite behind realD1 with every migration applied, the real admin router
  * behind its real auth middleware, GitHub as a `Bun.serve()` stand-in for the one read of `main`
- * the run makes, and Resend moved to a local server (helpers/resend.ts) with the real mail builder
+ * the run makes, and a recording EMAIL binding with the real mail builder
  * and the real delivery fence, so "no mail" is read off what a real send would have posted. The
  * interleavings land a real write through `interceptingD1` exactly between the route's read and
  * its write; nothing is canned. Ages are SQLite's own `datetime('now', '-N minutes')` and sit well
@@ -47,10 +47,10 @@ import { OWNER_NAME_MISSING_REASON, PUBLICATION_STEPS } from "../../shared/publi
 import { adminRoutes } from "../src/routes/admin";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
 import { mainRefAnswer, markDatasetScreensClean } from "./helpers/identifier-screen";
 import { hookedD1 } from "./helpers/publication-review-harness";
-import { type CapturedEmail, sendsTo, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "deny-admin-key-0123456789abcdef0123456789abcdef";
 const DATASET = "nm000491";
@@ -100,7 +100,7 @@ function env(d1: D1Database = realD1(db), environment = "production"): Bindings 
     DB: d1,
     ENVIRONMENT: environment,
     GITHUB_ADMIN_PAT: "ghp_deny_test",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -192,7 +192,7 @@ function deny(
 }
 
 /** What the depositor was mailed: every send to the requester, as the fence let it through. */
-const mailedTo = (calls: CapturedEmail[]) => sendsTo(calls, REQUESTER_EMAIL);
+const mailedTo = (calls: SentMail[]) => sendsTo(calls, REQUESTER_EMAIL);
 
 /** An environment whose database lands `effect` once, just before the denial's own write. */
 function raceBeforeDenyWrite(effect: () => void): Bindings {
@@ -220,11 +220,11 @@ async function refusalBody(res: Response): Promise<{ error: string }> {
 /** A denial that must be refused: its status, its body, an untouched row and no mail. */
 async function expectRefused(
   id: number,
-  respond: (calls: CapturedEmail[]) => Promise<Response>,
+  respond: (calls: SentMail[]) => Promise<Response>,
   expected: { status: number; body: Record<string, unknown> },
 ): Promise<void> {
   const before = row(id);
-  await withFakeResend(async (calls) => {
+  await withMailCapture(async (calls) => {
     const res = await respond(calls);
     expect(res.status).toBe(expected.status);
     expect(await refusalBody(res)).toEqual(expected.body);
@@ -260,7 +260,7 @@ describe("a request an approval is running for is not denied", () => {
 
 describe("a request nothing is running for is denied, and the depositor is told once", () => {
   async function denied(id: number): Promise<void> {
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny({ reason: "The README does not describe the setup." });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({
@@ -427,7 +427,7 @@ describe("a first mutation that did not finish is not a denial either", () => {
         steps: [],
         currentStep: step,
       });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const res = await deny();
         expect(res.status).toBe(200);
         expect(mailedTo(calls)).toHaveLength(1);
@@ -450,7 +450,7 @@ describe("a first mutation that did not finish is not a denial either", () => {
         [id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(await refusalBody(res)).toEqual(AFTER_PUBLISHING);
@@ -467,7 +467,7 @@ describe("a request that moves between the read and the write is not overwritten
     const bindings = raceBeforeDenyWrite(() =>
       db.run("UPDATE publication_requests SET status = 'published' WHERE id = ?", [id]),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(404);
       expect(await res.json()).toEqual(NOT_FOUND);
@@ -490,7 +490,7 @@ describe("a request that moves between the read and the write is not overwritten
         [otherAdminId, id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(404);
       expect(calls).toHaveLength(0);
@@ -504,7 +504,7 @@ describe("a request that moves between the read and the write is not overwritten
     const bindings = raceBeforeDenyWrite(() =>
       db.run("UPDATE publication_requests SET updated_at = datetime('now') WHERE id = ?", [id]),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(await refusalBody(res)).toEqual(IN_FLIGHT);
@@ -522,7 +522,7 @@ describe("a request that moves between the read and the write is not overwritten
         [JSON.stringify(STARTED), id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(await refusalBody(res)).toEqual(AFTER_PUBLISHING);
@@ -539,7 +539,7 @@ describe("a request that moves between the read and the write is not overwritten
         [JSON.stringify(STARTED), id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(await refusalBody(res)).toEqual(AFTER_PUBLISHING);
@@ -561,7 +561,7 @@ describe("a request that moves between the read and the write is not overwritten
         [otherAdminId, id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(await refusalBody(res)).toEqual(IN_FLIGHT);
@@ -584,7 +584,7 @@ describe("a request that moves between the read and the write is not overwritten
         [id],
       ),
     );
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny(undefined, bindings);
       expect(res.status).toBe(409);
       expect(calls).toHaveLength(0);
@@ -597,7 +597,7 @@ describe("a request that moves between the read and the write is not overwritten
 describe("which request a denial is for", () => {
   test("a denied request cannot be denied again, and the depositor is not mailed twice", async () => {
     seedRequest({ status: "requested" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       expect((await deny()).status).toBe(200);
       const again = await deny();
       expect(again.status).toBe(404);
@@ -619,7 +619,7 @@ describe("which request a denial is for", () => {
   test("the request_id of the newest active request denies it", async () => {
     seedRequest({ status: "denied" });
     const current = seedRequest({ status: "requested" });
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await deny({ reason: "No.", request_id: current });
       expect(res.status).toBe(200);
       expect(mailedTo(calls)).toHaveLength(1);

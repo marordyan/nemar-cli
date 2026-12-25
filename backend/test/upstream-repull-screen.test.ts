@@ -7,7 +7,7 @@
  * Real engine only: bun:sqlite behind realD1 with every migration applied, the real auth and admin
  * middleware with seeded keys, the real routers through Hono's `app.request()`, and a `Bun.serve()`
  * stand-in for api.github.com (NEMAR_GITHUB_API_URL) that records the dispatches it is sent, the
- * pattern of `identifier-sweep.test.ts`. The Resend capture is armed around every test and must
+ * pattern of `identifier-sweep.test.ts`. The binding capture is armed around every test and must
  * stay empty: nothing about a re-pull mails anyone.
  *
  * The properties, each one mutated at the line that carries it, and failed by a test below (audit
@@ -28,8 +28,10 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
+import { keySetDigestWeb } from "../../shared/content-recovery-report";
 import { parseScreenReport } from "../../shared/identifier-screen-report";
 import type { RepullStatus } from "../../shared/repull-state";
+import { SYSTEM_USER_ID } from "../src/lib/constants";
 import { adminMiddleware, authMiddleware } from "../src/middleware/auth";
 import { registerUpstreamRepullRoutes } from "../src/routes/admin/upstream-repulls";
 import webhooks from "../src/routes/webhooks";
@@ -43,17 +45,23 @@ import {
 } from "../src/services/github";
 import { SCREEN_REPORT_DEADLINE_MINUTES } from "../src/services/identifier-screen-stored";
 import { hashApiKey } from "../src/services/token";
-import { REPULL_SCREEN_CALLBACK_PATH } from "../src/services/upstream-repull-screen";
+import {
+  REPULL_SCREEN_CALLBACK_PATH,
+  acknowledgeAttestedRepullScreen,
+  acknowledgeRepullScreenRow,
+  readRepullScreen,
+  repullScreenGate,
+} from "../src/services/upstream-repull-screen";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { asVersion2 } from "./helpers/identifier-screen";
+import { asVersion2, seedFifAttestation, shortFifScreen } from "./helpers/identifier-screen";
 import {
   type Dispatch,
   type RepullGitHub,
   startRepullGitHub,
 } from "./helpers/repull-github-standin";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const SECRET = "repull-screen-test-secret";
 const API_BASE = "https://api.test.nemar.org";
@@ -73,7 +81,7 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 let adminId = 0;
 let otherId = 0;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -94,9 +102,9 @@ beforeEach(async () => {
   app.route("/admin", admin);
   adminId = await seedAdmin("rpsadmin", ADMIN_KEY);
   otherId = await seedAdmin("rpsother", OTHER_KEY);
-  // Every test runs with Resend redirected to a capture that must stay empty.
+  // Every test runs with mail going through a recording binding that must stay empty.
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;
@@ -140,7 +148,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     GITHUB_ADMIN_PAT: "ghp_repull_screen_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: API_BASE,
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;
@@ -274,7 +282,7 @@ const dispatch = (id: number, pr = "n0", sha = HEAD, o: Parameters<typeof call>[
   call("POST", `/repulls/${id}/screen`, { pr, sha }, o);
 
 /** Dispatch, then answer the dispatch's callback with `report`; the callback's response. */
-async function screenWith(id: number, report: Record<string, unknown>, pr = "n0", sha = HEAD) {
+async function screenWith(id: number, report: unknown, pr = "n0", sha = HEAD) {
   const sent = await dispatch(id, pr, sha);
   expect(sent.status).toBe(202);
   const d = gh.dispatches.at(-1) as Dispatch;
@@ -1201,6 +1209,217 @@ describe("the gates-clear edges read the screen", () => {
       { env: { ENVIRONMENT: "test" } },
     );
     expect(res.status).toBe(200);
+  });
+});
+
+describe("the server's attested re-pull screen acknowledgment", () => {
+  const carried = JSON.stringify({ fif_attestation_carried: 1 });
+  const audits = () =>
+    db
+      .query("SELECT user_id, details FROM audit_log WHERE action = 'repull_screen_acknowledged'")
+      .all() as Row[];
+  const gate = (repullId: number, actorId: number) =>
+    repullScreenGate(realD1(db), { datasetId: DS, repullId, pr: "n0", sha: HEAD, actorId });
+
+  async function seedStored(counts = carried, datasetId = DS, status: RepullStatus = "pr_open") {
+    seedMirror(datasetId);
+    const id = seedRepull(status, { counts, dataset_id: datasetId });
+    const keys = await seedFifAttestation(db, datasetId);
+    const report = shortFifScreen(datasetId, HEAD, keys);
+    markScreen(id, "unchecked");
+    const screenId = Number(screens(id)[0]?.id);
+    db.run("UPDATE upstream_repull_screens SET report = ? WHERE id = ?", [
+      JSON.stringify(report),
+      screenId,
+    ]);
+    return { id, screenId, datasetId, keys };
+  }
+
+  test("the callback acknowledges the matching set once and returns only the receipt", async () => {
+    seedMirror(DS);
+    const id = seedRepull("pr_open", { counts: carried });
+    const keys = await seedFifAttestation(db, DS);
+    const response = await screenWith(id, shortFifScreen(DS, HEAD, keys));
+    expect(response).toEqual({ status: 200, body: { ok: true, dataset_id: DS } });
+    const [screen] = screens(id);
+    expect(screen).toMatchObject({
+      status: "unchecked",
+      ack_by: SYSTEM_USER_ID,
+      ack_reason:
+        "Server: the 1 FIF recording(s) NEMAR could not read are exactly the annex keys the import attested unchecked; nothing else in this screen needs a person.",
+      ack_at: expect.any(String),
+    });
+    expect(
+      await acknowledgeAttestedRepullScreen(realD1(db), {
+        datasetId: DS,
+        screenId: Number(screen?.id),
+      }),
+    ).toEqual({ status: "not-covered", cause: "screen-unavailable" });
+    expect(audits()).toHaveLength(1);
+    expect(audits()[0]?.user_id).toBe(SYSTEM_USER_ID);
+    expect(JSON.parse(String(audits()[0]?.details))).toEqual({
+      dataset_id: DS,
+      pr: "n0",
+      sha: HEAD,
+      screen_state: "unchecked",
+      automated: true,
+      via: "repull-attested-fif",
+      fif_unchecked: { keys: keys.count, digest: keys.digest },
+    });
+  });
+
+  test("the system and an unrelated administrator can resume after the server acknowledges", async () => {
+    const { id, ...args } = await seedStored();
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+      status: "acknowledged",
+    });
+    for (const actorId of [SYSTEM_USER_ID, otherId]) {
+      expect(await gate(id, actorId)).toMatchObject({
+        ok: true,
+        exempt: false,
+        guard: { binds: [args.screenId, "unchecked", SYSTEM_USER_ID] },
+      });
+    }
+    const already = await call("POST", `/repulls/${id}/screen/acknowledge`, {
+      pr: "n0",
+      sha: HEAD,
+      reason: "An administrator independently reviewed this screen.",
+    });
+    expect(already.status).toBe(409);
+    expect(already.body.error).toContain("acknowledged by the server (attested FIF keys)");
+    const resumed = await move(
+      id,
+      { from: "pr_open", to: "gates_clear", fields: { gates_sha: HEAD } },
+      OTHER_KEY,
+    );
+    expect(resumed.status).toBe(200);
+    expect(statusOf(id)).toBe("gates_clear");
+  });
+
+  test.each([{}, { fif_attestation_carried: 0 }])(
+    "the carry count must equal one (%j)",
+    async (counts) => {
+      const args = await seedStored(JSON.stringify(counts));
+      expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+        status: "not-covered",
+        cause: "attestation-not-carried",
+      });
+      expect(screens(args.id)[0]?.ack_at).toBeNull();
+      expect(audits()).toEqual([]);
+    },
+  );
+
+  test.each([
+    { field: "head", head: NEXT, datasetId: DS },
+    { field: "dataset id", head: HEAD, datasetId: "on099998" },
+  ])("a stored report naming another $field is not covered", async ({ head, datasetId }) => {
+    const args = await seedStored();
+    db.run("UPDATE upstream_repull_screens SET report = ? WHERE id = ?", [
+      JSON.stringify(shortFifScreen(datasetId, head, args.keys)),
+      args.screenId,
+    ]);
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+      status: "not-covered",
+      cause: "report-mismatch",
+    });
+    expect(screens(args.id)[0]).toMatchObject({ ack_by: null, ack_reason: null, ack_at: null });
+    expect(audits()).toEqual([]);
+  });
+
+  test("an extra unreadable key still requires an administrator", async () => {
+    const args = await seedStored();
+    const extra = { count: 2, digest: await keySetDigestWeb(["WORM--one.fif", "WORM--two.fif"]) };
+    db.run("UPDATE upstream_repull_screens SET report = ? WHERE id = ?", [
+      JSON.stringify(shortFifScreen(DS, HEAD, extra)),
+      args.screenId,
+    ]);
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+      status: "not-covered",
+      cause: "key-set-mismatch",
+    });
+    expect(await gate(args.id, adminId)).toMatchObject({ ok: false, gate: "acknowledge" });
+    expect(screens(args.id)[0]?.ack_at).toBeNull();
+    expect(audits()).toEqual([]);
+  });
+
+  test.each([
+    ["nm099999", "pr_open", "dataset-ineligible"],
+    [DS, "abandoned", "screen-unavailable"],
+  ] as const)("no server acknowledgment for %s at %s", async (datasetId, status, cause) => {
+    const args = await seedStored(carried, datasetId, status);
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+      status: "not-covered",
+      cause,
+    });
+    expect(screens(args.id)[0]?.ack_at).toBeNull();
+    expect(audits()).toEqual([]);
+  });
+
+  test("an unfinished import cannot attest the screen", async () => {
+    const args = await seedStored();
+    db.run("UPDATE import_jobs SET status = 'finalizing' WHERE dataset_id = ?", [DS]);
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({
+      status: "not-covered",
+      cause: "attestation-missing",
+    });
+    expect(screens(args.id)[0]?.ack_at).toBeNull();
+    expect(audits()).toEqual([]);
+  });
+
+  test.each(["report", "carry count", "terminal status"])(
+    "the server writes nothing if the %s changes after its read",
+    async (change) => {
+      const args = await seedStored();
+      const d1 = racingDb(
+        (sql) => sql.startsWith("UPDATE upstream_repull_screens"),
+        () => {
+          if (change === "report") {
+            const replacement = JSON.stringify(shortFifScreen(DS, HEAD, args.keys, 1));
+            db.run("UPDATE upstream_repull_screens SET report = ? WHERE id = ?", [
+              replacement,
+              args.screenId,
+            ]);
+          } else if (change === "carry count") {
+            db.run("UPDATE upstream_repulls SET counts = '{}' WHERE id = ?", [args.id]);
+          } else {
+            db.run(
+              "UPDATE upstream_repulls SET status = 'abandoned', terminal_at = datetime('now') WHERE id = ?",
+              [args.id],
+            );
+          }
+        },
+      );
+      expect(await acknowledgeAttestedRepullScreen(d1, args)).toEqual({
+        status: "not-covered",
+        cause: "screen-changed",
+      });
+      expect(screens(args.id)[0]?.ack_at).toBeNull();
+      expect(audits()).toEqual([]);
+    },
+  );
+
+  test("a storage error can be retried without issuing an acknowledgment", async () => {
+    const args = await seedStored();
+    db.run("DROP TABLE import_jobs");
+    expect(await acknowledgeAttestedRepullScreen(realD1(db), args)).toEqual({ status: "retry" });
+    expect(screens(args.id)[0]?.ack_at).toBeNull();
+    expect(audits()).toEqual([]);
+  });
+
+  test("the administrator's writer refuses the system user id", async () => {
+    const args = await seedStored();
+    const row = await readRepullScreen(realD1(db), args.id, "n0", HEAD);
+    if (!row) throw new Error("the fixture did not store a screen");
+    expect(
+      await acknowledgeRepullScreenRow(realD1(db), {
+        row,
+        datasetId: DS,
+        adminUserId: SYSTEM_USER_ID,
+        reason: "A reason from the wrong writer.",
+      }),
+    ).toBe(false);
+    expect(screens(args.id)[0]?.ack_at).toBeNull();
+    expect(audits()).toEqual([]);
   });
 });
 

@@ -46,6 +46,11 @@
  *    (read-only check, 2026-12-07), so this models a refusal path, not
  *    production's answer for a missing key (#2993); the default stays 404.
  *
+ *  - `enforceBucketPolicy()` judges an UNSIGNED read as S3 does: 403 unless the
+ *    public-read statement of the stored policy covers the key, whether or not the
+ *    object exists (a stranger may not list, so a missing key is 403 too).
+ *  - `PUT` with `If-None-Match: *` answers 412 when the key has an object.
+ *
  * Every request is logged with the headers that matter, so a test asserts
  * on what was actually sent and answered rather than on what the code under
  * test says it did.
@@ -131,6 +136,8 @@ export interface S3ManifestStandin {
     error?: StandinS3Error,
     opts?: { after?: number },
   ): void;
+  /** From now on an unsigned read is judged by the stored bucket policy (see the header). */
+  enforceBucketPolicy(): void;
   /** What a key with no object answers: 404 NoSuchKey (the default) or 403 AccessDenied, as S3 does
    *  for a caller without `s3:ListBucket`. */
   setMissingKeyStatus(status: 403 | 404): void;
@@ -146,6 +153,24 @@ function etagFor(body: Uint8Array): string {
   return `"${hasher.digest("hex")}"`;
 }
 
+/**
+ * Whether the policy's public-read statement (`Allow *` with `NotResource`) lets a stranger read `key`.
+ * `*` in an ARN matches any run of characters and `?` exactly one, as in S3.
+ */
+export function anonymousMayRead(policyText: string | null, key: string): boolean {
+  if (policyText === null) return false;
+  const policy = JSON.parse(policyText) as {
+    Statement: Array<{ Effect: string; NotResource?: string | string[] }>;
+  };
+  return policy.Statement.some((s) => {
+    if (s.Effect !== "Allow" || s.NotResource === undefined) return false;
+    return ![s.NotResource].flat().some((arn) => {
+      const pattern = arn.replace(/^arn:aws:s3:::[^/]+\//, "").replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`^${pattern.replace(/\*/g, ".*").replace(/\?/g, ".")}$`).test(key);
+    });
+  });
+}
+
 export function startS3ManifestStandin(): S3ManifestStandin {
   const objects = new Map<string, StandinObject>();
   const log: StandinRequest[] = [];
@@ -156,6 +181,7 @@ export function startS3ManifestStandin(): S3ManifestStandin {
     { status: number; method?: string; error?: StandinS3Error; after: number; seen: number }
   >();
   let missingKeyStatus: 403 | 404 = 404;
+  let policyEnforced = false;
   const stalls = new Map<string, { afterBytes: number; released: Promise<void> }>();
 
   const server = Bun.serve({
@@ -232,6 +258,10 @@ export function startS3ManifestStandin(): S3ManifestStandin {
           entry.status = 403;
           return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 });
         }
+        if (ifNoneMatch === "*" && objects.has(path)) {
+          entry.status = 412;
+          return new Response("<Error><Code>PreconditionFailed</Code></Error>", { status: 412 });
+        }
         const body = new Uint8Array(await req.arrayBuffer());
         const headers: Record<string, string> = {};
         for (const [name, value] of req.headers) {
@@ -249,6 +279,10 @@ export function startS3ManifestStandin(): S3ManifestStandin {
         return new Response(null, { status: 200, headers: { ETag: etag } });
       }
 
+      if (policyEnforced && !signed && !anonymousMayRead(bucketPolicy, path.slice(1))) {
+        entry.status = 403;
+        return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 });
+      }
       const obj = objects.get(path);
       if (!obj) {
         entry.status = missingKeyStatus;
@@ -364,6 +398,9 @@ export function startS3ManifestStandin(): S3ManifestStandin {
     setFixedStatus(path, status, method, error, opts) {
       if (status === null) fixedStatuses.delete(path);
       else fixedStatuses.set(path, { status, method, error, after: opts?.after ?? 0, seen: 0 });
+    },
+    enforceBucketPolicy() {
+      policyEnforced = true;
     },
     setMissingKeyStatus(status) {
       missingKeyStatus = status;

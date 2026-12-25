@@ -9,7 +9,12 @@
 
 import { readResponseJson } from "../../lib/response-json";
 import { HttpError } from "../retry";
-import { type TreeFile, commitFilesAsTree, getFileContent } from "./contents";
+import {
+  type TreeFile,
+  commitFilesAsTree,
+  commitFilesAsTreeWithOutcome,
+  getFileContent,
+} from "./contents";
 import { GITHUB_API, ORG_NAME, VALIDATOR_VERSION } from "./shared";
 import { githubFetchWithRetry } from "./transport";
 
@@ -719,7 +724,7 @@ export async function syncWorkflowTemplates(
   }
 
   try {
-    await commitFilesAsTree(
+    const { committed } = await commitFilesAsTreeWithOutcome(
       repo,
       branch,
       filesToWrite,
@@ -730,7 +735,10 @@ export async function syncWorkflowTemplates(
           : "Update CI workflows to current templates",
       pat,
     );
-    return { checked, changed, added, errors, committed: true, listFailed: false };
+    if (!committed) {
+      return { checked, changed: [], added: [], errors, committed, listFailed: false };
+    }
+    return { checked, changed, added, errors, committed, listFailed: false };
   } catch (err) {
     errors.push(`commit failed: ${err instanceof Error ? err.message : String(err)}`);
     return { checked, changed, added, errors, committed: false, listFailed: false };

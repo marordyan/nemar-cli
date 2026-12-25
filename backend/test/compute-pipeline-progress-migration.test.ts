@@ -25,7 +25,7 @@ let seq = 1000;
 const next = () => ++seq;
 const jobId = () => `job_${next().toString(16).padStart(24, "0")}`;
 
-const ENGINES = enginesForFile();
+const ENGINES = enginesForFile(205); // Last schema with the legacy run table.
 
 function onEveryEngine(name: string, body: (e: Engine) => Promise<void>) {
   test(name, async () => {

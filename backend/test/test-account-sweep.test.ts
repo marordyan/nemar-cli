@@ -592,7 +592,7 @@ describe("the owner-only delete route shares the tombstone", () => {
       {
         DB: realD1(db),
         ENVIRONMENT: "test",
-        RESEND_API_KEY: "",
+        EMAIL: undefined,
       } as unknown as Bindings,
     );
     expect(res.status).toBe(200);
@@ -894,7 +894,7 @@ describe("tombstoneUserCascade", () => {
     const res = await app.request(
       `/admin/users/by-id/${target}`,
       { method: "DELETE", headers: { Authorization: `Bearer ${OWNER_KEY}` } },
-      { DB: realD1(db), ENVIRONMENT: "test", RESEND_API_KEY: "" } as unknown as Bindings,
+      { DB: realD1(db), ENVIRONMENT: "test", EMAIL: undefined } as unknown as Bindings,
     );
 
     expect(res.status).toBe(200);

@@ -7,7 +7,13 @@
 
 import type { DataCiteEnrichment } from "./datacite.js";
 import { nemarMetadataToEnrichment, parseNemarMetadata } from "./datacite.js";
-import { getBlobContent, getFileContent, getTreeAtRef } from "./github.js";
+import {
+  TreeUncheckedError,
+  findTreeBlob,
+  getBlobContent,
+  getFileContent,
+  getTreeAtRef,
+} from "./github.js";
 
 /**
  * Extract the repo name (e.g., "nm000104") from a "org/repo" string.
@@ -47,10 +53,14 @@ export async function readBidsDescription(
 
   try {
     const tree = await getTreeAtRef(repoName, ref, pat);
-    const descFile = tree.find((f) => f.path === "dataset_description.json");
-    if (!descFile) return result;
+    const descFile = findTreeBlob(tree, "dataset_description.json");
+    if (descFile.kind === "unknown") {
+      result.warning = `Could not read BIDS metadata: the repository tree was not read completely (${descFile.reason})`;
+      return result;
+    }
+    if (descFile.kind === "absent") return result;
 
-    const content = await getBlobContent(repoName, descFile.sha, pat);
+    const content = await getBlobContent(repoName, descFile.entry.sha, pat);
     const parsed = JSON.parse(content);
     if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       result.bidsDescription = parsed as Record<string, unknown>;
@@ -124,12 +134,20 @@ export async function readRepoMetadata(
         (await getFileContent(repoName, "nemar_metadata.json", pat, ref));
     } else {
       const tree = await getTreeAtRef(repoName, ref, pat);
-      const descFile = tree.find((f) => f.path === "dataset_description.json");
-      descContent = descFile ? await getBlobContent(repoName, descFile.sha, pat) : null;
-      const nemarMetaFile =
-        tree.find((f) => f.path === ".nemar/metadata.json") ||
-        tree.find((f) => f.path === "nemar_metadata.json");
-      nemarContent = nemarMetaFile ? await getBlobContent(repoName, nemarMetaFile.sha, pat) : null;
+      const descFile = findTreeBlob(tree, "dataset_description.json");
+      if (descFile.kind === "unknown") {
+        throw new TreeUncheckedError(tree.repo, tree.ref, descFile.reason, tree.treeRequests);
+      }
+      descContent =
+        descFile.kind === "found" ? await getBlobContent(repoName, descFile.entry.sha, pat) : null;
+      const nemarMetaFile = findTreeBlob(tree, ".nemar/metadata.json", "nemar_metadata.json");
+      if (nemarMetaFile.kind === "unknown") {
+        throw new TreeUncheckedError(tree.repo, tree.ref, nemarMetaFile.reason, tree.treeRequests);
+      }
+      nemarContent =
+        nemarMetaFile.kind === "found"
+          ? await getBlobContent(repoName, nemarMetaFile.entry.sha, pat)
+          : null;
     }
 
     // Read dataset_description.json

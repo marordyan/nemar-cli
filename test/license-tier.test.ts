@@ -12,9 +12,9 @@
  * few drift/edge cases. Real SQLite, no mocks.
  */
 
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   LICENSE_TIERS,
@@ -25,9 +25,14 @@ import {
 import { buildDatasetFilterClauses } from "../backend/src/routes/datasets/catalog";
 import { MODALITY_TOKENS_SQL } from "../backend/src/services/dataset-filters";
 import { writeDatasetCatalogFields } from "../backend/src/services/dataset-metadata-columns";
+import { freshDb } from "../backend/test/helpers/d1";
 
 const MIG = join(import.meta.dir, "..", "backend/src/db/migrations");
-const sql = (f: string) => readFileSync(join(MIG, f), "utf8");
+const LICENSE_TIER_MIGRATION = "0034_license_tier.sql";
+const PRE_LICENSE_TIER = readdirSync(MIG)
+  .filter((file) => file.endsWith(".sql") && file < LICENSE_TIER_MIGRATION)
+  .sort();
+const LICENSE_TIER_SQL = readFileSync(join(MIG, LICENSE_TIER_MIGRATION), "utf8");
 
 // Every distinct license value observed in the prod catalog (2026-06), each
 // with the tier the website assigns it, plus edge cases for the regex order
@@ -101,32 +106,6 @@ describe("parseLicenseTierFilter", () => {
   });
 });
 
-// --- DB-backed: schema + 0029 (adds datasets.license), no license_tier yet ---
-const BASE_SCHEMA = `
-CREATE TABLE users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE, email TEXT NOT NULL UNIQUE,
-  password_hash TEXT, github_username TEXT,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','verified','approved','revoked')),
-  email_verified INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  signup_source TEXT NOT NULL DEFAULT 'cli' CHECK (signup_source IN ('cli','web'))
-);
-CREATE TABLE datasets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, dataset_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-  description TEXT, owner_user_id INTEGER NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived','deleted')),
-  github_repo TEXT, concept_doi TEXT, latest_version_doi TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-  is_sandbox INTEGER NOT NULL DEFAULT 0,
-  visibility TEXT NOT NULL DEFAULT 'private' CHECK (visibility IN ('private','public')),
-  enrichment_json TEXT, source TEXT, source_id TEXT,
-  subject_count INTEGER, modalities TEXT, age_min REAL, age_max REAL, file_size INTEGER,
-  total_files INTEGER, tasks TEXT,
-  FOREIGN KEY (owner_user_id) REFERENCES users(id)
-);
-INSERT INTO users (id, username, email, status) VALUES (10, 'alice', 'a@x.org', 'approved');
-`;
-
 function realD1(db: Database): D1Database {
   return {
     prepare(q: string) {
@@ -153,17 +132,21 @@ function realD1(db: Database): D1Database {
   } as unknown as D1Database;
 }
 
-function dbWith0029(): Database {
-  const db = new Database(":memory:");
-  db.exec("PRAGMA foreign_keys = ON;");
-  db.exec(BASE_SCHEMA);
-  db.exec(sql("0029_consolidation_columns_and_sentinel.sql"));
+function seedOwner(db: Database): void {
+  db.run(
+    "INSERT INTO users (id, username, email, status) VALUES (10, 'alice', 'alice@example.test', 'approved')",
+  );
+}
+
+function dbBeforeLicenseTier(): Database {
+  const db = freshDb(PRE_LICENSE_TIER);
+  seedOwner(db);
   return db;
 }
 
 describe("migration 0034 SQL backfill == licenseTier", () => {
   test("classifies every fixture license identically to the TS authority", () => {
-    const db = dbWith0029();
+    const db = dbBeforeLicenseTier();
     // Seed rows carrying the raw license BEFORE license_tier exists.
     LICENSE_FIXTURE.forEach(([value], i) => {
       db.query(
@@ -171,7 +154,7 @@ describe("migration 0034 SQL backfill == licenseTier", () => {
       ).run(`nm${String(900000 + i)}`, `ds ${i}`, 10, "active", "public", value);
     });
     // Apply 0034: adds license_tier (DEFAULT 'unknown') + the CASE backfill.
-    db.exec(sql("0034_license_tier.sql"));
+    db.exec(LICENSE_TIER_SQL);
 
     const rows = db
       .query("SELECT dataset_id, license, license_tier FROM datasets ORDER BY id")
@@ -187,12 +170,12 @@ describe("migration 0034 SQL backfill == licenseTier", () => {
   });
 
   test("license_tier is never NULL (NOT NULL DEFAULT 'unknown')", () => {
-    const db = dbWith0029();
+    const db = dbBeforeLicenseTier();
     // A row that sets no license at all (like a freshly created managed dataset).
     db.query(
       "INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility) VALUES (?,?,?,?,?)",
     ).run("nm000950", "no license", 10, "active", "public");
-    db.exec(sql("0034_license_tier.sql"));
+    db.exec(LICENSE_TIER_SQL);
     const row = db.query("SELECT license_tier FROM datasets WHERE dataset_id='nm000950'").get() as {
       license_tier: string;
     };
@@ -233,13 +216,13 @@ describe("buildDatasetFilterClauses license clause", () => {
   });
 
   test("filters real rows by tier end-to-end", () => {
-    const db = dbWith0029();
+    const db = dbBeforeLicenseTier();
     LICENSE_FIXTURE.forEach(([value], i) => {
       db.query(
         "INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility, license) VALUES (?,?,?,?,?,?)",
       ).run(`nm${String(900000 + i)}`, `ds ${i}`, 10, "active", "public", value);
     });
-    db.exec(sql("0034_license_tier.sql"));
+    db.exec(LICENSE_TIER_SQL);
 
     const params: (string | number)[] = [];
     const clause = buildDatasetFilterClauses(params, {
@@ -260,21 +243,9 @@ describe("buildDatasetFilterClauses license clause", () => {
 });
 
 describe("writeDatasetCatalogFields dual-writes license_tier", () => {
-  function dbWith0034(): Database {
-    const db = dbWith0029();
-    db.exec(sql("0034_license_tier.sql"));
-    // These tests pin the schema at 0034 on purpose -- they are about the
-    // license_tier dual-write that migration introduced. But the FUNCTION
-    // under test is the current one, and since #1407 its single UPDATE reads
-    // `anonymous` to decide whether to withhold the authors value. Added here
-    // with migration 0085's own default rather than replaying every later
-    // migration, so the fixture stays the narrow one these tests describe.
-    db.exec("ALTER TABLE datasets ADD COLUMN anonymous INTEGER NOT NULL DEFAULT 0");
-    return db;
-  }
-
   test("sets license_tier from the license being written", async () => {
-    const db = dbWith0034();
+    const db = freshDb();
+    seedOwner(db);
     db.query(
       "INSERT INTO datasets (dataset_id, name, owner_user_id, status, visibility) VALUES (?,?,?,?,?)",
     ).run("nm000960", "row", 10, "active", "public");

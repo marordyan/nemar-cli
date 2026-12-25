@@ -170,5 +170,16 @@ Each entry names its evidence and the issue that fixes its class, and the pull r
 - **Every test should** catch at least one real bug category
 - **Think:** "Will this test save someone from a 3am wake-up call?"
 
+## nemar-process contract fixtures
+
+CI reads the nemar-process contract and recipe sources at the commit in `test/fixtures/nemar-process-pin.json`.
+When the provider contract changes, open one PR that updates `ref`, all vendored copies, and their recorded sizes and SHA-256 digests together.
+A new ref must keep the quality fixture's `source_commit` blobs reachable in a full-history CI checkout.
+Check out the new ref in a full clone and run the pin and quality checks with `NEMAR_REQUIRE_PROCESS_PIN=1`.
+
+```sh
+NEMAR_PROCESS_DIR=/path/to/full/clone NEMAR_REQUIRE_PROCESS_PIN=1 bun test test/nemar-process-pin.unit.test.ts test/quality-documents-contract.unit.test.ts
+```
+
 ---
 *NO MOCKS. Real tests build real confidence. When in doubt, ask for real data.*

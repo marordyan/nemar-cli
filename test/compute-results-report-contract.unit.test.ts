@@ -188,6 +188,17 @@ describe("the definitions shared with other schemas are theirs, value for value"
   });
 });
 
+test("the result accepts a runner stop as a runtime error detail", () => {
+  const report = valid();
+  report.result = {
+    ...(report.result as Record<string, unknown>),
+    failure_code: "runtime_error",
+    detail: "runner_stopping",
+    exit_number: 13,
+  };
+  expect(both(report)).toEqual({ ajv: true, zod: true });
+});
+
 describe("every counts object the report accepts, neuroschema checkpointCounts accepts", () => {
   const nscCounts = compileNeuroschemaValidator("nsc:/definitions/checkpointCounts.schema.json");
   test("the valid report's counts", () => {

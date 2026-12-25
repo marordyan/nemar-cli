@@ -229,6 +229,7 @@ describe("nemar admin storage policy rewrite", () => {
       removed: 1,
       entries: 2,
       closed: false,
+      adds_prepublish: false,
       bytes_before: res.bytes_before,
       bytes_after: res.bytes_after,
     });

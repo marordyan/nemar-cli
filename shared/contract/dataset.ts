@@ -19,6 +19,7 @@
  */
 
 import { z } from "zod";
+import { isoDateTime } from "./iso-datetime.js";
 import { versionTagSchema } from "./version.js";
 
 /**
@@ -45,7 +46,7 @@ const datasetAvailabilitySchema = z
       ),
     keys_missing: z.number().int().nonnegative(),
     keys_total: z.number().int().nonnegative(),
-    measured_at: z.string().datetime(),
+    measured_at: isoDateTime(),
     source: z.enum(["import_check", "content_recovery"]),
   })
   .describe(
@@ -296,11 +297,11 @@ export const ZARR_LAST_ERROR_UNCLASSIFIED = "unclassified";
  * Passthrough covers the many other raw `d.*` columns.
  *
  * Extends `catalogItemObjectSchema` -- the PRE-refine object -- rather than
- * `catalogItemSchema` (the exported, refined one): `.extend()` is a
- * `ZodObject` method that `.superRefine()`'s `ZodEffects` wrapper does not
- * have, so the base object is what every consumer of the shared shape
- * extends from; the zarr_index_url/zarr_status invariant is re-applied at
- * the end of this chain instead of inherited.
+ * `catalogItemSchema` (the exported, refined one), so every consumer of the
+ * shared shape extends the same unrefined base and no refinement is carried
+ * over unseen (under zod 3, `.extend()` was not even available on the refined
+ * schema); the zarr_index_url/zarr_status invariant is re-applied at the end
+ * of this chain instead of inherited.
  */
 export const datasetDetailSchema = catalogItemObjectSchema
   .extend({
@@ -590,7 +591,7 @@ export const NO_SESSION_KEY = "no-session";
 /** `modalities.<datatype>` of one subject in `bids_index`. */
 const bidsIndexModalitySchema = z
   .object({
-    tasks: z.record(z.object({ runs: z.array(z.string()) }).passthrough()),
+    tasks: z.record(z.string(), z.object({ runs: z.array(z.string()) }).passthrough()),
   })
   .passthrough();
 
@@ -634,8 +635,8 @@ const bidsIndexModalitySchema = z
 export const bidsIndexSubjectSchema = z
   .object({
     sessions: z.array(z.string()),
-    modalities: z.record(bidsIndexModalitySchema),
-    session_modalities: z.record(z.array(z.string())).optional(),
+    modalities: z.record(z.string(), bidsIndexModalitySchema),
+    session_modalities: z.record(z.string(), z.array(z.string())).optional(),
   })
   .passthrough();
 // Kept for the Neurobagel transform (epic #1586 Phase 1) to import rather than redeclare
@@ -657,7 +658,7 @@ export type BidsIndexSubjectWire = z.infer<typeof bidsIndexSubjectSchema>;
 export const bidsIndexSchema = z
   .object({
     version: z.string(),
-    subjects: z.record(bidsIndexSubjectSchema),
+    subjects: z.record(z.string(), bidsIndexSubjectSchema),
   })
   .passthrough();
 // No consumer yet; kept for the Neurobagel transform (epic #1586 Phase 1) to import

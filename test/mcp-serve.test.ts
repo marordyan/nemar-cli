@@ -1,5 +1,5 @@
 /**
- * Gate G2 (ADR 0185, epic #20 phase 2): `nemar mcp serve` is a second host of the four recording
+ * Gate G2 (ADR 0196, epic #20 phase 2): `nemar mcp serve` is a second host of the four recording
  * tools, and it answers exactly what the hosted Worker answers.
  *
  * NO MOCKS. Everything is real and local:
@@ -37,7 +37,9 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { type AddressInfo, type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -882,7 +884,12 @@ interface RawSession {
 
 function rawSession(
   world: World,
-  options: { cliArgs?: string[]; cacheDir?: string; exitWatch?: { at?: number } } = {},
+  options: {
+    cliArgs?: string[];
+    cacheDir?: string;
+    exitWatch?: { at?: number };
+    stdinFd?: number;
+  } = {},
 ): RawSession {
   const child = spawn({
     cmd: [
@@ -900,7 +907,7 @@ function rawSession(
       options.cacheDir ?? tempDir("mcp-serve-raw-cache-"),
       tempDir("mcp-serve-raw-config-"),
     ),
-    stdin: "pipe",
+    stdin: options.stdinFd ?? "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -1039,6 +1046,36 @@ describe("nemar mcp serve: shutdown", () => {
     expect(reply.result?.isError).not.toBe(true);
     expect(reply.result?.structuredContent?.mode).toBe("taste");
     expect(await exitedWithin(session.child, 10_000)).toBe(0);
+  }, 90_000);
+
+  test("a read error on stdin ends the server as the end of stdin does", async () => {
+    // A TCP connection as stdin, so that resetting its other end is a real failed read.
+    const server = createServer({ pauseOnConnect: true });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const peer = createConnection((server.address() as AddressInfo).port, "127.0.0.1");
+    const [accepted] = (await once(server, "connection")) as [Socket];
+    try {
+      const { fd } = (accepted as unknown as { _handle: { fd: number } })._handle;
+      const session = rawSession(worldC, { stdinFd: fd });
+      peer.write(`${JSON.stringify(INITIALIZE)}\n`);
+      await session.reply(1);
+      // The child has its own descriptor for the connection. Close this process's one: a reset
+      // socket reports its error to one reader only, and if that were this process the child
+      // would see a plain end of stdin.
+      accepted.destroy();
+      await once(accepted, "close");
+      // Closing it must not have shut the connection down: the child still reads and answers.
+      peer.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+      expect((await session.reply(2)).result).toBeDefined();
+      peer.resetAndDestroy();
+      expect(await exitedWithin(session.child, 10_000)).toBe(0);
+      expect(await session.stderr()).toContain("[nemar mcp] stdin: ECONNRESET");
+    } finally {
+      accepted.destroy();
+      peer.destroy();
+      server.close();
+    }
   }, 90_000);
 
   test("several requests and the end of stdin in one write: every request gets its reply", async () => {

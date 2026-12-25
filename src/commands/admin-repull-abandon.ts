@@ -7,6 +7,7 @@ import { Command } from "commander";
 import { failMessage, requireSignedIn, say } from "../lib/admin-command.js";
 import { confirm } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import { type AbandonResult, abandonRepull } from "../lib/repull/abandon.js";
 import { datasetArg, reportRefused } from "./admin-repull-resume.js";
 
@@ -91,12 +92,9 @@ export const abandonCommand = new Command("abandon")
       return;
     }
     if (json) {
-      console.log(
-        JSON.stringify(
-          { repull: result.row, outcome: result.outcome, report: result.report ?? null },
-          null,
-          2,
-        ),
+      await writeJson(
+        { repull: result.row, outcome: result.outcome, report: result.report ?? null },
+        2,
       );
     }
     if (result.outcome === "nothing") {

@@ -25,6 +25,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
+import { publicStorageRoot } from "../../shared/storage-location";
 import { dataRoutes } from "../src/routes/data";
 import { archiveKey, legacyArchiveKey } from "../src/services/s3";
 import type { Bindings, Variables } from "../src/types/bindings";
@@ -36,13 +37,21 @@ const DATASET = "nm000132";
 
 describe("archiveKey / legacyArchiveKey (pure, #1491)", () => {
   test("archiveKey embeds the dataset id in the file name and normalizes the version tag", () => {
-    expect(archiveKey("on002718", "1.0.0")).toBe("on002718/archives/on002718_v1.0.0.zip");
-    expect(archiveKey("on002718", "v1.0.0")).toBe("on002718/archives/on002718_v1.0.0.zip");
+    expect(archiveKey(publicStorageRoot("on002718"), "1.0.0")).toBe(
+      "on002718/archives/on002718_v1.0.0.zip",
+    );
+    expect(archiveKey(publicStorageRoot("on002718"), "v1.0.0")).toBe(
+      "on002718/archives/on002718_v1.0.0.zip",
+    );
   });
 
   test("legacyArchiveKey is the pre-#1491 shape, no dataset id in the file name", () => {
-    expect(legacyArchiveKey("on002718", "1.0.0")).toBe("on002718/archives/v1.0.0.zip");
-    expect(legacyArchiveKey("on002718", "v1.0.0")).toBe("on002718/archives/v1.0.0.zip");
+    expect(legacyArchiveKey(publicStorageRoot("on002718"), "1.0.0")).toBe(
+      "on002718/archives/v1.0.0.zip",
+    );
+    expect(legacyArchiveKey(publicStorageRoot("on002718"), "v1.0.0")).toBe(
+      "on002718/archives/v1.0.0.zip",
+    );
   });
 });
 
@@ -105,8 +114,8 @@ async function getZip(version: string, endpoint = s3.url): Promise<Response> {
 describe("latest version: new-name-first with pre-#1491 fallback", () => {
   test("a persistent signed archive HEAD refusal answers 503 without trying the legacy key", async () => {
     const standin = startS3ManifestStandin();
-    const current = `/${archiveKey(DATASET, "1.0.1")}`;
-    const legacy = `/${legacyArchiveKey(DATASET, "1.0.1")}`;
+    const current = `/${archiveKey(publicStorageRoot(DATASET), "1.0.1")}`;
+    const legacy = `/${legacyArchiveKey(publicStorageRoot(DATASET), "1.0.1")}`;
     standin.put(legacy, "existing archive");
     standin.setFixedStatus(current, 403, "HEAD");
     try {

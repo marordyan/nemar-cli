@@ -47,6 +47,12 @@ const NO_TENANT = {
   reserved: { people: 8, pipelines: 2, partner: 0 },
 };
 
+const NO_STORED_RESULTS = {
+  first_party_bytes: 0,
+  others_bytes: 0,
+  total_limit_bytes: DEFAULT_COMPUTE_POLICY.resultLimits.maxStoredBytesTotal,
+};
+
 /** A database with nothing set up: no account, no policy, no grant, and no secret in the environment. */
 const NO_PREREQUISITES = {
   callback_secret: false,
@@ -163,7 +169,12 @@ describe("an unconfigured Worker", () => {
         token: "unconfigured",
         health: "ok",
       },
-      storage: { records_binding: false, results_binding: true, signing_configured: true },
+      storage: {
+        records_binding: false,
+        results_binding: true,
+        signing_configured: true,
+        results_stored: NO_STORED_RESULTS,
+      },
       access: { key_configured: false, resource_name_configured: false },
       runtime_image: { set: false, valid: false, digest: null },
       prerequisites: NO_PREREQUISITES,
@@ -215,7 +226,12 @@ describe("an unconfigured Worker", () => {
           token: "unconfigured",
           health: "unconfigured",
         },
-        storage: { records_binding: false, results_binding: false, signing_configured: false },
+        storage: {
+          records_binding: false,
+          results_binding: false,
+          signing_configured: false,
+          results_stored: NO_STORED_RESULTS,
+        },
         access: { key_configured: false, resource_name_configured: false },
         runtime_image: { set: false, valid: false, digest: null },
         prerequisites: NO_PREREQUISITES,
@@ -374,6 +390,7 @@ describe("an unreadable owner policy is an attention word, not a silent gap", ()
     expect(res.body.attention).toMatchObject({ policy_unreadable: 1 });
     expect(res.body.attention.tenant_over_ceiling).toBeUndefined();
     expect(res.body.tenant).toBeUndefined();
+    expect(res.body.storage.results_stored).toBeNull();
     expect(res.body.prerequisites.policy_set).toBe(true);
     expect(ComputeStatusResponseSchema.safeParse(res.body).success).toBe(true);
     // A valid version makes it readable again.
@@ -381,6 +398,32 @@ describe("an unreadable owner policy is an attention word, not a silent gap", ()
     const fixed = await status("admin", on());
     expect(fixed.body.attention).toMatchObject({ policy_unreadable: 0, tenant_over_ceiling: 0 });
     expect(fixed.body.tenant).toMatchObject({ ceiling: 20 });
+  });
+});
+
+test("status reports unexpired first-party and other results separately under the stored policy", async () => {
+  const owner = (
+    harness.db.query("SELECT id FROM users WHERE username = 'cmp-owner'").get() as { id: number }
+  ).id;
+  await setPolicy(harness.env().DB, owner, {
+    retention: { ...DEFAULT_COMPUTE_POLICY.retention, resultsDays: 30 },
+    resultLimits: { ...DEFAULT_COMPUTE_POLICY.resultLimits, maxStoredBytesTotal: 1000 },
+  });
+  const insert = harness.db.query(
+    `INSERT INTO compute_jobs (id, account_id, source, kind, app_id, app_version, spec_digest,
+                               partition, pool, nodes, cores_per_node, minutes, state, results_bytes, ended_at)
+     VALUES (?, ?, ?, 'batch', 'a', '1', ?, 'shared', 'cpu', 1, 1, 1, ?, ?, datetime('now', ?))`,
+  );
+  const digest = "a".repeat(64);
+  insert.run("job_000000000000000000000001", owner, "pipeline", digest, "running", 5000, null);
+  insert.run("job_000000000000000000000002", owner, "cli", digest, "running", 700, null);
+  insert.run("job_000000000000000000000003", owner, "cli", digest, "finished", 9999, "-40 days");
+  const res = await status("admin");
+  expect(res.status).toBe(200);
+  expect(res.body.storage.results_stored).toEqual({
+    first_party_bytes: 5000,
+    others_bytes: 700,
+    total_limit_bytes: 1000,
   });
 });
 
@@ -533,6 +576,7 @@ describe("each piece is its own flag", () => {
         records_binding: true,
         results_binding: true,
         signing_configured: true,
+        results_stored: NO_STORED_RESULTS,
       });
       expect(res.body.access).toEqual({ key_configured: true, resource_name_configured: true });
     }

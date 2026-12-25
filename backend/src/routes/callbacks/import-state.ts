@@ -6,7 +6,7 @@
  * intentional changes are import paths and the register-function wrapper.
  */
 
-import { KEY_SET_DIGEST_RE } from "../../../../shared/content-recovery-report.js";
+import { KEY_SET_DIGEST_RE, keySetDigestWeb } from "../../../../shared/content-recovery-report.js";
 import {
   type ScrubUncheckedRecording,
   validateScrubUnchecked,
@@ -49,6 +49,8 @@ export interface ImportStateBody {
   shards_total?: number;
   scrub_unchecked?: ScrubUncheckedRecording[];
   scrub_unchecked_total?: number;
+  scrub_unchecked_keys?: number;
+  scrub_unchecked_digest?: string;
   /**
    * Finalize's size-checked tree check (ADR 0156): the commit whose tree it read and how many
    * annexed keys it proved present in the bucket. Sent together or not at all. A Worker that
@@ -197,13 +199,30 @@ export function registerImportStateRoutes(webhooks: WebhookRouter): void {
       // The attestation belongs to the running prepare attempt. An ordinary preparing callback
       // starts an attempt, which would reset this record and the job's other fields.
       try {
+        const keys = body.scrub_unchecked.map(({ key }) => key);
+        if (
+          body.scrub_unchecked_keys !== undefined &&
+          keys.length === body.scrub_unchecked_total &&
+          keys.every((key) => key !== null) &&
+          (body.scrub_unchecked_keys !== new Set(keys).size ||
+            body.scrub_unchecked_digest !== (await keySetDigestWeb(keys)))
+        ) {
+          return c.json({ error: "scrub_unchecked_digest does not match the listed keys" }, 400);
+        }
         const result = await c.env.DB.prepare(
-          `UPDATE import_jobs SET scrub_unchecked = ?, scrub_unchecked_total = ?
+          `UPDATE import_jobs SET scrub_unchecked = ?, scrub_unchecked_total = ?,
+                                  scrub_unchecked_keys = ?, scrub_unchecked_digest = ?
            WHERE dataset_id = ? AND source = 'openneuro' AND attempt_started_at IS NOT NULL
              AND (status = 'preparing' OR (status IN ('failed', 'incomplete')
                AND (completed_at IS NULL OR attempt_started_at > completed_at)))`,
         )
-          .bind(JSON.stringify(body.scrub_unchecked), body.scrub_unchecked_total, body.dataset_id)
+          .bind(
+            JSON.stringify(body.scrub_unchecked),
+            body.scrub_unchecked_total,
+            body.scrub_unchecked_keys ?? null,
+            body.scrub_unchecked_digest ?? null,
+            body.dataset_id,
+          )
           .run();
         if (result.meta.changes === 0) {
           return c.json({ error: "No running OpenNeuro import attempt for this dataset" }, 409);

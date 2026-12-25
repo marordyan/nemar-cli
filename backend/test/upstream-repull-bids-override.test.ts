@@ -32,6 +32,7 @@ import { __resetRateLimitStateForTests } from "../src/services/github/transport"
 import { hashApiKey } from "../src/services/token";
 import { isRefusal, transitionRepull } from "../src/services/upstream-repull";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import {
   type CheckRunAnswer,
@@ -39,7 +40,6 @@ import {
   startRepullGitHub,
 } from "./helpers/repull-github-standin";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "bids-override-admin-key-0123456789abcdef0123456789a";
 const DS = "on098831";
@@ -53,7 +53,7 @@ let gh: RepullGitHub;
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 let adminId = 0;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -81,7 +81,7 @@ beforeEach(async () => {
     ADMIN_KEY.slice(0, 8),
   );
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;
@@ -105,7 +105,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     GITHUB_ADMIN_PAT: "ghp_bids_override_test",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;

@@ -23,10 +23,9 @@ export default {
       replyTo?: string;
     };
     try {
-      await sendRevocationEmail(to, "tester", "unused", from, replyTo, true, {
+      await sendRevocationEmail(to, "tester", from, replyTo, true, {
         ENVIRONMENT: "development",
         DEV_EMAIL_ALLOWLIST: "@nemar.test",
-        EMAIL_PROVIDER: "cloudflare",
         EMAIL: env.EMAIL,
       });
       return Response.json({ ok: true });

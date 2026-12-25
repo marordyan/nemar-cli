@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
+import { toVersionTag } from "../../../shared/contract/version.js";
 import { runCommand } from "./run-command.js";
 
 /**
@@ -189,7 +190,7 @@ export async function getVersionCommit(
   version: string,
 ): Promise<string | null> {
   try {
-    const tag = version.startsWith("v") ? version : `v${version}`;
+    const tag = toVersionTag(version);
     const { stdout, exitCode } = await runCommand(["git", "rev-parse", tag], { cwd: datasetPath });
 
     if (exitCode !== 0) {

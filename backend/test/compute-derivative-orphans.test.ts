@@ -122,7 +122,7 @@ const FLOOR = findRecipe("nemar-floor") as NonNullable<ReturnType<typeof findRec
 const WANTED = recipeRequiredOutputs(FLOOR);
 const RUNNER_FILE = "product/desc-nemarfloor_runner.json";
 /** A floor version a case lists as `checked` (the global `NEMAR_SEPARATED_RECIPES`): its runner file goes to records. */
-const CHECKED_VERSION = "1.0.0-b7";
+const CHECKED_VERSION = "1.0.0-test-checked";
 
 let fx: LifecycleFixture;
 let standin: ComputeS3Standin;

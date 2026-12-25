@@ -112,13 +112,31 @@ Where `initremote` fails (probe 18), the canary does not send git-annex's copy a
 What they would do there follows from probes 1 and 5 and the pinned request lists (`copy --fast --to` is one `PUT`, `get` one `GET`), an inference for a re-pointed remote until one is run against Amazon.
 Probes 24 and 25 measure the same copy and download directly, through the remote of probe 23, wherever that remote could be set up.
 
+## Amendment of 2026-12-21: a staged dataset's credentials list only their own prefix (#3321)
+
+The questions above are about datasets at `<id>/`, whose policy is unchanged in effect and still waits for the canary.
+A dataset under `prepublish/<id>/` (ADR 0194) is new, sits behind an owner switch that is off, and is refused to every CLI older than 0.10.80, so there is no installed base to protect and the narrow policy applies to it from the start:
+
+1. `s3:ListBucket` carries `StringLike` on `s3:prefix` for `prepublish/<id>/objects/*`, for uploads and downloads; there is no `s3:CreateBucket` and no `s3:GetBucketLocation`.
+2. A new remote is set up in a sixth way, a variant of (e): the **Worker** writes the prefix's marker, a new random uuid, before it mints the first upload session (`ensureAnnexMarker`), and the CLI adopts it as it adopts any orphaned marker (ADR 0185).
+   It adds no step and no conditional write to the CLI, and two first uploads cannot write two markers from two machines.
+   Such a marker is assigned, not orphaned, so the CLI also adopts it where ADR 0185 leaves an orphan alone: when origin has a git-annex branch that names no `nemar-s3`, which is what a deposit with no data file leaves.
+   Two clones that both do it take one uuid and are one remote.
+   A branch that names another uuid is still a conflict, and an origin that cannot be read still stops the setup.
+   It is not (c): the Worker writes one object that git-annex only compares, never `remote.log` or the `git-annex` branch.
+3. The CLI copies with `--fast`, because `HEAD` of a missing key is expected to answer 403 under this policy.
+
+The mechanism is read from git-annex's source (`Remote/S3.hs`, 10.20251215): `genBucket` does nothing when the marker holds the remote's uuid, and otherwise lists the bucket and, whatever the list answers but success, asks to create it.
+What Amazon answers is still unmeasured; the runbook's section 7 measures it before the switch is turned on.
+`s3:HeadObject`, which is not an IAM action, is gone from every session policy; `s3:GetObject` authorizes `HEAD`.
+
 ## Consequences
 
 - A credential for one dataset no longer reveals the names of another's files.
 - A new dataset's setup gains a step that today's single `initremote` does not have, with (a) one more bucket per environment and one more grant in the session policy, with (d) an S3 stand-in inside the CLI, with (e) one conditional write of the marker and one more parameter.
 - CLIs older than the release that asks for the prefix-only policy keep today's policy until the switch, then fail at `initremote` on a new dataset and, if probe 3 answers 403, at every `copy --to` of a new file. The notice and the 30 days are for them.
 - `test/annex-s3-request-shape.test.ts` becomes the place a git-annex upgrade that adds a bucket-level request fails first.
-- The comments in `backend/src/services/sts.ts` that name HeadBucket, and the one that says `initremote` always sends CreateBucket, are wrong and are corrected with the policy change.
+- The comments in `backend/src/services/sts.ts` that named HeadBucket, and the one that said `initremote` always sends CreateBucket, were wrong; they were corrected on 2026-12-21.
 
 ## Alternatives considered
 

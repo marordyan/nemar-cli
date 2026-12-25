@@ -2,7 +2,7 @@
  * The administrator's compute-access routes (epic #2021 phase D1, #2022; ADR 0118, the compute-access
  * addendum): list, grant, deny, suspend and revoke, each by username and by id, through the REAL admin
  * router and its middleware (`app.fetch`) over a real migrated database (bun:sqlite behind `realD1`),
- * with real hashed API keys. No mocks. Resend is a local server, so the decision mail is the real one.
+ * with real hashed API keys. No mocks. The EMAIL binding records the real decision mail.
  *
  * What is pinned, each with a test of its own:
  *  - who may do what: no key is 401, a member is 403, an admin decides; the by-id twins work for an
@@ -45,6 +45,7 @@ import {
   computeDecisionReviewSentence,
 } from "../src/services/email";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import {
   COMPUTE_KEYS,
   type ComputeWho,
@@ -53,7 +54,6 @@ import {
 } from "./helpers/compute-app";
 import { totalsDisagreements } from "./helpers/compute-ledger";
 import { freshDb, realD1 } from "./helpers/d1";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const handle = makeComputeApp();
 const PERSON_EMAIL = "cmpdecide-person@nemar.test";
@@ -69,7 +69,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
   return {
     DB: realD1(db),
     ENVIRONMENT: "test",
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     APP_BASE_URL: "https://app.example.test",
@@ -243,7 +243,7 @@ describe("who may do what", () => {
   });
 
   test("an administrator, not only an owner, decides", async () => {
-    const res = await withFakeResend(() => decide("deny", "admin", personId));
+    const res = await withMailCapture(() => decide("deny", "admin", personId));
     expect(res.status).toBe(200);
     expect(row().compute_access).toBe("denied");
   });
@@ -251,7 +251,7 @@ describe("who may do what", () => {
   test("the by-id twins reach an account with no username; the username routes cannot", async () => {
     const web = seedPerson({ username: null, email: "cmpdecide-web@nemar.test" });
     expect(row(web).username).toBeNull();
-    const res = await withFakeResend(() => decide("grant", "admin", web));
+    const res = await withMailCapture(() => decide("grant", "admin", web));
     expect(res.status).toBe(200);
     expect(res.body.account).toMatchObject({ id: web, username: null, compute_access: "active" });
     // A name nobody has is a 404, not a crash.
@@ -260,7 +260,7 @@ describe("who may do what", () => {
 
   test("every decision by username reaches the same implementation as by id", async () => {
     const username = row().username as string;
-    const res = await withFakeResend(() => decide("grant", "admin", username));
+    const res = await withMailCapture(() => decide("grant", "admin", username));
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ decision: "grant", from: "requested", to: "active" });
     expect(res.body.account.id).toBe(personId);
@@ -323,7 +323,7 @@ describe("the state machine over the wire", () => {
   for (const [decision, from, to] of allowed) {
     test(`${decision} from ${from} ends ${to}`, async () => {
       const id = seedPerson({ compute_access: from });
-      const res = await withFakeResend(() => decide(decision, "admin", id));
+      const res = await withMailCapture(() => decide(decision, "admin", id));
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ decision, from, to });
       expect(row(id).compute_access).toBe(to);
@@ -345,10 +345,10 @@ describe("the state machine over the wire", () => {
   });
 
   test("a body may be empty or carry only a reason of up to 500 characters", async () => {
-    const empty = await withFakeResend(() => decide("deny", "admin", personId));
+    const empty = await withMailCapture(() => decide("deny", "admin", personId));
     expect(empty.status).toBe(200);
     const id = seedPerson();
-    const full = await withFakeResend(() =>
+    const full = await withMailCapture(() =>
       decide("deny", "admin", id, { reason: "r".repeat(500) }),
     );
     expect(full.status).toBe(200);
@@ -358,7 +358,7 @@ describe("the state machine over the wire", () => {
 describe("the default allocation", () => {
   test("a grant opens the policy's default in each pool, once, with the actor and the fixed reason", async () => {
     await setDefault(10_000, 2_000);
-    const res = await withFakeResend(() => decide("grant", "admin", personId));
+    const res = await withMailCapture(() => decide("grant", "admin", personId));
     expect(res.status).toBe(200);
     expect(res.body.allocation).toMatchObject({
       granted: true,
@@ -401,7 +401,7 @@ describe("the default allocation", () => {
     // MUTATION: make `defaultGrantKey` unique per call (add Math.random()), and the second grant
     // writes two more entries.
     await setDefault(10_000, 2_000);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await decide("grant", "admin", personId)).status).toBe(200);
       expect((await decide("suspend", "admin", personId)).status).toBe(200);
       expect(pools().map((p) => p.frozen)).toEqual([1, 1]);
@@ -423,7 +423,7 @@ describe("the default allocation", () => {
   });
 
   test("a zero default grants nothing and the response says so", async () => {
-    const res = await withFakeResend(() => decide("grant", "admin", personId));
+    const res = await withMailCapture(() => decide("grant", "admin", personId));
     expect(res.status).toBe(200);
     expect(res.body.allocation).toMatchObject({
       granted: false,
@@ -439,7 +439,7 @@ describe("the default allocation", () => {
 
   test("a default for one pool opens that pool only", async () => {
     await setDefault(0, 5_000);
-    const res = await withFakeResend(() => decide("grant", "admin", personId));
+    const res = await withMailCapture(() => decide("grant", "admin", personId));
     expect(res.body.allocation).toMatchObject({ granted: true, cpu_milli: 0, gpu_milli: 5_000 });
     expect(pools().map((p) => p.pool)).toEqual(["gpu"]);
   });
@@ -451,7 +451,7 @@ describe("the default allocation", () => {
       "INSERT INTO compute_pools (holder_kind, holder_ref, pool) VALUES ('account', ?, 'cpu')",
       [String(personId)],
     );
-    await withFakeResend(() => decide("grant", "admin", personId));
+    await withMailCapture(() => decide("grant", "admin", personId));
     expect(pools()[0]).toMatchObject({ pool: "cpu", granted_milli: 1_000 });
   });
 
@@ -466,16 +466,16 @@ describe("the default allocation", () => {
 
   test("a deny, a suspend and a revoke read no policy: an unreadable one does not stop them", async () => {
     db.run("INSERT INTO compute_policy (policy_json, set_by) VALUES ('{}', ?)", [ids.owner]);
-    expect((await withFakeResend(() => decide("deny", "admin", personId))).status).toBe(200);
+    expect((await withMailCapture(() => decide("deny", "admin", personId))).status).toBe(200);
     const a = seedPerson({ compute_access: "active" });
-    expect((await withFakeResend(() => decide("suspend", "admin", a))).status).toBe(200);
+    expect((await withMailCapture(() => decide("suspend", "admin", a))).status).toBe(200);
   });
 });
 
 describe("the freeze has two causes and one bit: only a grant to an account in good standing lifts it", () => {
   test("a suspension freezes the pools and a grant unfreezes them", async () => {
     await setDefault(10_000, 0);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await decide("grant", "admin", personId);
       expect(pools().map((p) => p.frozen)).toEqual([0]);
       await decide("suspend", "admin", personId);
@@ -487,7 +487,7 @@ describe("the freeze has two causes and one bit: only a grant to an account in g
 
   test("a revocation freezes the pools, and only an admin's grant reopens the account", async () => {
     await setDefault(10_000, 0);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await decide("grant", "admin", personId);
       expect((await decide("revoke", "admin", personId)).status).toBe(200);
       expect(pools().map((p) => p.frozen)).toEqual([1]);
@@ -500,7 +500,7 @@ describe("the freeze has two causes and one bit: only a grant to an account in g
     // MUTATION: drop GOOD_STANDING from the grant's UPDATE and this grant lands, unfreezing a pool
     // the ACCOUNT's revocation froze.
     await setDefault(10_000, 0);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await decide("grant", "admin", personId);
       // The account is revoked as `finalizeRevocation` leaves it (the route itself is driven in
       // compute-access-cascade.test.ts): status revoked, compute revoked, pools frozen.
@@ -537,7 +537,7 @@ describe("the freeze has two causes and one bit: only a grant to an account in g
   test("a suspension does not freeze another account's pools", async () => {
     await setDefault(10_000, 0);
     const other = seedPerson();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await decide("grant", "admin", personId);
       await decide("grant", "admin", other);
       await decide("suspend", "admin", personId);
@@ -684,7 +684,7 @@ describe("a decision binds the state the administrator read (MUTATION: drop `com
 
   test("a grant AFTER a deny (a fresh read) is the administrator's decision and lands", async () => {
     const id = seedPerson({ compute_access: "requested" });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await decide("deny", "admin", id)).status).toBe(200);
       const res = await decide("grant", "admin", id);
       expect(res.status).toBe(200);
@@ -738,7 +738,7 @@ describe("an administrator does not grant themselves compute access; an owner ma
   test("an owner may grant their own account", async () => {
     const me = self("owner");
     db.run("UPDATE users SET compute_access = 'requested' WHERE id = ?", [me]);
-    const res = await withFakeResend(() => decide("grant", "owner", me));
+    const res = await withMailCapture(() => decide("grant", "owner", me));
     expect(res.status).toBe(200);
     expect(row(me).compute_access).toBe("active");
   });
@@ -751,10 +751,10 @@ describe("an administrator does not grant themselves compute access; an owner ma
       ["revoke", "active"],
     ] as const) {
       db.run("UPDATE users SET compute_access = ? WHERE id = ?", [from, me]);
-      const res = await withFakeResend(() => decide(decision, "admin", me));
+      const res = await withMailCapture(() => decide(decision, "admin", me));
       expect([decision, res.status]).toEqual([decision, 200]);
     }
-    expect((await withFakeResend(() => decide("grant", "admin", personId))).status).toBe(200);
+    expect((await withMailCapture(() => decide("grant", "admin", personId))).status).toBe(200);
   });
 });
 
@@ -818,7 +818,7 @@ describe("the audit row and the mail", () => {
       ["suspend", "active", "compute_access_suspended"],
       ["revoke", "suspended", "compute_access_revoked"],
     ];
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       for (const [decision, , action] of cases) {
         const res = await decide(decision, "admin", personId, { reason });
         expect([decision, res.status]).toEqual([decision, 200]);
@@ -852,7 +852,7 @@ describe("the audit row and the mail", () => {
       ["revoke", "suspended", /ended/i],
     ];
     for (const [decision, , expected] of kinds) {
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const res = await decide(decision, "admin", personId, { reason: SECRET_REASON });
         expect(res.body.email_sent).toBe(true);
         return captured;
@@ -864,7 +864,7 @@ describe("the audit row and the mail", () => {
       if (decision === "grant") expect(sent[0]?.html).toContain("https://app.example.test/compute");
     }
     const id = seedPerson({ email: "cmpdecide-denied@nemar.test" });
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await decide("deny", "admin", id);
       return captured;
     });
@@ -872,7 +872,9 @@ describe("the audit row and the mail", () => {
   });
 
   test("a send that fails leaves the decision standing, and the response says so", async () => {
-    const res = await withFakeResend(() => decide("grant", "admin", personId), { status: 500 });
+    const res = await withMailCapture(() => decide("grant", "admin", personId), {
+      code: "E_INTERNAL_SERVER_ERROR",
+    });
     expect(res.status).toBe(200);
     expect(res.body.email_sent).toBe(false);
     expect(row().compute_access).toBe("active");
@@ -880,7 +882,7 @@ describe("the audit row and the mail", () => {
 
   test("a service account is not mailed", async () => {
     const id = seedPerson({ account_kind: "service" });
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const res = await decide("grant", "admin", id);
       expect(res.body.email_sent).toBe(false);
       return captured;
@@ -900,7 +902,7 @@ describe("the notice to the person", () => {
       for (const body of [undefined, {}, { notice: "" }, { notice: " \n\t " }, { reason: "r" }]) {
         const id = seedPerson({ compute_access: "active" });
         const before = row(id);
-        const calls = await withFakeResend(async (captured) => {
+        const calls = await withMailCapture(async (captured) => {
           const res = await decideExact(decision, "admin", id, body);
           expect([decision, res.status, res.body.code, noticeField(res)]).toEqual([
             decision,
@@ -932,10 +934,10 @@ describe("the notice to the person", () => {
   });
 
   test("a denial takes a notice or none", async () => {
-    const bare = await withFakeResend(() => decideExact("deny", "admin", personId));
+    const bare = await withMailCapture(() => decideExact("deny", "admin", personId));
     expect(bare.status).toBe(200);
     const id = seedPerson();
-    const told = await withFakeResend(() =>
+    const told = await withMailCapture(() =>
       decideExact("deny", "admin", id, {
         notice: "The purpose is outside what NEMAR compute is for.",
       }),
@@ -966,7 +968,7 @@ describe("the notice to the person", () => {
       "First line.\n\tSecond line.",
     ]) {
       const id = seedPerson({ compute_access: "active" });
-      const res = await withFakeResend(() => decideExact("suspend", "admin", id, { notice }));
+      const res = await withMailCapture(() => decideExact("suspend", "admin", id, { notice }));
       expect(res.status).toBe(200);
     }
   });
@@ -980,7 +982,7 @@ describe("the notice to the person", () => {
       "n".repeat(4 * max + 1),
     ]) {
       const id = seedPerson({ compute_access: "active" });
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const res = await decideExact("suspend", "admin", id, { notice });
         expect([res.status, res.body.code, noticeField(res)]).toEqual([
           400,
@@ -1006,7 +1008,7 @@ describe("the notice to the person", () => {
     ] as const) {
       const email = `cmpdecide-notice-${decision}@nemar.test`;
       const id = seedPerson({ compute_access: from, email });
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const res = await decideExact(decision, "admin", id, { notice, reason: SECRET_REASON });
         expect([decision, res.status, res.body.email_sent]).toEqual([decision, 200, true]);
         return captured;
@@ -1035,7 +1037,7 @@ describe("the notice to the person", () => {
     ] as const) {
       const email = `cmpdecide-replyto-${decision}@nemar.test`;
       const id = seedPerson({ compute_access: from, email });
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const res = await call("admin", "POST", `/${decision}/by-id/${id}`, {
           body: withNotice(decision, {}),
           env: env({ REPLY_TO: mailbox }),
@@ -1043,8 +1045,10 @@ describe("the notice to the person", () => {
         expect([decision, res.status, res.body.email_sent]).toEqual([decision, 200, true]);
         return captured;
       });
-      const [sent] = sendsTo(calls, email) as Array<{ html: string; reply_to?: string }>;
-      expect(sent?.reply_to).toBe(mailbox);
+      const [sent] = sendsTo(calls, email);
+      expect(sent?.replyTo).toEqual(
+        mailbox === replyTo ? replyTo : { email: replyTo, name: "NEMAR Support" },
+      );
       expect(sent?.html).toContain(
         `To ask for a review of this decision, reply to this email or write to ${replyTo}.`,
       );
@@ -1055,14 +1059,14 @@ describe("the notice to the person", () => {
   test("a denial without a notice has the review sentence and no heading; a grant has neither", async () => {
     const email = "cmpdecide-bare-deny@nemar.test";
     const id = seedPerson({ email });
-    const denied = await withFakeResend(async (captured) => {
+    const denied = await withMailCapture(async (captured) => {
       await decideExact("deny", "admin", id);
       return captured;
     });
     const deniedHtml = sendsTo(denied, email)[0]?.html ?? "";
     expect(deniedHtml).toContain(computeDecisionReviewSentence());
     expect(deniedHtml).not.toContain(COMPUTE_DECISION_NOTICE_HEADING);
-    const granted = await withFakeResend(async (captured) => {
+    const granted = await withMailCapture(async (captured) => {
       await decideExact("grant", "admin", personId);
       return captured;
     });
@@ -1075,7 +1079,7 @@ describe("the notice to the person", () => {
 describe("independence from upload access and from the compute switch", () => {
   test("a decision never reads or writes service_access", async () => {
     db.run("UPDATE users SET service_access = 1, status = 'approved' WHERE id = ?", [personId]);
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await decide("grant", "admin", personId);
       expect(row().service_access).toBe(1);
       await decide("suspend", "admin", personId);
@@ -1085,7 +1089,7 @@ describe("independence from upload access and from the compute switch", () => {
     // And the reverse: a person without upload access is granted compute.
     const id = seedPerson();
     db.run("UPDATE users SET service_access = 0 WHERE id = ?", [id]);
-    await withFakeResend(() => decide("grant", "admin", id));
+    await withMailCapture(() => decide("grant", "admin", id));
     expect(row(id).service_access).toBe(0);
     expect(row(id).compute_access).toBe("active");
   });
@@ -1094,7 +1098,7 @@ describe("independence from upload access and from the compute switch", () => {
     for (const COMPUTE_ENABLED of [undefined, "0", "1"]) {
       const id = seedPerson();
       const e = env({ COMPUTE_ENABLED });
-      await withFakeResend(async () => {
+      await withMailCapture(async () => {
         for (const d of ["grant", "suspend", "revoke"]) {
           const res = await call("admin", "POST", `/${d}/by-id/${id}`, {
             env: e,

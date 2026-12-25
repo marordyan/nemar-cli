@@ -20,6 +20,7 @@
  */
 
 import { readFile } from "node:fs/promises";
+import { publicStorageRoot, zarrKey } from "../../../shared/storage-location";
 import { isStorePath, parseZarrVerified } from "../contract";
 import { EXIT, StageError, countWords, formatWordCounts, runPool } from "./s3-lib";
 import { checkDataset, parseFile, publicObjectUrl } from "./s3-stages";
@@ -87,12 +88,9 @@ export async function zarrPublicStage(o: ZarrPublicOptions): Promise<number> {
   }
   const allowed = new Set(proof.allowedMembers);
   const url = (key: string) => publicObjectUrl(o.publicBase, key);
+  const root = publicStorageRoot(o.dataset);
 
-  const index = await anonymousGet(
-    url(`${o.dataset}/zarr/index.json`),
-    o.timeoutMs,
-    MAX_INDEX_BYTES,
-  );
+  const index = await anonymousGet(url(zarrKey(root, "index.json")), o.timeoutMs, MAX_INDEX_BYTES);
   let indexed: string[] = [];
   if (index.status === 200 && index.bytes) {
     try {
@@ -129,7 +127,7 @@ export async function zarrPublicStage(o: ZarrPublicOptions): Promise<number> {
 
   const outcomes = await runPool(stores, o.concurrency, async (store): Promise<string> => {
     const got = await anonymousGet(
-      url(`${o.dataset}/zarr/${store}/zarr.json`),
+      url(zarrKey(root, `${store}/zarr.json`)),
       o.timeoutMs,
       MAX_ZARR_JSON_BYTES,
     );

@@ -9,10 +9,10 @@
  * Modeled on routes/admin/imports.ts (repo-create -> D1-insert -> rollback).
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { DatasetSource } from "../../../../shared/contract/dataset.js";
 import { auditLogStatement } from "../../db/audit-log";
+import { zValidator } from "../../middleware/validator";
 import { isAnonymous } from "../../services/anonymity";
 import type { DataCiteEnrichment } from "../../services/datacite";
 import {

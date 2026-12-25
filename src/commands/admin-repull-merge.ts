@@ -17,6 +17,7 @@ import { ApiError, errorDetail } from "../lib/api/errors.js";
 import { getConfigDir } from "../lib/config.js";
 import { confirm } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
+import { writeJson } from "../lib/json-output.js";
 import {
   adminGitHubToken,
   githubApiBase,
@@ -181,13 +182,7 @@ export const mergeCommand = new Command("merge")
           return;
         }
         if (json) {
-          console.log(
-            JSON.stringify(
-              { repull: result.row, merged: true, recorded: result.recorded },
-              null,
-              2,
-            ),
-          );
+          await writeJson({ repull: result.row, merged: true, recorded: result.recorded }, 2);
         }
         if (!result.recorded) {
           // Merged on GitHub, not on the record: resume reads GitHub and records it.

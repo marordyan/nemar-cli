@@ -71,6 +71,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Engine, type Row, replayWithFixture } from "./d1-migration-fixture";
+import { parseWranglerJson } from "./lib/wrangler-json";
 import { migrationPrefixProblems } from "./migration-prefixes";
 
 const REPO_ROOT = join(import.meta.dir, "..");
@@ -176,20 +177,6 @@ async function wrangler(args: string[]): Promise<{ ok: boolean; output: string }
   const code = await proc.exited;
   running = undefined;
   return { ok: code === 0, output: `${stdout}\n${stderr}` };
-}
-
-/**
- * The JSON array in `wrangler d1 execute --json` output: the part between a line
- * that is just `[` and the last line that is just `]`. `wrangler()` joins stdout
- * and stderr, and wrangler prints a `[WARNING]` banner (with ANSI color codes)
- * around the array when, for example, a proxy variable is set; slicing from the
- * first `[` or to the end of the text hands that banner to JSON.parse.
- */
-function parseWranglerJson(output: string): { results: unknown[] }[] | null {
-  const jsonStart = output.search(/^\[\s*$/m);
-  const jsonEnd = output.search(/^\]\s*$(?![\s\S]*^\]\s*$)/m);
-  if (jsonStart < 0 || jsonEnd < jsonStart) return null;
-  return JSON.parse(output.slice(jsonStart, jsonEnd + 1)) as { results: unknown[] }[];
 }
 
 /** Run SQL text through real local D1, one temp file per call. */

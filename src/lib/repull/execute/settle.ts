@@ -17,7 +17,10 @@
  * period before the settle ended, and otherwise the outcome is `unreadable`, recorded on the row
  * (`[auto:head-unreadable]`, with the last read's cause in fixed words) and reported as
  * `head-unreadable`. A settle the token's hour cut short before the branch was seen quiet is
- * `unreadable` too (cause `token-hour`), never a token error. The pull request stays open and the
+ * `unreadable` too (cause `token-hour`), never a token error. A read may start at the token's
+ * deadline, none after it, so a cut settle's last scheduled read lands on the deadline; a moved head
+ * is judged only when the clock is still within it after the read, since judging fetches with the
+ * token, and a head read but not judged is never recorded. The pull request stays open and the
  * gates read its head; no automatic run takes a `pr_open` record up again, so an administrator's
  * `resume` is the only way to settle it again, and any later move holds the pull request for it.
  *
@@ -95,8 +98,8 @@ export async function settleReleaseHead(args: {
     await recordStepError(row, `${AUTOMATIC_ERROR_PREFIX}head-unreadable] ${message}`, args.out);
     return { outcome: "unreadable" as const, row, reads, moves, unreadable, cause };
   };
-  // The token's hour is over: nothing is read with it.
-  if (leftMs <= 0) return unread("token-hour", 0, 0, 0);
+  // The token's hour is over: nothing is read with it (a read may still start at the deadline).
+  if (leftMs < 0) return unread("token-hour", 0, 0, 0);
   /**
    * Since when successful reads have seen the branch where the row records it: the first read
    * that found it, then each move recorded. The branch is quiet only over what was read.
@@ -110,6 +113,8 @@ export async function settleReleaseHead(args: {
   let unreadable = 0;
   let quiet = false;
   for (;;) {
+    if (args.deadlineMs !== undefined && now() > args.deadlineMs)
+      return unread("token-hour", reads, moves, unreadable);
     reads++;
     let head: string | null = null;
     try {
@@ -124,6 +129,9 @@ export async function settleReleaseHead(args: {
       lastGood = now();
       quietFrom ??= lastGood;
     } else {
+      // Judging the move fetches with the token: not past its hour, and the move is not recorded.
+      if (args.deadlineMs !== undefined && now() > args.deadlineMs)
+        return unread("token-hour", reads, moves, unreadable);
       const verdict = await acceptsHead({
         work: args.scratch.dir,
         from: row.synth_sha as string,

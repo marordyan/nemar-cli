@@ -193,6 +193,20 @@ describe("classifyAnnexPolicy", () => {
 });
 
 describe("labelAnnexPolicyState", () => {
+  test("a truncated tree with configured policy and no findings is still labeled policy", () => {
+    const truncated = state({
+      treeTruncated: true,
+      configLog: `1750000000s annex.largefiles ${buildLargefilesExpression()}`,
+    });
+    expect(truncated).toMatchObject({
+      policyConfigured: true,
+      attributeFiles: [],
+      gitResidentData: [],
+    });
+    expect(labelAnnexPolicyState(truncated)).toBe("policy");
+    expect(isAnnexPolicyInForce(truncated)).toBe(false);
+  });
+
   test("names the four states a sweep has to act on differently", () => {
     const base = state();
     expect(labelAnnexPolicyState({ ...base, policyConfigured: true })).toBe("compliant");

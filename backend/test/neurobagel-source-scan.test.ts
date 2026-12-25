@@ -75,7 +75,7 @@ const planted = (text: string, file = "services/scratch-not-the-writer.ts") =>
   createTree({ [file]: text });
 
 const FORBIDDEN_NAMES =
-  /\b(sendEmail|sendBroadcast|sendAnonymity\w*Email|repository_dispatch|getDatasetsToken|createOrUpdateFile|createIssue|triggerWorkflow|RESEND_API_KEY|api\.github\.com)\b/;
+  /\b(sendEmail|sendBroadcast|sendAnonymity\w*Email|repository_dispatch|getDatasetsToken|createOrUpdateFile|createIssue|triggerWorkflow|isMailConfigured|EMAIL|api\.github\.com)\b/;
 
 /**
  * The ONE exemption: the upstream drift reader names the public GitHub API host, to read it.
@@ -87,7 +87,7 @@ const PUBLIC_READ_HOST = PUBLIC_API_HOST;
 const exempt = (file: string, text: string): boolean =>
   file === DRIFT && PUBLIC_READ_HOST.test(text) && !FORBIDDEN_NAMES_WITHOUT_HOST.test(text);
 const FORBIDDEN_NAMES_WITHOUT_HOST =
-  /\b(sendEmail|sendBroadcast|sendAnonymity\w*Email|repository_dispatch|getDatasetsToken|createOrUpdateFile|createIssue|triggerWorkflow|RESEND_API_KEY)\b/;
+  /\b(sendEmail|sendBroadcast|sendAnonymity\w*Email|repository_dispatch|getDatasetsToken|createOrUpdateFile|createIssue|triggerWorkflow|isMailConfigured|EMAIL)\b/;
 
 /** The names the feature uses, as identifiers and as strings (a name split in two included). */
 function forbiddenNames(tree: Tree): string[] {

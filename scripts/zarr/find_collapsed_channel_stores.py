@@ -391,9 +391,7 @@ def summarize(results: list[dict], catalog_complete: bool = True) -> dict:
         "datasets_checked": len(results) - len(unchecked),
         "datasets_unchecked": len(unchecked),
         "datasets_flagged": len(flagged),
-        "stores_checked": sum(
-            r.get("stores", 0) - r.get("unreadable_stores", 0) for r in results
-        ),
+        "stores_checked": sum(r.get("stores", 0) - r.get("unreadable_stores", 0) for r in results),
         "stores_unreadable": sum(r.get("unreadable_stores", 0) for r in results),
         "stores_flagged": sum(len(r.get("findings", [])) for r in results),
         "stores_sidecar_overcount": sum(r.get("sidecar_overcount", 0) for r in results),
@@ -511,7 +509,10 @@ def http_get(url: str, *, timeout: int = 60, attempts: int = 3) -> bytes:
         # `http.client.HTTPException` (RemoteDisconnected, BadStatusLine) is not
         # wrapped by urllib and is as transient as a 503.
         except (
-            urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException,
+            urllib.error.URLError,
+            TimeoutError,
+            ConnectionError,
+            http.client.HTTPException,
         ) as exc:
             last = exc
         if attempt < attempts:
@@ -760,17 +761,22 @@ def main(argv: list[str] | None = None) -> int:
         help="local clone of the ONE --dataset given; channels.tsv is read from it",
     )
     ap.add_argument(
-        "--labels", choices=("repeatable", "all", "none"), default="repeatable",
+        "--labels",
+        choices=("repeatable", "all", "none"),
+        default="repeatable",
         help="which stores get the repeated-label check (default: EDF/BDF sources)",
     )
     ap.add_argument("--sleep", type=float, default=0.0, help="pause between datasets (s)")
     ap.add_argument(
-        "--request-interval", type=float, default=None,
+        "--request-interval",
+        type=float,
+        default=None,
         help=f"minimum spacing between requests (s); default {ALL_REQUEST_INTERVAL_S} "
         "under --all, 0 otherwise",
     )
     ap.add_argument(
-        "--case-only", action="store_true",
+        "--case-only",
+        action="store_true",
         help="instead: list stores whose index entry says a channels.tsv row missed "
         "its channel by letter case (converted before biosigio 1.2.10); reads "
         "index.json only",
@@ -785,8 +791,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.request_interval is not None and args.request_interval < 0:
         ap.error("--request-interval must be >= 0")
     PACER.interval = (
-        args.request_interval if args.request_interval is not None
-        else ALL_REQUEST_INTERVAL_S if args.all else 0.0
+        args.request_interval
+        if args.request_interval is not None
+        else ALL_REQUEST_INTERVAL_S
+        if args.all
+        else 0.0
     )
     # stdout carries the JSON report and nothing else. The converter helpers
     # this reuses (`_decode_sidecar_text`, the catalog walk) print their
@@ -797,7 +806,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.all:
             try:
                 ids, catalog_complete = list_public_dataset_ids(args.api_base)
-            except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException) as exc:
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                AttributeError,
+                http.client.HTTPException,
+            ) as exc:
                 # The walk raises on any page that fails (HTTPError and URLError
                 # are OSErrors; a body that is not the catalog's JSON is a
                 # ValueError or an AttributeError). Nothing was checked, and
@@ -808,7 +823,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(
                     f"::error::could not read the catalog from {args.api_base}: "
                     f"{catalog_error}; nothing was checked",
-                    file=sys.stderr, flush=True,
+                    file=sys.stderr,
+                    flush=True,
                 )
         else:
             ids = list(dict.fromkeys(args.dataset))
@@ -821,12 +837,16 @@ def main(argv: list[str] | None = None) -> int:
                 result = check_dataset_case_only(dataset_id, zarr_base=args.zarr_base)
             else:
                 result = check_dataset(
-                    dataset_id, zarr_base=args.zarr_base, raw_base=args.github_raw_base,
+                    dataset_id,
+                    zarr_base=args.zarr_base,
+                    raw_base=args.github_raw_base,
                     repo_dir=os.path.expanduser(args.repo_dir) if args.repo_dir else None,
                     labels_mode=args.labels,
                 )
             results.append(result)
-            state = result.get("error") or f"{len(result['findings'])} flagged of {result['stores']}"
+            state = (
+                result.get("error") or f"{len(result['findings'])} flagged of {result['stores']}"
+            )
             if result.get("unreadable_stores"):
                 state += f", {result['unreadable_stores']} unreadable (unchecked)"
             unverifiable = result.get("no_join_report", 0) + result.get("no_units_report", 0)
@@ -847,7 +867,8 @@ def main(argv: list[str] | None = None) -> int:
         "findings": [f for r in results for f in r["findings"]],
         "datasets": results,
         "summary": (
-            summarize_case_only(results, catalog_complete) if args.case_only
+            summarize_case_only(results, catalog_complete)
+            if args.case_only
             else summarize(results, catalog_complete)
         ),
     }

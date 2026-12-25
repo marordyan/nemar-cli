@@ -8,18 +8,20 @@
  * versions). Each is checked at its read, and a value that is not the shape it must be is refused
  * with words that name the field and the shape and never the value.
  *
- * The properties, each with a test that fails when its line is changed:
- *  - the predicates accept what the system produces and refuse what could name another host, a
- *    ref range, an option or a path;
+ * The properties were each mutated at the line that carries them and failed by a test below
+ * (audit of #2666). Two clauses are narrowed to what the tests exercise: the predicates clause
+ * names the five predicates and their valid and malformed shapes, and the plan facts clause names
+ * the four field kinds it refuses and reads.
+ *  - the bucket, region, dataset ID, commit ID and version predicates accept valid shapes and
+ *    refuse malformed ones;
  *  - `nemarRemoteOf` reports a bucket or a datacenter S3 cannot have, and its words do not echo it;
  *  - the annex-uuid read makes NO request for such a bucket or region, and the right request for a
  *    valid one (the host it builds is the one S3 serves the bucket at);
- *  - `planFacts` refuses each malformed scalar of a plan, by field, and passes a valid plan.
+ *  - `planFacts` refuses malformed dataset IDs, tag strings, version strings and commit IDs by
+ *    field, and reads those fields from a valid plan.
  *
- * The annex-uuid read runs the real `fetch`, with a local egress spy as this process's proxy
- * (`test/helpers/egress-spy.ts`): the spy records the host each request was for and answers 502, so
- * nothing leaves the machine. The exact object it asks for is read from a 404 and a 403 answered
- * here, error-path fixtures: no test serves it a canned success.
+ * The annex-uuid read goes through the loopback S3 stand-in. The fixture checks the URL
+ * before routing it and exercises the marker's 502, 404 and 403 responses over HTTP.
  *
  * CI TIER: unit-pure (no repository, no network).
  */
@@ -40,6 +42,7 @@ import {
 } from "../src/lib/repull/shapes";
 import { listBucketObjects, readAnnexUuidMarker } from "../src/lib/repull/sources";
 import { startEgressSpy } from "./helpers/egress-spy";
+import { startS3Standin } from "./scrub/helpers/s3-standin";
 
 describe("the shape predicates", () => {
   test("a bucket name is S3's: 3 to 63 lowercase letters, digits, dots and hyphens", () => {
@@ -212,24 +215,28 @@ async function throughSpy<T>(fn: () => Promise<T>): Promise<{ value: T; seen: st
 }
 
 /**
- * Runs `fn` with `fetch` answered here with an error, an error-path fixture: each request's URL is
- * recorded and `answer` says what it gets. The real `fetch` comes back even if `fn` throws.
+ * Route the marker GET to the stand-in after checking the virtual-hosted address.
  */
-async function withFetch<T>(
-  answer: (url: string) => Response,
-  fn: () => Promise<T>,
-): Promise<{ value: T; urls: string[] }> {
+async function withMarkerResponse<T>(status: number, fn: () => Promise<T>): Promise<T> {
+  const bucket = "nemar-marker-fixture";
+  const key = "on004362/objects/annex-uuid";
+  const s3 = startS3Standin({ region: "us-east-2" });
+  s3.inject("GetObject", { code: "FixtureResponse", status });
   const real = globalThis.fetch;
-  const urls: string[] = [];
-  globalThis.fetch = ((input: RequestInfo | URL) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    urls.push(url);
-    return Promise.resolve(answer(url));
-  }) as typeof fetch;
+  globalThis.fetch = new Proxy(real, {
+    apply(fetch, _this, [input, init]: Parameters<typeof fetch>) {
+      const request = new Request(input, init);
+      expect(request.url).toBe(`https://${bucket}.s3.us-east-2.amazonaws.com/${key}`);
+      return fetch(new Request(`${s3.url}/${bucket}/${key}`, request));
+    },
+  });
   try {
-    return { value: await fn(), urls };
+    const value = await fn();
+    expect(s3.log).toEqual([expect.objectContaining({ op: "GetObject", bucket, key, status })]);
+    return value;
   } finally {
     globalThis.fetch = real;
+    s3.stop();
   }
 }
 
@@ -242,10 +249,10 @@ describe("the annex-uuid read builds its host only from a bucket and a region S3
   });
 
   test("a valid pair is requested at the host S3 serves the bucket at, once", async () => {
-    const { value, seen } = await throughSpy(() => readAnnexUuidMarker(args("nemar", "us-east-2")));
-    expect(seen).toEqual(["CONNECT nemar.s3.us-east-2.amazonaws.com:443 HTTP/1.1"]);
-    // The spy refuses the tunnel: a read that got no answer is an error, never absent or a uuid.
-    expect(value).toMatchObject({ status: "error" });
+    const value = await withMarkerResponse(502, () =>
+      readAnnexUuidMarker(args("nemar-marker-fixture", "us-east-2")),
+    );
+    expect(value).toEqual({ status: "error", detail: "HTTP 502" });
   });
 
   test("the object asked for is the prefix's annex-uuid; a 404 is absent and a 403 forbidden", async () => {
@@ -253,13 +260,9 @@ describe("the annex-uuid read builds its host only from a bucket and a region S3
       [404, { status: "absent", detail: "HTTP 404" }],
       [403, { status: "forbidden", detail: "HTTP 403" }],
     ] as const) {
-      const { value, urls } = await withFetch(
-        () => new Response(null, { status }),
-        () => readAnnexUuidMarker(args("nemar", "us-east-2")),
+      const value = await withMarkerResponse(status, () =>
+        readAnnexUuidMarker(args("nemar-marker-fixture", "us-east-2")),
       );
-      expect(urls).toEqual([
-        "https://nemar.s3.us-east-2.amazonaws.com/on004362/objects/annex-uuid",
-      ]);
       expect(value).toEqual(read);
     }
   });
@@ -321,7 +324,7 @@ describe("planFacts refuses a scalar of the plan that is not the shape execution
         n0: "n0" in over ? over.n0 : "2.0.0",
         n1: "n1" in over ? over.n1 : "2.0.1",
       },
-      planner: 4,
+      planner: 5,
       lineage: { recordable: true },
       description: { merged_json: null },
     }) as unknown as PlanBody;

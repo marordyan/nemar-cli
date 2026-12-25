@@ -152,6 +152,7 @@ export async function runE2ETest(options: {
         log(ctx, `D1 cleaned: ${result.steps.d1_cleaned}`);
         if (!result.success) {
           const failed = [];
+          if (result.steps.s3_failed) failed.push("S3");
           if (!result.steps.github_recreated) failed.push("GitHub");
           if (!result.steps.d1_cleaned) failed.push("D1");
           throw new Error(`Reset partially failed: ${failed.join(", ")}`);
@@ -196,23 +197,26 @@ export async function runE2ETest(options: {
         ctx.creds = await requestUploadCredentials(TEST_DATASET_ID);
         log(ctx, `S3 prefix: ${ctx.creds.s3.prefix}`);
 
+        // GitHub first: a remote on staged storage is set up only after origin was asked whether
+        // it records one already.
+        const sshUrl = `git@github.com:nemarDatasets/${TEST_DATASET_ID}.git`;
+        assertOk(await configureGitHubRemote(uploadDir, sshUrl), "configureGitHubRemote");
+
         assertOk(
           await configureS3Remote(
             uploadDir,
             {
               name: "nemar-s3",
               bucket: ctx.creds.s3.bucket,
-              prefix: `${TEST_DATASET_ID}/objects`,
+              prefix: ctx.creds.s3.prefix,
               region: ctx.creds.s3.region,
-              publicUrl: `https://${ctx.creds.s3.bucket}.s3.${ctx.creds.s3.region}.amazonaws.com/${TEST_DATASET_ID}/objects`,
+              publicUrl: `https://${ctx.creds.s3.bucket}.s3.${ctx.creds.s3.region}.amazonaws.com/${ctx.creds.s3.prefix}`,
             },
             toS3Credentials(ctx.creds.credentials),
           ),
           "configureS3Remote",
         );
 
-        const sshUrl = `git@github.com:nemarDatasets/${TEST_DATASET_ID}.git`;
-        assertOk(await configureGitHubRemote(uploadDir, sshUrl), "configureGitHubRemote");
         log(ctx, "S3 + GitHub remotes configured");
       },
     },
@@ -227,6 +231,7 @@ export async function runE2ETest(options: {
           "nemar-s3",
           4,
           toS3Credentials(getCreds(ctx).credentials),
+          { fast: true },
         );
         assertOk(copyResult, "copyToAnnexRemote");
         log(ctx, `Files copied to S3: ${copyResult.filesCopied}`);
@@ -341,6 +346,7 @@ export async function runE2ETest(options: {
           "nemar-s3",
           4,
           toS3Credentials(ctx.creds.credentials),
+          { fast: true },
         );
         assertOk(copyResult, "copyToAnnexRemote (update)");
         log(ctx, `Update files copied to S3: ${copyResult.filesCopied}`);

@@ -9,10 +9,9 @@
  * `publicationBlockReasonSchema`. The two repos share no package, so the values
  * are transcribed rather than imported, and there is a drift test on each side:
  * `test/account-copy-parity.test.ts` here and `test/account-copy-drift.test.ts`
- * there, both of which read the OTHER repo's module as text and compare it key
- * by key whenever both checkouts sit side by side (each skips, with a note,
- * when the other is absent). Changing a sentence here means changing it there
- * in the same breath.
+ * there, both of which read the counterpart's module as text and compare it
+ * key by key. CI fails if the declared counterpart copy is missing. Ordinary
+ * local runs can skip cross-repo parity when no counterpart is available.
  *
  * **Four rules this file has to keep, because both drift tests and the
  * mirroring depend on them:**
@@ -39,8 +38,10 @@
  * 4. *A `cli.` prefix means the website ignores it.* The mirroring is
  *    deliberately asymmetric: the website has no surface for sandbox training
  *    or for a terminal heading, and its drift test reports such keys as a note
- *    rather than a failure. Everything WITHOUT that prefix is mirrored there
- *    and must not be changed unilaterally.
+ *    rather than a failure. All other keys follow the pending-mirror amendment
+ *    to "Cross-repo parity compares pre-release branches, never `main`".
+ *    Shared string changes require both copies to agree, and release parity
+ *    requires every shared key to be mirrored.
  *
  * What is deliberately NOT here:
  *
@@ -604,6 +605,21 @@ export const ACCOUNT_COPY = {
   // ones, which is not the same as their being current.
   "collaborator.github.stale_note":
     "GitHub could not be reached; these states are from the last check.",
+  "collaborator.attestation.text":
+    "I am adding this person to my dataset. I take responsibility for their use of it: they will follow NEMAR's terms of use, the dataset's license and data-use conditions, and the export-control and local rules that apply to them and to the data.",
+  "collaborator.attestation.required":
+    "Adding or changing a collaborator needs the dataset owner's attestation, which this client did not send. Update your NEMAR client, then confirm the attestation.",
+  "collaborator.access.differs":
+    "This collaborator already holds a different tier. Use `nemar dataset collaborator-access` to change it.",
+  "collaborator.access.missing":
+    "This collaborator has no dataset tier recorded. Set one with `nemar dataset collaborator-access`.",
+  "collaborator.access.read_only":
+    "Your access to this dataset is read-only. Ask the dataset owner to grant write access (`nemar dataset collaborator-access`).",
+  "collaborator.access.github_owed":
+    "GitHub did not confirm the role change, so repository push access may be unchanged. An administrator can correct a direct collaborator's role with `nemar admin users collaborations <username> --apply`. For a pending invitation, retry the tier change.",
+  "collaborator.access.owner_fixed": "The dataset owner's access cannot be changed.",
+  "collaborator.access.change_forbidden":
+    "Only the dataset owner or an administrator can change collaborator access.",
   // What an invite (or a repeated invite) did, one sentence per outcome. Each
   // says whether anything was sent, because GitHub mails the invitee and the
   // owner needs to know whether that happened. `github_unavailable` (GitHub
@@ -626,6 +642,8 @@ export const ACCOUNT_COPY = {
     "The GitHub handle on this person’s profile now belongs to a different GitHub account, so nothing was sent. Ask them to correct their GitHub handle in Settings.",
   // The refusal for an invitee with no handle at all. The same fact as the
   // `collaborator.github.no_handle` label, as a full sentence for a response.
+  "collaborator.invite.grant_removed":
+    "The collaborator grant was removed before the invitation could be recorded.",
   "collaborator.invite.no_handle":
     "This person has no GitHub handle on their profile, so there is nothing to invite on GitHub. Ask them to add one in Settings.",
 
@@ -725,12 +743,19 @@ export const ACCOUNT_COPY = {
   // is made by the sign-in page, so the terminal can only point at it.
   "cli.claim.page_offer_hint":
     "If the sign-in page offers to send a code to an existing NEMAR account, accept it to finish linking your ORCID iD.",
+  "cli.keys.same_name_live":
+    "{count} live keys share the name {name}. Signing in again on a machine replaces only the key that machine holds, so the others stay active until you revoke them with `nemar auth keys revoke <id>` or in Settings on nemar.org.",
   // Printed to the INVITEE, under their own list of pending GitHub invitations (#2196).
   "cli.collaborator.accept_hint":
     "Run `nemar dataset invitations --accept` to accept pending invitations.",
   // Printed to the dataset OWNER after an invitation was sent: the accepting is the other person's.
   "cli.collaborator.invitee_hint":
     "The collaborator accepts from GitHub’s email, or with `nemar dataset invitations --accept`.",
+  "cli.collaborator.attest_required":
+    "Confirm the attestation in a terminal, or run the command again with --attest.",
+  "cli.collaborator.attest_declined": "Not attested; nothing was sent.",
+  "cli.collaborator.access_unconfirmed":
+    "The server did not confirm the collaborator's access tier.",
   // The invitee's own list (`nemar dataset invitations`). The expired sentence is not
   // `collaborator.github.expired`: that one tells an owner to invite again, and the invitee cannot.
   "cli.collaborator.invitations.none": "You have no pending dataset invitations on GitHub.",

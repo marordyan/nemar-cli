@@ -4,6 +4,7 @@
 **Date:** 2026-10-23
 **Accepted:** 2026-10-26
 **Owner:** Seyed Yahya Shirazi
+**Amended:** 2026-12-14 (Resend retired; see the amendment at the end; where the two differ the amendment governs)
 
 ## Context
 
@@ -51,6 +52,29 @@ The catch-all exists only at the apex, so its delivery to the Worker is first ex
 - **Email Routing forwarding to personal inboxes:** nothing to build, but no tickets, no record kept by the platform, and the same single points of failure as today.
 - **A hosted helpdesk:** fastest to a ticket queue, but a new vendor holding user mail, and the queue rules and restrictions would not be NEMAR's.
 - **Switch production directly:** the sending path can be proven on a subdomain, so proving it on staging first costs one phase and risks no outage on the real domain; only moving the apex catch-all to the Worker waits for the cutover.
+
+## Amendment of 2026-12-14: Resend is retired
+
+On 2026-12-14 the owner retired Resend, as the decision above planned after the soak (#1900).
+Every message is sent through the `send_email` binding (`EMAIL`), and nothing else.
+
+- There is no fallback.
+  A Cloudflare refusal is final, including the four the soak retried once through Resend (`E_RATE_LIMIT_EXCEEDED`, `E_DAILY_LIMIT_EXCEEDED`, `E_ACCOUNT_SUSPENDED`, `E_SENDER_DOMAIN_NOT_AVAILABLE`), so a sign-in code is still never sent twice.
+  The announcement Queue keeps retrying its own limit refusals, as decided above.
+- `EMAIL_PROVIDER` and `EMAIL_FALLBACK` are removed from the code and from both `[vars]` tables.
+  With one provider the switch has one legal value: it guards nothing a typo could reach, and a missing or mistyped value could only stop mail.
+  A Worker without the binding sends nothing: `sendEmail` throws `EmailProviderConfigError`, a certain non-delivery, before any call.
+- The senders that checked `RESEND_API_KEY` before sending check for the binding instead (`isMailConfigured`).
+  Production and staging both bind it, so they send in exactly the cases they did while the key was set: who receives mail, and when, is unchanged, and deleting the key changes nothing.
+- The non-production delivery fence (`DEV_EMAIL_ALLOWLIST`, exact addresses) and the production-only admin mail are unchanged.
+  Their reason now rests on the staging Worker's live binding, which restricts its senders to `test.nemar.org` but not its recipients.
+- No code reads `RESEND_API_KEY`; the owner deletes the secret on production and staging after the release.
+  Deleting `RESEND_API_KEY` changes nothing from 0.10.77 on; a Worker rollback past 0.10.77 after the key is deleted stops the mail from every sender that checks `RESEND_API_KEY` (sign-in codes, admin notices), so the key is deleted only after 0.10.77 has settled.
+  The test network guard still refuses `api.resend.com`, so no test can reach Resend either.
+
+ADRs 0009, 0044, 0054, 0088 and 0112 name Resend or `RESEND_API_KEY` as the mail path of their time and are not edited; where they describe the provider, this amendment is the current statement.
+
+Tested by `backend/test/email-provider.test.ts` (a refusal is final, with leftover Resend settings in the environment) and `backend/test/email-provider-vars.test.ts` (no provider setting in either `[vars]` table, both bindings and their senders pinned, and no source file reading a Resend setting).
 
 ## Receipts
 

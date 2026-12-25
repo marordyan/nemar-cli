@@ -38,12 +38,14 @@ import { failWith, requireSignedIn } from "../lib/admin-command.js";
 import { getCurrentUser } from "../lib/api/auth.js";
 import { ApiError } from "../lib/api/errors.js";
 import {
+  type PromotionProgress,
   type PublishProgressInfo,
   type PublishRetryInfo,
   type StepResult,
   approvePublication,
   getPublishStatus,
 } from "../lib/api/publish.js";
+import { isCiEnvironment } from "../lib/aws-credential-source.js";
 import {
   type ConfirmOptions,
   NO_DESCRIPTION,
@@ -54,6 +56,7 @@ import {
 } from "../lib/confirm.js";
 import { markReportedExit } from "../lib/debug-log.js";
 import { identifierScreenLines } from "../lib/identifier-screen-display.js";
+import { promotionAmounts } from "../lib/promotion-progress.js";
 import {
   type ApproveDecision,
   decideApproval,
@@ -260,29 +263,33 @@ Description:
 Orchestrator Steps (execution order; shared/publication-steps.ts):
    1. CI Check          - Verify BIDS validation passes, deploy workflows if missing
    2. Enrichment Check  - Verify metadata pipeline has run (warn-only, non-blocking)
-   3. S3 Public Read    - Grant public read access to S3 data
-   4. Repo Public       - Publish the catalog row; for an ordinary publication
+   3. S3 Promote        - Move a staged dataset's data to public storage, each file
+                          verified, and data files locked (nothing to do for a
+                          dataset that is there already)
+   4. S3 Public Read    - Grant public read access to S3 data
+   5. Repo Public       - Publish the catalog row; for an ordinary publication
                           this also makes the GitHub repository public, and for
                           an anonymous release the repository stays private
-   5. Tag Protection    - Enable tag protection rules
-   6. Create DOI        - Create concept DOI via EZID (or Zenodo if configured)
-   7. Update Metadata   - Update dataset metadata from BIDS description
-   8. Update README     - Add DOI badge and citation info to README
-   9. Create Tag        - Create version tag (e.g., v1.0.0)
-  10. Create Release    - Create GitHub release from tag
-  11. Upload to Zenodo  - Legacy Zenodo upload (disabled; kept for step history)
-  12. Publish DOI       - Make DOI public and findable (permanent, irreversible)
-  13. Version DOI       - Mint the version DOI and dispatch the manifest job,
+   6. Tag Protection    - Enable tag protection rules
+   7. Create DOI        - Create concept DOI via EZID (or Zenodo if configured)
+   8. Update Metadata   - Update dataset metadata from BIDS description
+   9. Update README     - Add DOI badge and citation info to README
+  10. Add LICENSE       - Add the license's text when the repository has none
+  11. Create Tag        - Create version tag (e.g., v1.0.0)
+  12. Create Release    - Create GitHub release from tag
+  13. Upload to Zenodo  - Legacy Zenodo upload (disabled; kept for step history)
+  14. Publish DOI       - Make DOI public and findable (permanent, irreversible)
+  15. Version DOI       - Mint the version DOI and dispatch the manifest job,
                           which is what records the version. Runs for an
                           anonymous release too, minting RESERVED (#1447)
-  14. S3 Lock           - Enable S3 Object Lock (prevents data deletion)
-  15. Sync NEMAR        - Legacy nemar.org sync (no-op, retired)
-  16. Notify User       - Send publication confirmation email
+  16. S3 Lock           - Enable S3 Object Lock (prevents data deletion)
+  17. Sync NEMAR        - Legacy nemar.org sync (no-op, retired)
+  18. Notify User       - Send publication confirmation email
 
   (Archive zip generation is not an orchestrator step; the version-DOI
   workflow dispatches it separately.)
 
-  Steps 7, 8, 11 and 12 are skipped for an anonymous release: each one either
+  Steps 8, 9, 13 and 14 are skipped for an anonymous release: each one either
   publishes an identifier or writes one into a file the data plane serves
   publicly. See ANONYMOUS_RELEASE_SKIPPED_STEPS in shared/publication-steps.ts,
   which states the reason for each.
@@ -298,6 +305,12 @@ Resume Capability:
 
   The orchestrator is idempotent - safe to run multiple times. Completed
   steps are automatically skipped.
+
+  Step 3 goes in many short calls and may take hours for a large dataset. It
+  first checks every staged file, and until that is done nothing is changed and
+  the request can still be denied. Then it may be stopped at any point: the staged data stays complete, uploads to the
+  dataset are refused until it is published, and --resume goes on. What stopped
+  it, and at which file: nemar dataset publish status <dataset-id>
 
 Examples:
   $ nemar admin dataset publish approve nm099999                    # Run full orchestrator
@@ -811,6 +824,24 @@ export function timelineLines(stepResults: StepResult[] | undefined): string[] {
   ];
 }
 
+/** How far a promotion is. */
+function promotionProgressText({ pass, done, total }: PromotionProgress): string {
+  if (pass === 0) {
+    return `Checking the staged files before they move: ${promotionAmounts(done, null)}`;
+  }
+  if (pass > 1) {
+    return `Checking for files that arrived meanwhile (${promotionAmounts(done, null)} moved)`;
+  }
+  return `Moving to public storage: ${promotionAmounts(done, total)}`;
+}
+
+/** The storage key in the Worker's answer of a promotion that stopped or did not begin, or null. */
+function promotionKeyOf(error: unknown): string | null {
+  const body = error instanceof ApiError ? (error.rawBody as { promotion?: unknown }) : null;
+  const key = (body?.promotion as { key?: unknown } | null | undefined)?.key;
+  return typeof key === "string" ? key : null;
+}
+
 /**
  * The approval loop of `approve` and of `y` in `next`: the spinner, the progress, the retries, the
  * result lines and, for a refusal or a failure, the words and the exit code (1, always: #1581).
@@ -856,6 +887,7 @@ export async function runApproval(
       // they pass `plain` like every other network string (a number is unchanged by it).
       return `${head} | Locking S3 objects: ${plain(String(info.s3LockLocked))}/${plain(String(info.s3LockTotal))} (${pct}%)${resumeSuffix}`;
     }
+    if (info.promotion) return `${head} | ${promotionProgressText(info.promotion)}`;
     if (info.step === "s3_lock" && info.s3LockLocked !== undefined) {
       // Total not yet known (rare; first response before server has
       // counted). Show running count without the denominator so the
@@ -923,6 +955,13 @@ export async function runApproval(
     // not read the review, and its sentence says to try again).
     if (isReviewRefusal(error)) {
       for (const line of reviewRefusalLines(error, datasetId)) console.log(line);
+    }
+
+    // The file a promotion stopped at. A web approval runs in a public repository's workflow, and the
+    // files of a dataset that is not published are not for its log.
+    const stoppedAt = promotionKeyOf(error);
+    if (stoppedAt !== null && opts.dispatchToken === undefined && !isCiEnvironment(process.env)) {
+      console.log(chalk.dim(`  File: ${plain(stoppedAt)}`));
     }
 
     // After all retries fail, surface the per-attempt step timeline the

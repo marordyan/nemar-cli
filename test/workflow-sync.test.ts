@@ -43,6 +43,7 @@ let listingMissing = false;
 let listingStatusOverride: number | null = null;
 // When set, the ref-update endpoint fails so commitFilesAsTree throws.
 let refUpdateShouldFail = false;
+let treeAlreadyCurrent = false;
 // Paths whose content endpoint should return the given status instead of
 // the normal content response. Used to test read failures.
 let contentEndpointStatus: Record<string, number> = {};
@@ -78,7 +79,7 @@ beforeAll(() => {
       }),
     [`POST /repos/nemarDatasets/${REPO}/git/trees`]: async (req) => {
       lastTreeBody = (await req.json()) as { tree: Array<{ path: string }> };
-      return json(201, { sha: NEW_TREE });
+      return json(201, { sha: treeAlreadyCurrent ? BASE_TREE : NEW_TREE });
     },
     [`POST /repos/nemarDatasets/${REPO}/git/commits`]: () => json(201, { sha: NEW_COMMIT }),
     [`PATCH /repos/nemarDatasets/${REPO}/git/refs/heads/${BRANCH}`]: () => {
@@ -115,6 +116,7 @@ beforeEach(() => {
   listingMissing = false;
   listingStatusOverride = null;
   refUpdateShouldFail = false;
+  treeAlreadyCurrent = false;
   contentEndpointStatus = {};
   listingEntriesOverride = null;
   __resetRateLimitStateForTests();
@@ -269,6 +271,17 @@ describe("syncWorkflowTemplates", () => {
     expect(result.committed).toBe(false);
     expect(result.listFailed).toBe(false);
     expect(fake.countByMethodPath[`POST /repos/nemarDatasets/${REPO}/git/trees`]).toBeUndefined();
+  });
+
+  test("an intervening identical sync does not claim a validation-triggering push", async () => {
+    listingMissing = true;
+    treeAlreadyCurrent = true;
+
+    const result = await syncWorkflowTemplates(REPO, BRANCH, PAT);
+
+    expect(result).toMatchObject({ added: [], changed: [], committed: false, errors: [] });
+    expect(fake.countByMethodPath[`POST /repos/nemarDatasets/${REPO}/git/trees`]).toBe(1);
+    expect(fake.countByMethodPath[`POST /repos/nemarDatasets/${REPO}/git/commits`]).toBeUndefined();
   });
 
   test("one file drifted: tree commit contains only that file", async () => {

@@ -446,7 +446,7 @@ describe.skipIf(!awsInstalled)("the reviewed plan, before anything is written", 
   test("a plan of the previous planner is refused as made under other rules", async () => {
     seedMirror(XX_A);
     const path = await makePlan(fx);
-    writeFileSync(path, readFileSync(path, "utf8").replace('"planner": 4', '"planner": 1'));
+    writeFileSync(path, readFileSync(path, "utf8").replace('"planner": 5', '"planner": 4'));
     const err = await refusal(execute(fx, path));
     expect(err.code).toBe("planner-version");
     expect(repullRows()).toEqual([]);
@@ -758,6 +758,8 @@ describe.skipIf(!awsInstalled)("preparing the default delta", () => {
     expect(row?.manifest_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(row?.last_error).toBeNull();
     const counts = JSON.parse(row?.counts as string);
+    const plannedCounts = JSON.parse(readFileSync(planPath, "utf8")).counts;
+    expect(counts.fif_attestation_carried).toBe(plannedCounts.fif_attestation_carried);
     expect(counts).toMatchObject({ annex_copy_items: 2, local_uploads: 2, scrubbed_recordings: 0 });
     // The plan's base is NEMAR's main, untouched.
     const main = (await gitIn(fx.originRepo, ["rev-parse", "refs/heads/main"])).trim();

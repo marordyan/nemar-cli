@@ -48,7 +48,6 @@
  * only a response from the docs host itself can set a cookie for that host.
  */
 
-import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import {
@@ -65,6 +64,7 @@ import {
 } from "../../../shared/contract/docs-auth.js";
 import { notFoundResponse } from "../lib/not-found";
 import { resolveBearerUser } from "../middleware/auth";
+import { zValidator } from "../middleware/validator";
 import { webSessionMiddleware } from "../middleware/webSession";
 import { isActiveAccountStatus } from "../services/account-tier";
 import {
@@ -195,7 +195,7 @@ authDocsRoutes.post(
     // header we would have to trust. The Function does forward the visitor's
     // User-Agent, which is client-supplied wherever it is read.
     const userAgent = c.req.header("User-Agent") ?? null;
-    const ipHash = await hashIp(clientIp(c));
+    const ipHash = await hashIp(c.env.ENCRYPTION_KEY, clientIp(c));
 
     const results = await c.env.DB.batch([
       c.env.DB.prepare(DOCS_MINT_INSERT_SQL).bind(
@@ -281,7 +281,7 @@ authDocsRoutes.post("/docs/cli-session", async (c) => {
   // Unlike `exchange`, these two DO describe the caller: a CLI on someone's
   // machine talks to this host directly, with no Pages Function in between.
   const userAgent = c.req.header("User-Agent") ?? null;
-  const ipHash = await hashIp(clientIp(c));
+  const ipHash = await hashIp(c.env.ENCRYPTION_KEY, clientIp(c));
 
   const result = await c.env.DB.prepare(DOCS_CLI_MINT_INSERT_SQL)
     .bind(cookieIdHash, DOCS_CLI_SESSION_TTL_SECONDS, userAgent, ipHash, user.id)

@@ -1,3 +1,4 @@
+import { CAPTURE_EMAIL } from "./helpers/cloudflare-email";
 /**
  * The publication, version and import hooks, and the daily reconcile (epic #1586,
  * phase 4; ADR 0084).
@@ -1007,12 +1008,12 @@ describe("dev fences: nothing the dev worker does reaches production or a person
       outbound.push(`${init?.method ?? "GET"} ${url.hostname}`);
       return realFetch(input, init);
     }) as typeof fetch;
-    // A DEV worker with a live Resend key and the writer deliberately enabled.
-    await runNeurobagelWriter(
-      h.env({ ENVIRONMENT: "development", RESEND_API_KEY: "re_live_key_that_must_not_be_used" }),
-      { trigger: "admin", execute: true },
-    );
-    // Only the local stand-in was spoken to: never Resend, never GitHub's API.
+    // A DEV worker with an EMAIL binding and the writer deliberately enabled.
+    await runNeurobagelWriter(h.env({ ENVIRONMENT: "development", EMAIL: CAPTURE_EMAIL }), {
+      trigger: "admin",
+      execute: true,
+    });
+    // Only the local stand-in was spoken to: no outbound mail or GitHub API calls.
     expect(outbound.filter((o) => !o.includes("127.0.0.1"))).toEqual([]);
   });
 

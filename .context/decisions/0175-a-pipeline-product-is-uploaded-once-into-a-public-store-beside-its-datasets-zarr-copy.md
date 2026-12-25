@@ -167,3 +167,8 @@ The rest of `{id}/` (`objects/`, `zarr/`, `qa/` and `version/`) is outside this 
 - Measured: staging's `nm099996` floor `1.0.0-b5` product, 41 objects and 572,600 bytes.
 - Measured read-only in production on 2026-12-10: 44 public datasets whose license tier is `noderiv` (26) or `unknown` (18), each needing one derivative entry of about 50 bytes, about 2.2 KB of ADR 0145's headroom, not compacted.
 - Nothing else here was measured: the prices are list prices as the plan states them, and the 75 minutes is computed from the one-hour addresses and the 15-minute margin.
+
+## Amendment (release provenance)
+
+A newly stored derivative made by a verified, policy-bound pipeline release names its provider, release label and manifest SHA-256 under `GeneratedBy.release` in both descriptions.
+Older derivatives name their image digest alone, and relocation carries forward the provenance originally recorded.

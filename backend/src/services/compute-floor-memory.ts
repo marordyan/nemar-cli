@@ -1,5 +1,5 @@
 /**
- * The memory a `nemar-floor` job on the Zarr input is granted, sized from its own dataset (ADR 0163).
+ * A floor runner job's memory is sized from its own dataset (ADR 0163, amended 2026-12-15).
  *
  * The floor runs several recordings at once, each in a worker process, and decides how many INSIDE the job from
  * the memory it was granted (nemarOrg/nemar-process `recipes/nemar_process/nemar_floor/parallel.py`, the width
@@ -12,16 +12,15 @@
  *    and R one worker's estimated peak for a recording:
  *    `R = ceil(MARGIN * (BASE_MIB + BYTES_PER_CHANNEL_SAMPLE * channels * samples / 2^20))`.
  *
- * M is what this file grants. It grants the memory the other three bounds would use,
- * `M = PARENT_MIB + W_target * R` with `W_target = min(8, floor(C / 0.31), recordings)`, rounded up to
- * {@link FLOOR_MEMORY_STEP_MB} and held between {@link FLOOR_MEMORY_MIN_MB} and {@link FLOOR_MEMORY_MAX_MB}.
- * The job fits its width within that grant when the estimate exceeds the ceiling.
+ * The grant budgets for `W_target = min(8, floor(C / 0.31), recordings)` up to {@link FLOOR_MEMORY_MAX_MB},
+ * then lifts that budget to `PARENT_MIB + R` if one recording needs more. It rounds up in steps of
+ * {@link FLOOR_MEMORY_STEP_MB}, with a minimum of {@link FLOOR_MEMORY_MIN_MB} and the largest live CPU runner
+ * as the limit. If even the rounded width-one requirement exceeds that limit, the job needs a larger runner.
  *
  * Every serving-index store with an EEG group (the Zarr input's `eeg_stores`) counts toward width. The largest
- * sets R from the channel and sample counts of its one EEG group (`width.store_dimensions`). Stores above the
- * job's per-recording read bound still contribute to sizing, so a sufficiently large estimate reaches the
- * ceiling. A missing or unstated size (for example, multiple EEG groups or a non-whole count) gives the
- * registry's grant ({@link floorMemoryMb}'s `fallbackMb`).
+ * sets R from the channel and sample counts of its one EEG group (`width.store_dimensions`). A missing or
+ * unstated size (for example, multiple EEG groups or a non-whole count) gives the registry's grant
+ * ({@link floorMemoryMb}'s `fallbackMb`).
  *
  * THE CONSTANTS ARE COPIES of nemar-process's, compared with a checkout by
  * `test/compute-recipes-process-drift.unit.test.ts`: the two repositories change together.
@@ -52,10 +51,7 @@ export const FLOOR_MEMORY_STEP_MB = 512;
  * index the parent holds, read buffers) at an eighth of the registry's figure.
  */
 export const FLOOR_MEMORY_MIN_MB = 2048;
-/**
- * The most a job is granted: the registry's figure before this sizing, so no job holds more of a runner than it
- * did, and the smallest production CPU registration (32 GB) still admits two at once.
- */
+/** The ceiling for width above one, also used when there is no live CPU registration. */
 export const FLOOR_MEMORY_MAX_MB = 16384;
 
 const MIB = 1024 * 1024;
@@ -103,9 +99,9 @@ export function floorWorkerMib(channelSamples: number): number {
 
 export type FloorMemory =
   | {
-      basis: "sized";
+      basis: "sized" | "needs_runner";
       memoryMb: number;
-      /** The width the grant is sized for: min(8, floor(cores / 0.31), recordings). */
+      /** The target width before the memory limit: min(8, floor(cores / 0.31), recordings). */
       width: number;
       /** One worker's estimated peak for the largest store, in MiB. */
       workerMib: number;
@@ -119,12 +115,14 @@ export type FloorMemory =
 /**
  * The memory to grant a floor job on the Zarr input with `cores` whole cores over the stores `sizes` lists
  * ({@link floorStoreSizes}), or the registry's `fallbackMb` when there is nothing to size by (`sizes` null or
- * empty, or any store whose size is unknown).
+ * empty, or any store whose size is unknown). A rounded width-one need above `runnerMaxMb` is reported
+ * as `needs_runner` with the required MiB.
  */
 export function floorMemoryMb(
   sizes: readonly FloorStoreSize[] | null,
   cores: number,
   fallbackMb: number,
+  runnerMaxMb: number,
 ): FloorMemory {
   if (sizes === null || sizes.length === 0) return { basis: "registry", memoryMb: fallbackMb };
   let largest = 0;
@@ -138,14 +136,30 @@ export function floorMemoryMb(
     sizes.length,
   );
   const workerMib = floorWorkerMib(largest);
-  const need = FLOOR_PARENT_MIB + width * workerMib;
-  const rounded = Math.ceil(need / FLOOR_MEMORY_STEP_MB) * FLOOR_MEMORY_STEP_MB;
-  const memoryMb = Math.min(FLOOR_MEMORY_MAX_MB, Math.max(FLOOR_MEMORY_MIN_MB, rounded));
+  const need1 = FLOOR_PARENT_MIB + workerMib;
+  const required = roundFloorMemoryMb(need1);
+  if (required > runnerMaxMb)
+    return { basis: "needs_runner", memoryMb: required, width, workerMib };
+  const parallelBudget = Math.min(FLOOR_PARENT_MIB + width * workerMib, FLOOR_MEMORY_MAX_MB);
+  const memoryMb = Math.min(runnerMaxMb, roundFloorMemoryMb(Math.max(parallelBudget, need1)));
   return { basis: "sized", memoryMb, width, workerMib };
 }
 
-/** The recipes whose runner jobs on the Zarr input are granted memory sized from their dataset. */
-const SIZED_RECIPES: readonly string[] = ["nemar-floor"];
+function roundFloorMemoryMb(need: number): number {
+  return Math.max(
+    FLOOR_MEMORY_MIN_MB,
+    Math.ceil(need / FLOOR_MEMORY_STEP_MB) * FLOOR_MEMORY_STEP_MB,
+  );
+}
+
+/** Whether a recipe's memory grant is sized from the serving index. */
+export function sizesRecipeMemory(recipe: { name: string }, input: string): boolean {
+  return recipe.name === "nemar-floor" && input === "zarr";
+}
+
+type RecipeMemory =
+  | { basis: "sized" | "registry"; memoryMb: number | undefined }
+  | { basis: "needs_runner"; memoryMb: number };
 
 /**
  * The memory a recipe's job over one input is granted: for `nemar-floor` on the Zarr input, {@link floorMemoryMb}
@@ -156,10 +170,11 @@ export function recipeMemory(
   recipe: { name: string; cores: number; memoryMb?: number },
   input: string,
   sizes: readonly FloorStoreSize[] | null | undefined,
-): { basis: "sized" | "registry"; memoryMb: number | undefined } {
-  if (input !== "zarr" || !SIZED_RECIPES.includes(recipe.name) || recipe.memoryMb === undefined) {
+  runnerMaxMb = FLOOR_MEMORY_MAX_MB,
+): RecipeMemory {
+  if (!sizesRecipeMemory(recipe, input) || recipe.memoryMb === undefined) {
     return { basis: "registry", memoryMb: recipe.memoryMb };
   }
-  const sized = floorMemoryMb(sizes ?? null, recipe.cores, recipe.memoryMb);
+  const sized = floorMemoryMb(sizes ?? null, recipe.cores, recipe.memoryMb, runnerMaxMb);
   return { basis: sized.basis, memoryMb: sized.memoryMb };
 }

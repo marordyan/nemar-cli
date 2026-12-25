@@ -9,7 +9,7 @@
  *
  * Real engine throughout: bun:sqlite behind realD1 with every migration
  * applied, real Hono dispatch through authMiddleware and real hashed API keys.
- * No mocks. RESEND_API_KEY is unset so no route here attempts a send.
+ * No mocks. the EMAIL binding is absent so no route here attempts a send.
  */
 
 import type { Database } from "bun:sqlite";

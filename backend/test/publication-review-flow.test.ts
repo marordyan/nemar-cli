@@ -24,6 +24,7 @@ import {
   REPOSITORY_RANK_SQL,
   startPublicationReview,
 } from "../src/services/publication-review";
+import { withMailCapture } from "./helpers/cloudflare-email";
 import { interceptingD1, realD1, wrapD1, yieldingD1 } from "./helpers/d1";
 import { SCREENED_HEAD } from "./helpers/identifier-screen";
 import {
@@ -41,7 +42,6 @@ import {
   createHarness,
   reportFor,
 } from "./helpers/publication-review-harness";
-import { withFakeResend } from "./helpers/resend";
 
 const h = createHarness();
 
@@ -146,7 +146,7 @@ describe("a screen result starts one review of its commit", () => {
 
   test("a result that blocks, did not run or did not report starts none", async () => {
     // A blocked request mails its depositor; the capture keeps that off the network.
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       for (const [i, status] of NOT_REVIEWABLE.entries()) {
         const dataset = ds(50 + i);
         const { requestId } = pending(dataset);
@@ -169,7 +169,7 @@ describe("a screen result starts one review of its commit", () => {
 
   test("a result that blocks leaves the request blocked, and no review of it", async () => {
     const { requestId } = pending();
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await h.screenResult(requestId, PROD_DATASET, { status: "direct-identifiers" });
     });
     expect(h.requestRow(requestId)).toMatchObject({

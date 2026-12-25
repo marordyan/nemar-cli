@@ -7,7 +7,7 @@
  * numeric pin IS the tripwire: the next migration that widens `datasets`
  * past the ceiling fails here, in CI, instead of at deploy time.
  *
- * The exact-count pin (=== 81) is deliberate alongside the ceiling (<= 97):
+ * The exact-count pin (=== 85) is deliberate alongside the ceiling (<= 97):
  * an unexpected column count in EITHER direction means a migration changed
  * the table shape without this file being updated to acknowledge it. Raise
  * the pin consciously with each widening migration; never past the ceiling.
@@ -26,18 +26,20 @@ beforeAll(() => {
 });
 
 describe("datasets column budget", () => {
-  test("exactly 84 columns after all migrations", () => {
+  test("exactly 85 columns after all migrations", () => {
     // 92 after 0072; 0073 collapses the 12 sweep stamps into one
     // sweep_stamps JSON column (#1183): 92 + 1 - 12 = 81. 0085 adds
     // first_published_at and anonymous (#1407): 81 + 2 = 83. Neither is
     // derivable at read time -- see the migration header for why the
     // obvious substitute (concept_doi IS NULL) is unsound. 0088 adds
     // data_papers (ADR 0077): 83 + 1 = 84, a judge verdict from an external
-    // pipeline that nothing in this database can recompute.
+    // pipeline that nothing in this database can recompute. 0212 adds
+    // storage_location (ADR 0194): 84 + 1 = 85, where the bytes are, which
+    // visibility cannot tell (a legacy private dataset is at the public root).
     const count = db.query("SELECT COUNT(*) AS n FROM pragma_table_info('datasets')").get() as {
       n: number;
     };
-    expect(count.n).toBe(84);
+    expect(count.n).toBe(85);
   });
 
   test("data_papers is a nullable TEXT column that only accepts valid JSON", () => {
@@ -55,6 +57,24 @@ describe("datasets column budget", () => {
         "INSERT INTO datasets (dataset_id, owner_user_id, name, data_papers) VALUES ('nm088002', -1, 'bad', 'not json')",
       ),
     ).toThrow();
+  });
+
+  test("storage_location defaults to public and refuses anything unknown", () => {
+    const row = db
+      .query(
+        "INSERT INTO datasets (dataset_id, owner_user_id, name) VALUES ('nm088003', -1, 'loc') RETURNING storage_location, visibility",
+      )
+      .get() as { storage_location: string; visibility: string };
+    // Private by default and at the public root: the two columns are independent.
+    expect(row).toEqual({ storage_location: "public", visibility: "private" });
+    for (const value of ["'prepublish'", "'promoting'", "'public'"]) {
+      db.run(`UPDATE datasets SET storage_location = ${value} WHERE dataset_id = 'nm088003'`);
+    }
+    for (const value of ["'private'", "''", "'Public'", "NULL"]) {
+      expect(() =>
+        db.run(`UPDATE datasets SET storage_location = ${value} WHERE dataset_id = 'nm088003'`),
+      ).toThrow();
+    }
   });
 
   test("stays under the 97-column ceiling (D1 hard cap is 100)", () => {

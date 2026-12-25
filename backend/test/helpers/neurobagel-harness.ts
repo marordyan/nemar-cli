@@ -28,12 +28,8 @@ import { resetManifestAnswerMemo } from "../../src/services/manifest-source";
 import type { Bindings } from "../../src/types/bindings";
 import { DrainingCache, keyFor } from "./cache";
 import { freshDb, realD1 } from "./d1";
-import { applyMigrations, migrationFiles } from "./miniflare-d1";
-import {
-  MINIFLARE_RECOVERY_BUDGET_MS,
-  MiniflareKeeper,
-  startMiniflare,
-} from "./miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./miniflare-d1";
+import { MINIFLARE_RECOVERY_BUDGET_MS, MiniflareKeeper } from "./miniflare-lifecycle";
 import { type S3ManifestStandin, startS3ManifestStandin } from "./s3-manifest-standin";
 
 const REPO_ROOT = join(import.meta.dir, "../../..");
@@ -250,9 +246,11 @@ export async function startHarness(
   // by `retryInfrastructure` at start and by the keeper's probe in `reset`.
   const start = () =>
     retryInfrastructure("miniflare", async (): Promise<NeurobagelInfra> => {
-      return startMiniflare(
-        () =>
+      return startMiniflareWithD1Template(
+        rw ? ["DB"] : undefined,
+        (d1Persist) =>
           new Miniflare({
+            d1Persist,
             modules: true,
             script: rw?.script ?? "export default { fetch() { return new Response('ok') } }",
             compatibilityDate: "2024-12-01",
@@ -274,7 +272,6 @@ export async function startHarness(
           let workerD1: D1Database | undefined;
           if (rw) {
             workerD1 = (await mf.getD1Database("DB")) as unknown as D1Database;
-            await applyMigrations(workerD1, migrationFiles());
           }
           return { bucket, workerD1 };
         },

@@ -32,8 +32,8 @@ import { adminRoutes } from "../src/routes/admin";
 import { hashApiKey } from "../src/services/token";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "origin-admin-key-0123456789abcdef0123456789abcdef";
 const APP_ORIGIN = "https://app.nemar.org";
@@ -155,7 +155,7 @@ beforeEach(async () => {
   realFetch = globalThis.fetch;
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
-    // The Resend stand-in listens on loopback; everything else is a call that must not happen.
+    // Mail is recorded by the binding. Any unexpected network call is refused.
     if (new URL(request.url).hostname === "127.0.0.1") return realFetch(request);
     outbound.push(request.url);
     return Promise.reject(new Error("the test refuses every outbound call"));
@@ -305,7 +305,7 @@ describe("approve and deny (the issue's acceptance)", () => {
   const mailEnv = (): Bindings =>
     ({
       ...env(),
-      RESEND_API_KEY: "re_test",
+      EMAIL: CAPTURE_EMAIL,
       DEV_EMAIL_ALLOWLIST: "originadmin@example.org",
     }) as Bindings;
 
@@ -315,7 +315,7 @@ describe("approve and deny (the issue's acceptance)", () => {
   test("deny: a cookie with a foreign Origin, no Origin or null is 403, changes nothing and mails nobody", async () => {
     const id = seedRequest("requested");
     const before = snapshot();
-    await withFakeResend(async (mailed) => {
+    await withMailCapture(async (mailed) => {
       for (const { label, headers } of REFUSED_ORIGINS) {
         const res = await send(
           "POST",
@@ -335,7 +335,7 @@ describe("approve and deny (the issue's acceptance)", () => {
 
   test("deny: a bearer key with no Origin works", async () => {
     const id = seedRequest("requested");
-    await withFakeResend(async (mailed) => {
+    await withMailCapture(async (mailed) => {
       const res = await send(
         "POST",
         `/admin/publish/${DATASET}/deny`,
@@ -351,7 +351,7 @@ describe("approve and deny (the issue's acceptance)", () => {
 
   test("deny: a cookie from the app origin passes the guard", async () => {
     const id = seedRequest("requested");
-    await withFakeResend(async (mailed) => {
+    await withMailCapture(async (mailed) => {
       const res = await send(
         "POST",
         `/admin/publish/${DATASET}/deny`,

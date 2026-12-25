@@ -6,7 +6,7 @@
  * the requester on three events. The identifier screen's blocked mail is tested
  * at the recipient level in identifier-screen-flow.test.ts; this file does the
  * other two, at the real routes, with the real mail builders and the real
- * delivery fence, and Resend moved to a local server (helpers/resend.ts):
+ * delivery fence, and a recording EMAIL binding:
  *
  * - a DENIAL goes to the user who made the request (`requested_by`);
  * - an APPROVAL goes to the dataset's owner (`owner_email`), which is the
@@ -23,9 +23,9 @@ import { PUBLICATION_STEPS } from "../../shared/publication-steps.js";
 import { adminRoutes } from "../src/routes/admin";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, subjects, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { mainRefAnswer, markDatasetScreensClean } from "./helpers/identifier-screen";
-import { sendsTo, subjects, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "recipients-admin-key-0123456789abcdef0123456789abcdef";
 const DATASET = "nm000490";
@@ -73,7 +73,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     GITHUB_ADMIN_PAT: "ghp_recipients_test",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -122,7 +122,7 @@ function seedRequest(steps: readonly string[]): void {
 describe("a denial is mailed to the user who made the request", () => {
   test("the requester gets the denial with the reason, and the dataset owner does not", async () => {
     seedRequest([]);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await app.request(
         `/admin/publish/${DATASET}/deny`,
         {
@@ -147,7 +147,7 @@ describe("a denial is mailed to the user who made the request", () => {
 describe("an approval is mailed to the dataset owner", () => {
   test("the owner gets the published mail, and the administrator who requested does not", async () => {
     seedRequest(DONE_BUT_NOTIFY);
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const res = await app.request(
         `/admin/publish/${DATASET}/approve`,
         {

@@ -28,8 +28,8 @@ import {
   writeMeshDescriptorBatch,
   writeMeshSyncState,
 } from "../src/services/mesh/store";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
-import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
+import { keepMiniflareForFile, selectOne } from "./helpers/miniflare-lifecycle";
 
 const FIXTURE = new Uint8Array(
   readFileSync(join(import.meta.dir, "fixtures/mesh/desc2026-excerpt.xml")),
@@ -50,20 +50,23 @@ let counter = 0;
 const DB_COUNT = 24;
 
 /**
- * One instance with DB_COUNT databases, each test migrating the next one. A test abandoned at its
+ * One instance with DB_COUNT databases, each test taking the next one. A test abandoned at its
  * timeout takes workerd with it; the helper replaces the instance before the next test, whose database
- * starts empty and is migrated by `freshD1` as usual.
+ * has a fresh copy of the schema.
  */
+const d1Databases = Object.fromEntries(
+  Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-store-${i + 1}`]),
+);
 const kept = keepMiniflareForFile({
   start: () =>
-    startMiniflare(
-      () =>
+    startMiniflareWithD1Template(
+      Object.values(d1Databases),
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           modules: true,
           script: "export default { fetch() { return new Response('ok'); } }",
-          d1Databases: Object.fromEntries(
-            Array.from({ length: DB_COUNT }, (_, i) => [`DB${i + 1}`, `mesh-store-${i + 1}`]),
-          ),
+          d1Databases,
         }),
     ),
   probe: async ({ mf }) => selectOne(await mf.getD1Database(`DB${DB_COUNT}`)),
@@ -73,7 +76,6 @@ async function freshD1(): Promise<D1Database> {
   counter += 1;
   if (counter > DB_COUNT) throw new Error("raise DB_COUNT");
   const d1 = (await kept.current.mf.getD1Database(`DB${counter}`)) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   return d1;
 }
 

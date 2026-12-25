@@ -1,0 +1,31 @@
+{
+  "comment": "Bump ref and every copy together in one PR when the provider's contract changes.",
+  "repository": "nemarOrg/nemar-process",
+  "ref": "321e52d6098a748c490a56a875e6ece1fe9fff8f",
+  "copies": {
+    "observation_schema": {
+      "source": "observer/schema/observation-v1.schema.json",
+      "copy": "shared/contract/compute-observation.schema.json",
+      "sha256": "b6728c9882b903e3f3605de54f49073ec5686e10521b1a8ff24ee0dc4c4877cf",
+      "bytes": 12546
+    },
+    "observation_quick": {
+      "source": "tests/observer/fixtures/observation-quick.v1.json",
+      "copy": "test/fixtures/compute-observation/quick.v1.json",
+      "sha256": "cde210df15e5049b9d2c3a1be407cf3548f354333a1271f82f3f280fe170d2dd",
+      "bytes": 2515
+    },
+    "observation_daily": {
+      "source": "tests/observer/fixtures/observation-daily.v1.json",
+      "copy": "test/fixtures/compute-observation/daily.v1.json",
+      "sha256": "bbe6991b92c582d91dc70bb8fda67833cef91f5f5a3d1f730c13f05d24d02d57",
+      "bytes": 3867
+    },
+    "exec_template": {
+      "source": "deploy/tapis/systems/exec.json.tmpl",
+      "copy": "test/fixtures/nemar-process/exec.json.tmpl",
+      "sha256": "7acab5cf3b0316eb51f222e026e26abce2fd087977d78600ebce6ddb69c27f6b",
+      "bytes": 4105
+    }
+  }
+}

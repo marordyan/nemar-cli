@@ -59,7 +59,6 @@ function env(queue: Queue, failure?: Parameters<typeof recordingBinding>[0]) {
     DB: realD1(db),
     ENVIRONMENT: "development",
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding,
     EMAIL_OUTBOX: queue,
     FROM_EMAIL: "NEMAR Staging <noreply@staging.nemar.test>",

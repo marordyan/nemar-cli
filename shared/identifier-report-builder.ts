@@ -219,6 +219,8 @@ export interface RecordingReadOptions<E extends RecordingEntry> {
   readers?: readonly FormatReader[];
   /** Opens the bytes of an entry. Reads may throw; a throw is a failed read of that file. */
   open: (entry: E) => RangeSource;
+  /** Collect the annex keys of short FIF reads. Null means the entry has no annex key. */
+  keyOf?: (entry: E) => string | null;
   concurrency: number;
   now: () => number;
   /** Past this, every file not yet started is `partial` with reason `time`. */
@@ -276,6 +278,8 @@ export interface RecordingsOutcome {
    * each read ended. A reader with no file has zeros; `present` says which had any.
    */
   tallies: Record<ReaderId, ReaderTally>;
+  /** Internal only. The report carries a digest and counts. */
+  fifShort?: { keys: Set<string>; unkeyed: number; entries: number };
   /** Readers that had at least one file, superseded ones included. */
   present: Set<ReaderId>;
   /** Per reader: files selected for reading. */
@@ -469,6 +473,7 @@ export async function readRecordings<E extends RecordingEntry>(
   const out: RecordingsOutcome = {
     findings: [],
     tallies: zeros(() => ({ files: 0, read: 0, partial: 0, failed: 0 })),
+    ...(options.keyOf ? { fifShort: { keys: new Set<string>(), unkeyed: 0, entries: 0 } } : {}),
     present: new Set(),
     selected: zeros(() => 0),
     failures: {},
@@ -514,10 +519,21 @@ export async function readRecordings<E extends RecordingEntry>(
     for (const id of limit.readers) if (!classOfReader.has(id)) classOfReader.set(id, c);
   });
 
+  const { fifShort } = out;
+  const { keyOf } = options;
   const readOne = async ({ entry, reader }: { entry: E; reader: FormatReader }) => {
     const t = out.tallies[reader.id];
+    const markShort = (end: "partial" | "failed") => {
+      t[end]++;
+      if (reader.id === "fif" && fifShort && keyOf) {
+        const key = keyOf(entry);
+        fifShort.entries++;
+        if (key === null) fifShort.unkeyed++;
+        else fifShort.keys.add(key);
+      }
+    };
     if (options.now() - started >= options.datasetTimeMs) {
-      t.partial++;
+      markShort("partial");
       out.reasons.add("time");
       return;
     }
@@ -543,7 +559,7 @@ export async function readRecordings<E extends RecordingEntry>(
     } catch (error) {
       if (options.isFatal?.(error)) throw error;
       if (error instanceof LimitExceeded || error instanceof ReadTimedOut) {
-        t.partial++;
+        markShort("partial");
         out.reasons.add(error instanceof LimitExceeded ? "limit" : "time");
         out.companionMissing += pairedLacking;
         if (pairedLacking > 0) out.reasons.add("companion-missing");
@@ -555,13 +571,13 @@ export async function readRecordings<E extends RecordingEntry>(
         fail(`${reader.id}/superseded-absent`);
         return;
       }
-      t.failed++;
+      markShort("failed");
       fail(`${reader.id}/${options.failureClass(error)}`);
       return;
     }
     if (!isReaderResult(result)) {
       // A reader bug, not a property of the file: that file failed, under a closed class.
-      t.failed++;
+      markShort("failed");
       fail(`${reader.id}/internal`);
       return;
     }
@@ -613,7 +629,7 @@ export async function readRecordings<E extends RecordingEntry>(
       t.read++;
       return;
     }
-    t.partial++;
+    markShort("partial");
     if (lacking > 0) out.reasons.add("companion-missing");
     if (limited) out.reasons.add("limit");
     if (result.coverage === "partial" && result.incomplete) out.reasons.add(result.incomplete);

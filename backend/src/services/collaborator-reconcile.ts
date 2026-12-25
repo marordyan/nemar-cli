@@ -40,13 +40,21 @@ import type { CollaboratorGithubState } from "../../../shared/contract/collabora
 import type { Bindings } from "../types/bindings";
 import {
   type GrantGithubSeen,
+  type RepoGrantLists,
   isGrantAccount,
   matchGrant,
   readRepoGrantLists,
   stampStatement,
 } from "./collaborator-grants";
 import { getDatasetsTokenWithRefresher } from "./github-auth";
-import { GRANT_LIST_MAX_PAGES, type GrantAuth, readOrgOwners } from "./github/collaborators";
+import {
+  type DirectCollaborator,
+  GRANT_LIST_MAX_PAGES,
+  type GrantAuth,
+  githubRoleForTier,
+  readOrgOwners,
+  roleRank,
+} from "./github/collaborators";
 import { errText } from "./github/shared";
 import { isExactProduction } from "./repull-switches";
 
@@ -102,6 +110,7 @@ export interface GrantRow {
   handle: string | null;
   /** The account id GitHub showed when the grant was last confirmed. */
   githubUserId: number | null;
+  permission: string | null;
   /** `users.status`. The reads do not look at it; a renewal is only for an `approved` account. */
   status: string;
 }
@@ -125,8 +134,8 @@ export interface GrantFinding {
   state: CollaboratorGithubState | null;
   /** Why `state` is null. */
   undetermined: "no_handle" | "owners_unavailable" | null;
-  /** True for a direct collaborator whose role is below write: on the repository, unable to push. */
-  withoutPush: boolean;
+  /** True for a direct collaborator whose repository role ranks below their stored tier. */
+  belowTier: boolean;
 }
 
 /** What one dataset's reconcile came to. */
@@ -134,6 +143,7 @@ export type DatasetReconcile =
   | {
       available: true;
       findings: GrantFinding[];
+      collaborators: DirectCollaborator[];
       /**
        * Invitations on the repository that match no collaborator row. Counted, never deleted. An
        * invitation for the dataset's owner counts too: the owner has no collaborator row, and the
@@ -143,7 +153,7 @@ export type DatasetReconcile =
       /** Rows whose columns were written. Zero on a dry run. */
       stamped: number;
     }
-  | { available: false; detail: string };
+  | Extract<RepoGrantLists, { available: false }>;
 
 /**
  * One conversation with GitHub: a token, one deadline, the pages spent, and the organization's
@@ -176,7 +186,9 @@ export async function openReconcileSession(
   return { auth, deadline, pages: 0 };
 }
 
-async function ownersOf(session: ReconcileSession): Promise<ReconcileSession["owners"]> {
+export async function ownersOf(
+  session: ReconcileSession,
+): Promise<NonNullable<ReconcileSession["owners"]>> {
   if (session.owners !== undefined) return session.owners;
   const read = await readOrgOwners(session.auth, session.deadline);
   session.pages += read.pages;
@@ -213,14 +225,14 @@ export async function reconcileGrantRows(
 ): Promise<DatasetReconcile> {
   const lists = await readRepoGrantLists(target.repo, session.auth, session.deadline);
   session.pages += lists.pages;
-  if (!lists.available) return { available: false, detail: lists.detail };
+  if (!lists.available) return lists;
 
   const findings: GrantFinding[] = [];
   const stamps: D1PreparedStatement[] = [];
   for (const row of rows) {
     const base = { userId: row.userId, username: row.username };
     if (!hasHandle(row)) {
-      findings.push({ ...base, state: null, undetermined: "no_handle", withoutPush: false });
+      findings.push({ ...base, state: null, undetermined: "no_handle", belowTier: false });
       continue;
     }
     let seen: GrantGithubSeen = matchGrant(lists, {
@@ -229,7 +241,7 @@ export async function reconcileGrantRows(
     });
     if (seen.state === "absent") {
       const owners = await ownersOf(session);
-      if (owners === "unavailable" || owners === undefined) {
+      if (owners === "unavailable") {
         // `absent` needs all three lists. With the owners unread it would be a verdict an error
         // contributed to, for a row with a recorded account id as much as for one without: an
         // account that was a collaborator can have become an owner since.
@@ -237,7 +249,7 @@ export async function reconcileGrantRows(
           ...base,
           state: null,
           undetermined: "owners_unavailable",
-          withoutPush: false,
+          belowTier: false,
         });
         continue;
       }
@@ -248,14 +260,23 @@ export async function reconcileGrantRows(
       ) {
         // As the invite records an owner: `accepted`, and no account id, because an owner is never
         // in the lists an id is matched against.
-        seen = { state: "accepted", canPush: true, invitation: null, userId: null, login: null };
+        seen = {
+          state: "accepted",
+          roleName: "admin",
+          invitation: null,
+          userId: null,
+          login: null,
+        };
       }
     }
     findings.push({
       ...base,
       state: seen.state,
       undetermined: null,
-      withoutPush: seen.state === "accepted" && !seen.canPush,
+      belowTier:
+        seen.state === "accepted" &&
+        row.permission !== null &&
+        roleRank(seen.roleName) < roleRank(githubRoleForTier(row.permission)),
     });
     stamps.push(stampStatement(db, { datasetPk: target.pk, granteeUserId: row.userId }, seen));
   }
@@ -275,6 +296,7 @@ export async function reconcileGrantRows(
   return {
     available: true,
     findings,
+    collaborators: lists.collaborators,
     strayInvitations,
     stamped: opts.apply ? stamps.length : 0,
   };
@@ -286,6 +308,7 @@ interface GrantRecord {
   github_repo: string | null;
   user_id: number;
   github_user_id: number | null;
+  permission: string | null;
 }
 
 interface AccountRecord {
@@ -300,9 +323,10 @@ interface AccountRecord {
  * not selected here or anywhere in this module: the reconcile is about collaborators, and an
  * anonymous deposit's owner must never be reachable through a query written by hand.
  */
-const GRANT_RECORDS_SQL = `SELECT d.id AS pk, d.dataset_id, d.github_repo, dc.user_id, dc.github_user_id
+const GRANT_RECORDS_SQL = `SELECT d.id AS pk, d.dataset_id, d.github_repo, dc.user_id, dc.github_user_id, p.permission
    FROM dataset_collaborators dc
-   JOIN datasets d ON d.id = dc.dataset_id`;
+   JOIN datasets d ON d.id = dc.dataset_id
+   LEFT JOIN user_s3_permissions p ON p.user_id = dc.user_id AND p.s3_prefix = d.dataset_id`;
 
 /** Accounts looked up in one statement, under D1's 100 bound parameters. */
 const ACCOUNT_SELECT_CHUNK = 90;
@@ -366,6 +390,7 @@ export async function loadGrantRows(
       username: account.username,
       handle: account.handle,
       githubUserId: r.github_user_id,
+      permission: r.permission,
       status: account.status,
     });
   }
@@ -416,7 +441,7 @@ export type CollaboratorReconcileRun =
       /** Of those, the ones GitHub could not be read for: nothing was stamped on them. */
       unavailable: number;
       states: Record<CollaboratorGithubState, number>;
-      accepted_without_push: number;
+      accepted_below_tier: number;
       /** Rows left as they were because the organization's owners could not be read. */
       undetermined: number;
       stray_invitations: number;
@@ -481,7 +506,7 @@ export async function runCollaboratorReconcile(
     datasets: 0,
     unavailable: 0,
     states: { accepted: 0, pending: 0, expired: 0, absent: 0 },
-    accepted_without_push: 0,
+    accepted_below_tier: 0,
     undetermined: 0,
     stray_invitations: 0,
     github_requests: 0,
@@ -530,7 +555,7 @@ export async function runCollaboratorReconcile(
     run.stray_invitations += result.strayInvitations;
     for (const finding of result.findings) {
       if (finding.state) run.states[finding.state]++;
-      if (finding.withoutPush) run.accepted_without_push++;
+      if (finding.belowTier) run.accepted_below_tier++;
       if (finding.undetermined === "owners_unavailable") run.undetermined++;
     }
   }
@@ -539,7 +564,7 @@ export async function runCollaboratorReconcile(
   const line =
     `${TAG} datasets=${run.datasets} unavailable=${run.unavailable} ` +
     `accepted=${run.states.accepted} pending=${run.states.pending} expired=${run.states.expired} ` +
-    `absent=${run.states.absent} accepted_without_push=${run.accepted_without_push} ` +
+    `absent=${run.states.absent} accepted_below_tier=${run.accepted_below_tier} ` +
     `undetermined=${run.undetermined} stray_invitations=${run.stray_invitations} ` +
     `github_requests=${run.github_requests} waiting=${work.length - run.datasets} stopped=${run.stopped}`;
   // An unreadable repository, a bound, or rows left undetermined (the organization's owners could

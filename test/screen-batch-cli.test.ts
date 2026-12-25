@@ -3,7 +3,7 @@
  * driven through the real entry point against the REAL routes: the Worker's admin and webhook
  * routers behind their real authentication, over real SQLite carrying every migration, served on a
  * loopback port and reached through TEST_API_URL. GitHub is a loopback stand-in that records each
- * dispatch, and the mail is the shared real-boundary capture (`withFakeResend`), so nothing is sent.
+ * dispatch, and the mail is the shared real-boundary capture (`withMailCapture`), so nothing is sent.
  *
  * The properties, each with a test of its own:
  *  - the dry run prints the selection and its count, and sends no request that writes;
@@ -29,9 +29,13 @@ import {
   type AdminWebhookApp,
   makeAdminWebhookApp,
 } from "../backend/test/helpers/admin-webhook-app";
+import {
+  CAPTURE_EMAIL,
+  type SentMail,
+  withMailCapture,
+} from "../backend/test/helpers/cloudflare-email";
 import { freshDb, realD1 } from "../backend/test/helpers/d1";
 import { SCREENED_HEAD, cleanScreenReportBody } from "../backend/test/helpers/identifier-screen";
-import { type CapturedEmail, asSend, withFakeResend } from "../backend/test/helpers/resend";
 
 const CLI_ENTRY = join(import.meta.dir, "..", "src", "index.ts");
 const REPO_ROOT = join(import.meta.dir, "..");
@@ -65,7 +69,7 @@ function env(): Bindings {
     GITHUB_ADMIN_PAT: "ghp_scbatch",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -210,7 +214,7 @@ function postReport(datasetId: string, status = "clean") {
   );
 }
 
-const sends = (calls: CapturedEmail[]) => calls.filter((c) => c.path === "/emails").map(asSend);
+const sends = (calls: SentMail[]) => calls;
 const writes = () => seen.filter((s) => s.method !== "GET");
 const batchCount = () =>
   (db.query("SELECT COUNT(*) AS n FROM screen_batches").get() as { n: number }).n;
@@ -220,7 +224,7 @@ describe("the dry run", () => {
     seedRequest("nm000501");
     seedRequest("nm000502", "blocked");
     seedRequest("nm000503");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await runCli(["--status", "requested"]);
       expect(r.exitCode).toBe(0);
       expect(r.stdout).toContain("Would re-screen 2 publication requests");
@@ -293,7 +297,7 @@ describe("--apply", () => {
   test("dispatches no faster than --per-minute and mails one digest, nothing per request", async () => {
     seedRequest("nm000501");
     seedRequest("nm000502");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const proc = spawnCli(["--status", "requested", "--per-minute", "10", "--apply"]);
       await until("both screens dispatched", () => dispatches.length === 2);
       const times = seen
@@ -317,7 +321,7 @@ describe("--apply", () => {
       const mails = sends(calls);
       expect(mails).toHaveLength(1);
       expect(mails[0].subject).toBe("[NEMAR] Re-screen batch 1 finished: all 2 reported");
-      expect(mails[0].to).toEqual([ADMIN_EMAIL]);
+      expect(mails[0].to).toBe(ADMIN_EMAIL);
     });
   }, 40_000);
 
@@ -325,7 +329,7 @@ describe("--apply", () => {
     seedRequest("nm000501");
     seedRequest("nm000502");
     seedRequest("nm000503");
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const proc = spawnCli(["--status", "requested", "--per-minute", "10", "--apply"]);
       await until("first screen dispatched", () => dispatches.length === 1);
       proc.kill("SIGINT");

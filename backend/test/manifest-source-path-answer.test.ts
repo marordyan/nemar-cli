@@ -15,6 +15,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publicStorageRoot } from "../../shared/storage-location";
 import type { ResolvedFile } from "../src/services/data-router";
 import type { VersionManifest } from "../src/services/manifest";
 import {
@@ -160,7 +161,14 @@ describe("a lookup whose key cannot be built falls back to the scan", () => {
     const src = source(cache, { now: () => now });
     const read = async () => {
       const { makeQuery } = resolvePathRead(raw);
-      const result = await readManifest(src, ID, VERSION, makeQuery, undefined, lookup);
+      const result = await readManifest(
+        src,
+        publicStorageRoot(ID),
+        VERSION,
+        makeQuery,
+        undefined,
+        lookup,
+      );
       if (result.kind !== "ok") throw new Error(`expected ok, got ${result.kind}`);
       expect(result.query.finish(result.header)).toEqual({ kind: "not_found" });
       expect(result.pathAnswerKey).toBeNull();

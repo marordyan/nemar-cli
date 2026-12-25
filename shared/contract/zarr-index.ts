@@ -337,7 +337,7 @@ export function parseZarrIndex(doc: unknown): ZarrIndex {
 
 /** Non-throwing variant, for a caller that wants to report a schema mismatch
  *  as a tool error rather than crash the request. */
-export function safeParseZarrIndex(doc: unknown): z.SafeParseReturnType<unknown, ZarrIndex> {
+export function safeParseZarrIndex(doc: unknown): z.ZodSafeParseResult<ZarrIndex> {
   return zarrIndexSchema.safeParse(doc);
 }
 

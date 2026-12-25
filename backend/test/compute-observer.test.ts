@@ -457,7 +457,7 @@ describe("the wire", () => {
       expect(answer).toEqual({
         error: "The post is not valid.",
         code: "invalid_post",
-        fields: ["schema: invalid_literal"],
+        fields: ["schema: invalid_value"],
       });
     }
     const { schema: _omitted, ...none } = daily([acct(nextSlurm())]);
@@ -541,6 +541,17 @@ describe("the wire", () => {
     expect((await counts()).rows).toBe(0);
   });
 
+  // zod 4's .int() takes safe integers only; zod 3 took any whole number. Accepted as forced by the
+  // move (issue #1316) and pinned so the narrowing is deliberate (MUTATION: elapsed_seconds as any
+  // whole number).
+  test("an elapsed_seconds beyond the safe integers is refused, and the run is not spent", async () => {
+    const run = await mint();
+    const res = await post(run.token, daily([acct(nextSlurm(), { elapsed_seconds: 2 ** 53 + 2 })]));
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.text).fields).toEqual(["accounting.jobs.0.elapsed_seconds: too_big"]);
+    expect((await counts()).rows).toBe(0);
+  });
+
   test("a refusal never echoes a key the sender chose: partitions, states, reasons and allocation items are <key> (MUTATION: print the path as it is)", async () => {
     const secret = "SECRET-VALUE";
     const bad = (doc: Doc) => doc;
@@ -548,7 +559,7 @@ describe("the wire", () => {
       [
         "a partition name",
         bad({ ...quickFixture, partitions: { [`bad key ${secret}`]: queue(1, 1) } }),
-        "partitions.<key>: invalid_string",
+        "partitions.<key>: invalid_key",
       ],
       [
         "a job state key",

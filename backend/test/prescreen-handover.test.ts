@@ -15,15 +15,17 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import type { Server } from "bun";
 import { Hono } from "hono";
 import { datasetRoutes } from "../src/routes/datasets";
 import webhooks from "../src/routes/webhooks";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { cleanScreenReportBody } from "./helpers/identifier-screen";
-import { withFakeResend } from "./helpers/resend";
 
 const SECRET = "handover-test-secret";
 const OWNER_KEY = "handover-owner-key-0123456789abcdef0123456789abcdef";
@@ -36,6 +38,8 @@ interface Dispatch {
 
 let server: Server;
 let dispatches: Dispatch[] = [];
+let head: string;
+let descriptionRefs: (string | null)[] = [];
 
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
@@ -47,6 +51,12 @@ function b64(text: string): string {
 }
 
 beforeAll(() => {
+  // The submission gate now pins its content reads to the resolved Git head.
+  // Use this checkout's real commit rather than letting the ref lookup retry a 404.
+  head = execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: join(import.meta.dir, "../.."),
+    encoding: "utf8",
+  }).trim();
   server = Bun.serve({
     port: 0,
     async fetch(req) {
@@ -64,7 +74,11 @@ beforeAll(() => {
           workflow_runs: [{ status: "completed", conclusion: "success", html_url: "x" }],
         });
       }
+      if (/\/git\/ref\/heads\/main$/.test(p)) {
+        return Response.json({ object: { sha: head } });
+      }
       if (/\/contents\/dataset_description\.json$/.test(p)) {
+        descriptionRefs.push(url.searchParams.get("ref"));
         return Response.json({
           encoding: "base64",
           content: b64(
@@ -93,6 +107,7 @@ afterAll(() => {
 
 afterEach(() => {
   dispatches = [];
+  descriptionRefs = [];
   envOverrides = {};
 });
 
@@ -104,7 +119,7 @@ function env(): Bindings {
     PRESCREEN_CALLBACK_SECRET: SECRET,
     PRESCREEN_ENABLED: "true",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...envOverrides,
   } as Bindings;
@@ -179,6 +194,7 @@ describe("the request route and the pre-screen", () => {
     const res = await requestPublication();
     expect(res.status).toBe(200);
     expect(events()).toEqual(["run-identifier-screen", "run-prescreen"]);
+    expect(descriptionRefs).toEqual([head]);
     expect(prescreenState()).toMatchObject({ prescreen_status: "pending" });
     expect(prescreenState().prescreen_nonce).not.toBeNull();
   });
@@ -215,7 +231,7 @@ describe("the request route and the pre-screen", () => {
     // The pre-screen is out of the way, the secret it was named for is not: the screen's token is
     // signed with it, and the stored result starts the review, whose token it signs too.
     envOverrides = { PUBLICATION_REVIEW_ENABLED: "1" };
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       expect((await requestPublication()).status).toBe(200);
       const screen = dispatches.find((d) => d.event_type === "run-identifier-screen");
       expect(screen).toBeDefined();

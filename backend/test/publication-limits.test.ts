@@ -20,9 +20,9 @@ import { cureOf } from "../../shared/publication-review";
 import { adminRoutes } from "../src/routes/admin";
 import { acknowledgeIdentifierScreenSchema } from "../src/services/publication-orchestrator";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import { seedScreenedRequest, seedUser } from "./helpers/publication-review";
-import { withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "limits-admin-0123456789abcdef0123456789abcdef";
 const DATASET = "nm000497";
@@ -31,24 +31,24 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 
 /**
- * Every send of this file goes to a local Resend (helpers/resend.ts), the ones a test does not
- * assert on included; a test that reads mail opens its own `withFakeResend` inside this one, which
+ * Every send of this file goes to the recording EMAIL binding, the ones a test does not
+ * assert on included; a test that reads mail opens its own `withMailCapture` inside this one, which
  * takes its sends while it runs. Nothing leaves loopback: without this, those sends went to the
- * real api.resend.com (#2724).
+ * real mail provider (#2724).
  */
-let releaseFileResend: () => void = () => {};
-let fileResend: Promise<void> = Promise.resolve();
+let releaseFileMailCapture: () => void = () => {};
+let fileMailCapture: Promise<void> = Promise.resolve();
 beforeAll(() => {
-  fileResend = withFakeResend(
+  fileMailCapture = withMailCapture(
     () =>
       new Promise<void>((resolve) => {
-        releaseFileResend = resolve;
+        releaseFileMailCapture = resolve;
       }),
   );
 });
 afterAll(async () => {
-  releaseFileResend();
-  await fileResend;
+  releaseFileMailCapture();
+  await fileMailCapture;
 });
 
 beforeEach(async () => {

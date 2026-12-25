@@ -34,6 +34,7 @@ import { heapStats } from "bun:jsc";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publicStorageRoot } from "../../shared/storage-location";
 import { resolveFile } from "../src/services/data-router";
 import type { VersionManifest } from "../src/services/manifest";
 import {
@@ -126,7 +127,7 @@ async function resolve(
 ) {
   const read = await readManifest(
     src,
-    ID,
+    publicStorageRoot(ID),
     version,
     () => new ResolvePathQuery(raw),
     queryDescriptor,
@@ -149,7 +150,7 @@ async function resolveWithSource(
 ) {
   const read = await readManifest(
     src,
-    ID,
+    publicStorageRoot(ID),
     version,
     () => new ResolvePathQuery(raw),
     queryDescriptor,
@@ -360,7 +361,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
 
     const first = await readManifest(
       src,
-      ID,
+      publicStorageRoot(ID),
       VERSION,
       () => countedQuery("participants.tsv"),
       "resolve:/participants.tsv",
@@ -373,7 +374,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
 
     const second = await readManifest(
       src,
-      ID,
+      publicStorageRoot(ID),
       VERSION,
       () => countedQuery("participants.tsv"),
       "resolve:/participants.tsv",
@@ -413,7 +414,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
     const makeQ = () => countedQuery("participants.tsv");
 
     // Cold: populates the cache and the memo.
-    const first = await readManifest(src, ID, VERSION, makeQ, descriptor);
+    const first = await readManifest(src, publicStorageRoot(ID), VERSION, makeQ, descriptor);
     if (first.kind !== "ok") throw new Error(first.kind);
     const answer1 = first.query.finish(first.header);
     expect(first.memoKey).not.toBeNull();
@@ -425,7 +426,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
     // instead of checking the memo for the now-confirmed ETag first. Fixed:
     // this must answer from the memo with no second scan.
     now = MANIFEST_TRUST_WINDOW_MS + 1;
-    const second = await readManifest(src, ID, VERSION, makeQ, descriptor);
+    const second = await readManifest(src, publicStorageRoot(ID), VERSION, makeQ, descriptor);
     if (second.kind !== "ok") throw new Error(second.kind);
     const answer2 = second.query.finish(second.header);
     expect(second.source).toBe("memo");
@@ -444,7 +445,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
       ),
     };
     s3.put(OBJECT, JSON.stringify(rewritten, null, 2));
-    const third = await readManifest(src, ID, VERSION, makeQ, descriptor);
+    const third = await readManifest(src, publicStorageRoot(ID), VERSION, makeQ, descriptor);
     if (third.kind !== "ok") throw new Error(third.kind);
     const answer3 = third.query.finish(third.header);
     expect(third.source).toBe("rewrite");
@@ -500,7 +501,7 @@ describe("the per-isolate answer memo (#1494 amendment)", () => {
     // of entries, serialized well past MANIFEST_ANSWER_MEMO_CAP_BYTES * 0.5.
     const read = await readManifest(
       src,
-      ID,
+      publicStorageRoot(ID),
       VERSION,
       () => new EntriesQuery(1_000_000),
       "entries:1000000",
@@ -801,7 +802,7 @@ describe("memory on a miss is bounded by the lag cap, not the manifest", () => {
         const target = "sub-300/ses-01/emg";
         const baseline = liveBytes();
         const { query, samples } = sampled(target);
-        const read = await readManifest(source(cache), ID, VERSION, () => query);
+        const read = await readManifest(source(cache), publicStorageRoot(ID), VERSION, () => query);
         if (read.kind !== "ok") throw new Error(read.kind);
         expect(read.query.finish(read.header)).toEqual(resolveFile(parsed, target));
         expect(samples.length).toBeGreaterThan(25);

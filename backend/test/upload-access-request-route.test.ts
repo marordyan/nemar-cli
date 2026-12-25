@@ -11,7 +11,7 @@
  * paths are the production ones), real hashed API keys, real session issuance
  * via issueSession, real zod validation. The two external boundaries are local
  * `Bun.serve()` instances, not mocks: GitHub's `/users/:login` through the
- * `NEMAR_GITHUB_API_URL` override, and Resend through helpers/resend.ts, so
+ * `NEMAR_GITHUB_API_URL` override, and the recording EMAIL binding, so
  * services/email.ts builds its real HTML and passes its real delivery fence.
  *
  * The load-bearing assertions are about what does NOT happen: a second request
@@ -26,13 +26,13 @@ import { userRoutes } from "../src/routes/users";
 import { hashApiKey } from "../src/services/token";
 import { issueSession } from "../src/services/web-session";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const USER_KEY = "uploadreq-user-key-0123456789abcdef0123456789ab";
 const ENCRYPTION_KEY = "upload-access-test-encryption-key-0123456789";
 /** `@nemar.test` is on DEV_EMAIL_ALLOWLIST below, which is what lets the admin
- *  notification reach the fake Resend so it can be counted at all. */
+ *  notification reach the recording binding so it can be counted at all. */
 const USER_EMAIL = "requester@nemar.test";
 const ADMIN_EMAIL = "uploadadmin@nemar.test";
 const WHY = "Depositing our lab's 64-channel EEG study of motor imagery, 40 participants.";
@@ -51,24 +51,24 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 
 /**
- * Every send of this file goes to a local Resend (helpers/resend.ts), the ones a test does not
- * assert on included; a test that reads mail opens its own `withFakeResend` inside this one, which
+ * Every send of this file goes to the recording EMAIL binding, the ones a test does not
+ * assert on included; a test that reads mail opens its own `withMailCapture` inside this one, which
  * takes its sends while it runs. Nothing leaves loopback: without this, those sends went to the
- * real api.resend.com (#2724).
+ * real mail provider (#2724).
  */
-let releaseFileResend: () => void = () => {};
-let fileResend: Promise<void> = Promise.resolve();
+let releaseFileMailCapture: () => void = () => {};
+let fileMailCapture: Promise<void> = Promise.resolve();
 beforeAll(() => {
-  fileResend = withFakeResend(
+  fileMailCapture = withMailCapture(
     () =>
       new Promise<void>((resolve) => {
-        releaseFileResend = resolve;
+        releaseFileMailCapture = resolve;
       }),
   );
 });
 afterAll(async () => {
-  releaseFileResend();
-  await fileResend;
+  releaseFileMailCapture();
+  await fileMailCapture;
 });
 
 beforeAll(() => {
@@ -102,7 +102,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "test",
     ENCRYPTION_KEY,
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     DEV_EMAIL_ALLOWLIST: "@nemar.test",
     // Admin notifications are production-only by default
     // (getAdminEmailsForCategory's fence in services/email.ts); this suite
@@ -285,9 +285,9 @@ describe("upload-access request: preconditions", () => {
     // first success opens the request and every later call short-circuits on
     // it -- which would make the second assertion pass for the wrong reason.
     const id = await seedRequesterId();
-    expect((await withFakeResend(() => requestWithToken("x".repeat(20)))).status).toBe(201);
+    expect((await withMailCapture(() => requestWithToken("x".repeat(20)))).status).toBe(201);
     clearRequest(id);
-    expect((await withFakeResend(() => requestWithToken("x".repeat(500)))).status).toBe(201);
+    expect((await withMailCapture(() => requestWithToken("x".repeat(500)))).status).toBe(201);
   });
 
   test("an unverified inbox is refused before anything about the profile", async () => {
@@ -342,7 +342,7 @@ describe("upload-access request: preconditions", () => {
     // `checkUploadAccessRequest`, and this account is refused with `missing: ["affiliation"]`.
     await seedRequester({ affiliation: null });
 
-    const res = await withFakeResend(() => requestWithToken());
+    const res = await withMailCapture(() => requestWithToken());
     expect(res.status).toBe(201);
   });
 
@@ -377,7 +377,7 @@ describe("upload-access request: preconditions", () => {
     // fixture happened to be missing.
     await seedRequester({ orcid_verified: 1 });
 
-    const res = await withFakeResend(() => requestWithToken());
+    const res = await withMailCapture(() => requestWithToken());
     expect(res.status).toBe(201);
     expect((await res.json()).already_requested).toBe(false);
   });
@@ -387,7 +387,7 @@ describe("upload-access request: preconditions", () => {
     // in to it to prove an identity, so it must not be locked out of asking.
     await seedRequester({ orcid_verified: 0, account_kind: "service" });
 
-    const res = await withFakeResend(() => requestWithToken());
+    const res = await withMailCapture(() => requestWithToken());
     expect(res.status).toBe(201);
   });
 
@@ -427,7 +427,7 @@ describe("upload-access request: success", () => {
   test("stores the stamp and the why text, and audits it", async () => {
     const id = await seedRequester();
 
-    const res = await withFakeResend(() => requestWithToken());
+    const res = await withMailCapture(() => requestWithToken());
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({
       ok: true,
@@ -457,7 +457,7 @@ describe("upload-access request: success", () => {
   test("mails the admins exactly one review card carrying every review field", async () => {
     await seedRequester();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken();
       return captured;
     });
@@ -492,7 +492,7 @@ describe("upload-access request: success", () => {
     // would be a second delivery path to keep working for no new information.
     await seedRequester();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken();
       return captured;
     });
@@ -502,7 +502,7 @@ describe("upload-access request: success", () => {
   test("a web session is accepted as well as a bearer token", async () => {
     const id = await seedRequester();
 
-    const res = await withFakeResend(() => requestWithCookie(id));
+    const res = await withMailCapture(() => requestWithCookie(id));
     expect(res.status).toBe(201);
 
     const audit = db
@@ -523,7 +523,7 @@ describe("upload-access request: the production-only admin-notification fence", 
     // fence that must stop it.
     const noOptInEnv = { ...env(), DEV_ADMIN_NOTIFICATIONS: undefined } as unknown as Bindings;
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const res = await app.request(
         "/users/me/upload-access/request",
         {
@@ -554,7 +554,7 @@ describe("upload-access request: asking twice", () => {
   test("the second call reports the open request and mails nobody", async () => {
     const id = await seedRequester();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken();
       const second = await requestWithToken("A completely different reason, also long enough.");
       expect(second.status).toBe(200);
@@ -598,7 +598,7 @@ describe("upload-access request: the GitHub handle on the card", () => {
     canonicalGitHubLogins.set("adarivers", "AdaRivers");
     await seedRequester();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken();
       return captured;
     });
@@ -630,7 +630,9 @@ describe("upload-access request: an undelivered notification", () => {
   test("a request nobody received is stored, reported, and NOT stamped as notified", async () => {
     const id = await seedRequester();
 
-    const res = await withFakeResend(() => requestWithToken(), { status: 500 });
+    const res = await withMailCapture(() => requestWithToken(), {
+      code: "E_INTERNAL_SERVER_ERROR",
+    });
     // The request itself succeeded: it is on the row and in the admin queue.
     expect(res.status).toBe(201);
     const body = await res.json();
@@ -649,9 +651,9 @@ describe("upload-access request: an undelivered notification", () => {
     // request-NEVER: the row says answered, the idempotency guard refuses to
     // act, and no admin ever learns the request exists.
     const id = await seedRequester();
-    await withFakeResend(() => requestWithToken(), { status: 500 });
+    await withMailCapture(() => requestWithToken(), { code: "E_INTERNAL_SERVER_ERROR" });
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const second = await requestWithToken();
       expect(second.status).toBe(200);
       const body = await second.json();
@@ -667,9 +669,9 @@ describe("upload-access request: an undelivered notification", () => {
 
   test("a delivered request is never re-sent", async () => {
     await seedRequester();
-    await withFakeResend(() => requestWithToken());
+    await withMailCapture(() => requestWithToken());
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const second = await requestWithToken();
       expect((await second.json()).email_sent).toBe(true);
       return captured;
@@ -681,9 +683,9 @@ describe("upload-access request: an undelivered notification", () => {
     // The retry does not re-read the request body, so the card an admin
     // eventually gets is the one the user actually submitted.
     await seedRequester();
-    await withFakeResend(() => requestWithToken(), { status: 500 });
+    await withMailCapture(() => requestWithToken(), { code: "E_INTERNAL_SERVER_ERROR" });
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken("An entirely different sentence, comfortably long enough.");
       return captured;
     });
@@ -694,7 +696,7 @@ describe("upload-access request: an undelivered notification", () => {
     db.query("DELETE FROM users WHERE username = 'uploadadmin'").run();
     const id = await seedRequester();
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const res = await requestWithToken();
       expect(res.status).toBe(201);
       const body = await res.json();
@@ -725,7 +727,7 @@ describe("upload-access request: already granted", () => {
       upload_access_requested_at: "2026-08-01T00:00:00Z",
     });
 
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       await requestWithToken();
       return captured;
     });

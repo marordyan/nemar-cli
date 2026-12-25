@@ -29,24 +29,24 @@ import {
   sweepPublicationReviews,
 } from "../src/services/publication-review";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "./helpers/cloudflare-email";
 import { SCREENED_HEAD } from "./helpers/identifier-screen";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import {
   evidenceFor,
   goodPublicationReport,
   screenReportBodyFor,
 } from "./helpers/publication-review";
-import { sendsTo, withFakeResend } from "./helpers/resend";
 
 const DATASET = "nm000490";
 const OTHER_HEAD = "d".repeat(40);
 
 /**
- * On 2026-12-12, with one yes process per core and a 1-minute load average of 53.37–152.79,
- * getting a database, applying the migrations and seeding it took at most 4,985.21 ms over five
- * runs of the file. The hook budget is four times that maximum, rounded up to a multiple of 5 s.
+ * On 2026-12-15, with one yes process per two cores and a 1-minute load average of 27.35–46.99,
+ * getting and seeding a copied database took at most 32.50 ms over five runs of the file.
+ * The hook budget is four times that maximum, rounded up to a multiple of 5 s.
  */
-const SEED_BUDGET_MS = 20_000;
+const SEED_BUDGET_MS = 5_000;
 
 const pool = d1PoolForFile(24);
 let d1: D1Database;
@@ -59,7 +59,6 @@ let dispatches: Record<string, unknown>[] = [];
 
 async function seededD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   await d1
     .prepare(
       `INSERT INTO users (id, username, email, password_hash, status, role, email_verified)
@@ -96,7 +95,7 @@ function env(d1: D1Database): Bindings {
     PRESCREEN_CALLBACK_SECRET: "d1-callback-secret",
     PUBLICATION_REVIEW_ENABLED: "1",
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -511,7 +510,7 @@ describe("the review's statements on D1", () => {
 
     // The screen's mail went long ago: a late report re-arms it, so the next send is not lost.
     expect((await request(d1)).identifier_screen_emailed_at).not.toBeNull();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const late = await storePublicationReviewResult(env(d1), id, DATASET, nonce, {
         kind: "reported",
         report: parsePublicationReviewReport(goodPublicationReport()),
@@ -538,7 +537,7 @@ describe("the review's statements on D1", () => {
       expect(stamp).not.toBeNull();
 
       // Inside the deadline: nothing is re-armed and the sent mail stands.
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const spareStart = await startPublicationReview(env(spare), {
           requestId: 1,
           datasetId: DATASET,
@@ -565,7 +564,7 @@ describe("the review's statements on D1", () => {
         .bind(id)
         .run();
       expect((await reviews(d1))[0]).toMatchObject({ state: "dispatched" });
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const late = await storePublicationReviewResult(env(d1), id, DATASET, nonce, {
           kind: "reported",
           report: parsePublicationReviewReport(goodPublicationReport()),

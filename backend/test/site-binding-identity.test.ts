@@ -25,7 +25,7 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Miniflare } from "miniflare";
 import { __limits } from "../src/middleware/rateLimit";
-import { applyMigrations, migrationFiles } from "./helpers/miniflare-d1";
+import { startMiniflareWithD1Template } from "./helpers/miniflare-d1";
 import { keepMiniflareForFile, selectOne, startMiniflare } from "./helpers/miniflare-lifecycle";
 import { bundleWorkerModules, wranglerCompatibility } from "./helpers/worker-bundle";
 
@@ -105,15 +105,17 @@ beforeAll(() => {
 }, 60_000);
 
 /**
- * The API, the reporter and the caller, kept by the lifecycle helper. The start applies every
- * migration to the API's database, so a replacement instance has the same empty catalog.
+ * The API, the reporter and the caller, kept by the lifecycle helper. Each start gives the API
+ * a fresh copy of the catalog schema.
  */
 const kept = keepMiniflareForFile({
   start: () => {
     const { date, flags } = wranglerCompatibility();
-    return startMiniflare(
-      () =>
+    return startMiniflareWithD1Template(
+      ["nemar-db-site-binding-test"],
+      (d1Persist) =>
         new Miniflare({
+          d1Persist,
           workers: [
             {
               name: "nemar-api",
@@ -140,13 +142,6 @@ const kept = keepMiniflareForFile({
             },
           ],
         }),
-      async (mf) => {
-        // The data route reads the catalog, so give it an empty one rather than a
-        // missing table; the tests below read headers, not bodies.
-        const d1 = (await mf.getD1Database("DB", "nemar-api")) as unknown as D1Database;
-        await applyMigrations(d1, migrationFiles());
-        return {};
-      },
     );
   },
   probe: async ({ mf }) => selectOne(await mf.getD1Database("DB", "nemar-api")),

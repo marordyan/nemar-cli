@@ -1,12 +1,12 @@
 /**
  * The compute gateway's switches, and where they are set (epic #2005 phase A4, #2009;
- * ADR 0118 decision 8 and the amendment of 2026-11-14).
+ * “The compute gateway records every tenant job and keeps the ledger in Expanse service units”,
+ * decision 8 and the amendment of 2026-11-14).
  *
- * `COMPUTE_ENABLED`, `COMPUTE_PIPELINES_DISPATCH_ENABLED` and (portable compute, card DM-05)
- * `COMPUTE_RUNNERS_ENABLED`: `COMPUTE_ENABLED` and `COMPUTE_RUNNERS_ENABLED` are "1" in the
- * production `[vars]` table of `backend/wrangler-sccn.toml`, decided by the owner on 2026-11-30, on in
- * release 0.10.67 (runner jobs only, no Tapis credential), and `COMPUTE_PIPELINES_DISPATCH_ENABLED`
- * appears in no table. Any other line
+ * `COMPUTE_ENABLED` and `COMPUTE_RUNNERS_ENABLED` are "1" in the production `[vars]` table of
+ * `backend/wrangler-sccn.toml`, decided by the owner on 2026-11-30, on in release 0.10.67.
+ * `COMPUTE_PIPELINES_DISPATCH_ENABLED` and `COMPUTE_RUNNER_FEED_ENABLED` appear in no table.
+ * Any other line
  * would turn compute on somewhere nobody decided it should be, and that is what this test refuses;
  * a change to the switches edits this test in a reviewed change.
  *
@@ -30,6 +30,7 @@ import { join } from "node:path";
 import {
   computeEnabled,
   computePipelinesDispatchEnabled,
+  computeRunnerFeedEnabled,
   computeRunnersEnabled,
 } from "../src/services/compute-switches";
 import type { Bindings } from "../src/types/bindings";
@@ -45,6 +46,7 @@ const SWITCH_NAMES = [
   "COMPUTE_PIPELINES_DISPATCH_ENABLED",
   // Portable compute (card DM-05, D7): registered runners may exchange a secret and use a token.
   "COMPUTE_RUNNERS_ENABLED",
+  "COMPUTE_RUNNER_FEED_ENABLED",
 ] as const;
 
 /** The credentials and addresses of the Tapis tenant (and the ACCESS key): secrets, never file text. */
@@ -111,6 +113,10 @@ describe("backend/wrangler-sccn.toml and the compute switches", () => {
 
   test("the daily dispatcher's switch is set nowhere", () => {
     expect(pathsOfNames(["COMPUTE_PIPELINES_DISPATCH_ENABLED"], config)).toEqual([]);
+  });
+
+  test("the runner feed's switch is set nowhere", () => {
+    expect(pathsOfNames(["COMPUTE_RUNNER_FEED_ENABLED"], config)).toEqual([]);
   });
 
   test("no Tapis credential, tenant address, ACCESS key, ACCESS resource name or runtime image is set in any table of the file", () => {
@@ -328,5 +334,30 @@ describe("computeRunnersEnabled", () => {
     expect(computeRunnersEnabled(bindings)).toBe(true);
     (bindings as unknown as Record<string, string>).COMPUTE_ENABLED = "0";
     expect(computeRunnersEnabled(bindings)).toBe(false);
+  });
+});
+
+describe("computeRunnerFeedEnabled", () => {
+  const on = {
+    ENVIRONMENT: "production",
+    COMPUTE_ENABLED: "1",
+    COMPUTE_RUNNERS_ENABLED: "1",
+    COMPUTE_RUNNER_FEED_ENABLED: "1",
+  };
+
+  test("requires all three switches to be exactly '1'", () => {
+    expect(computeRunnerFeedEnabled(env(on))).toBe(true);
+    for (const key of SWITCH_NAMES.filter((key) => key !== "COMPUTE_PIPELINES_DISPATCH_ENABLED")) {
+      for (const value of [undefined, "true", " 1", "1 ", "0", 1, true, ["1"]]) {
+        expect(computeRunnerFeedEnabled(env({ ...on, [key]: value }))).toBe(false);
+      }
+    }
+  });
+
+  test("inherits the compute environment rule; the tick still requires exact production", () => {
+    expect(computeRunnerFeedEnabled(env({ ...on, ENVIRONMENT: "development" }))).toBe(true);
+    for (const environment of [undefined, "staging", "Production", " production", "development "]) {
+      expect(computeRunnerFeedEnabled(env({ ...on, ENVIRONMENT: environment }))).toBe(false);
+    }
   });
 });

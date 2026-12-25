@@ -40,148 +40,151 @@ from typing import Any, ClassVar, cast
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import generate_zarr
-from zarr_queue import ZARR_ENGINE_VERSION  # type: ignore[import-not-found]  # noqa: E402
-
+from catalog_standin import (  # type: ignore[import-not-found]  # noqa: E402
+    base_url,
+    public_catalog,
+    serve_catalog,
+)
 from generate_zarr import (  # type: ignore[import-not-found]  # noqa: E402  (sibling module via sys.path)
     _AWS_OP_TIMEOUT,
     _AWS_RM_TIMEOUT,
     _AWS_TIMEOUTS,
-    TRIAL_TYPE_DIGEST_KEY_LEN,
-    TRIAL_TYPE_KEY_MAX,
-    RecordingTooLarge,
-    _aws,
-    _normalize_store_entry,
-    _s3_prefix_empty,
-    _recording_size_bytes,
-    affected_primaries,
-    annex_key_size,
-    bids_suffix_modality,
-    compute_clean_orphans,
-    convert_one,
-    convert_recording,
-    projected_peak_bytes,
-    per_recording_ceiling_bytes,
-    recording_size_from_pointers,
-    note_measurement,
-    CEILING_FLOOR_BYTES,
-    STREAM_PEAK_BYTES,
-    _next_admission,
-    _drain_with_admission,
-    worker_mem_limit_bytes,
-    stream_factor_for,
-    projection_factor_hint,
-    STREAM_MEM_FACTOR_BY_EXT,
-    INMEM_MEM_FACTOR_BY_EXT,
-    STREAM_MIN_BYTES,
-    apply_worker_mem_limit,
-    cap_blas_threads,
-    data_segment_bytes,
     BLAS_THREAD_VARS,
+    CEILING_FLOOR_BYTES,
+    EVENTS_FIXED_COLUMNS,
+    EVENTS_PARQUET_NAME,
+    INDEX_SCHEMA_PATH,
+    INMEM_MEM_FACTOR,
+    INMEM_MEM_FACTOR_BY_EXT,
+    MANIFEST_SCHEMA_PATH,
+    MAXSHIELD_MEM_FACTOR,
+    MEFD_EXT,
     MEM_LIMIT_FLOOR_BYTES,
     MEM_LIMIT_SLACK,
-    admission_reserve_bytes,
-    streaming_peak_bytes,
-    reset_peak_rss,
-    peak_rss_bytes,
-    inmem_factor_for,
-    is_maxshield_fif,
-    calibration_summary,
-    INMEM_MEM_FACTOR,
-    usable_ram_bytes,
-    memory_failure_result,
-    live_admission_ceiling,
-    mem_available_bytes,
-    anon_rss_bytes,
-    _tracked_call,
-    memory_snapshot,
-    log_memory_failure,
-    count_infra_failures,
-    RecordingMemoryExceeded,
-    MaxShieldUncalibrated,
-    MaxShieldProbeFailed,
-    maxshield_calibration_for,
-    MAXSHIELD_MEM_FACTOR,
+    PENDING_MAX_ATTEMPTS,
     RETRYABLE_CODES,
-    reason_for_code,
-    should_stream,
     STREAM_EDF_MIN_BYTES,
-    compute_worklist,
+    STREAM_MEM_FACTOR_BY_EXT,
+    STREAM_MIN_BYTES,
+    STREAM_PEAK_BYTES,
+    TRIAL_TYPE_DIGEST_KEY_LEN,
+    TRIAL_TYPE_KEY_MAX,
     ChannelCountMismatch,
+    EventsStaging,
+    MaxShieldProbeFailed,
+    MaxShieldUncalibrated,
+    PriorEventRows,
+    RecordingMemoryExceeded,
+    RecordingTooLarge,
+    _aws,
+    _bids_entities,
+    _drain_with_admission,
+    _failure_entry,
+    _next_admission,
+    _normalize_store_entry,
+    _recording_size_bytes,
+    _s3_prefix_empty,
+    _tracked_call,
+    admission_reserve_bytes,
+    affected_primaries,
+    annex_key_size,
+    anon_rss_bytes,
+    apply_worker_mem_limit,
+    bids_suffix_modality,
+    bound_units_report,
+    bti_pdf_choice,
+    bti_recordings,
+    calibration_summary,
+    cap_blas_threads,
+    channel_gate_verdict,
+    channels_tsv_for,
+    channels_tsv_names,
+    check_index_invariant,
+    compute_clean_orphans,
+    compute_worklist,
+    conform_events_table,
+    convert_one,
+    convert_recording,
+    count_infra_failures,
+    data_segment_bytes,
+    dataset_citation,
     dir_recording_of,
     dir_recordings,
-    is_dir_recording,
-    is_mefd,
-    bti_recordings,
-    bti_pdf_choice,
-    is_bti_dir,
-    is_bti_marker_name,
-    MEFD_EXT,
+    discover_primaries,
     electrode_positions_for,
-    expected_channel_count_for,
-    file_declared_channel_count,
-    channel_gate_verdict,
-    channels_tsv_names,
-    sidecar_join_report,
-    bound_units_report,
-    store_total_channels,
-    store_metadata,
     embed_attr,
     embed_root_attr,
     event_descriptions_for,
+    event_rows_for_store,
+    events_row_alert,
+    events_schema,
     events_sibling_for,
+    events_summary,
+    events_summary_of,
+    expected_channel_count_for,
+    failure_detail,
+    fetch_dataset_row,
+    file_declared_channel_count,
     fix_source_file_attr,
     in_excluded_tree,
+    index_provenance,
+    inmem_factor_for,
     is_bids_calibration_file,
-    _bids_entities,
+    is_bti_dir,
+    is_bti_marker_name,
+    is_commit_sha,
+    is_dir_recording,
     is_excluded_from_discovery,
+    is_maxshield_fif,
+    is_mefd,
     is_primary,
     is_split_fif,
+    live_admission_ceiling,
+    log_memory_failure,
     materialize_local,
+    maxshield_calibration_for,
+    mem_available_bytes,
+    memory_failure_result,
+    memory_snapshot,
     merge_index,
-    index_provenance,
-    pending_retry_worklist,
+    merge_manifest,
+    nemar_store_attrs,
+    note_measurement,
     parse_annex_key,
+    parse_events_tsv,
+    peak_rss_bytes,
+    pending_retry_worklist,
+    per_recording_ceiling_bytes,
     power_line_frequency_for,
+    projected_peak_bytes,
+    projection_factor_hint,
+    reason_for_code,
+    recording_size_from_pointers,
+    redact_secrets,
+    reset_peak_rss,
     safe_store_prefix,
+    sample_index_for,
+    shorten_trial_types,
+    should_stream,
+    sidecar_join_report,
+    source_tree_for,
     split_group_key,
     split_heads_and_members,
     split_index,
     split_members_for,
+    store_metadata,
     store_rel_for,
-    INDEX_SCHEMA_PATH,
-    MANIFEST_SCHEMA_PATH,
-    PENDING_MAX_ATTEMPTS,
-    channels_tsv_for,
-    check_index_invariant,
-    dataset_citation,
-    discover_primaries,
-    _failure_entry,
-    EVENTS_FIXED_COLUMNS,
-    EVENTS_PARQUET_NAME,
-    EventsStaging,
-    PriorEventRows,
-    conform_events_table,
-    event_rows_for_store,
-    events_schema,
-    events_row_alert,
-    events_summary,
-    events_summary_of,
-    parse_events_tsv,
-    sample_index_for,
-    shorten_trial_types,
-    trial_type_key,
-    write_events_parquet,
-    failure_detail,
-    fetch_dataset_row,
-    is_commit_sha,
-    merge_manifest,
-    nemar_store_attrs,
-    source_tree_for,
-    redact_secrets,
+    store_total_channels,
+    stream_factor_for,
+    streaming_peak_bytes,
     strip_local_paths,
+    trial_type_key,
+    usable_ram_bytes,
     validate_document,
+    worker_mem_limit_bytes,
+    write_events_parquet,
 )
-
+from zarr_queue import ZARR_ENGINE_VERSION  # type: ignore[import-not-found]  # noqa: E402
 
 # Real-shaped 40-hex commit SHAs. `merge_index` refuses anything else since index
 # v3: a published index that does not name the commit it was built from is
@@ -218,9 +221,7 @@ class TestPathClassification(unittest.TestCase):
             store_rel_for("sub-01/emg/sub-01_task-x_emg.edf"),
             "sub-01/emg/sub-01_task-x_emg.zarr",
         )
-        self.assertEqual(
-            store_rel_for("sub-01/eeg/sub-01_eeg.vhdr"), "sub-01/eeg/sub-01_eeg.zarr"
-        )
+        self.assertEqual(store_rel_for("sub-01/eeg/sub-01_eeg.vhdr"), "sub-01/eeg/sub-01_eeg.zarr")
 
     def test_events_sibling_for(self):
         self.assertEqual(
@@ -274,12 +275,8 @@ class TestBidsRawOnlyDiscovery(unittest.TestCase):
             self.assertTrue(is_primary(path), path)
 
     def test_is_bids_calibration_file(self):
-        self.assertTrue(
-            is_bids_calibration_file("sub-01/meg/sub-01_acq-crosstalk_meg.fif")
-        )
-        self.assertTrue(
-            is_bids_calibration_file("sub-01/meg/sub-01_acq-calibration_meg.dat")
-        )
+        self.assertTrue(is_bids_calibration_file("sub-01/meg/sub-01_acq-crosstalk_meg.fif"))
+        self.assertTrue(is_bids_calibration_file("sub-01/meg/sub-01_acq-calibration_meg.dat"))
         self.assertFalse(is_bids_calibration_file("sub-01/meg/sub-01_task-x_meg.fif"))
 
     def test_is_primary_excludes_derivatives_sourcedata_code(self):
@@ -297,9 +294,7 @@ class TestBidsRawOnlyDiscovery(unittest.TestCase):
 
     def test_is_excluded_from_discovery_combines_both(self):
         self.assertTrue(is_excluded_from_discovery("derivatives/x/y_eeg.set"))
-        self.assertTrue(
-            is_excluded_from_discovery("sub-01/meg/sub-01_acq-crosstalk_meg.fif")
-        )
+        self.assertTrue(is_excluded_from_discovery("sub-01/meg/sub-01_acq-crosstalk_meg.fif"))
         self.assertFalse(is_excluded_from_discovery("sub-01/eeg/sub-01_task-x_eeg.set"))
 
     def test_full_worklist_excludes_derivatives_sourcedata_code(self):
@@ -395,9 +390,7 @@ class TestAffectedPrimaries(unittest.TestCase):
 
     def test_brainvision_companions_map_to_vhdr(self):
         for comp in ("sub-01/eeg/sub-01_eeg.eeg", "sub-01/eeg/sub-01_eeg.vmrk"):
-            self.assertEqual(
-                affected_primaries(comp, self.bd), {"sub-01/eeg/sub-01_eeg.vhdr"}
-            )
+            self.assertEqual(affected_primaries(comp, self.bd), {"sub-01/eeg/sub-01_eeg.vhdr"})
 
     def test_events_maps_to_same_base_primaries(self):
         self.assertEqual(
@@ -613,18 +606,14 @@ class TestSidecarRebuildsDirectoryRecordings(unittest.TestCase):
             [("M", "sub-01/ses-01/meg/sub-01_ses-01_task-x_acq-hi_run-2_events.tsv")],
             full=False,
         )
-        self.assertEqual(
-            convert, ["sub-01/ses-01/meg/sub-01_ses-01_task-x_acq-hi_run-2_meg.ds"]
-        )
+        self.assertEqual(convert, ["sub-01/ses-01/meg/sub-01_ses-01_task-x_acq-hi_run-2_meg.ds"])
         # And the same-numbered run in the OTHER session is untouched.
         convert, _ = compute_worklist(
             head,
             [("M", "sub-01/ses-02/meg/sub-01_ses-02_task-x_acq-hi_run-1_events.tsv")],
             full=False,
         )
-        self.assertEqual(
-            convert, ["sub-01/ses-02/meg/sub-01_ses-02_task-x_acq-hi_run-1_meg.ds"]
-        )
+        self.assertEqual(convert, ["sub-01/ses-02/meg/sub-01_ses-02_task-x_acq-hi_run-1_meg.ds"])
 
 
 class TestMergeIndex(unittest.TestCase):
@@ -647,12 +636,14 @@ class TestMergeIndex(unittest.TestCase):
         # ones alike, so one index never mixes shapes (see _normalize_store_entry).
         self.assertEqual(
             index["stores"],
-            [{
-                "zarr": "sub-01/eeg/a_eeg.zarr",
-                "store": "new-a",
-                "source_tree": "raw",
-                "derived": False,
-            }],
+            [
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "store": "new-a",
+                    "source_tree": "raw",
+                    "derived": False,
+                }
+            ],
         )
 
     def test_no_prior_builds_fresh(self):
@@ -677,10 +668,12 @@ class TestKeptManifestSeed(unittest.TestCase):
         return seed, out.getvalue()
 
     def test_it_carries_exactly_the_kept_stores_entries(self):
-        live = {"stores": [
-            {"zarr": "sub-01/eeg/a_eeg.zarr", "source_key": "K", "size_bytes": 5},
-            {"zarr": "sub-02/eeg/b_eeg.zarr", "source_key": "L", "size_bytes": 6},
-        ]}
+        live = {
+            "stores": [
+                {"zarr": "sub-01/eeg/a_eeg.zarr", "source_key": "K", "size_bytes": 5},
+                {"zarr": "sub-02/eeg/b_eeg.zarr", "source_key": "L", "size_bytes": 6},
+            ]
+        }
         seed, log = self.seed(lambda _b, _k: live)
         self.assertEqual([e["zarr"] for e in seed["stores"]], ["sub-01/eeg/a_eeg.zarr"])
         self.assertEqual(log, "")
@@ -716,13 +709,32 @@ class TestMergeIndexDeferredRecordings(unittest.TestCase):
     def store(self, path):
         return {"path": path, "zarr": store_rel_for(path)}
 
-    def merge(self, deferred, *, seed=None, seed_current=False, prior=None,
-              prior_pending=None, converted=(), failures=None, discovered=None):
+    def merge(
+        self,
+        deferred,
+        *,
+        seed=None,
+        seed_current=False,
+        prior=None,
+        prior_pending=None,
+        converted=(),
+        failures=None,
+        discovered=None,
+    ):
         index = merge_index(
-            prior, "nm000276", SHA_NEW, list(converted), [], self.NOW,
-            failures or [], [],
-            discovered=discovered or [self.A, self.B], prior_pending=prior_pending,
-            deferred=deferred, seed=seed, seed_current=seed_current,
+            prior,
+            "nm000276",
+            SHA_NEW,
+            list(converted),
+            [],
+            self.NOW,
+            failures or [],
+            [],
+            discovered=discovered or [self.A, self.B],
+            prior_pending=prior_pending,
+            deferred=deferred,
+            seed=seed,
+            seed_current=seed_current,
         )
         check_index_invariant(index)
         return index
@@ -760,13 +772,20 @@ class TestMergeIndexDeferredRecordings(unittest.TestCase):
         self.assertIsNone(entry["last_attempt_utc"])
 
     def test_a_deferral_keeps_the_attempts_and_the_last_error_it_already_had(self):
-        history = [{
-            "path": self.B, "zarr": store_rel_for(self.B), "reason": "infra_failure",
-            "attempts": 3, "last_error": "RuntimeError: No space left on device",
-            "last_attempt_utc": "2026-10-05T00:00:00Z",
-        }]
+        history = [
+            {
+                "path": self.B,
+                "zarr": store_rel_for(self.B),
+                "reason": "infra_failure",
+                "attempts": 3,
+                "last_error": "RuntimeError: No space left on device",
+                "last_attempt_utc": "2026-10-05T00:00:00Z",
+            }
+        ]
         index = self.merge(
-            {self.B: self.NOTE}, seed={"pending": history}, prior_pending=history,
+            {self.B: self.NOTE},
+            seed={"pending": history},
+            prior_pending=history,
             discovered=[self.B],
         )
         entry = self.pending(index)[self.B]
@@ -778,23 +797,31 @@ class TestMergeIndexDeferredRecordings(unittest.TestCase):
         )
 
     def test_deferring_again_replaces_the_note_instead_of_chaining_it(self):
-        history = [{
-            "path": self.B, "zarr": store_rel_for(self.B), "reason": "not_attempted",
-            "attempts": 3,
-            "last_error": "deferred: needs 400 GiB of scratch, 90 GiB available; last error: boom",
-            "last_attempt_utc": None,
-        }]
+        history = [
+            {
+                "path": self.B,
+                "zarr": store_rel_for(self.B),
+                "reason": "not_attempted",
+                "attempts": 3,
+                "last_error": "deferred: needs 400 GiB of scratch, 90 GiB available; last error: boom",
+                "last_attempt_utc": None,
+            }
+        ]
         index = self.merge(
-            {self.B: self.NOTE}, seed={"pending": history}, prior_pending=history,
+            {self.B: self.NOTE},
+            seed={"pending": history},
+            prior_pending=history,
             discovered=[self.B],
         )
         self.assertEqual(
             self.pending(index)[self.B]["last_error"], f"{self.NOTE}; last error: boom"
         )
-        bare = [{
-            **history[0],
-            "last_error": "deferred: needs 400 GiB of scratch, 90 GiB available",
-        }]
+        bare = [
+            {
+                **history[0],
+                "last_error": "deferred: needs 400 GiB of scratch, 90 GiB available",
+            }
+        ]
         index = self.merge(
             {self.B: self.NOTE}, seed={"pending": bare}, prior_pending=bare, discovered=[self.B]
         )
@@ -803,13 +830,20 @@ class TestMergeIndexDeferredRecordings(unittest.TestCase):
     def test_a_deferred_recording_at_the_attempt_cap_is_not_promoted_to_exhausted(self):
         # The cap exists so a recording that keeps failing stops consuming the queue.
         # A disk-full node must not be able to trip it for a healthy recording.
-        history = [{
-            "path": self.B, "zarr": store_rel_for(self.B), "reason": "infra_failure",
-            "attempts": generate_zarr.PENDING_MAX_ATTEMPTS, "last_error": "x",
-            "last_attempt_utc": None,
-        }]
+        history = [
+            {
+                "path": self.B,
+                "zarr": store_rel_for(self.B),
+                "reason": "infra_failure",
+                "attempts": generate_zarr.PENDING_MAX_ATTEMPTS,
+                "last_error": "x",
+                "last_attempt_utc": None,
+            }
+        ]
         index = self.merge(
-            {self.B: self.NOTE}, seed={"pending": history}, prior_pending=history,
+            {self.B: self.NOTE},
+            seed={"pending": history},
+            prior_pending=history,
             discovered=[self.B],
         )
         self.assertEqual(index["failures"], [])
@@ -820,7 +854,9 @@ class TestMergeIndexDeferredRecordings(unittest.TestCase):
     def test_a_typed_failure_on_record_stays_a_failure_when_the_index_is_current(self):
         failure = generate_zarr._failure_entry(self.B, "not_continuous", "epoched")
         index = self.merge(
-            {self.B: self.NOTE}, seed={"failures": [failure]}, seed_current=True,
+            {self.B: self.NOTE},
+            seed={"failures": [failure]},
+            seed_current=True,
             discovered=[self.B],
         )
         self.assertEqual([f["path"] for f in index["failures"]], [self.B])
@@ -863,16 +899,26 @@ class TestIndexCurrencyProblem(unittest.TestCase):
 
     def index(self, **over):
         base = {
-            "source_commit": SHA_NEW, "engine_version": ZARR_ENGINE_VERSION,
-            "biosigio_version": "1.2.10", **generate_zarr.index_provenance(self.ROW),
+            "source_commit": SHA_NEW,
+            "engine_version": ZARR_ENGINE_VERSION,
+            "biosigio_version": "1.2.10",
+            **generate_zarr.index_provenance(self.ROW),
         }
         return {**base, **over}
 
     def problem(self, index, **over):
-        args = {"head": SHA_NEW, "dataset_row": self.ROW, "row_fetch_failed": False,
-                "biosigio_version": "1.2.10", **over}
+        args = {
+            "head": SHA_NEW,
+            "dataset_row": self.ROW,
+            "row_fetch_failed": False,
+            "biosigio_version": "1.2.10",
+            **over,
+        }
         return generate_zarr.index_currency_problem(
-            index, args["head"], args["dataset_row"], args["row_fetch_failed"],
+            index,
+            args["head"],
+            args["dataset_row"],
+            args["row_fetch_failed"],
             args["biosigio_version"],
         )
 
@@ -883,18 +929,18 @@ class TestIndexCurrencyProblem(unittest.TestCase):
         index = self.index()
         generate_zarr_problem = generate_zarr.index_currency_problem
         self.assertIsNone(
-            generate_zarr_problem(
-                index, SHA_NEW, None, True, "1.2.10", provenance_unknown_ok=True
-            )
+            generate_zarr_problem(index, SHA_NEW, None, True, "1.2.10", provenance_unknown_ok=True)
         )
-        self.assertIn(
-            "catalog", generate_zarr_problem(index, SHA_NEW, None, True, "1.2.10")
-        )
+        self.assertIn("catalog", generate_zarr_problem(index, SHA_NEW, None, True, "1.2.10"))
         # The other three comparisons still run when only provenance is unknowable.
         self.assertIn(
             "different commit",
             generate_zarr_problem(
-                self.index(source_commit=SHA_OLD), SHA_NEW, None, True, "1.2.10",
+                self.index(source_commit=SHA_OLD),
+                SHA_NEW,
+                None,
+                True,
+                "1.2.10",
                 provenance_unknown_ok=True,
             ),
         )
@@ -925,8 +971,13 @@ class TestDeferralLeavesIndexAsIs(unittest.TestCase):
     ):
         deferred = {self.A: self.NOTE, self.B: self.NOTE} if deferred is None else deferred
         return generate_zarr.deferral_leaves_index_as_is(
-            live, current, convert if convert is not None else [self.A, self.B], deferred,
-            list(remove), list(failed), wipe,
+            live,
+            current,
+            convert if convert is not None else [self.A, self.B],
+            deferred,
+            list(remove),
+            list(failed),
+            wipe,
         )
 
     def test_a_store_it_may_keep_and_a_pending_entry_with_a_note_change_nothing(self):
@@ -1146,8 +1197,11 @@ class TestPowerLineFrequencyFor(unittest.TestCase):
         # document, byte for byte, as it was before #2192.
         rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
         sidecar = "sub-01/eeg/sub-01_task-rest_eeg.json"
-        root = {"zarr_format": 3, "node_type": "group",
-                "attributes": {"format": "biosigio-zarr", "channel_groups": ["eeg_250hz"]}}
+        root = {
+            "zarr_format": 3,
+            "node_type": "group",
+            "attributes": {"format": "biosigio-zarr", "channel_groups": ["eeg_250hz"]},
+        }
         for literal, value in (("50", 50.0), ("60.0", 60.0)):
             with self.subTest(literal), tempfile.TemporaryDirectory() as d:
                 self._write_raw(d, sidecar, f'{{"PowerLineFrequency": {literal}}}')
@@ -1159,8 +1213,10 @@ class TestPowerLineFrequencyFor(unittest.TestCase):
                 with open(meta, "w", encoding="utf-8") as fh:
                     json.dump(root, fh)
                 embed_root_attr(store, "power_line_frequency", plf)
-                expected = {**root, "attributes": {**root["attributes"],
-                                                   "power_line_frequency": value}}
+                expected = {
+                    **root,
+                    "attributes": {**root["attributes"], "power_line_frequency": value},
+                }
                 with open(meta, encoding="utf-8") as fh:
                     self.assertEqual(fh.read(), json.dumps(expected))
 
@@ -1192,6 +1248,7 @@ class TestPowerLineFrequencyFor(unittest.TestCase):
                 "GIT_COMMITTER_NAME": "t",
                 "GIT_COMMITTER_EMAIL": "t@t",
             }
+
             def run(*a: str) -> None:
                 subprocess.run(a, check=True, env=env, capture_output=True)
 
@@ -1202,9 +1259,7 @@ class TestPowerLineFrequencyFor(unittest.TestCase):
             run("git", "clone", "--no-checkout", "-q", src, clone)
             self.assertFalse(os.path.exists(os.path.join(clone, sidecar)))  # no working tree
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
-            self.assertEqual(
-                power_line_frequency_for(clone, rec, {sidecar}, "HEAD"), 60.0
-            )
+            self.assertEqual(power_line_frequency_for(clone, rec, {sidecar}, "HEAD"), 60.0)
 
 
 class TestEmbedRootAttr(unittest.TestCase):
@@ -1385,7 +1440,9 @@ class TestFixSourceFileAttr(unittest.TestCase):
                         "zarr_format": 3,
                         "attributes": {
                             "format": "biosigio-zarr",
-                            "recording_metadata": {"source_file": "/mnt/local/zarr-scratch/t/x.bdf"},
+                            "recording_metadata": {
+                                "source_file": "/mnt/local/zarr-scratch/t/x.bdf"
+                            },
                         },
                     },
                     fh,
@@ -1413,29 +1470,41 @@ class TestEventDescriptionsFor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
             # Root-level (less specific): code 1 -> "boundary event"
-            self._write(d, "task-rest_events.json", {
-                "value": {"Levels": {"1": "boundary event", "21": "generic face"}},
-            })
+            self._write(
+                d,
+                "task-rest_events.json",
+                {
+                    "value": {"Levels": {"1": "boundary event", "21": "generic face"}},
+                },
+            )
             # Sibling (more specific): code 21 overrides; code 99 is new
-            self._write(d, "sub-01/eeg/sub-01_task-rest_events.json", {
-                "value": {"Levels": {"21": "stimulus - face", "99": "response"}},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-rest_events.json",
+                {
+                    "value": {"Levels": {"21": "stimulus - face", "99": "response"}},
+                },
+            )
             head = {
                 "task-rest_events.json",
                 "sub-01/eeg/sub-01_task-rest_events.json",
             }
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result["21"], "stimulus - face")  # sibling wins
-            self.assertEqual(result["1"], "boundary event")    # root carries over
-            self.assertEqual(result["99"], "response")          # sibling-only code
+            self.assertEqual(result["1"], "boundary event")  # root carries over
+            self.assertEqual(result["99"], "response")  # sibling-only code
 
     def test_inherited_from_root_when_no_sibling(self):
         """on007139 pattern: events.json at dataset root, no sibling in eeg dir."""
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-Flanker_eeg.set"
-            self._write(d, "task-Flanker_events.json", {
-                "value": {"Levels": {"1": "left arrow", "2": "right arrow"}},
-            })
+            self._write(
+                d,
+                "task-Flanker_events.json",
+                {
+                    "value": {"Levels": {"1": "left arrow", "2": "right arrow"}},
+                },
+            )
             head = {"task-Flanker_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result, {"1": "left arrow", "2": "right arrow"})
@@ -1444,10 +1513,14 @@ class TestEventDescriptionsFor(unittest.TestCase):
         """Codes from 'value' and 'trial_type' columns are both captured."""
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-x_eeg.set"
-            self._write(d, "sub-01/eeg/sub-01_task-x_events.json", {
-                "value": {"Levels": {"21": "stimulus - face"}},
-                "trial_type": {"Levels": {"go": "go trial", "nogo": "no-go trial"}},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-x_events.json",
+                {
+                    "value": {"Levels": {"21": "stimulus - face"}},
+                    "trial_type": {"Levels": {"go": "go trial", "nogo": "no-go trial"}},
+                },
+            )
             head = {"sub-01/eeg/sub-01_task-x_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertIn("21", result)
@@ -1458,9 +1531,13 @@ class TestEventDescriptionsFor(unittest.TestCase):
         """A sidecar for a different task must not apply to this recording."""
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
-            self._write(d, "sub-01/eeg/sub-01_task-other_events.json", {
-                "value": {"Levels": {"10": "face"}},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-other_events.json",
+                {
+                    "value": {"Levels": {"10": "face"}},
+                },
+            )
             head = {"sub-01/eeg/sub-01_task-other_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result, {})
@@ -1476,9 +1553,13 @@ class TestEventDescriptionsFor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
             # JSON keys are always strings, but values might be non-string
-            self._write(d, "sub-01/eeg/sub-01_task-rest_events.json", {
-                "value": {"Levels": {"21": 42, "22": None, "23": "valid"}},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-rest_events.json",
+                {
+                    "value": {"Levels": {"21": 42, "22": None, "23": "valid"}},
+                },
+            )
             head = {"sub-01/eeg/sub-01_task-rest_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result, {"23": "valid"})
@@ -1486,9 +1567,13 @@ class TestEventDescriptionsFor(unittest.TestCase):
     def test_empty_string_keys_and_values_ignored(self):
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
-            self._write(d, "sub-01/eeg/sub-01_task-rest_events.json", {
-                "value": {"Levels": {"": "empty key", "21": ""}},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-rest_events.json",
+                {
+                    "value": {"Levels": {"": "empty key", "21": ""}},
+                },
+            )
             head = {"sub-01/eeg/sub-01_task-rest_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result, {})
@@ -1496,9 +1581,13 @@ class TestEventDescriptionsFor(unittest.TestCase):
     def test_no_levels_field_returns_empty(self):
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
-            self._write(d, "sub-01/eeg/sub-01_task-rest_events.json", {
-                "value": {"Description": "the event value column", "Units": "n/a"},
-            })
+            self._write(
+                d,
+                "sub-01/eeg/sub-01_task-rest_events.json",
+                {
+                    "value": {"Description": "the event value column", "Units": "n/a"},
+                },
+            )
             head = {"sub-01/eeg/sub-01_task-rest_events.json"}
             result = event_descriptions_for(d, rec, head, "HEAD")
             self.assertEqual(result, {})
@@ -1691,8 +1780,18 @@ class TestElectrodePositionsFor(unittest.TestCase):
     # -- non-finite cells ------------------------------------------------------
 
     NON_FINITE_CELLS = (
-        "NaN", "nan", "NAN", "-nan", "inf", "-inf", "+inf", "INF", "Infinity",
-        "-Infinity", "1e999", "-1e999",
+        "NaN",
+        "nan",
+        "NAN",
+        "-nan",
+        "inf",
+        "-inf",
+        "+inf",
+        "INF",
+        "Infinity",
+        "-Infinity",
+        "1e999",
+        "-1e999",
     )
 
     def test_non_finite_cells_are_skipped_like_na(self):
@@ -1718,9 +1817,15 @@ class TestElectrodePositionsFor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rec = "sub-01/eeg/sub-01_eeg.set"
             elec = "sub-01/eeg/sub-01_electrodes.tsv"
-            self._write(d, elec, self._tsv(
-                ("name", "x", "y", "z"), ("A", "NaN", "NaN", "NaN"), ("B", "inf", "0", "0"),
-            ))
+            self._write(
+                d,
+                elec,
+                self._tsv(
+                    ("name", "x", "y", "z"),
+                    ("A", "NaN", "NaN", "NaN"),
+                    ("B", "inf", "0", "0"),
+                ),
+            )
             result, _ = self._run(d, rec, {elec})
             self.assertIsNone(result)
 
@@ -1792,10 +1897,14 @@ class TestElectrodePositionsFor(unittest.TestCase):
                 ("FP1", "80.0", "26.0", "-4.0"),
             )
             self._write(d, "sub-01/eeg/sub-01_task-rest_electrodes.tsv", tsv)
-            self._write_json(d, "sub-01/eeg/sub-01_task-rest_coordsystem.json", {
-                "EEGCoordinateSystem": "EEGLAB",
-                "EEGCoordinateUnits": "mm",
-            })
+            self._write_json(
+                d,
+                "sub-01/eeg/sub-01_task-rest_coordsystem.json",
+                {
+                    "EEGCoordinateSystem": "EEGLAB",
+                    "EEGCoordinateUnits": "mm",
+                },
+            )
             head = {
                 "sub-01/eeg/sub-01_task-rest_electrodes.tsv",
                 "sub-01/eeg/sub-01_task-rest_coordsystem.json",
@@ -1829,10 +1938,14 @@ class TestElectrodePositionsFor(unittest.TestCase):
                 ("A1", "10.0", "20.0", "30.0"),
             )
             self._write(d, "sub-01/ieeg/sub-01_task-rest_electrodes.tsv", tsv)
-            self._write_json(d, "sub-01/ieeg/sub-01_task-rest_coordsystem.json", {
-                "iEEGCoordinateSystem": "Talairach",
-                "iEEGCoordinateUnits": "mm",
-            })
+            self._write_json(
+                d,
+                "sub-01/ieeg/sub-01_task-rest_coordsystem.json",
+                {
+                    "iEEGCoordinateSystem": "Talairach",
+                    "iEEGCoordinateUnits": "mm",
+                },
+            )
             head = {
                 "sub-01/ieeg/sub-01_task-rest_electrodes.tsv",
                 "sub-01/ieeg/sub-01_task-rest_coordsystem.json",
@@ -1937,10 +2050,13 @@ class TestElectrodePositionsFor(unittest.TestCase):
         """Only `space` is left out of the comparison: another subject or task still
         rejects the file, whether or not it names a space."""
         with tempfile.TemporaryDirectory() as d:
-            head = self._put(d, [
-                "sub-01/eeg/sub-02_space-CapTrak_electrodes.tsv",
-                "sub-01/eeg/sub-01_task-other_space-CapTrak_electrodes.tsv",
-            ])
+            head = self._put(
+                d,
+                [
+                    "sub-01/eeg/sub-02_space-CapTrak_electrodes.tsv",
+                    "sub-01/eeg/sub-01_task-other_space-CapTrak_electrodes.tsv",
+                ],
+            )
             result, warnings = self._run(d, self.REC, head)
             self.assertIsNone(result)
             self.assertEqual(warnings, [])
@@ -1980,13 +2096,17 @@ class TestElectrodePositionsFor(unittest.TestCase):
         deeper `space` file beats a root file."""
         cases = {
             "shallower directory": (
-                ["sub-01/sub-01_space-CapTrak_electrodes.tsv",
-                 "sub-01/eeg/sub-01_task-rest_electrodes.tsv"],
+                [
+                    "sub-01/sub-01_space-CapTrak_electrodes.tsv",
+                    "sub-01/eeg/sub-01_task-rest_electrodes.tsv",
+                ],
                 "sub-01/eeg/sub-01_task-rest_electrodes.tsv",
             ),
             "fewer entities": (
-                ["sub-01/eeg/sub-01_space-CapTrak_electrodes.tsv",
-                 "sub-01/eeg/sub-01_task-rest_electrodes.tsv"],
+                [
+                    "sub-01/eeg/sub-01_space-CapTrak_electrodes.tsv",
+                    "sub-01/eeg/sub-01_task-rest_electrodes.tsv",
+                ],
                 "sub-01/eeg/sub-01_task-rest_electrodes.tsv",
             ),
             "deeper directory": (
@@ -2031,12 +2151,17 @@ class TestElectrodePositionsFor(unittest.TestCase):
                 self.assertEqual(result["coordinate_system"], "")
                 self.assertEqual(result["coordinate_units"], "")
                 self.assertNotIn("coordsystem_file", result)
-        with self.subTest("a space coordsystem, for a file with no space"), \
-                tempfile.TemporaryDirectory() as d:
-            head = self._put(d, [
-                "sub-01/eeg/sub-01_electrodes.tsv",
-                "sub-01/eeg/sub-01_space-CapTrak_coordsystem.json",
-            ])
+        with (
+            self.subTest("a space coordsystem, for a file with no space"),
+            tempfile.TemporaryDirectory() as d,
+        ):
+            head = self._put(
+                d,
+                [
+                    "sub-01/eeg/sub-01_electrodes.tsv",
+                    "sub-01/eeg/sub-01_space-CapTrak_coordsystem.json",
+                ],
+            )
             result, _ = self._run(d, self.REC, head)
             self.assertEqual(result["coordinate_system"], "")
             self.assertNotIn("coordsystem_file", result)
@@ -2179,8 +2304,10 @@ class TestElectrodePositionsFor(unittest.TestCase):
         rec = f"sub-01/eeg/sub-01_task-rest\n{forged}_eeg.edf"
         cases = {
             "two coordinate systems": (
-                [f"sub-01/eeg/sub-01_space-A\n{forged}_electrodes.tsv",
-                 f"sub-01/eeg/sub-01_space-B\r{forged}_electrodes.tsv"],
+                [
+                    f"sub-01/eeg/sub-01_space-A\n{forged}_electrodes.tsv",
+                    f"sub-01/eeg/sub-01_space-B\r{forged}_electrodes.tsv",
+                ],
                 {},
             ),
             "an unreadable electrodes file": (
@@ -2189,18 +2316,24 @@ class TestElectrodePositionsFor(unittest.TestCase):
             ),
             # A readable electrodes file; its coordsystem is missing, invalid, or no object.
             "an unreadable coordsystem file": (
-                [f"sub-01/eeg/sub-01_space-D\n{forged}_electrodes.tsv",
-                 f"sub-01/eeg/sub-01_space-D\n{forged}_coordsystem.json"],
+                [
+                    f"sub-01/eeg/sub-01_space-D\n{forged}_electrodes.tsv",
+                    f"sub-01/eeg/sub-01_space-D\n{forged}_coordsystem.json",
+                ],
                 {"electrodes": True},
             ),
             "an invalid coordsystem file": (
-                [f"sub-01/eeg/sub-01_space-E\r{forged}_electrodes.tsv",
-                 f"sub-01/eeg/sub-01_space-E\r{forged}_coordsystem.json"],
+                [
+                    f"sub-01/eeg/sub-01_space-E\r{forged}_electrodes.tsv",
+                    f"sub-01/eeg/sub-01_space-E\r{forged}_coordsystem.json",
+                ],
                 {"electrodes": True, "coordsystem": "{"},
             ),
             "a coordsystem file that is no object": (
-                [f"sub-01/eeg/sub-01_space-F\n{forged}_electrodes.tsv",
-                 f"sub-01/eeg/sub-01_space-F\n{forged}_coordsystem.json"],
+                [
+                    f"sub-01/eeg/sub-01_space-F\n{forged}_electrodes.tsv",
+                    f"sub-01/eeg/sub-01_space-F\n{forged}_coordsystem.json",
+                ],
                 {"electrodes": True, "coordsystem": "[]"},
             ),
         }
@@ -2269,9 +2402,7 @@ class TestKitAndCtf(unittest.TestCase):
     def test_ctf_store_rel_and_events_and_modality(self):
         ds = "sub-01/meg/sub-01_task-x_meg.ds"
         self.assertEqual(store_rel_for(ds), "sub-01/meg/sub-01_task-x_meg.zarr")
-        self.assertEqual(
-            events_sibling_for(ds), "sub-01/meg/sub-01_task-x_events.tsv"
-        )
+        self.assertEqual(events_sibling_for(ds), "sub-01/meg/sub-01_task-x_events.tsv")
         self.assertEqual(bids_suffix_modality(ds), "MEG")
 
     def test_full_converts_ctf_ds_as_one_primary(self):
@@ -2366,9 +2497,7 @@ class TestMefdRecordings(unittest.TestCase):
         self.assertFalse(is_primary(self.MEFD))
 
     def test_mefd_store_rel_events_and_modality(self):
-        self.assertEqual(
-            store_rel_for(self.MEFD), "sub-01/ieeg/sub-01_task-photicstim_ieeg.zarr"
-        )
+        self.assertEqual(store_rel_for(self.MEFD), "sub-01/ieeg/sub-01_task-photicstim_ieeg.zarr")
         self.assertEqual(
             events_sibling_for(self.MEFD),
             "sub-01/ieeg/sub-01_task-photicstim_events.tsv",
@@ -2383,9 +2512,7 @@ class TestMefdRecordings(unittest.TestCase):
 
     def test_modify_inner_mefd_file_rebuilds_recording(self):
         head = [self._member("C3", "tdat"), self._member("C4", "tdat")]
-        convert, remove = compute_worklist(
-            head, [("M", self._member("C3", "tdat"))], full=False
-        )
+        convert, remove = compute_worklist(head, [("M", self._member("C3", "tdat"))], full=False)
         self.assertEqual(convert, [self.MEFD])
         self.assertEqual(remove, [])
 
@@ -2396,15 +2523,11 @@ class TestMefdRecordings(unittest.TestCase):
             full=False,
         )
         self.assertEqual(convert, [])
-        self.assertEqual(
-            remove, ["sub-01/ieeg/sub-01_task-photicstim_ieeg.zarr"]
-        )
+        self.assertEqual(remove, ["sub-01/ieeg/sub-01_task-photicstim_ieeg.zarr"])
 
     def test_delete_one_channel_with_others_remaining_rebuilds(self):
         head = [self._member("C4", "tdat")]
-        convert, remove = compute_worklist(
-            head, [("D", self._member("C3", "tdat"))], full=False
-        )
+        convert, remove = compute_worklist(head, [("D", self._member("C3", "tdat"))], full=False)
         self.assertEqual(convert, [self.MEFD])
         self.assertEqual(remove, [])
 
@@ -2517,12 +2640,8 @@ class TestBtiRecordings(unittest.TestCase):
 
     def test_bti_store_rel_and_events_and_modality(self):
         # No extension to strip: store_rel_for is a plain `path + ".zarr"`.
-        self.assertEqual(
-            store_rel_for(self.BTI), "sub-01/meg/sub-01_task-rest_meg.zarr"
-        )
-        self.assertEqual(
-            events_sibling_for(self.BTI), "sub-01/meg/sub-01_task-rest_events.tsv"
-        )
+        self.assertEqual(store_rel_for(self.BTI), "sub-01/meg/sub-01_task-rest_meg.zarr")
+        self.assertEqual(events_sibling_for(self.BTI), "sub-01/meg/sub-01_task-rest_events.tsv")
         self.assertEqual(bids_suffix_modality(self.BTI), "MEG")
 
     def test_full_converts_bti_dir_as_one_primary(self):
@@ -2541,9 +2660,7 @@ class TestBtiRecordings(unittest.TestCase):
         # hs_file is optional in BIDS; its removal must rebuild the recording
         # (without headshape), never delete the store.
         head = [f"{self.BTI}/c,rfDC", f"{self.BTI}/config"]
-        convert, remove = compute_worklist(
-            head, [("D", f"{self.BTI}/hs_file")], full=False
-        )
+        convert, remove = compute_worklist(head, [("D", f"{self.BTI}/hs_file")], full=False)
         self.assertEqual(convert, [self.BTI])
         self.assertEqual(remove, [])
 
@@ -2612,12 +2729,14 @@ class TestBtiRecordings(unittest.TestCase):
         convert, remove = compute_worklist(head, [], full=True)
         self.assertEqual(
             convert,
-            sorted([
-                "sub-01/eeg/sub-01_task-x_eeg.set",
-                "sub-02/meg/sub-02_task-x_meg.ds",
-                "sub-03/ieeg/sub-03_task-x_ieeg.mefd",
-                self.BTI,
-            ]),
+            sorted(
+                [
+                    "sub-01/eeg/sub-01_task-x_eeg.set",
+                    "sub-02/meg/sub-02_task-x_meg.ds",
+                    "sub-03/ieeg/sub-03_task-x_ieeg.mefd",
+                    self.BTI,
+                ]
+            ),
         )
         self.assertEqual(remove, [])
 
@@ -2646,9 +2765,7 @@ class TestRecordingSizeBytes(unittest.TestCase):
     def test_unreadable_dir_forces_streaming(self):
         # A listdir failure must NOT read as size 0 (which would misroute a large
         # recording to the OOM-prone in-memory path); it forces the streaming path.
-        self.assertGreater(
-            _recording_size_bytes("/no/such/dir/sub-01_eeg.vhdr"), 2 * 1024**3
-        )
+        self.assertGreater(_recording_size_bytes("/no/such/dir/sub-01_eeg.vhdr"), 2 * 1024**3)
 
     def test_split_fif_sums_the_whole_chain(self):
         # #909: split-02.. carry DIFFERENT stems (`_split-02_meg`); summing only
@@ -2692,8 +2809,12 @@ class TestMemoryGuard(unittest.TestCase):
         self.assertGreater(STREAM_MEM_FACTOR_BY_EXT[".mefd"], 10)
         # Other streamed formats keep the flat bound: nothing measured says
         # otherwise, and charging them 12x would serialize the archive.
-        self.assertEqual(projected_peak_bytes("sub-01/meg/sub-01_meg.fif", size, 306), STREAM_PEAK_BYTES)
-        self.assertEqual(projected_peak_bytes("sub-01/meg/sub-01_meg.ds", size, 275), STREAM_PEAK_BYTES)
+        self.assertEqual(
+            projected_peak_bytes("sub-01/meg/sub-01_meg.fif", size, 306), STREAM_PEAK_BYTES
+        )
+        self.assertEqual(
+            projected_peak_bytes("sub-01/meg/sub-01_meg.ds", size, 275), STREAM_PEAK_BYTES
+        )
         self.assertEqual(stream_factor_for("sub-01/meg/sub-01_meg.fif"), 0.0)
 
     def test_mef3_streaming_projection_never_drops_below_the_flat_bound(self):
@@ -2707,7 +2828,9 @@ class TestMemoryGuard(unittest.TestCase):
     def test_mef3_in_memory_path_uses_the_same_retention_factor(self):
         size = 100 * 1024**2
         self.assertFalse(should_stream("x.mefd", size))
-        self.assertEqual(projected_peak_bytes("x.mefd", size), int(size * INMEM_MEM_FACTOR_BY_EXT[".mefd"]))
+        self.assertEqual(
+            projected_peak_bytes("x.mefd", size), int(size * INMEM_MEM_FACTOR_BY_EXT[".mefd"])
+        )
         self.assertEqual(INMEM_MEM_FACTOR_BY_EXT[".mefd"], STREAM_MEM_FACTOR_BY_EXT[".mefd"])
 
     def test_projected_peak_inmemory_scales_with_size(self):
@@ -2772,8 +2895,11 @@ class TestMemoryGuard(unittest.TestCase):
                 # recording needs. The two ceilings must be DISTINGUISHABLE, or
                 # the verdict is deliberately the retryable one.
                 convert_recording(
-                    rec, None, os.path.join(d, "store"),
-                    mem_budget_bytes=1, hard_ceiling_bytes=2,
+                    rec,
+                    None,
+                    os.path.join(d, "store"),
+                    mem_budget_bytes=1,
+                    hard_ceiling_bytes=2,
                 )
             self.assertEqual(cm.exception.code, "recording_too_large")
             self.assertNotIn(cm.exception.code, RETRYABLE_CODES)
@@ -2794,8 +2920,11 @@ class TestMemoryGuard(unittest.TestCase):
             # few-channel/long/high-rate shape the flat floor cannot represent.
             with self.assertRaises(RecordingTooLarge) as cm:
                 convert_recording(
-                    rec, None, os.path.join(d, "store"),
-                    mem_budget_bytes=10, hard_ceiling_bytes=20,
+                    rec,
+                    None,
+                    os.path.join(d, "store"),
+                    mem_budget_bytes=10,
+                    hard_ceiling_bytes=20,
                     projected_peak=100 * 1024**3,
                 )
             self.assertEqual(cm.exception.code, "recording_too_large")
@@ -2808,9 +2937,7 @@ class TestMemoryGuard(unittest.TestCase):
             with open(rec, "wb") as fh:
                 fh.write(b"e" * 100_000)
             with self.assertRaises((RecordingTooLarge, RecordingMemoryExceeded)):
-                convert_recording(
-                    rec, None, os.path.join(d, "store"), mem_budget_bytes=1
-                )
+                convert_recording(rec, None, os.path.join(d, "store"), mem_budget_bytes=1)
 
     def test_indistinguishable_ceilings_never_produce_a_permanent_verdict(self):
         # When /proc/meminfo is unreadable both ceilings fall back to the same
@@ -2825,8 +2952,11 @@ class TestMemoryGuard(unittest.TestCase):
                 fh.write(b"e" * 100_000)
             with self.assertRaises(RecordingMemoryExceeded):
                 convert_recording(
-                    rec, None, os.path.join(d, "store"),
-                    mem_budget_bytes=5, hard_ceiling_bytes=5,
+                    rec,
+                    None,
+                    os.path.join(d, "store"),
+                    mem_budget_bytes=5,
+                    hard_ceiling_bytes=5,
                 )
 
     def test_a_too_large_mef3_names_the_factor_behind_the_verdict(self):
@@ -2840,14 +2970,21 @@ class TestMemoryGuard(unittest.TestCase):
                 fh.write(b"m" * 100_000)
             with self.assertRaises(RecordingTooLarge) as cm:
                 convert_recording(
-                    rec, None, os.path.join(d, "store"),
-                    mem_budget_bytes=1, hard_ceiling_bytes=2,
+                    rec,
+                    None,
+                    os.path.join(d, "store"),
+                    mem_budget_bytes=1,
+                    hard_ceiling_bytes=2,
                 )
             self.assertIn(".mefd factor 12x (ZARR_INMEM_MEM_FACTOR_MEFD)", str(cm.exception))
         self.assertEqual(projection_factor_hint("x.edf", streaming=True), "")
         self.assertEqual(projection_factor_hint("x.fif", streaming=True), "")
-        self.assertIn("ZARR_STREAM_MEM_FACTOR_MEFD", projection_factor_hint("x.mefd", streaming=True))
-        self.assertIn("ZARR_INMEM_MEM_FACTOR_VHDR", projection_factor_hint("x.vhdr", streaming=False))
+        self.assertIn(
+            "ZARR_STREAM_MEM_FACTOR_MEFD", projection_factor_hint("x.mefd", streaming=True)
+        )
+        self.assertIn(
+            "ZARR_INMEM_MEM_FACTOR_VHDR", projection_factor_hint("x.vhdr", streaming=False)
+        )
 
     def test_reason_for_code_too_large_is_user_facing(self):
         self.assertIn("too large", reason_for_code("recording_too_large").lower())
@@ -2905,7 +3042,9 @@ class TestSplitFif(unittest.TestCase):
         self.assertEqual(heads, {"sub-03/meg/sub-03_task-x_split-02_meg.fif"})
         self.assertEqual(
             member_to_head,
-            {"sub-03/meg/sub-03_task-x_split-03_meg.fif": "sub-03/meg/sub-03_task-x_split-02_meg.fif"},
+            {
+                "sub-03/meg/sub-03_task-x_split-03_meg.fif": "sub-03/meg/sub-03_task-x_split-02_meg.fif"
+            },
         )
 
     def test_split_members_for_returns_sorted_chain(self):
@@ -3009,18 +3148,14 @@ class TestAnnexKeySize(unittest.TestCase):
     """The `-s<N>` size the download integrity check verifies a blob against."""
 
     def test_sha256e_size(self):
-        self.assertEqual(
-            annex_key_size("SHA256E-s628291820--64135e784fc1.con"), 628291820
-        )
+        self.assertEqual(annex_key_size("SHA256E-s628291820--64135e784fc1.con"), 628291820)
 
     def test_md5e_size(self):
         self.assertEqual(annex_key_size("MD5E-s12345--abcdef.edf"), 12345)
 
     def test_large_eeg_size(self):
         # The kind of >10 GB BrainVision blob that truncates without the check.
-        self.assertEqual(
-            annex_key_size("SHA256E-s12582746496--7ee1f5a2.eeg"), 12582746496
-        )
+        self.assertEqual(annex_key_size("SHA256E-s12582746496--7ee1f5a2.eeg"), 12582746496)
 
     def test_no_size_field_returns_none(self):
         self.assertIsNone(annex_key_size("URL--https://example.org/x.edf"))
@@ -3067,24 +3202,19 @@ class TestMaxShieldCalibrationResolution(unittest.TestCase):
         """
         self.assertEqual(_bids_entities("sub-01_acq-calibration_meg")["acq"], "calibration")
         self.assertNotIn("acq", _bids_entities("sub-01_task-rest_meg"))
-        self.assertIsNotNone(
-            maxshield_calibration_for(self.REC, {self.REC, self.CAL, self.CTC})
-        )
+        self.assertIsNotNone(maxshield_calibration_for(self.REC, {self.REC, self.CAL, self.CTC}))
 
     def test_half_a_pair_is_no_pair(self):
         for present in (self.CAL, self.CTC):
             with self.subTest(present=present):
-                self.assertIsNone(
-                    maxshield_calibration_for(self.REC, {self.REC, present})
-                )
+                self.assertIsNone(maxshield_calibration_for(self.REC, {self.REC, present}))
 
     def test_neither_present(self):
         self.assertIsNone(maxshield_calibration_for(self.REC, {self.REC}))
 
     def test_inherited_from_an_ancestor(self):
         rec = "sub-06/ses-1/meg/sub-06_ses-1_task-rest_meg.fif"
-        head = {rec, "sub-06/sub-06_acq-calibration_meg.dat",
-                "sub-06/sub-06_acq-crosstalk_meg.fif"}
+        head = {rec, "sub-06/sub-06_acq-calibration_meg.dat", "sub-06/sub-06_acq-crosstalk_meg.fif"}
         self.assertIsNotNone(maxshield_calibration_for(rec, head))
 
     def test_bare_form_at_the_dataset_root(self):
@@ -3094,24 +3224,34 @@ class TestMaxShieldCalibrationResolution(unittest.TestCase):
     def test_nearest_wins(self):
         rec = "sub-06/ses-1/meg/sub-06_ses-1_task-rest_meg.fif"
         near = "sub-06/ses-1/meg/sub-06_ses-1_acq-calibration_meg.dat"
-        head = {rec, near, "sub-06/ses-1/meg/sub-06_ses-1_acq-crosstalk_meg.fif",
-                "sub-06/sub-06_acq-calibration_meg.dat",
-                "sub-06/sub-06_acq-crosstalk_meg.fif"}
+        head = {
+            rec,
+            near,
+            "sub-06/ses-1/meg/sub-06_ses-1_acq-crosstalk_meg.fif",
+            "sub-06/sub-06_acq-calibration_meg.dat",
+            "sub-06/sub-06_acq-crosstalk_meg.fif",
+        }
         pair = maxshield_calibration_for(rec, head)
         self.assertIsNotNone(pair)
         self.assertEqual(pair[0], near)
 
     def test_another_subject_pair_does_not_apply(self):
-        head = {self.REC, "sub-02/meg/sub-02_acq-calibration_meg.dat",
-                "sub-02/meg/sub-02_acq-crosstalk_meg.fif"}
+        head = {
+            self.REC,
+            "sub-02/meg/sub-02_acq-calibration_meg.dat",
+            "sub-02/meg/sub-02_acq-crosstalk_meg.fif",
+        }
         self.assertIsNone(maxshield_calibration_for(self.REC, head))
 
     def test_a_sibling_session_does_not_apply(self):
         # `sub-06/ses-2/` is not an ancestor of `sub-06/ses-1/`, so inheritance
         # must not reach across it.
         rec = "sub-06/ses-1/meg/sub-06_ses-1_task-rest_meg.fif"
-        head = {rec, "sub-06/ses-2/meg/sub-06_ses-2_acq-calibration_meg.dat",
-                "sub-06/ses-2/meg/sub-06_ses-2_acq-crosstalk_meg.fif"}
+        head = {
+            rec,
+            "sub-06/ses-2/meg/sub-06_ses-2_acq-calibration_meg.dat",
+            "sub-06/ses-2/meg/sub-06_ses-2_acq-crosstalk_meg.fif",
+        }
         self.assertIsNone(maxshield_calibration_for(rec, head))
 
     def test_calibration_files_stay_excluded_from_discovery(self):
@@ -3121,9 +3261,7 @@ class TestMaxShieldCalibrationResolution(unittest.TestCase):
             with self.subTest(p=p):
                 self.assertTrue(is_bids_calibration_file(p))
                 self.assertFalse(is_primary(p))
-        self.assertIsNotNone(
-            maxshield_calibration_for(self.REC, {self.REC, self.CAL, self.CTC})
-        )
+        self.assertIsNotNone(maxshield_calibration_for(self.REC, {self.REC, self.CAL, self.CTC}))
 
 
 class TestMaxShieldVerdictAndProjection(unittest.TestCase):
@@ -3209,10 +3347,20 @@ class TestFailureReasons(unittest.TestCase):
 
     def test_merge_index_records_failures(self):
         index = merge_index(
-            None, "nm000104", SHA_NEW, [{"zarr": "a_eeg.zarr", "path": "a_eeg.set"}], [],
+            None,
+            "nm000104",
+            SHA_NEW,
+            [{"zarr": "a_eeg.zarr", "path": "a_eeg.set"}],
+            [],
             "2026-06-13T00:00:00Z",
-            [{"path": "b-ave.fif", "zarr": "b-ave.zarr", "code": "not_continuous",
-              "reason": "derivative"}],
+            [
+                {
+                    "path": "b-ave.fif",
+                    "zarr": "b-ave.zarr",
+                    "code": "not_continuous",
+                    "reason": "derivative",
+                }
+            ],
         )
         self.assertEqual(index["store_count"], 1)
         self.assertEqual(index["failure_count"], 1)
@@ -3224,12 +3372,23 @@ class TestFailureReasons(unittest.TestCase):
         prior = {
             "source_commit": SHA_OLD,
             "stores": [],
-            "failures": [{"path": "x_eeg.set", "zarr": "x_eeg.zarr",
-                          "code": "corrupt_or_truncated", "reason": "..."}],
+            "failures": [
+                {
+                    "path": "x_eeg.set",
+                    "zarr": "x_eeg.zarr",
+                    "code": "corrupt_or_truncated",
+                    "reason": "...",
+                }
+            ],
         }
         index = merge_index(
-            prior, "nm000104", SHA_NEW, [{"zarr": "x_eeg.zarr", "path": "x_eeg.set"}], [],
-            "2026-06-13T00:00:00Z", [],
+            prior,
+            "nm000104",
+            SHA_NEW,
+            [{"zarr": "x_eeg.zarr", "path": "x_eeg.set"}],
+            [],
+            "2026-06-13T00:00:00Z",
+            [],
         )
         self.assertEqual(index["failure_count"], 0)
         self.assertEqual(index["store_count"], 1)
@@ -3242,9 +3401,20 @@ class TestFailureReasons(unittest.TestCase):
             "failures": [],
         }
         index = merge_index(
-            prior, "nm000104", SHA_NEW, [], [], "2026-06-13T00:00:00Z",
-            [{"path": "x_eeg.set", "zarr": "x_eeg.zarr", "code": "not_continuous",
-              "reason": "..."}],
+            prior,
+            "nm000104",
+            SHA_NEW,
+            [],
+            [],
+            "2026-06-13T00:00:00Z",
+            [
+                {
+                    "path": "x_eeg.set",
+                    "zarr": "x_eeg.zarr",
+                    "code": "not_continuous",
+                    "reason": "...",
+                }
+            ],
         )
         store_paths = {s.get("path") for s in index["stores"]}
         fail_paths = {f["path"] for f in index["failures"]}
@@ -3254,12 +3424,25 @@ class TestFailureReasons(unittest.TestCase):
 
     def test_merge_index_drops_failure_for_removed_store(self):
         prior = {
-            "source_commit": SHA_OLD, "stores": [],
-            "failures": [{"path": "gone_eeg.set", "zarr": "gone_eeg.zarr",
-                          "code": "not_continuous", "reason": "..."}],
+            "source_commit": SHA_OLD,
+            "stores": [],
+            "failures": [
+                {
+                    "path": "gone_eeg.set",
+                    "zarr": "gone_eeg.zarr",
+                    "code": "not_continuous",
+                    "reason": "...",
+                }
+            ],
         }
         index = merge_index(
-            prior, "nm000104", SHA_NEW, [], ["gone_eeg.zarr"], "2026-06-13T00:00:00Z", [],
+            prior,
+            "nm000104",
+            SHA_NEW,
+            [],
+            ["gone_eeg.zarr"],
+            "2026-06-13T00:00:00Z",
+            [],
         )
         self.assertEqual(index["failure_count"], 0)
 
@@ -3273,21 +3456,31 @@ class TestFailureReasons(unittest.TestCase):
             "source_commit": SHA_OLD,
             "stores": [],
             "failures": [
-                {"path": "derivatives/preprocessed/sub-01_task-x-epo.fif",
-                 "zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr",
-                 "code": "not_continuous", "reason": "..."},
-                {"path": "sub-01/eeg/sub-01_task-y_eeg.set",
-                 "zarr": "sub-01/eeg/sub-01_task-y_eeg.zarr",
-                 "code": "corrupt_or_truncated", "reason": "..."},
+                {
+                    "path": "derivatives/preprocessed/sub-01_task-x-epo.fif",
+                    "zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr",
+                    "code": "not_continuous",
+                    "reason": "...",
+                },
+                {
+                    "path": "sub-01/eeg/sub-01_task-y_eeg.set",
+                    "zarr": "sub-01/eeg/sub-01_task-y_eeg.zarr",
+                    "code": "corrupt_or_truncated",
+                    "reason": "...",
+                },
             ],
         }
         index = merge_index(
-            prior, "nm000104", SHA_NEW, [], [], "2026-06-13T00:00:00Z", [],
+            prior,
+            "nm000104",
+            SHA_NEW,
+            [],
+            [],
+            "2026-06-13T00:00:00Z",
+            [],
         )
         self.assertEqual(index["failure_count"], 1)
-        self.assertEqual(
-            index["failures"][0]["path"], "sub-01/eeg/sub-01_task-y_eeg.set"
-        )
+        self.assertEqual(index["failures"][0]["path"], "sub-01/eeg/sub-01_task-y_eeg.set")
 
 
 class TestAwsRunner(unittest.TestCase):
@@ -3354,9 +3547,7 @@ class TestS3PrefixEmpty(unittest.TestCase):
         self.assertTrue(self._probe("\n"))
 
     def test_nonempty_prefix_is_not_skipped(self):
-        self.assertFalse(
-            self._probe("nm000228/zarr/sub-01/ses-01/eeg/x.zarr/eeg_250hz/0/c/0/0\n")
-        )
+        self.assertFalse(self._probe("nm000228/zarr/sub-01/ses-01/eeg/x.zarr/eeg_250hz/0/c/0/0\n"))
 
     def test_error_falls_through_to_real_wipe(self):
         # A nonzero exit (creds/network) must NOT skip -- returning False makes the
@@ -3493,7 +3684,9 @@ class TestRecordingSizeFromPointers(unittest.TestCase):
             self._git(repo, "config", "user.name", "t")
             os.makedirs(os.path.join(repo, "sub-01", "eeg"))
             os.symlink(f"../../.git/annex/objects/aa/bb/{pkey}/{pkey}", os.path.join(repo, primary))
-            os.symlink(f"../../.git/annex/objects/cc/dd/{ckey}/{ckey}", os.path.join(repo, companion))
+            os.symlink(
+                f"../../.git/annex/objects/cc/dd/{ckey}/{ckey}", os.path.join(repo, companion)
+            )
             self._git(repo, "add", "-A")
             self._git(repo, "commit", "-qm", "fixture")
             head = subprocess.check_output(
@@ -3561,9 +3754,7 @@ class TestExpectedChannelCountFor(unittest.TestCase):
             rec = "sub-01/eeg/sub-01_task-rest_eeg.set"
             tsv = "sub-01/eeg/sub-01_task-rest_channels.tsv"
             self._write(d, tsv, "name\ttype\tunits\nCz\tEEG\tuV\nPz\tEEG\tuV\nEOG1\tEOG\tuV\n")
-            self.assertEqual(
-                expected_channel_count_for(d, rec, {tsv}, "HEAD"), 3
-            )
+            self.assertEqual(expected_channel_count_for(d, rec, {tsv}, "HEAD"), 3)
 
     def test_none_when_no_channels_tsv(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3584,9 +3775,7 @@ class TestExpectedChannelCountFor(unittest.TestCase):
             sib_tsv = "sub-01/eeg/sub-01_task-rest_channels.tsv"
             self._write(d, root_tsv, "name\ttype\nCz\tEEG\nPz\tEEG\n")
             self._write(d, sib_tsv, "name\ttype\nCz\tEEG\nPz\tEEG\nOz\tEEG\nFz\tEEG\n")
-            self.assertEqual(
-                expected_channel_count_for(d, rec, {root_tsv, sib_tsv}, "HEAD"), 4
-            )
+            self.assertEqual(expected_channel_count_for(d, rec, {root_tsv, sib_tsv}, "HEAD"), 4)
 
     def test_header_only_tsv_yields_none(self):
         with tempfile.TemporaryDirectory() as d:
@@ -3610,7 +3799,6 @@ class TestExpectedChannelCountFor(unittest.TestCase):
         self.assertIn(f"could not read {tsv}", log)
         self.assertIn("its file header alone", log)
         self.assertNotIn("OFF", log)
-
 
     def test_reads_via_git_when_no_working_tree(self):
         # The workflow clones --no-checkout, so channels.tsv is only in the git
@@ -3659,8 +3847,10 @@ class TestReadRepoTextEncodings(unittest.TestCase):
         generate_zarr._NON_UTF8_WARNED.clear()
         self.env = {
             **os.environ,
-            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@t",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@t",
         }
 
     def _git(self, *args: str) -> None:
@@ -3793,9 +3983,16 @@ def write_edf_header(path: str, labels: list[str]) -> None:
     which is all `file_declared_channel_count` reads."""
     ns = len(labels)
     fixed = (
-        "0".ljust(8) + "X".ljust(80) + "X".ljust(80) + "01.01.26" + "00.00.00"
-        + str(256 * (ns + 1)).ljust(8) + "EDF+C".ljust(44) + "0".ljust(8)
-        + "1".ljust(8) + str(ns).ljust(4)
+        "0".ljust(8)
+        + "X".ljust(80)
+        + "X".ljust(80)
+        + "01.01.26"
+        + "00.00.00"
+        + str(256 * (ns + 1)).ljust(8)
+        + "EDF+C".ljust(44)
+        + "0".ljust(8)
+        + "1".ljust(8)
+        + str(ns).ljust(4)
     )
     assert len(fixed) == 256
     per_signal = "".join(label.ljust(16) for label in labels) + " " * (ns * 240)
@@ -3832,17 +4029,21 @@ class TestFileDeclaredChannelCount(unittest.TestCase):
     def test_brainvision_reads_number_of_channels(self):
         p = self.path("r_eeg.vhdr")
         with open(p, "w") as fh:
-            fh.write("Brain Vision Data Exchange Header File Version 1.0\n"
-                     "[Common Infos]\nDataFile=r_eeg.eeg\nNumberOfChannels=63\n")
+            fh.write(
+                "Brain Vision Data Exchange Header File Version 1.0\n"
+                "[Common Infos]\nDataFile=r_eeg.eeg\nNumberOfChannels=63\n"
+            )
         self.assertEqual(file_declared_channel_count(p), 63)
 
     def test_brainvision_ignores_the_count_outside_common_infos(self):
         p = self.path("c_eeg.vhdr")
         with open(p, "w") as fh:
-            fh.write("Brain Vision Data Exchange Header File Version 1.0\n"
-                     "[Comment]\nNumberOfChannels=999 (amplifier maximum)\n"
-                     "[Common Infos]\nDataFile=c_eeg.eeg\nNumberOfChannels=32\n"
-                     "[Channel Infos]\nCh1=Fp1,,0.1,uV\n")
+            fh.write(
+                "Brain Vision Data Exchange Header File Version 1.0\n"
+                "[Comment]\nNumberOfChannels=999 (amplifier maximum)\n"
+                "[Common Infos]\nDataFile=c_eeg.eeg\nNumberOfChannels=32\n"
+                "[Channel Infos]\nCh1=Fp1,,0.1,uV\n"
+            )
         self.assertEqual(file_declared_channel_count(p), 32)
         q = self.path("n_eeg.vhdr")
         with open(q, "w") as fh:
@@ -3909,8 +4110,10 @@ class TestFileDeclaredChannelCount(unittest.TestCase):
         # and the pseudo-signal was counted as a data channel: 4 in the header,
         # 3 in the store, a complete store refused.
         p = self.patched_edf(
-            "nul_label_eeg.edf", ["Fp1", "Fp2", "Cz", "EDF Annotations"],
-            256 + 16 * 3, b"EDF Annotations\x00",
+            "nul_label_eeg.edf",
+            ["Fp1", "Fp2", "Cz", "EDF Annotations"],
+            256 + 16 * 3,
+            b"EDF Annotations\x00",
         )
         self.assertEqual(self.count_and_log(p), (3, ""))
 
@@ -3931,12 +4134,18 @@ class TestFileDeclaredChannelCount(unittest.TestCase):
         cases = {
             "EDF header short of 256 bytes": (short, "EDF"),
             "EDF signal count not an integer": (
-                self.patched_edf("word_eeg.edf", four, 252, b"abcd"), "EDF"),
+                self.patched_edf("word_eeg.edf", four, 252, b"abcd"),
+                "EDF",
+            ),
             "EDF declares no signals": (
-                self.patched_edf("none_eeg.edf", four, 252, b"0   "), "EDF"),
+                self.patched_edf("none_eeg.edf", four, 252, b"0   "),
+                "EDF",
+            ),
             "EDF label block cut short": (cut, "EDF"),
             "BDF signal count not an integer": (
-                self.patched_edf("word_eeg.bdf", four, 252, b"??  "), "BDF"),
+                self.patched_edf("word_eeg.bdf", four, 252, b"??  "),
+                "BDF",
+            ),
             "EDF file that is not there": (self.path("absent_eeg.edf"), "EDF"),
             "BrainVision without a channel count": (no_count, "BrainVision"),
             "BrainVision with a zero channel count": (zero_count, "BrainVision"),
@@ -3994,7 +4203,9 @@ class TestFifDeclaredChannelCountWithoutMne(unittest.TestCase):
         )
         proc = subprocess.run(
             [sys.executable, "-S", "-c", code, here, "sub-01_task-rest_meg.fif"],
-            capture_output=True, text=True, check=True,
+            capture_output=True,
+            text=True,
+            check=True,
         )
         self.assertIn("RESULT None", proc.stdout)
         self.assertIn("MNE is not importable", proc.stdout)
@@ -4031,7 +4242,10 @@ class TestFifDeclaredChannelCount(unittest.TestCase):
         # `split-NN` files, written to a tmpdir in well under a second.
         build_real_fif(
             os.path.join(self.dir, "sub-01_task-rest_meg.fif"),
-            rate=1000.0, seconds=120, split_size="2MB", split_naming="bids",
+            rate=1000.0,
+            seconds=120,
+            split_size="2MB",
+            split_naming="bids",
         )
         head = os.path.join(self.dir, "sub-01_task-rest_split-01_meg.fif")
         self.assertTrue(os.path.exists(os.path.join(self.dir, "sub-01_task-rest_split-02_meg.fif")))
@@ -4059,9 +4273,18 @@ class TestFifDeclaredChannelCount(unittest.TestCase):
 
 
 def build_eeglab_set(
-    path: str, nbchan: int = 3, *, rows: int | None = None, pnts: int = 500,
-    trials: int = 1, fdt: bool = False, v73: bool = False, wrapped: bool = True,
-    compress: bool = True, labels: list[str] | None = None, dtype: str = "float64",
+    path: str,
+    nbchan: int = 3,
+    *,
+    rows: int | None = None,
+    pnts: int = 500,
+    trials: int = 1,
+    fdt: bool = False,
+    v73: bool = False,
+    wrapped: bool = True,
+    compress: bool = True,
+    labels: list[str] | None = None,
+    dtype: str = "float64",
 ) -> str:
     """Write a REAL EEGLAB `.set` the way biosigIO reads it, and return `path`.
 
@@ -4142,7 +4365,11 @@ class Mat5:
         return struct.pack(self.end + "II", mtype, n) + data + b"\0" * (-n % 8)
 
     def matrix(
-        self, name: str, mclass: int, dims: list[int], body: bytes = b"",
+        self,
+        name: str,
+        mclass: int,
+        dims: list[int],
+        body: bytes = b"",
     ) -> bytes:
         import struct
 
@@ -4160,7 +4387,9 @@ class Mat5:
         import struct
 
         mclass, mtype, fmt = {
-            "double": (6, 9, "d"), "uint8": (9, 2, "B"), "int32": (12, 5, "i"),
+            "double": (6, 9, "d"),
+            "uint8": (9, 2, "B"),
+            "int32": (12, 5, "i"),
         }[kind]
         value_bytes = struct.pack(self.end + fmt, int(value) if fmt != "d" else value)
         return self.matrix(name, mclass, [1, 1], self.elem(mtype, value_bytes))
@@ -4193,8 +4422,14 @@ class Mat5:
         return self.matrix(name, 2, [1, len(elements)], body)
 
     def eeg_fields(
-        self, nbchan: float, rows: int, pnts: int = 20, *, nbchan_kind: str = "double",
-        nbchan_after_data: bool = False, flat: bool = False,
+        self,
+        nbchan: float,
+        rows: int,
+        pnts: int = 20,
+        *,
+        nbchan_kind: str = "double",
+        nbchan_after_data: bool = False,
+        flat: bool = False,
     ) -> list[tuple[str, bytes]]:
         """The fields biosigIO's importer needs, in EEGLAB's order unless
         `nbchan_after_data` moves `nbchan` past `data`. Struct fields carry no
@@ -4288,8 +4523,10 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
             for compress in (True, False):
                 with self.subTest(wrapped=wrapped, compress=compress):
                     p = build_eeglab_set(
-                        self.path(f"c{int(wrapped)}{int(compress)}"), 5,
-                        wrapped=wrapped, compress=compress,
+                        self.path(f"c{int(wrapped)}{int(compress)}"),
+                        5,
+                        wrapped=wrapped,
+                        compress=compress,
                     )
                     self.assert_counts(p, 5)
 
@@ -4350,11 +4587,20 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
 
         p = self.path("both")
         rows = np.zeros((4, 50))
-        scipy.io.savemat(p, {
-            "nbchan": np.array([[9.0]]), "data": np.zeros((9, 50)),
-            "EEG": {"nbchan": np.array([[4.0]]), "trials": np.array([[1.0]]),
-                    "pnts": np.array([[50.0]]), "srate": np.array([[250.0]]), "data": rows},
-        })
+        scipy.io.savemat(
+            p,
+            {
+                "nbchan": np.array([[9.0]]),
+                "data": np.zeros((9, 50)),
+                "EEG": {
+                    "nbchan": np.array([[4.0]]),
+                    "trials": np.array([[1.0]]),
+                    "pnts": np.array([[50.0]]),
+                    "srate": np.array([[250.0]]),
+                    "data": rows,
+                },
+            },
+        )
         self.assert_counts(p, 4)
 
     def test_nbchan_disagreeing_with_the_matrix_is_not_a_count(self):
@@ -4364,8 +4610,10 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
         # and a header its own matrix contradicts proves nothing. Neither
         # direction vouches.
         for label, nbchan, v73 in (
-            ("classicover", 5, False), ("classicunder", 3, False),
-            ("v73over", 5, True), ("v73under", 3, True),
+            ("classicover", 5, False),
+            ("classicunder", 3, False),
+            ("v73over", 5, True),
+            ("v73under", 3, True),
         ):
             with self.subTest(label):
                 p = build_eeglab_set(self.path(label), nbchan, rows=4, v73=v73)
@@ -4467,15 +4715,19 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
         header read, by scipy, and by biosigIO's importer (the count must be
         the rows it serves)."""
         for end, compress, nbchan_kind, nbchan_after_data in itertools.product(
-            "<>", (False, True), ("double", "uint8", "int32"), (False, True),
+            "<>",
+            (False, True),
+            ("double", "uint8", "int32"),
+            (False, True),
         ):
             # uint8/int32 nbchan sit in a small data element, whose tag a
             # big-endian file stores with its halves swapped.
             m = Mat5(end)
             label = f"{'be' if end == '>' else 'le'}{int(compress)}{nbchan_kind}{int(nbchan_after_data)}"
             with self.subTest(label):
-                fields = m.eeg_fields(7, 7, nbchan_kind=nbchan_kind,
-                                      nbchan_after_data=nbchan_after_data)
+                fields = m.eeg_fields(
+                    7, 7, nbchan_kind=nbchan_kind, nbchan_after_data=nbchan_after_data
+                )
                 p = m.file(self.path(label), [m.struct("EEG", [fields])], compress=compress)
                 self.assertEqual(self.loadmat_nbchan(p), 7)
                 self.assert_counts(p, 7)
@@ -4485,8 +4737,11 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
             with self.subTest(compress=compress):
                 m = Mat5(">")
                 fields = m.eeg_fields(5, 5, flat=True)
-                p = m.file(self.path(f"beflat{int(compress)}"),
-                           [matrix for _, matrix in fields], compress=compress)
+                p = m.file(
+                    self.path(f"beflat{int(compress)}"),
+                    [matrix for _, matrix in fields],
+                    compress=compress,
+                )
                 self.assertEqual(self.loadmat_nbchan(p), 5)
                 self.assert_counts(p, 5)
 
@@ -4496,15 +4751,21 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
             with self.subTest(compress=compress):
                 m = Mat5("<")
                 elements = [m.eeg_fields(3, 3), m.eeg_fields(9, 9)]
-                p = m.file(self.path(f"sarr{int(compress)}"), [m.struct("EEG", elements)],
-                           compress=compress)
+                p = m.file(
+                    self.path(f"sarr{int(compress)}"),
+                    [m.struct("EEG", elements)],
+                    compress=compress,
+                )
                 self.assertEqual(self.loadmat_nbchan(p), 3)
                 self.assert_counts(p, 3)
                 # And a first element that disagrees with itself is not rescued
                 # by a consistent second one.
                 elements = [m.eeg_fields(5, 3), m.eeg_fields(9, 9)]
-                q = m.file(self.path(f"sarrbad{int(compress)}"), [m.struct("EEG", elements)],
-                           compress=compress)
+                q = m.file(
+                    self.path(f"sarrbad{int(compress)}"),
+                    [m.struct("EEG", elements)],
+                    compress=compress,
+                )
                 self.quiet_none(q)
 
     def test_other_top_level_variables_around_eeg(self):
@@ -4514,14 +4775,18 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
         for compress in (False, True):
             with self.subTest(compress=compress):
                 m = Mat5("<")
-                p = m.file(self.path(f"multi{int(compress)}"), [
-                    m.chars("LASTCOM", "pop_loadset();"),
-                    m.doubles("ALLCOM", 50, 2000, seed=1),
-                    m.scalar("nbchan", 9),
-                    m.struct("EEG", [m.eeg_fields(6, 6)]),
-                    m.doubles("data", 9, 20, seed=2),
-                    m.scalar("CURRENTSET", 1, "int32"),
-                ], compress=compress)
+                p = m.file(
+                    self.path(f"multi{int(compress)}"),
+                    [
+                        m.chars("LASTCOM", "pop_loadset();"),
+                        m.doubles("ALLCOM", 50, 2000, seed=1),
+                        m.scalar("nbchan", 9),
+                        m.struct("EEG", [m.eeg_fields(6, 6)]),
+                        m.doubles("data", 9, 20, seed=2),
+                        m.scalar("CURRENTSET", 1, "int32"),
+                    ],
+                    compress=compress,
+                )
                 self.assertEqual(self.loadmat_nbchan(p), 6)
                 self.assert_counts(p, 6)
 
@@ -4534,9 +4799,14 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
         files = {
             "scipyc": (build_eeglab_set(self.path("cutc"), 5, pnts=4000, compress=True), 5),
             "scipyu": (build_eeglab_set(self.path("cutu"), 5, pnts=4000, compress=False), 5),
-            "be": (Mat5(">").file(self.path("cutbe"), [
-                Mat5(">").struct("EEG", [Mat5(">").eeg_fields(7, 7, pnts=4000)])
-            ], compress=True), 7),
+            "be": (
+                Mat5(">").file(
+                    self.path("cutbe"),
+                    [Mat5(">").struct("EEG", [Mat5(">").eeg_fields(7, 7, pnts=4000)])],
+                    compress=True,
+                ),
+                7,
+            ),
         }
         guard = hasattr(signal, "SIGALRM")
 
@@ -4622,16 +4892,20 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
             comments_len = len(comments_head) + 8 + zeros + (-zeros % 8)
             names = ["comments"] + [name for name, _ in fields]
             body_head = (
-                m.elem(6, struct.pack("<II", 2, 0)) + m.elem(5, struct.pack("<2i", 1, 1))
-                + m.elem(1, b"EEG") + m.elem(5, struct.pack("<i", 32))
+                m.elem(6, struct.pack("<II", 2, 0))
+                + m.elem(5, struct.pack("<2i", 1, 1))
+                + m.elem(1, b"EEG")
+                + m.elem(5, struct.pack("<i", 32))
                 + m.elem(1, b"".join(n.encode().ljust(32, b"\0") for n in names))
             )
             rest = b"".join(matrix for _, matrix in fields)
             total = len(body_head) + 8 + comments_len + len(rest)
             co = zlib.compressobj(1)
             blob = co.compress(
-                struct.pack("<II", 14, total) + body_head
-                + struct.pack("<II", 14, comments_len) + comments_head
+                struct.pack("<II", 14, total)
+                + body_head
+                + struct.pack("<II", 14, comments_len)
+                + comments_head
                 + struct.pack("<II", 4, zeros)
             )
             for _ in range(zeros // len(chunk)):
@@ -4675,8 +4949,10 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
             with self.subTest(compress=compress, nbchan_after_data=nbchan_after_data):
                 p = self.path(f"big{int(compress)}{int(nbchan_after_data)}")
                 fields: dict[str, object] = {
-                    "setname": "big", "trials": np.array([[1.0]]),
-                    "pnts": np.array([[float(pnts)]]), "srate": np.array([[250.0]]),
+                    "setname": "big",
+                    "trials": np.array([[1.0]]),
+                    "pnts": np.array([[float(pnts)]]),
+                    "srate": np.array([[250.0]]),
                 }
                 if not nbchan_after_data:
                     fields["nbchan"] = np.array([[float(nbchan)]])
@@ -4704,22 +4980,23 @@ class TestEeglabDeclaredChannelCount(unittest.TestCase):
         import tracemalloc
 
         import h5py
-        import numpy as np
 
         declared = 50_000_000
         for wrapped in (True, False):
             with self.subTest(wrapped=wrapped):
-                p = build_eeglab_set(
-                    self.path(f"bomb{int(wrapped)}"), 4, v73=True, wrapped=wrapped
-                )
+                p = build_eeglab_set(self.path(f"bomb{int(wrapped)}"), 4, v73=True, wrapped=wrapped)
                 with h5py.File(p, "r+") as f:
                     eeg = f["EEG"] if wrapped else f
                     del eeg["nbchan"]
                     # Unwritten chunks read back as the fill value, so the file
                     # stays tiny while a full read costs declared * 8 bytes.
                     eeg.create_dataset(
-                        "nbchan", shape=(declared,), dtype="f8",
-                        chunks=(1 << 20,), compression="gzip", fillvalue=4.0,
+                        "nbchan",
+                        shape=(declared,),
+                        dtype="f8",
+                        chunks=(1 << 20,),
+                        compression="gzip",
+                        fillvalue=4.0,
                     )
                 self.assertLess(os.path.getsize(p), 1 << 20)
                 tracemalloc.start()
@@ -4804,20 +5081,22 @@ def build_labeled_edf(path: str, labels: list[str], rate: int = 256, seconds: in
     import pyedflib
 
     writer = pyedflib.EdfWriter(path, len(labels), file_type=pyedflib.FILETYPE_EDFPLUS)
-    writer.setSignalHeaders([
-        {
-            "label": label,
-            "dimension": "uV",
-            "sample_frequency": rate,
-            "physical_max": 3000.0,
-            "physical_min": -3000.0,
-            "digital_max": 32767,
-            "digital_min": -32768,
-            "transducer": "",
-            "prefilter": "",
-        }
-        for label in labels
-    ])
+    writer.setSignalHeaders(
+        [
+            {
+                "label": label,
+                "dimension": "uV",
+                "sample_frequency": rate,
+                "physical_max": 3000.0,
+                "physical_min": -3000.0,
+                "digital_max": 32767,
+                "digital_min": -32768,
+                "transducer": "",
+                "prefilter": "",
+            }
+            for label in labels
+        ]
+    )
     rng = np.random.default_rng(0)
     writer.writeSamples([rng.normal(0, 20, rate * seconds) for _ in labels])
     writer.close()
@@ -4827,11 +5106,27 @@ def build_labeled_edf(path: str, labels: list[str], rate: int = 256, seconds: in
 # CHB-MIT's montage, shortened: a bipolar label the file repeats, and `-`
 # placeholders for unused amplifier inputs.
 CHB_MIT_LABELS = [
-    "FP1-F7", "F7-T7", "T7-P7", "P7-O1", "-", "T8-P8", "-", "T8-P8", "-",
+    "FP1-F7",
+    "F7-T7",
+    "T7-P7",
+    "P7-O1",
+    "-",
+    "T8-P8",
+    "-",
+    "T8-P8",
+    "-",
 ]
 # What biosigio >= 1.2.9 (and MNE, and so an MNE-BIDS channels.tsv) names them.
 CHB_MIT_SUFFIXED = [
-    "FP1-F7", "F7-T7", "T7-P7", "P7-O1", "--0", "T8-P8-0", "--1", "T8-P8-1", "--2",
+    "FP1-F7",
+    "F7-T7",
+    "T7-P7",
+    "P7-O1",
+    "--0",
+    "T8-P8-0",
+    "--1",
+    "T8-P8-1",
+    "--2",
 ]
 
 
@@ -4888,10 +5183,14 @@ class TestChannelGateOnRealFiles(unittest.TestCase):
     def test_a_complete_store_passes(self):
         f = build_labeled_edf(os.path.join(self.dir, "chb_eeg.edf"), CHB_MIT_LABELS)
         in_store = self.store_from(CHB_MIT_SUFFIXED)
-        self.assertIsNone(generate_zarr.enforce_channel_gate(
-            "sub-01/eeg/x_eeg.edf", in_store, len(CHB_MIT_LABELS),
-            file_declared_channel_count(f),
-        ))
+        self.assertIsNone(
+            generate_zarr.enforce_channel_gate(
+                "sub-01/eeg/x_eeg.edf",
+                in_store,
+                len(CHB_MIT_LABELS),
+                file_declared_channel_count(f),
+            )
+        )
 
 
 class TestCleanOrphanSelection(unittest.TestCase):
@@ -4903,18 +5202,22 @@ class TestCleanOrphanSelection(unittest.TestCase):
     def test_rebuilt_recordings_are_never_orphans(self):
         # The whole point: a full rebuild of the same dataset deletes NOTHING, so
         # the ~45 min wipe-then-re-upload of identical keys disappears.
-        prior = {"stores": [
-            {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
-            {"zarr": "sub-02/eeg/sub-02_task-rest_eeg.zarr"},
-        ]}
+        prior = {
+            "stores": [
+                {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
+                {"zarr": "sub-02/eeg/sub-02_task-rest_eeg.zarr"},
+            ]
+        }
         convert = ["sub-01/eeg/sub-01_task-rest_eeg.set", "sub-02/eeg/sub-02_task-rest_eeg.set"]
         self.assertEqual(compute_clean_orphans(prior, convert), set())
 
     def test_recording_dropped_from_head_is_removed(self):
-        prior = {"stores": [
-            {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
-            {"zarr": "sub-02/eeg/sub-02_task-rest_eeg.zarr"},
-        ]}
+        prior = {
+            "stores": [
+                {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
+                {"zarr": "sub-02/eeg/sub-02_task-rest_eeg.zarr"},
+            ]
+        }
         convert = ["sub-01/eeg/sub-01_task-rest_eeg.set"]
         self.assertEqual(
             compute_clean_orphans(prior, convert), {"sub-02/eeg/sub-02_task-rest_eeg.zarr"}
@@ -4941,20 +5244,24 @@ class TestCleanOrphanSelection(unittest.TestCase):
         # longer contains their primaries, but that must NOT be read as "gone
         # from HEAD" -- this change must not delete any already-published
         # store (nemarOrg/nemar-cli#1095 / #1097).
-        prior = {"stores": [
-            {"zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr"},
-            {"zarr": "sourcedata/sub-02/sub-02_task-x_eeg.zarr"},
-            {"zarr": "code/analysis/helper.zarr"},
-            {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
-        ]}
+        prior = {
+            "stores": [
+                {"zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr"},
+                {"zarr": "sourcedata/sub-02/sub-02_task-x_eeg.zarr"},
+                {"zarr": "code/analysis/helper.zarr"},
+                {"zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr"},
+            ]
+        }
         convert = ["sub-01/eeg/sub-01_task-rest_eeg.set"]  # only the raw one rebuilds
         self.assertEqual(compute_clean_orphans(prior, convert), set())
 
     def test_genuinely_gone_raw_store_is_still_removed_alongside_excluded_ones(self):
-        prior = {"stores": [
-            {"zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr"},
-            {"zarr": "sub-02/eeg/sub-02_task-gone_eeg.zarr"},
-        ]}
+        prior = {
+            "stores": [
+                {"zarr": "derivatives/preprocessed/sub-01_task-x-epo.zarr"},
+                {"zarr": "sub-02/eeg/sub-02_task-gone_eeg.zarr"},
+            ]
+        }
         convert: list[str] = []
         self.assertEqual(
             compute_clean_orphans(prior, convert),
@@ -4977,9 +5284,11 @@ class TestCleanOrphanSelection(unittest.TestCase):
         self.assertEqual(convert, ["sub-01/eeg/sub-01_task-rest_eeg.vhdr"])
         self.assertEqual(remove_from_worklist, [])
 
-        prior_index = {"stores": [
-            {"zarr": "derivatives/preprocessed/sub-01_task-rest_eeg.zarr"},
-        ]}
+        prior_index = {
+            "stores": [
+                {"zarr": "derivatives/preprocessed/sub-01_task-rest_eeg.zarr"},
+            ]
+        }
         orphans = compute_clean_orphans(prior_index, convert)
         # The derivatives store is NOT an orphan: it must not be deleted.
         self.assertEqual(orphans, set())
@@ -4988,10 +5297,20 @@ class TestCleanOrphanSelection(unittest.TestCase):
         # --clean rewrites the index fresh (prior=None), so the derivatives
         # store -- never touched -- simply has no entry in the new index.
         index = merge_index(
-            None, "on005520", SHA_NEW, [], sorted(orphans),
+            None,
+            "on005520",
+            SHA_NEW,
+            [],
+            sorted(orphans),
             "2026-08-20T00:00:00Z",
-            [{"path": head[1], "zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr",
-              "code": "corrupt_or_truncated", "reason": "..."}],
+            [
+                {
+                    "path": head[1],
+                    "zarr": "sub-01/eeg/sub-01_task-rest_eeg.zarr",
+                    "code": "corrupt_or_truncated",
+                    "reason": "...",
+                }
+            ],
         )
         self.assertEqual(index["store_count"], 0)  # 92 -> 0 in this dataset's index
         self.assertEqual(index["failure_count"], 1)  # the raw failure IS reported
@@ -5046,8 +5365,8 @@ class TestRmRecursiveSharding(unittest.TestCase):
             gz._rm_recursive("s3://b/d/zarr/")
 
 
-
 # --- #1110: worker memory backstop + pool-break recovery ----------------------
+
 
 def _crashing_worker(primary, peak_bytes=None):
     """Fault-injection worker body. Module-level so it survives pickling to a
@@ -5181,6 +5500,7 @@ class TestMemoryFailureClassification(unittest.TestCase):
     # a change that deleted the handler, or folded it into the generic
     # `except Exception` below it, would not be caught here. Reaching it honestly
     # needs a real oversized recording, i.e. an integration test on the node.
+
 
 class TestMemoryErrorBeforePeakResetIsTyped(unittest.TestCase):
     """A MemoryError raised BEFORE `rss_trusted` is assigned must still produce a
@@ -5477,8 +5797,12 @@ class TestIsMaxShieldFif(unittest.TestCase):
 
 
 @contextlib.contextmanager
-def _standin_mne(probe_raises: BaseException | None = None, *, shielded: bool = True,
-                 sss_raises: BaseException | None = None):
+def _standin_mne(
+    probe_raises: BaseException | None = None,
+    *,
+    shielded: bool = True,
+    sss_raises: BaseException | None = None,
+):
     """Put a stand-in `mne` in `sys.modules` for the duration, at the library
     boundary only: the converter's own code runs unmodified and imports it
     lazily, as it imports the real one. `io.read_raw_fif` raises `probe_raises`
@@ -5664,7 +5988,7 @@ class TestIsHostCondition(unittest.TestCase):
             try:
                 raise OSError(errno.EIO, "Input/output error")
             except OSError:
-                raise ValueError("bad header")  # implicit context: the point of the test
+                raise ValueError("bad header")  # noqa: B904 - exercise implicit context
         except ValueError as outer:
             self.assertFalse(generate_zarr.is_host_condition(outer))
 
@@ -5689,8 +6013,11 @@ def _coded_classes(tree: ast.Module) -> set[str]:
     for cls in classes:
         for stmt in cls.body:
             targets = (
-                stmt.targets if isinstance(stmt, ast.Assign)
-                else [stmt.target] if isinstance(stmt, ast.AnnAssign) else []
+                stmt.targets
+                if isinstance(stmt, ast.Assign)
+                else [stmt.target]
+                if isinstance(stmt, ast.AnnAssign)
+                else []
             )
             value = getattr(stmt, "value", None)
             if (
@@ -5723,10 +6050,18 @@ def _name_of(node: ast.AST | None) -> str | None:
 
 # A handler that catches any of these can catch a host condition
 # (`is_host_condition`): the broad bases, and the host types themselves.
-_HOST_CATCHING_TYPES = frozenset({
-    "Exception", "BaseException", "OSError", "IOError", "EnvironmentError",
-    "PermissionError", "ImportError", "MemoryError",
-})
+_HOST_CATCHING_TYPES = frozenset(
+    {
+        "Exception",
+        "BaseException",
+        "OSError",
+        "IOError",
+        "EnvironmentError",
+        "PermissionError",
+        "ImportError",
+        "MemoryError",
+    }
+)
 
 
 def _is_broad(handler: ast.ExceptHandler) -> bool:
@@ -5785,8 +6120,7 @@ def host_condition_guard_report(source: str) -> tuple[list[str], list[str]]:
                 isinstance(n, ast.Raise)
                 and n.exc is not None
                 and (
-                    (isinstance(n.exc, ast.Name) and n.exc.id in bound)
-                    or _name_of(n.exc) in coded
+                    (isinstance(n.exc, ast.Name) and n.exc.id in bound) or _name_of(n.exc) in coded
                 )
                 for n in ast.walk(handler)
             )
@@ -5833,8 +6167,7 @@ class TestHostConditionClassGuard(unittest.TestCase):
         self.assertEqual(host_condition_guard_report(bad)[0], ["f:8", "h:13"])
         good = bad.replace(
             "    except Exception as exc:\n",
-            "    except Exception as exc:\n        if is_host_condition(exc):\n"
-            "            raise\n",
+            "    except Exception as exc:\n        if is_host_condition(exc):\n            raise\n",
         )
         self.assertEqual(host_condition_guard_report(good)[0], ["h:15"])
 
@@ -5880,15 +6213,11 @@ class TestWorkerMemLimit(unittest.TestCase):
     def test_small_recording_gets_the_floor_not_a_tiny_limit(self):
         # A 10 MB recording reserves little; capping its worker there would kill
         # it on interpreter + numpy/MNE startup, long before any signal.
-        self.assertEqual(
-            worker_mem_limit_bytes(10 * 1024**2, 999 * 1024**3), MEM_LIMIT_FLOOR_BYTES
-        )
+        self.assertEqual(worker_mem_limit_bytes(10 * 1024**2, 999 * 1024**3), MEM_LIMIT_FLOOR_BYTES)
 
     def test_large_recording_scales_with_its_reservation(self):
         peak = 20 * 1024**3
-        self.assertEqual(
-            worker_mem_limit_bytes(peak, 999 * 1024**3), int(peak * MEM_LIMIT_SLACK)
-        )
+        self.assertEqual(worker_mem_limit_bytes(peak, 999 * 1024**3), int(peak * MEM_LIMIT_SLACK))
 
     def test_never_exceeds_the_node_ceiling(self):
         ceiling = 8 * 1024**3
@@ -5995,8 +6324,13 @@ class TestPoolBreakRecovery(unittest.TestCase):
         peaks = {p: 1024 for p in primaries}
         results = []
         breaks, max_suspects = _drain_with_admission(
-            list(primaries), peaks, cpu_cap, 10**9, {},
-            lambda r, i: results.append(r), worker=_crashing_worker,
+            list(primaries),
+            peaks,
+            cpu_cap,
+            10**9,
+            {},
+            lambda r, i: results.append(r),
+            worker=_crashing_worker,
         )
         return results, breaks, max_suspects
 
@@ -6083,8 +6417,51 @@ def _scratch_worker(primary, peak_bytes=None):
     for path in paths:
         shutil.rmtree(path, ignore_errors=True)
     return {
-        "ok": True, "primary": primary, "entry": {"zarr": primary + ".zarr"},
-        "leftover": leftover, "span": (started, time.monotonic()),
+        "ok": True,
+        "primary": primary,
+        "entry": {"zarr": primary + ".zarr"},
+        "leftover": leftover,
+        "span": (started, time.monotonic()),
+    }
+
+
+LATCH_TIMEOUT_SECONDS = 30
+
+
+def _latched_worker(primary, peak_bytes=None):
+    """Hold scratch, when requested, until the expected workers have started."""
+    ctx = generate_zarr._CTX
+    paths = generate_zarr.recording_scratch_paths(ctx["tmp"], primary) if "tmp" in ctx else ()
+    leftover = any(os.path.exists(path) for path in paths)
+    if paths:
+        for path in (paths[0], paths[2]):
+            os.makedirs(path, exist_ok=True)
+            with open(os.path.join(path, "blob"), "wb") as fh:
+                fh.write(b"x" * (1024 * 1024))
+
+    events = Path(ctx["events"])
+    fd = os.open(events, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        # Each event is one append, so the file records the order across workers.
+        os.write(fd, f"start {primary}\n".encode())
+        deadline = time.monotonic() + LATCH_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            starts = sum(line.startswith(b"start ") for line in events.read_bytes().splitlines())
+            if starts >= ctx["release_after"]:
+                break
+            time.sleep(0.01)
+        # On timeout, let the drain finish so the test can report the wrong order.
+        os.write(fd, f"end {primary}\n".encode())
+    finally:
+        os.close(fd)
+        for path in paths:
+            shutil.rmtree(path, ignore_errors=True)
+
+    return {
+        "ok": True,
+        "primary": primary,
+        "entry": {"zarr": primary + ".zarr"},
+        "leftover": leftover,
     }
 
 
@@ -6311,14 +6688,25 @@ class TestReclaimReportsWhatItCouldNotRemove(unittest.TestCase):
             run = os.path.join(root, "run")
             os.makedirs(run)
             work = self._undeletable(run)
-            generate_zarr._init_worker({
-                "repo": repo, "bucket": "nemar-test", "dataset_id": "on000117",
-                "head": "b" * 40, "head_files": {self.PRIMARY}, "local": True,
-                "tmp": run, "updated": "2026-10-07T00:00:00Z",
-                "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-                "dataset_row": None, "provenance_fetch_failed": False,
-                "mem_budget": None, "hard_ceiling": None, "projections": {},
-            })
+            generate_zarr._init_worker(
+                {
+                    "repo": repo,
+                    "bucket": "nemar-test",
+                    "dataset_id": "on000117",
+                    "head": "b" * 40,
+                    "head_files": {self.PRIMARY},
+                    "local": True,
+                    "tmp": run,
+                    "updated": "2026-10-07T00:00:00Z",
+                    "contract_base": "https://zarr.nemar.org",
+                    "engine_version": "3",
+                    "dataset_row": None,
+                    "provenance_fetch_failed": False,
+                    "mem_budget": None,
+                    "hard_ceiling": None,
+                    "projections": {},
+                }
+            )
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 result = convert_one(self.PRIMARY)
             os.chmod(work, 0o700)
@@ -6435,9 +6823,7 @@ class TestKillOrphansGuards(unittest.TestCase):
         return ["-c", body]
 
     def _start(self, body, *args):
-        proc = subprocess.Popen(
-            [sys.executable, "-c", body, *args], start_new_session=True
-        )
+        proc = subprocess.Popen([sys.executable, "-c", body, *args], start_new_session=True)
 
         def finish():
             if proc.poll() is None:
@@ -6476,7 +6862,8 @@ class TestKillOrphansGuards(unittest.TestCase):
             victim = self._start("import time; time.sleep(300)", "x")
             self._fixture_proc(proc, victim.pid, "aws", os.path.join(root, "work", "x"))
             report = generate_zarr.kill_orphans_under(
-                root, proc_root=proc,
+                root,
+                proc_root=proc,
                 _after_scan=lambda: shutil.rmtree(os.path.join(proc, str(victim.pid))),
             )
             self.assertEqual(report.killed, [])
@@ -6499,9 +6886,7 @@ class TestKillOrphansGuards(unittest.TestCase):
 
             started = time.monotonic()
             try:
-                report = generate_zarr.kill_orphans_under(
-                    root, proc_root=proc, scan_seconds=0.3
-                )
+                report = generate_zarr.kill_orphans_under(root, proc_root=proc, scan_seconds=0.3)
             finally:
                 release()
             self.assertLess(time.monotonic() - started, 5.0)
@@ -6517,7 +6902,8 @@ class TestKillOrphansGuards(unittest.TestCase):
             )
             time.sleep(0.3)
             report = generate_zarr.kill_orphans_under(
-                root, wait_seconds=0.3,
+                root,
+                wait_seconds=0.3,
                 send_signal=lambda pid, _sig: os.kill(pid, signal.SIGSTOP),
             )
             self.assertEqual(report.killed, [orphan.pid])
@@ -6533,7 +6919,9 @@ class TestKillOrphansGuards(unittest.TestCase):
             )
             time.sleep(0.3)
             generate_zarr.reclaim_after_pool_break(
-                root, [], wait_seconds=0.3,
+                root,
+                [],
+                wait_seconds=0.3,
                 send_signal=lambda pid, _sig: os.kill(pid, signal.SIGSTOP),
             )
         log = out.getvalue()
@@ -6554,7 +6942,8 @@ class TestKillOrphansGuards(unittest.TestCase):
             time.sleep(0.4)
             started = time.monotonic()
             patient = generate_zarr.kill_orphans_under(
-                root, wait_seconds=10.0,
+                root,
+                wait_seconds=10.0,
                 send_signal=lambda pid, _sig: os.kill(pid, signal.SIGTERM),
             )
             waited = time.monotonic() - started
@@ -6564,7 +6953,8 @@ class TestKillOrphansGuards(unittest.TestCase):
             second = self._start(slow, os.path.join(root, "work", "b"))
             time.sleep(0.4)
             impatient = generate_zarr.kill_orphans_under(
-                root, wait_seconds=0.1,
+                root,
+                wait_seconds=0.1,
                 send_signal=lambda pid, _sig: os.kill(pid, signal.SIGTERM),
             )
             self.assertEqual(impatient.survivors, [second.pid])
@@ -6591,9 +6981,7 @@ class TestPoolBreakReportsWhatItCouldNotVerify(unittest.TestCase):
             tempfile.TemporaryDirectory() as root,
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
-            generate_zarr.reclaim_after_pool_break(
-                root, [self.PRIMARY], proc_root="/no/such/proc"
-            )
+            generate_zarr.reclaim_after_pool_break(root, [self.PRIMARY], proc_root="/no/such/proc")
         self.assertIn("could not look for orphaned child processes (cannot list", out.getvalue())
 
     def test_a_scan_that_read_nothing_is_a_warning(self):
@@ -6613,7 +7001,8 @@ class TestPoolBreakReportsWhatItCouldNotVerify(unittest.TestCase):
         ):
             self._leave(root, 8)
             generate_zarr.reclaim_after_pool_break(
-                root, [self.PRIMARY],
+                root,
+                [self.PRIMARY],
                 self._volume((100 * gib, 500 * gib), (100 * gib, 500 * gib)),
                 suspect_after=1024 * 1024,
             )
@@ -6628,7 +7017,8 @@ class TestPoolBreakReportsWhatItCouldNotVerify(unittest.TestCase):
         ):
             self._leave(root, 8)
             generate_zarr.reclaim_after_pool_break(
-                root, [self.PRIMARY],
+                root,
+                [self.PRIMARY],
                 self._volume((100 * gib, 500 * gib), (100 * gib + 8 * 1024 * 1024, 500 * gib)),
                 suspect_after=1024 * 1024,
             )
@@ -6657,11 +7047,17 @@ class TestPoolBreakReclaimsScratch(unittest.TestCase):
         results = []
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             breaks, _ = _drain_with_admission(
-                list(primaries), {p: 1024 for p in primaries}, 3, 10**9, {"tmp": tmp},
-                lambda r, i: results.append(r), worker=_scratch_worker,
+                list(primaries),
+                {p: 1024 for p in primaries},
+                3,
+                10**9,
+                {"tmp": tmp},
+                lambda r, i: results.append(r),
+                worker=_scratch_worker,
             )
             leaked = [
-                path for p in primaries
+                path
+                for p in primaries
                 for path in generate_zarr.recording_scratch_paths(tmp, p)
                 if os.path.exists(path)
             ]
@@ -6683,8 +7079,13 @@ class TestPoolBreakReclaimsScratch(unittest.TestCase):
         results = []
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             _drain_with_admission(
-                [boom], {boom: 1024}, 1, 10**9, {"tmp": tmp},
-                lambda r, i: results.append(r), worker=_scratch_worker,
+                [boom],
+                {boom: 1024},
+                1,
+                10**9,
+                {"tmp": tmp},
+                lambda r, i: results.append(r),
+                worker=_scratch_worker,
             )
         log = out.getvalue()
         self.assertIn("scratch free", log)
@@ -6696,8 +7097,13 @@ class TestPoolBreakReclaimsScratch(unittest.TestCase):
         boom = "sub-boom/eeg/sub-boom_task-rest_eeg.vhdr"
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
             _drain_with_admission(
-                [boom], {boom: 1024}, 1, 10**9, {"tmp": tmp},
-                lambda r, i: None, worker=_orphaning_worker,
+                [boom],
+                {boom: 1024},
+                1,
+                10**9,
+                {"tmp": tmp},
+                lambda r, i: None,
+                worker=_orphaning_worker,
             )
             with open(os.path.join(tmp, "orphan.pid")) as fh:
                 pid = int(fh.read())
@@ -6717,8 +7123,13 @@ class TestPoolBreakReclaimsScratch(unittest.TestCase):
         primaries = [f"sub-{i:02d}/eeg/sub-{i:02d}_task-rest_eeg.vhdr" for i in range(1, 4)]
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             breaks, _ = _drain_with_admission(
-                list(primaries), {p: 1024 for p in primaries}, 2, 10**9, {"tmp": tmp},
-                lambda r, i: None, worker=_scratch_worker,
+                list(primaries),
+                {p: 1024 for p in primaries},
+                2,
+                10**9,
+                {"tmp": tmp},
+                lambda r, i: None,
+                worker=_scratch_worker,
             )
         self.assertEqual(breaks, 0)
         self.assertNotIn("worker pool broke with", out.getvalue())
@@ -6733,8 +7144,11 @@ class TestScratchSettings(unittest.TestCase):
     def setting(self, raw, default=3.0, minimum=1.0):
         saved = os.environ.get(self.NAME)
         self.addCleanup(
-            lambda: os.environ.pop(self.NAME, None)
-            if saved is None else os.environ.__setitem__(self.NAME, saved)
+            lambda: (
+                os.environ.pop(self.NAME, None)
+                if saved is None
+                else os.environ.__setitem__(self.NAME, saved)
+            )
         )
         if raw is None:
             os.environ.pop(self.NAME, None)
@@ -6773,8 +7187,11 @@ class TestScratchSettings(unittest.TestCase):
             "print(json.dumps(g.SCRATCH_SETTING_ERRORS))"
         )
         return subprocess.run(
-            [sys.executable, "-I", "-c", code], env={**base, **env},
-            capture_output=True, text=True, timeout=120,
+            [sys.executable, "-I", "-c", code],
+            env={**base, **env},
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
 
     def test_the_shipped_defaults_are_3_2_and_10_gib(self):
@@ -6811,9 +7228,20 @@ class TestScratchSettings(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             callback = os.path.join(tmp, "cb.json")
             done = subprocess.run(
-                [sys.executable, str(script), "--dataset-id", "on000001",
-                 "--repo-dir", os.path.join(tmp, "no-repo"), "--callback-out", callback],
-                env=env, capture_output=True, text=True, timeout=120,
+                [
+                    sys.executable,
+                    str(script),
+                    "--dataset-id",
+                    "on000001",
+                    "--repo-dir",
+                    os.path.join(tmp, "no-repo"),
+                    "--callback-out",
+                    callback,
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
             )
             self.assertEqual(done.returncode, 1, done.stderr)
             with open(callback) as fh:
@@ -6826,6 +7254,96 @@ class TestScratchSettings(unittest.TestCase):
         self.assertIn("::error::invalid scratch setting", done.stdout)
 
 
+class TestPublicDatasetsOnly(unittest.TestCase):
+    """The converter reads and writes `<id>/`, where an unpublished dataset is not stored
+    (ADR 0194), so a run for one is refused before the first call to S3, and says why."""
+
+    ID = "on000001"
+
+    def setUp(self):
+        self.addCleanup(
+            setattr,
+            generate_zarr,
+            "PUBLIC_CHECK_BACKOFF_SECONDS",
+            generate_zarr.PUBLIC_CHECK_BACKOFF_SECONDS,
+        )
+        generate_zarr.PUBLIC_CHECK_BACKOFF_SECONDS = 0.01
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        # Any `aws` call is recorded; a refused run must make none.
+        self.aws_log = os.path.join(self.dir, "aws.log")
+        aws = os.path.join(self.dir, "aws")
+        with open(aws, "w") as fh:
+            fh.write(f'#!/bin/sh\necho "$@" >> "{self.aws_log}"\nexit 1\n')
+        os.chmod(aws, 0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = self.dir + os.pathsep + path
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+
+    def catalog(self, answer) -> tuple[str, list[str]]:
+        server, asked = serve_catalog(answer)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return base_url(server), asked
+
+    def row(self, **over) -> dict:
+        return {"dataset": {"dataset_id": self.ID, "visibility": "public", **over}}
+
+    def run_main(self, api: str) -> tuple[int, str, dict]:
+        callback = os.path.join(self.dir, "cb.json")
+        argv = ["generate_zarr.py", "--dataset-id", self.ID, "--api-base", api]
+        # No repository there: a run that got past the check would raise.
+        argv += ["--repo-dir", os.path.join(self.dir, "no-repo"), "--callback-out", callback]
+        saved, sys.argv = sys.argv, argv
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = generate_zarr.main()
+        finally:
+            sys.argv = saved
+        with open(callback) as fh:
+            return rc, out.getvalue(), json.load(fh)
+
+    def assert_refused(self, api: str, code: str) -> None:
+        rc, log, body = self.run_main(api)
+        self.assertEqual(rc, 1)
+        self.assertIn("::error::refusing to convert", log)
+        self.assertEqual((body["dataset_id"], body["status"]), (self.ID, "failed"))
+        self.assertEqual(body["error"], code)
+        self.assertFalse(body["deterministic"], "publishing it, or a retry, clears this")
+        self.assertFalse(os.path.exists(self.aws_log), "S3 was called")
+
+    def test_a_dataset_that_is_not_public_is_refused_without_a_retry(self):
+        for name, answer in {
+            "private row": (200, self.row(visibility="private")),
+            "not listed": (404, {"error": "Dataset not found"}),
+        }.items():
+            with self.subTest(name):
+                api, asked = self.catalog(lambda _id, a=answer: a)
+                self.assert_refused(api, generate_zarr.DATASET_NOT_PUBLIC)
+                self.assertEqual(asked, [f"/datasets/{self.ID}"])
+
+    def test_no_usable_answer_is_a_refusal_and_never_a_yes(self):
+        for name, answer in {
+            "server error": (500, {}),
+            "forbidden": (403, {"error": "Forbidden"}),
+            "no visibility": (200, {"dataset": {"dataset_id": self.ID}}),
+            "another dataset": (200, self.row(dataset_id="on000002")),
+            "no row": (200, {}),
+            "not an object": (200, []),
+        }.items():
+            with self.subTest(name):
+                api, asked = self.catalog(lambda _id, a=answer: a)
+                self.assert_refused(api, generate_zarr.PUBLIC_CHECK_FAILED)
+                self.assertEqual(len(asked), generate_zarr.PUBLIC_CHECK_ATTEMPTS)
+        with self.subTest("nothing listening"):
+            self.assert_refused("http://127.0.0.1:9", generate_zarr.PUBLIC_CHECK_FAILED)
+
+    def test_a_public_dataset_passes_also_after_a_server_error(self):
+        api, asked = self.catalog(lambda _id: (200, self.row()) if len(asked) > 1 else (502, {}))
+        self.assertIsNone(generate_zarr.public_dataset_refusal(api, self.ID))
+        self.assertEqual(len(asked), 2)
+
+
 class TestCheckEnv(unittest.TestCase):
     """`--check-env`: the scratch settings, validated once, with no dataset."""
 
@@ -6834,8 +7352,11 @@ class TestCheckEnv(unittest.TestCase):
     def run_check(self, **env):
         base = {k: v for k, v in os.environ.items() if not k.startswith("ZARR_SCRATCH_")}
         return subprocess.run(
-            [sys.executable, str(self.SCRIPT), "--check-env"], env={**base, **env},
-            capture_output=True, text=True, timeout=120,
+            [sys.executable, str(self.SCRIPT), "--check-env"],
+            env={**base, **env},
+            capture_output=True,
+            text=True,
+            timeout=120,
         )
 
     def test_valid_settings_exit_zero_and_say_nothing(self):
@@ -6905,11 +7426,14 @@ class TestUnreadableSizesAreCharged(unittest.TestCase):
         sized = "sub-01/eeg/sub-01_task-a_eeg.set"
         sizeless = "sub-02/eeg/sub-02_task-a_eeg.set"
         with tempfile.TemporaryDirectory() as repo:
-            head = self._repo(repo, {
-                sized: "SHA256E-s5000--aaaa.set",
-                # A WORM key's name after `--` is free text, never a size.
-                sizeless: "WORM-m1700000000--sub-02-s5.set",
-            })
+            head = self._repo(
+                repo,
+                {
+                    sized: "SHA256E-s5000--aaaa.set",
+                    # A WORM key's name after `--` is free text, never a size.
+                    sizeless: "WORM-m1700000000--sub-02-s5.set",
+                },
+            )
             files = {sized, sizeless}
             self.assertEqual(
                 generate_zarr.recording_size_info(repo, sized, files, head), (5000, True)
@@ -6937,8 +7461,14 @@ class TestScratchAdmissionDecision(unittest.TestCase):
     def test_a_recording_that_does_not_fit_scratch_waits_for_one_that_does(self):
         # Running 100 of a 150 budget: the 80 behind the head cannot fit, the 40 can.
         idx = _next_admission(
-            [1, 1], 1, 0, 4, 100,
-            pending_scratch=[80, 40], running_scratch=100, scratch_budget=150,
+            [1, 1],
+            1,
+            0,
+            4,
+            100,
+            pending_scratch=[80, 40],
+            running_scratch=100,
+            scratch_budget=150,
         )
         self.assertEqual(idx, 1)
 
@@ -6948,16 +7478,28 @@ class TestScratchAdmissionDecision(unittest.TestCase):
         # then fail, so it is never admitted, even with nothing in flight.
         self.assertIsNone(
             _next_admission(
-                [1], 0, 0, 4, 100,
-                pending_scratch=[200], running_scratch=0, scratch_budget=150,
+                [1],
+                0,
+                0,
+                4,
+                100,
+                pending_scratch=[200],
+                running_scratch=0,
+                scratch_budget=150,
             )
         )
 
     def test_ram_still_runs_an_oversized_head_alone_when_scratch_fits(self):
         self.assertEqual(
             _next_admission(
-                [10**12], 0, 0, 4, 100,
-                pending_scratch=[10], running_scratch=0, scratch_budget=150,
+                [10**12],
+                0,
+                0,
+                4,
+                100,
+                pending_scratch=[10],
+                running_scratch=0,
+                scratch_budget=150,
             ),
             0,
         )
@@ -7074,6 +7616,7 @@ class TestScratchGate(unittest.TestCase):
     def failing(exc):
         def probe(_path):
             raise exc
+
         return probe
 
     def test_the_budget_is_free_minus_headroom_with_nothing_in_flight(self):
@@ -7163,7 +7706,9 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
     def setUp(self):
         # Short enough that the re-samples before a deferral cost milliseconds.
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.05
@@ -7171,11 +7716,17 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
     def _drain(self, scratch_peaks, budget, cpu_cap=3, deferred=None, volume=None):
         results = []
         _drain_with_admission(
-            list(scratch_peaks), {p: 1024 for p in scratch_peaks}, cpu_cap, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
+            list(scratch_peaks),
+            {p: 1024 for p in scratch_peaks},
+            cpu_cap,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
             scratch_peaks=scratch_peaks,
             scratch_budget=budget if callable(budget) else (lambda _in_flight: budget),
-            deferred=deferred, scratch_volume=volume,
+            deferred=deferred,
+            scratch_volume=volume,
         )
         return results
 
@@ -7188,8 +7739,25 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
 
     def test_a_roomy_budget_runs_them_together(self):
         peaks = {p: 100 for p in self.PRIMARIES}
-        spans = sorted(r["span"] for r in self._drain(peaks, budget=1000))
-        self.assertLess(spans[1][0], spans[0][1], "the second started before the first ended")
+        results = []
+        with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp) / "events"
+            _drain_with_admission(
+                list(peaks),
+                {p: 1024 for p in peaks},
+                3,
+                10**12,
+                {"events": events, "release_after": 3},
+                lambda r, i: results.append(r),
+                worker=_latched_worker,
+                scratch_peaks=peaks,
+                scratch_budget=lambda _in_flight: 1000,
+            )
+            self.assertCountEqual(
+                events.read_text(encoding="utf-8").splitlines()[:3],
+                [f"start {p}" for p in self.PRIMARIES],
+            )
+        self.assertEqual(len(results), 3)
 
     def test_a_recording_that_can_never_fit_is_deferred_not_reported(self):
         a, b, c = self.PRIMARIES
@@ -7222,7 +7790,9 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         deferred: dict[str, str] = {}
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self._drain(
-                {a: 80 * gib, b: 60 * gib}, budget=50 * gib, deferred=deferred,
+                {a: 80 * gib, b: 60 * gib},
+                budget=50 * gib,
+                deferred=deferred,
                 volume=lambda: (40 * gib, 500 * gib),
             )
         log = out.getvalue()
@@ -7239,7 +7809,8 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         gib = 1024**3
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self._drain(
-                {a: 900 * gib, b: 60 * gib}, budget=50 * gib,
+                {a: 900 * gib, b: 60 * gib},
+                budget=50 * gib,
                 volume=lambda: (40 * gib, 500 * gib),
             )
         errors = [ln for ln in out.getvalue().splitlines() if ln.startswith("::error::")]
@@ -7328,9 +7899,15 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         self.addCleanup(timer.cancel)
         results = []
         _drain_with_admission(
-            list(self.PRIMARIES), {p: 1024 for p in self.PRIMARIES}, 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker,
-            scratch_peaks={p: 100 for p in self.PRIMARIES}, scratch_budget=read_budget,
+            list(self.PRIMARIES),
+            {p: 1024 for p in self.PRIMARIES},
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            scratch_peaks={p: 100 for p in self.PRIMARIES},
+            scratch_budget=read_budget,
         )
         spans = sorted(r["span"] for r in results)
         self.assertEqual(len(spans), 3)
@@ -7354,6 +7931,7 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         seen: list[tuple[list[str], int]] = []
         results = []
         with tempfile.TemporaryDirectory() as tmp:
+            events = Path(tmp) / "events"
             gate = generate_zarr.ScratchGate(tmp, headroom=headroom, usage=usage)
 
             def spy(in_flight):
@@ -7362,16 +7940,22 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
                 return budget
 
             _drain_with_admission(
-                primaries, {p: 1024 for p in primaries}, 3, 10**12, {"tmp": tmp},
-                lambda r, i: results.append(r), worker=_scratch_worker,
-                scratch_peaks={p: 100 for p in primaries}, scratch_budget=spy,
+                primaries,
+                {p: 1024 for p in primaries},
+                3,
+                10**12,
+                {"tmp": tmp, "events": events, "release_after": 3},
+                lambda r, i: results.append(r),
+                worker=_latched_worker,
+                scratch_peaks={p: 100 for p in primaries},
+                scratch_budget=spy,
             )
+            lines = events.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(results), 3)
-        # Three recordings of 100 against a stated 250: the third waited ...
-        starts = sorted(r["span"][0] for r in results)
-        first_end = min(r["span"][1] for r in results)
-        # ... and was admitted before either of the first two had finished, because
-        # their files were by then held scratch, not free space.
+        starts = [i for i, line in enumerate(lines) if line.startswith("start ")]
+        first_end = next(i for i, line in enumerate(lines) if line.startswith("end "))
+        # The scratch held by the first two let the third start before either ended.
+        self.assertEqual(len(starts), 3)
         self.assertLess(starts[2], first_end)
         two_in_flight = [(live, b) for live, b in seen if len(live) == 2]
         self.assertTrue(two_in_flight, "the gate was never asked with two recordings running")
@@ -7388,9 +7972,14 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         results = []
         with contextlib.redirect_stdout(io.StringIO()) as out:
             _drain_with_admission(
-                list(self.PRIMARIES), {p: 1024 for p in self.PRIMARIES}, 3, 10**12,
-                {"tmp": "/no/such/scratch/root"}, lambda r, i: results.append(r),
-                worker=_timed_worker, scratch_peaks={p: 1 for p in self.PRIMARIES},
+                list(self.PRIMARIES),
+                {p: 1024 for p in self.PRIMARIES},
+                3,
+                10**12,
+                {"tmp": "/no/such/scratch/root"},
+                lambda r, i: results.append(r),
+                worker=_timed_worker,
+                scratch_peaks={p: 1 for p in self.PRIMARIES},
                 deferred=deferred,
             )
         self.assertEqual(results, [])
@@ -7403,7 +7992,6 @@ class TestDrainAdmitsAgainstScratch(unittest.TestCase):
         self.assertEqual(results, [])
 
 
-
 class TestSerialDrainAdmitsAgainstScratch(unittest.TestCase):
     """The ``--jobs 1`` drain: same rule, in this process."""
 
@@ -7411,7 +7999,9 @@ class TestSerialDrainAdmitsAgainstScratch(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -7425,9 +8015,13 @@ class TestSerialDrainAdmitsAgainstScratch(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()) as out:
             generate_zarr.drain_serially(
-                list(order or peaks), peaks,
+                list(order or peaks),
+                peaks,
                 budget if callable(budget) else (lambda _in_flight: budget),
-                None, deferred, run_one, lambda r, i: results.append((i, r["primary"])),
+                None,
+                deferred,
+                run_one,
+                lambda r, i: results.append((i, r["primary"])),
             )
         return ran, results, deferred, out.getvalue()
 
@@ -7484,7 +8078,9 @@ class TestHeldMemoryFailureIsReportedWhenTheRetryCannotFit(unittest.TestCase):
 
     def setUp(self):
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -7502,9 +8098,15 @@ class TestHeldMemoryFailureIsReportedWhenTheRetryCannotFit(unittest.TestCase):
 
         with contextlib.redirect_stdout(io.StringIO()):
             _drain_with_admission(
-                [small, big], peaks, 2, 10**12, {"mem_budget": 100 * self.MIB},
-                lambda r, i: results.append(r), worker=_budget_worker,
-                memory_retry=memory_retry, scratch_peaks={small: 1, big: 1},
+                [small, big],
+                peaks,
+                2,
+                10**12,
+                {"mem_budget": 100 * self.MIB},
+                lambda r, i: results.append(r),
+                worker=_budget_worker,
+                memory_retry=memory_retry,
+                scratch_peaks={small: 1, big: 1},
                 scratch_budget=lambda _in_flight: retry_budget if phase["retry"] else 10**9,
                 deferred=deferred,
             )
@@ -7521,6 +8123,7 @@ class TestHeldMemoryFailureIsReportedWhenTheRetryCannotFit(unittest.TestCase):
         self.assertFalse(results[big]["ok"])
         self.assertEqual(results[big]["code"], "recording_memory_exceeded")
         self.assertNotIn(big, deferred, "it was attempted, so it is not a deferral")
+
 
 class TestSerialMemoryRetry(unittest.TestCase):
     """#1483: a recording that exceeds its memory reserve is retried ONCE, alone,
@@ -7551,12 +8154,20 @@ class TestSerialMemoryRetry(unittest.TestCase):
             indices.append(i)
 
         _drain_with_admission(
-            list(primaries), peaks, cpu_cap, 10**12, {"mem_budget": self.RESERVE},
-            record, worker=_budget_worker,
+            list(primaries),
+            peaks,
+            cpu_cap,
+            10**12,
+            {"mem_budget": self.RESERVE},
+            record,
+            worker=_budget_worker,
             memory_retry=memory_retry if with_retry else None,
         )
-        self.assertEqual(indices, list(range(1, len(primaries) + 1)),
-                         "every recording is reported exactly once, in order")
+        self.assertEqual(
+            indices,
+            list(range(1, len(primaries) + 1)),
+            "every recording is reported exactly once, in order",
+        )
         self.assertEqual(sorted(r["primary"] for r in results), sorted(primaries))
         return {r["primary"]: r for r in results}, asked
 
@@ -7870,7 +8481,9 @@ class TestUsableRamFromSyntheticMeminfo(unittest.TestCase):
         os.environ["ZARR_MEM_HEADROOM_FRAC"] = "0.8"
         try:
             self.assertAlmostEqual(
-                usable_ram_bytes(path) / 1024**3, 16.0, places=1  # 0.8 * 20
+                usable_ram_bytes(path) / 1024**3,
+                16.0,
+                places=1,  # 0.8 * 20
             )
         finally:
             os.environ.pop("ZARR_MEM_HEADROOM_FRAC", None)
@@ -7938,9 +8551,7 @@ class TestNoteMeasurement(unittest.TestCase):
 
     def test_a_recording_with_no_projection_is_ignored(self):
         measured = {}
-        self.assertIsNone(
-            note_measurement({"primary": "ghost.set", "peak_rss": 10}, {}, measured)
-        )
+        self.assertIsNone(note_measurement({"primary": "ghost.set", "peak_rss": 10}, {}, measured))
         self.assertEqual(measured, {})
 
     def test_a_backstop_trip_still_contributes_a_measurement(self):
@@ -7972,8 +8583,8 @@ class TestFactorAffectsAdmission(unittest.TestCase):
                 n += 1
             return n
 
-        heavy = admitted("sub-01_task-x_eeg.vhdr")   # factor 12
-        light = admitted("sub-01_task-x_eeg.set")    # factor 6 (default)
+        heavy = admitted("sub-01_task-x_eeg.vhdr")  # factor 12
+        light = admitted("sub-01_task-x_eeg.set")  # factor 6 (default)
         self.assertLess(heavy, light, "the heavier format must self-limit concurrency")
         self.assertGreater(light, 0)
 
@@ -8002,9 +8613,7 @@ class TestStreamingAdmissionThroughput(unittest.TestCase):
         size = int(1.3 * 1000**3)  # a real on004917 recording
         name = "sub-02/eeg/sub-02_task-pdm_eeg.vhdr"
         self.assertTrue(should_stream(name, size))
-        reserve = admission_reserve_bytes(
-            projected_peak_bytes(name, size), ceiling, streamed=True
-        )
+        reserve = admission_reserve_bytes(projected_peak_bytes(name, size), ceiling, streamed=True)
         self.assertGreater(
             ceiling // reserve, 1, "streaming the default must not serialize the queue"
         )
@@ -8059,7 +8668,7 @@ class TestThresholdIndependence(unittest.TestCase):
 
     def test_bti_tracks_stream_min_not_the_kit_constant(self):
         bti = "sub-01/meg/sub-01_task-x_meg"  # extension-less: the BTi branch
-        self.assertTrue(generate_zarr.should_stream(bti, 200))     # > STREAM_MIN
+        self.assertTrue(generate_zarr.should_stream(bti, 200))  # > STREAM_MIN
         self.assertFalse(generate_zarr.should_stream(bti, 50))
 
     def test_brainvision_tracks_stream_min_not_the_kit_constant(self):
@@ -8069,7 +8678,7 @@ class TestThresholdIndependence(unittest.TestCase):
 
     def test_kit_tracks_its_own_constant(self):
         con = "sub-01/meg/sub-01_task-x_meg.con"
-        self.assertFalse(generate_zarr.should_stream(con, 200))    # < STREAM_KIT_MIN
+        self.assertFalse(generate_zarr.should_stream(con, 200))  # < STREAM_KIT_MIN
         self.assertTrue(generate_zarr.should_stream(con, 20_000))
 
     def test_edf_tracks_its_own_constant(self):
@@ -8080,13 +8689,13 @@ class TestThresholdIndependence(unittest.TestCase):
         edf = "sub-01/eeg/sub-01_task-x_eeg.edf"
         if not generate_zarr._EDF_STREAMABLE:
             self.skipTest("installed biosigio does not stream EDF")
-        self.assertFalse(generate_zarr.should_stream(edf, 200))        # > STREAM_MIN
-        self.assertFalse(generate_zarr.should_stream(edf, 20_000))     # > STREAM_KIT_MIN
-        self.assertTrue(generate_zarr.should_stream(edf, 2_000_000))   # > STREAM_EDF_MIN
+        self.assertFalse(generate_zarr.should_stream(edf, 200))  # > STREAM_MIN
+        self.assertFalse(generate_zarr.should_stream(edf, 20_000))  # > STREAM_KIT_MIN
+        self.assertTrue(generate_zarr.should_stream(edf, 2_000_000))  # > STREAM_EDF_MIN
 
     def test_exact_boundary_is_strictly_greater_than(self):
         vhdr = "sub-01/eeg/sub-01_task-x_eeg.vhdr"
-        self.assertFalse(generate_zarr.should_stream(vhdr, 100))   # equal, not >
+        self.assertFalse(generate_zarr.should_stream(vhdr, 100))  # equal, not >
         self.assertTrue(generate_zarr.should_stream(vhdr, 101))
 
 
@@ -8098,9 +8707,30 @@ class TestOn004917BatchAdmission(unittest.TestCase):
         # against the ceiling Phase 3 measured there. Before the streamed-slack
         # fix this admitted exactly one at a time.
         sizes = [
-            2.246, 1.728, 1.681, 1.577, 1.452, 1.433, 1.407, 1.386, 1.369, 1.361,
-            1.350, 1.326, 1.322, 1.318, 1.308, 1.304, 1.295, 1.280, 1.275, 1.261,
-            1.254, 1.241, 1.237, 1.181,
+            2.246,
+            1.728,
+            1.681,
+            1.577,
+            1.452,
+            1.433,
+            1.407,
+            1.386,
+            1.369,
+            1.361,
+            1.350,
+            1.326,
+            1.322,
+            1.318,
+            1.308,
+            1.304,
+            1.295,
+            1.280,
+            1.275,
+            1.261,
+            1.254,
+            1.241,
+            1.237,
+            1.181,
         ]
         ceiling = 19 * 1024**3
         reserves = []
@@ -8109,9 +8739,7 @@ class TestOn004917BatchAdmission(unittest.TestCase):
             size = int(gb * 1000**3)
             self.assertTrue(should_stream(name, size), f"{gb} GB must stream now")
             reserves.append(
-                admission_reserve_bytes(
-                    projected_peak_bytes(name, size), ceiling, streamed=True
-                )
+                admission_reserve_bytes(projected_peak_bytes(name, size), ceiling, streamed=True)
             )
 
         # Walk the real admission rule over the batch.
@@ -8194,8 +8822,10 @@ class TestStreamingPeakIsChannelAware(unittest.TestCase):
             projected_peak_bytes(name, 100 * 1024**2, 66),
         )
 
-def build_real_edf(directory: str, stem: str, n_channels: int = 4,
-                   rate: int = 200, seconds: int = 60) -> str:
+
+def build_real_edf(
+    directory: str, stem: str, n_channels: int = 4, rate: int = 200, seconds: int = 60
+) -> str:
     """Write a REAL, spec-compliant EDF+ with pyedflib and return its path.
 
     Not a fixture file in the repo, and not a stub: `test/fixtures/bids-minimal`'s
@@ -8212,20 +8842,22 @@ def build_real_edf(directory: str, stem: str, n_channels: int = 4,
 
     path = os.path.join(directory, f"{stem}.edf")
     writer = pyedflib.EdfWriter(path, n_channels, file_type=pyedflib.FILETYPE_EDFPLUS)
-    writer.setSignalHeaders([
-        {
-            "label": f"E{i + 1}",
-            "dimension": "uV",
-            "sample_frequency": rate,
-            "physical_max": 500.0,
-            "physical_min": -500.0,
-            "digital_max": 32767,
-            "digital_min": -32768,
-            "transducer": "",
-            "prefilter": "",
-        }
-        for i in range(n_channels)
-    ])
+    writer.setSignalHeaders(
+        [
+            {
+                "label": f"E{i + 1}",
+                "dimension": "uV",
+                "sample_frequency": rate,
+                "physical_max": 500.0,
+                "physical_min": -500.0,
+                "digital_max": 32767,
+                "digital_min": -32768,
+                "transducer": "",
+                "prefilter": "",
+            }
+            for i in range(n_channels)
+        ]
+    )
     rng = np.random.default_rng(0)
     writer.writeSamples([rng.normal(0, 20, rate * seconds) for _ in range(n_channels)])
     writer.close()
@@ -8234,8 +8866,11 @@ def build_real_edf(directory: str, stem: str, n_channels: int = 4,
 
 # A small Neuromag-shaped channel set: MEG sensors, one EEG, one trigger line.
 FIF_CHANNELS = (
-    ("MEG0111", "mag"), ("MEG0112", "grad"), ("MEG0113", "grad"),
-    ("EEG001", "eeg"), ("STI101", "stim"),
+    ("MEG0111", "mag"),
+    ("MEG0112", "grad"),
+    ("MEG0113", "grad"),
+    ("EEG001", "eeg"),
+    ("STI101", "stim"),
 )
 
 
@@ -8282,9 +8917,7 @@ _REAL_DATA_DEFAULT_CACHE = os.path.join(
 )
 # data.nemar.org resets the connection for urllib's default `Python-urllib/x.y`
 # User-Agent (a generic anti-bot header check -- any other string clears it).
-_REAL_DATA_USER_AGENT = (
-    "nemar-cli-zarr-tests/1.0 (+https://github.com/nemarOrg/nemar-cli)"
-)
+_REAL_DATA_USER_AGENT = "nemar-cli-zarr-tests/1.0 (+https://github.com/nemarOrg/nemar-cli)"
 
 
 def fetch_real_file(url: str, *, min_bytes: int = 1) -> str:
@@ -8296,9 +8929,7 @@ def fetch_real_file(url: str, *, min_bytes: int = 1) -> str:
     would silently change what was verified.
     """
     if os.environ.get(REAL_DATA_SKIP_ENV):
-        raise unittest.SkipTest(
-            f"real-data test skipped: {REAL_DATA_SKIP_ENV} is set"
-        )
+        raise unittest.SkipTest(f"real-data test skipped: {REAL_DATA_SKIP_ENV} is set")
     cache = os.environ.get(REAL_DATA_CACHE_ENV) or _REAL_DATA_DEFAULT_CACHE
     os.makedirs(cache, exist_ok=True)
     dest = os.path.join(cache, url.rsplit("/", 1)[-1])
@@ -8309,16 +8940,14 @@ def fetch_real_file(url: str, *, min_bytes: int = 1) -> str:
 
     part = dest + ".part"
     try:
-        request = urllib.request.Request(
-            url, headers={"User-Agent": _REAL_DATA_USER_AGENT}
-        )
+        request = urllib.request.Request(url, headers={"User-Agent": _REAL_DATA_USER_AGENT})
         with urllib.request.urlopen(request, timeout=30) as resp, open(part, "wb") as fh:
             shutil.copyfileobj(resp, fh, 4 * 1024 * 1024)
         os.replace(part, dest)
     except Exception as exc:  # noqa: BLE001 - offline is a skip, never a failure
         with contextlib.suppress(OSError):
             os.unlink(part)
-        raise unittest.SkipTest(f"real-data test skipped: could not fetch {url} ({exc})")
+        raise unittest.SkipTest(f"real-data test skipped: could not fetch {url} ({exc})") from exc
     if os.path.getsize(dest) < min_bytes:
         os.unlink(dest)
         raise unittest.SkipTest(f"real-data test skipped: {url} looked truncated")
@@ -8371,8 +9000,10 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
         with open(cls.events, encoding="utf-8") as fh:
             cls.parsed = parse_events_tsv(fh.read())
         cls.rows = event_rows_for_store(
-            "sub-1/ses-0/eeg/x_eeg.zarr", f"{cls.STEM}_eeg.bdf",
-            cls.meta["groups"], cls.parsed,
+            "sub-1/ses-0/eeg/x_eeg.zarr",
+            f"{cls.STEM}_eeg.bdf",
+            cls.meta["groups"],
+            cls.parsed,
         )
 
     @classmethod
@@ -8408,9 +9039,7 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
         expected = round(n_native * self.SERVING_RATE / self.NATIVE_RATE)
         self.assertEqual(self.group["n_samples"], expected)
         # ...so sample n is at t = n / rate, which is what the formula assumes.
-        self.assertAlmostEqual(
-            self.group["duration_s"], n_native / self.NATIVE_RATE, places=3
-        )
+        self.assertAlmostEqual(self.group["duration_s"], n_native / self.NATIVE_RATE, places=3)
 
     def test_the_served_signal_carries_no_filter_delay(self):
         """If `resample_poly` left its FIR group delay in, every sample index
@@ -8447,12 +9076,14 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
         }
         best = max(scores, key=scores.get)
         self.assertGreater(
-            scores[0], 0.9,
+            scores[0],
+            0.9,
             "the served channel does not track the native one at all -- the "
             f"channel mapping is wrong, not the delay (r={scores[0]:.3f})",
         )
         self.assertEqual(
-            best, 0,
+            best,
+            0,
             f"served level 0 lags the native grid by {best} sample(s); "
             "sample_index would be off by the same amount",
         )
@@ -8476,7 +9107,7 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
         grid = np.arange(self.group["n_samples"], dtype=np.float64) / rate
         self.assertGreater(len(self.rows["onset_s"]), 50, "fixture lost its events")
         ties = 0
-        for onset, published in zip(self.rows["onset_s"], self.rows["sample_index"]):
+        for onset, published in zip(self.rows["onset_s"], self.rows["sample_index"], strict=True):
             nearest = int(np.argmin(np.abs(grid - onset)))
             delta = abs(published - nearest)
             self.assertLessEqual(
@@ -8487,7 +9118,9 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
             ties += 1
             # The only licensed disagreement: equidistant from both samples.
             self.assertAlmostEqual(
-                abs(grid[published] - onset), abs(grid[nearest] - onset), places=9,
+                abs(grid[published] - onset),
+                abs(grid[nearest] - onset),
+                places=9,
                 msg=f"onset {onset} is off by a sample and is NOT a tie",
             )
         # The fixture has to contain some, or the tie branch above is untested
@@ -8502,10 +9135,11 @@ class TestSampleIndexAgainstARealRateChange(unittest.TestCase):
         divided by 4 lands on x.5 for exactly those events)."""
         self.assertIn("sample", self.rows, "fixture lost its `sample` column")
         ratio = self.SERVING_RATE / self.NATIVE_RATE
-        for native, published in zip(self.rows["sample"], self.rows["sample_index"]):
+        for native, published in zip(self.rows["sample"], self.rows["sample_index"], strict=True):
             scaled = int(native) * ratio
             self.assertLessEqual(
-                abs(published - round(scaled)), 1,
+                abs(published - round(scaled)),
+                1,
                 f"curated sample {native} -> {scaled}, published {published}",
             )
             if published != round(scaled):
@@ -8546,8 +9180,7 @@ class TestSampleIndexOnANonIntegerRateRatio(unittest.TestCase):
         cls.events = os.path.join(d, "sub-01_task-x_events.tsv")
         with open(cls.events, "w") as fh:
             fh.writelines(
-                ["onset\tduration\ttrial_type\n"]
-                + [f"{onset}\t0.1\tgo\n" for onset in cls.ONSETS]
+                ["onset\tduration\ttrial_type\n"] + [f"{onset}\t0.1\tgo\n" for onset in cls.ONSETS]
             )
         cls.store = os.path.join(d, "out.zarr")
         convert_recording(cls.recording, cls.events, cls.store)
@@ -8555,8 +9188,10 @@ class TestSampleIndexOnANonIntegerRateRatio(unittest.TestCase):
         cls.group = cls.meta["groups"][0]
         with open(cls.events) as fh:
             cls.rows = event_rows_for_store(
-                "sub-01/eeg/x_eeg.zarr", "sub-01/eeg/sub-01_task-x_eeg.edf",
-                cls.meta["groups"], parse_events_tsv(fh.read()),
+                "sub-01/eeg/x_eeg.zarr",
+                "sub-01/eeg/sub-01_task-x_eeg.edf",
+                cls.meta["groups"],
+                parse_events_tsv(fh.read()),
             )
 
     @classmethod
@@ -8570,18 +9205,17 @@ class TestSampleIndexOnANonIntegerRateRatio(unittest.TestCase):
 
     def test_level_zero_length_follows_the_rate_ratio(self):
         n_native = self.RATE * self.SECONDS
-        self.assertEqual(
-            self.group["n_samples"], round(n_native * self.SERVING_RATE / self.RATE)
-        )
+        self.assertEqual(self.group["n_samples"], round(n_native * self.SERVING_RATE / self.RATE))
 
     def test_every_onset_lands_on_the_grid_within_one_sample(self):
         import numpy as np
 
         grid = np.arange(self.group["n_samples"], dtype=np.float64) / self.group["rate"]
-        for onset, published in zip(self.rows["onset_s"], self.rows["sample_index"]):
+        for onset, published in zip(self.rows["onset_s"], self.rows["sample_index"], strict=True):
             nearest = int(np.argmin(np.abs(grid - onset)))
             self.assertLessEqual(
-                abs(published - nearest), 1,
+                abs(published - nearest),
+                1,
                 f"onset {onset} published as {published}, grid says {nearest}",
             )
 
@@ -8660,8 +9294,7 @@ class TestFailureDetail(unittest.TestCase):
 
     def test_accepts_a_bare_string_for_a_synthesized_failure(self):
         # A worker killed while running alone has no exception to report.
-        self.assertEqual(failure_detail("killed its worker process"),
-                         "killed its worker process")
+        self.assertEqual(failure_detail("killed its worker process"), "killed its worker process")
 
     def test_length_capped(self):
         self.assertLessEqual(len(failure_detail(ValueError("x" * 5000))), 300)
@@ -8797,9 +9430,7 @@ class TestDetailRedaction(unittest.TestCase):
 
     def test_redaction_survives_the_length_cap(self):
         # Cap applied AFTER redaction, so truncation can never expose a tail.
-        detail = failure_detail(
-            RuntimeError("x" * 250 + " Bearer supersecrettokenvalue0123456789")
-        )
+        detail = failure_detail(RuntimeError("x" * 250 + " Bearer supersecrettokenvalue0123456789"))
         self.assertNotIn("supersecrettokenvalue", detail)
         self.assertLessEqual(len(detail), 300)
 
@@ -8812,15 +9443,8 @@ class TestEventsSummary(unittest.TestCase):
     epoching strategy, without reading a signal byte (#1059)."""
 
     def test_counts_rows_and_trial_types(self):
-        text = (
-            "onset\tduration\ttrial_type\n"
-            "0.0\t0.5\tgo\n"
-            "1.0\t0.5\tstop\n"
-            "2.0\t0.5\tgo\n"
-        )
-        self.assertEqual(
-            events_summary(text), {"n_events": 3, "trial_types": {"go": 2, "stop": 1}}
-        )
+        text = "onset\tduration\ttrial_type\n0.0\t0.5\tgo\n1.0\t0.5\tstop\n2.0\t0.5\tgo\n"
+        self.assertEqual(events_summary(text), {"n_events": 3, "trial_types": {"go": 2, "stop": 1}})
 
     def test_no_events_file_omits_both_keys(self):
         # Absent keys mean "no events.tsv", which is not the same claim as
@@ -8877,21 +9501,15 @@ class TestEventsSummary(unittest.TestCase):
     def test_a_value_that_fits_is_its_own_key(self):
         exact = "x" * 128
         # The value is measured after stripping, so trailing spaces do not push it over.
-        text = (
-            f"onset\ttrial_type\n0.0\tgo\n1.0\t{exact}\n2.0\tgo\n3.0\t{exact}   \n"
-        )
+        text = f"onset\ttrial_type\n0.0\tgo\n1.0\t{exact}\n2.0\tgo\n3.0\t{exact}   \n"
         self.assertEqual(events_summary(text)["trial_types"], {"go": 2, exact: 2})
 
     def test_a_value_one_over_the_limit_gets_a_28_character_key(self):
         value = "x" * 129
-        text = "onset\ttrial_type\n" + "".join(
-            f"{i}.0\t{value}\n" for i in range(4)
-        ) + "9.0\tgo\n"
+        text = "onset\ttrial_type\n" + "".join(f"{i}.0\t{value}\n" for i in range(4)) + "9.0\tgo\n"
         summary = events_summary(text)
         # printf 'x%.0s' $(seq 1 129) | shasum -a 256   -> 0ec9eb33e74510...
-        self.assertEqual(
-            summary["trial_types"], {"go": 1, "xxxxxxxxxxxxx~0ec9eb33e74510": 4}
-        )
+        self.assertEqual(summary["trial_types"], {"go": 1, "xxxxxxxxxxxxx~0ec9eb33e74510": 4})
         self.assertEqual(summary["n_events"], 5)
         self.assertEqual(len("xxxxxxxxxxxxx~0ec9eb33e74510"), TRIAL_TYPE_DIGEST_KEY_LEN)
 
@@ -8951,23 +9569,17 @@ class TestEventsSummary(unittest.TestCase):
     def test_a_whole_record_value_gets_a_28_character_key_and_keeps_its_count(self):
         value = self._record_value(93.72)
         self.assertEqual(len(value), 281)
-        text = "onset\ttrial_type\n" + "".join(
-            f"{i}.0\t{value}\n" for i in range(4)
-        ) + "9.0\tgo\n"
+        text = "onset\ttrial_type\n" + "".join(f"{i}.0\t{value}\n" for i in range(4)) + "9.0\tgo\n"
         summary = events_summary(text)
         # sha256 of exactly these 281 bytes, from a file, with shasum -a 256
         # -> 97ecccec881a7c... (the value has an uppercase letter, so a digest of
         # the lowercased value would differ).
-        self.assertEqual(
-            summary["trial_types"], {"go": 1, "{'story': 'ea~97ecccec881a7c": 4}
-        )
+        self.assertEqual(summary["trial_types"], {"go": 1, "{'story': 'ea~97ecccec881a7c": 4})
         self.assertEqual(summary["n_events"], 5)
 
     def test_blank_and_na_values_are_not_counted_and_an_empty_key_is_kept_if_given(self):
         text = "onset\ttrial_type\n0.0\t\n1.0\tn/a\n2.0\tgo\n"
-        self.assertEqual(
-            events_summary(text), {"n_events": 3, "trial_types": {"go": 1}}
-        )
+        self.assertEqual(events_summary(text), {"n_events": 3, "trial_types": {"go": 1}})
         # A direct call is not an events.tsv: an empty key is left as it is.
         self.assertEqual(shorten_trial_types({"": 2}), {"": 2})
 
@@ -8981,9 +9593,7 @@ class TestEventsSummary(unittest.TestCase):
         summary = events_summary(text)
         keys = list(summary["trial_types"])
         self.assertEqual(len(keys), len(values))
-        self.assertTrue(
-            all(len(k) == TRIAL_TYPE_DIGEST_KEY_LEN for k in keys), set(map(len, keys))
-        )
+        self.assertTrue(all(len(k) == TRIAL_TYPE_DIGEST_KEY_LEN for k in keys), set(map(len, keys)))
         self.assertEqual(sum(summary["trial_types"].values()), len(values))
         self.assertEqual(summary["n_events"], len(values))
         # The published entry costs a fraction of what the raw keys did.
@@ -8992,10 +9602,7 @@ class TestEventsSummary(unittest.TestCase):
 
     def test_a_repeated_long_value_is_still_one_key(self):
         value = self._record_value(1.5)
-        text = (
-            "onset\ttrial_type\n"
-            f"0.0\t{value}\n1.0\t{self._record_value(2.5)}\n2.0\t{value}\n"
-        )
+        text = f"onset\ttrial_type\n0.0\t{value}\n1.0\t{self._record_value(2.5)}\n2.0\t{value}\n"
         counts = sorted(events_summary(text)["trial_types"].values())
         self.assertEqual(counts, [1, 2])
 
@@ -9072,9 +9679,7 @@ class TestEventsSummary(unittest.TestCase):
         k2 = "{'story': 'ea~52a0d9dbea719f"  # salt 2
         k3 = "{'story': 'ea~5e0be657b304bc"  # salt 3
         # Keys that fit claim their own key first, so these three are already taken.
-        self.assertEqual(
-            shorten_trial_types({k0: 1, k1: 2, second: 4}), {k0: 1, k1: 2, k2: 4}
-        )
+        self.assertEqual(shorten_trial_types({k0: 1, k1: 2, second: 4}), {k0: 1, k1: 2, k2: 4})
         self.assertEqual(
             shorten_trial_types({k0: 1, k1: 2, k2: 3, second: 4}),
             {k0: 1, k1: 2, k2: 3, k3: 4},
@@ -9095,8 +9700,10 @@ class TestEventsSummary(unittest.TestCase):
         value = self._record_value(93.72)
         parsed = parse_events_tsv(f"onset\tduration\ttrial_type\n0.0\t0.5\t{value}\n")
         rows = event_rows_for_store(
-            "sub-01/eeg/a_eeg.zarr", "sub-01/eeg/sub-01_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}], parsed,
+            "sub-01/eeg/a_eeg.zarr",
+            "sub-01/eeg/sub-01_task-x_eeg.edf",
+            [{"name": "eeg_250hz", "rate": 250.0}],
+            parsed,
         )
         self.assertEqual((rows or {})["trial_type"], [value])
         self.assertEqual(
@@ -9109,14 +9716,13 @@ class TestEventsSummary(unittest.TestCase):
         cell, so leading or trailing spaces in the TSV change neither."""
         pinned = self._record_value(93.72)  # key {'story': 'ea~97ecccec881a7c
         other = self._record_value(2.5)
-        text = (
-            "onset\ttrial_type\n"
-            f"0.0\t   {pinned}\n1.0\t{pinned}   \n2.0\t  {other}\n3.0\t go \n"
-        )
+        text = f"onset\ttrial_type\n0.0\t   {pinned}\n1.0\t{pinned}   \n2.0\t  {other}\n3.0\t go \n"
         parsed = parse_events_tsv(text)
         rows = event_rows_for_store(
-            "sub-01/eeg/a_eeg.zarr", "sub-01/eeg/sub-01_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}], parsed,
+            "sub-01/eeg/a_eeg.zarr",
+            "sub-01/eeg/sub-01_task-x_eeg.edf",
+            [{"name": "eeg_250hz", "rate": 250.0}],
+            parsed,
         )
         cells = (rows or {})["trial_type"]
         summary = events_summary_of(parsed)["trial_types"]
@@ -9134,8 +9740,10 @@ class TestEventsSummary(unittest.TestCase):
         parsed = parse_events_tsv(text)
         summary = events_summary_of(parsed)
         rows = event_rows_for_store(
-            "sub-01/eeg/a_eeg.zarr", "sub-01/eeg/sub-01_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}], parsed,
+            "sub-01/eeg/a_eeg.zarr",
+            "sub-01/eeg/sub-01_task-x_eeg.edf",
+            [{"name": "eeg_250hz", "rate": 250.0}],
+            parsed,
         )
         self.assertEqual(summary, events_summary(text))
         # One group, so one row per event: the counts are the same number
@@ -9154,8 +9762,10 @@ class TestEventsParse(unittest.TestCase):
         parsed = parse_events_tsv("﻿onset\tduration\n1.5\t0.5\n")
         self.assertEqual(parsed["columns"], ["onset", "duration"])
         rows = event_rows_for_store(
-            "a.zarr", "sub-01/eeg/sub-01_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}], parsed,
+            "a.zarr",
+            "sub-01/eeg/sub-01_task-x_eeg.edf",
+            [{"name": "eeg_250hz", "rate": 250.0}],
+            parsed,
         )
         self.assertEqual(rows["onset_s"], [1.5])
         self.assertEqual(rows["sample_index"], [375])
@@ -9163,8 +9773,9 @@ class TestEventsParse(unittest.TestCase):
     def test_no_file_and_an_empty_file_are_different(self):
         self.assertIsNone(parse_events_tsv(None))
         self.assertEqual(parse_events_tsv(""), {"columns": [], "rows": []})
-        self.assertEqual(events_summary_of(parse_events_tsv("")),
-                         {"n_events": 0, "trial_types": {}})
+        self.assertEqual(
+            events_summary_of(parse_events_tsv("")), {"n_events": 0, "trial_types": {}}
+        )
 
     def test_blank_lines_are_not_events(self):
         parsed = parse_events_tsv("onset\n0.0\n\n1.0\n\n")
@@ -9198,7 +9809,8 @@ class TestSampleIndexFormula(unittest.TestCase):
         for onset in (0.0, 0.001, 1.0 / 512, 7.13, 33.3333, 59.9):
             nearest = min(range(len(grid)), key=lambda i: abs(grid[i] - onset))
             self.assertLessEqual(
-                abs(sample_index_for(onset, rate) - nearest), 1,
+                abs(sample_index_for(onset, rate) - nearest),
+                1,
                 f"onset {onset} is more than a sample off the level-0 grid",
             )
 
@@ -9208,8 +9820,14 @@ class TestSampleIndexFormula(unittest.TestCase):
         self.assertEqual(sample_index_for(10_000.0, 250.0), 2_500_000)
 
     def test_unknowables_are_null_not_zero(self):
-        for onset, rate in ((None, 250.0), (1.0, None), (1.0, 0), (1.0, -250.0),
-                            (float("nan"), 250.0), (float("inf"), 250.0)):
+        for onset, rate in (
+            (None, 250.0),
+            (1.0, None),
+            (1.0, 0),
+            (1.0, -250.0),
+            (float("nan"), 250.0),
+            (float("inf"), 250.0),
+        ):
             self.assertIsNone(sample_index_for(onset, rate), (onset, rate))
 
 
@@ -9228,7 +9846,8 @@ class TestEventRowBuilder(unittest.TestCase):
 
     def rows(self, text=UNSET, groups=None, path=None):
         return event_rows_for_store(
-            self.ZARR, path or self.PATH,
+            self.ZARR,
+            path or self.PATH,
             [{"name": "eeg_250hz", "rate": 250.0}] if groups is None else groups,
             parse_events_tsv(self.TEXT if text is self.UNSET else text),
         )
@@ -9297,10 +9916,12 @@ class TestEventRowBuilder(unittest.TestCase):
         tells the rows apart. No dataset in the catalog has a multi-group store
         today, so this fixture is the only thing standing between the rule and a
         silently single-rate file."""
-        rows = self.rows(groups=[
-            {"name": "eeg_250hz", "rate": 250.0},
-            {"name": "misc_50hz", "rate": 50.0},
-        ])
+        rows = self.rows(
+            groups=[
+                {"name": "eeg_250hz", "rate": 250.0},
+                {"name": "misc_50hz", "rate": 50.0},
+            ]
+        )
         self.assertEqual(len(rows["onset_s"]), 4)
         self.assertEqual(rows["group_name"], ["eeg_250hz", "misc_50hz"] * 2)
         self.assertEqual(rows["onset_s"], [0.0, 0.0, 1.0, 1.0])
@@ -9320,18 +9941,16 @@ class TestEventRowBuilder(unittest.TestCase):
         self.assertEqual(rows["trial_type"], ["stop", "go"])
 
     def test_nothing_to_publish_returns_none(self):
-        self.assertIsNone(self.rows(text=None))          # no events.tsv
-        self.assertIsNone(self.rows(text="onset\n"))     # header only
-        self.assertIsNone(self.rows(groups=[]))          # store with no groups
+        self.assertIsNone(self.rows(text=None))  # no events.tsv
+        self.assertIsNone(self.rows(text="onset\n"))  # header only
+        self.assertIsNone(self.rows(groups=[]))  # store with no groups
 
     def test_duplicate_onsets_keep_both_rows_in_file_order(self):
         """Two events at the same instant are two events -- a simultaneous
         stimulus and response, or two annotation streams merged into one file.
         The sort is stable, so their file order survives; de-duplicating or
         reordering them would silently drop or re-pair a client's trials."""
-        rows = self.rows(
-            text="onset\tduration\ttrial_type\n1.5\t0.1\tfirst\n1.5\t0.2\tsecond\n"
-        )
+        rows = self.rows(text="onset\tduration\ttrial_type\n1.5\t0.1\tfirst\n1.5\t0.2\tsecond\n")
         self.assertEqual(rows["onset_s"], [1.5, 1.5])
         self.assertEqual(rows["trial_type"], ["first", "second"])
         self.assertEqual(rows["duration_s"], [0.1, 0.2])
@@ -9407,8 +10026,10 @@ class TestEventsParquetFile(unittest.TestCase):
             for i in range(n_events):
                 text += f"{i * 2.0}\t0.5\tgo" + (f"\t{i}" if extra else "") + "\n"
             rows = event_rows_for_store(
-                rel, f"sub-{s:03d}/eeg/sub-{s:03d}_task-x_eeg.edf",
-                [{"name": "eeg_250hz", "rate": rate}], parse_events_tsv(text),
+                rel,
+                f"sub-{s:03d}/eeg/sub-{s:03d}_task-x_eeg.edf",
+                [{"name": "eeg_250hz", "rate": rate}],
+                parse_events_tsv(text),
             )
             staging.add(rel, rows)
             rels.append(rel)
@@ -9489,7 +10110,7 @@ class TestEventsParquetFile(unittest.TestCase):
         table = pq.read_table(out).to_pydict()
         self.assertEqual(total, 4)
         self.assertIn("stim_file", table)
-        by_store = dict(zip(table["store_path"], table["stim_file"]))
+        by_store = dict(zip(table["store_path"], table["stim_file"], strict=True))
         self.assertIsNone(by_store[rel_b])
         self.assertIsNotNone(by_store[rels_a[0]])
 
@@ -9505,17 +10126,21 @@ class TestEventsParquetFile(unittest.TestCase):
         # Second run: only the middle store reconverted, with different events.
         second = EventsStaging()
         changed = rels[1]
-        second.add(changed, event_rows_for_store(
-            changed, "sub-001/eeg/sub-001_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}],
-            parse_events_tsv("onset\ttrial_type\n9.0\tnew\n"),
-        ))
+        second.add(
+            changed,
+            event_rows_for_store(
+                changed,
+                "sub-001/eeg/sub-001_task-x_eeg.edf",
+                [{"name": "eeg_250hz", "rate": 250.0}],
+                parse_events_tsv("onset\ttrial_type\n9.0\tnew\n"),
+            ),
+        )
         out, total = self.write(second, rels, PriorEventRows(prior_path))
         self.assertEqual(total, 5)  # 2 carried + 1 fresh + 2 carried
         table = pq.read_table(out).to_pydict()
         rows_for = {}
         for rel, onset, trial in zip(
-            table["store_path"], table["onset_s"], table["trial_type"]
+            table["store_path"], table["onset_s"], table["trial_type"], strict=True
         ):
             rows_for.setdefault(rel, []).append((onset, trial))
         self.assertEqual(rows_for[rels[0]], [(0.0, "go"), (2.0, "go")])
@@ -9533,15 +10158,17 @@ class TestEventsParquetFile(unittest.TestCase):
 
         # Second run rebuilt BOTH stores; only one still has events.
         second = EventsStaging()
-        second.add(rels[0], event_rows_for_store(
-            rels[0], "sub-000/eeg/sub-000_task-x_eeg.edf",
-            [{"name": "eeg_250hz", "rate": 250.0}],
-            parse_events_tsv("onset\ttrial_type\n4.0\tkept\n"),
-        ))
-        out = os.path.join(tempfile.mkdtemp(), "events.parquet")
-        total = write_events_parquet(
-            out, rels, second, PriorEventRows(prior_path), set(rels)
+        second.add(
+            rels[0],
+            event_rows_for_store(
+                rels[0],
+                "sub-000/eeg/sub-000_task-x_eeg.edf",
+                [{"name": "eeg_250hz", "rate": 250.0}],
+                parse_events_tsv("onset\ttrial_type\n4.0\tkept\n"),
+            ),
         )
+        out = os.path.join(tempfile.mkdtemp(), "events.parquet")
+        total = write_events_parquet(out, rels, second, PriorEventRows(prior_path), set(rels))
         self.assertEqual(total, 1)
         table = pq.read_table(out).to_pydict()
         self.assertEqual(table["store_path"], [rels[0]])
@@ -9550,7 +10177,9 @@ class TestEventsParquetFile(unittest.TestCase):
         # which is what an unchanged (untouched) store needs.
         carried = write_events_parquet(
             os.path.join(tempfile.mkdtemp(), "events.parquet"),
-            rels, second, PriorEventRows(prior_path),
+            rels,
+            second,
+            PriorEventRows(prior_path),
         )
         self.assertEqual(carried, 3)
 
@@ -9765,12 +10394,18 @@ class TestFetchDatasetRow(unittest.TestCase):
         base = self.serve(json.dumps({"dataset_id": "on007763", "name": "N"}).encode())
         row, failed = fetch_dataset_row(base, "on007763")
         self.assertIs(failed, False)
-        self.assertIsNone(nemar_store_attrs(
-            dataset_id="on007763", source_commit="a" * 40, source_tree="raw",
-            derived=False, engine_version="3",
-            contract_url="https://zarr.nemar.org/on007763/zarr/x.zarr/",
-            row=row, provenance_fetch_failed=failed,
-        )["license"])
+        self.assertIsNone(
+            nemar_store_attrs(
+                dataset_id="on007763",
+                source_commit="a" * 40,
+                source_tree="raw",
+                derived=False,
+                engine_version="3",
+                contract_url="https://zarr.nemar.org/on007763/zarr/x.zarr/",
+                row=row,
+                provenance_fetch_failed=failed,
+            )["license"]
+        )
 
     def test_a_non_object_body_is_a_fetch_failure(self):
         # A 200 that is not an object is a broken catalog, not an absent field.
@@ -9781,18 +10416,25 @@ class TestFetchDatasetRow(unittest.TestCase):
 
     def test_the_flag_reaches_the_store_attrs(self):
         attrs = nemar_store_attrs(
-            dataset_id="on007763", source_commit="a" * 40, source_tree="raw",
-            derived=False, engine_version="3",
+            dataset_id="on007763",
+            source_commit="a" * 40,
+            source_tree="raw",
+            derived=False,
+            engine_version="3",
             contract_url="https://zarr.nemar.org/on007763/zarr/x.zarr/",
-            row=None, provenance_fetch_failed=True,
+            row=None,
+            provenance_fetch_failed=True,
         )
         self.assertIs(attrs["provenance_fetch_failed"], True)
         self.assertIsNone(attrs["doi"])
         # Always present, so a consumer never has to ask whether the key exists
         # to know whether a null is meaningful.
         clean = nemar_store_attrs(
-            dataset_id="on007763", source_commit="a" * 40, source_tree="raw",
-            derived=False, engine_version="3",
+            dataset_id="on007763",
+            source_commit="a" * 40,
+            source_tree="raw",
+            derived=False,
+            engine_version="3",
             contract_url="https://zarr.nemar.org/on007763/zarr/x.zarr/",
             row={"name": "N", "license": "CC0"},
         )
@@ -9866,11 +10508,13 @@ class TestIndexFormatV3(unittest.TestCase):
 
     def test_source_key_is_not_published_in_the_index(self):
         index = self.build(
-            converted=[{
-                "zarr": "sub-01/eeg/a_eeg.zarr",
-                "path": "sub-01/eeg/a_eeg.edf",
-                "source_key": "SHA256E-s100--abc.edf",
-            }],
+            converted=[
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "path": "sub-01/eeg/a_eeg.edf",
+                    "source_key": "SHA256E-s100--abc.edf",
+                }
+            ],
         )
         self.assertNotIn("source_key", index["stores"][0])
 
@@ -9879,11 +10523,13 @@ class TestIndexFormatV3(unittest.TestCase):
         # half-v1 document: `source_key` goes, `source_tree`/`derived` appear.
         prior = {
             "source_commit": "a" * 40,
-            "stores": [{
-                "zarr": "sub-02/eeg/b_eeg.zarr",
-                "path": "sub-02/eeg/b_eeg.edf",
-                "source_key": "SHA256E-s200--old.edf",
-            }],
+            "stores": [
+                {
+                    "zarr": "sub-02/eeg/b_eeg.zarr",
+                    "path": "sub-02/eeg/b_eeg.edf",
+                    "source_key": "SHA256E-s200--old.edf",
+                }
+            ],
         }
         index = self.build(prior=prior)
         carried = next(s for s in index["stores"] if s["zarr"] == "sub-02/eeg/b_eeg.zarr")
@@ -9895,26 +10541,38 @@ class TestIndexFormatV3(unittest.TestCase):
         manifest = merge_manifest(
             None,
             "on007763",
-            [{"zarr": "sub-01/eeg/a_eeg.zarr", "source_key": "SHA256E-s100--abc.edf",
-              "size_bytes": 100}],
+            [
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "source_key": "SHA256E-s100--abc.edf",
+                    "size_bytes": 100,
+                }
+            ],
             ["sub-01/eeg/a_eeg.zarr"],
             "2026-09-02T00:00:00Z",
         )
         self.assertEqual(manifest["format"], "nemar-zarr-manifest")
         self.assertEqual(manifest["format_version"], 1)
-        self.assertEqual(manifest["stores"], [{
-            "zarr": "sub-01/eeg/a_eeg.zarr",
-            "source_key": "SHA256E-s100--abc.edf",
-            "size_bytes": 100,
-        }])
+        self.assertEqual(
+            manifest["stores"],
+            [
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "source_key": "SHA256E-s100--abc.edf",
+                    "size_bytes": 100,
+                }
+            ],
+        )
 
     def test_manifest_tracks_the_index_store_set(self):
         # A store the index no longer publishes must not linger in the manifest,
         # or the two documents disagree about what exists.
-        prior = {"stores": [
-            {"zarr": "gone.zarr", "source_key": "k1", "size_bytes": 1},
-            {"zarr": "kept.zarr", "source_key": "k2", "size_bytes": 2},
-        ]}
+        prior = {
+            "stores": [
+                {"zarr": "gone.zarr", "source_key": "k1", "size_bytes": 1},
+                {"zarr": "kept.zarr", "source_key": "k2", "size_bytes": 2},
+            ]
+        }
         manifest = merge_manifest(prior, "on007763", [], ["kept.zarr"], "2026-09-02T00:00:00Z")
         self.assertEqual([s["zarr"] for s in manifest["stores"]], ["kept.zarr"])
 
@@ -9945,14 +10603,22 @@ class TestCoverageInvariant(unittest.TestCase):
     def test_full_run_balances(self):
         index = self.build(
             converted=[{"zarr": store_rel_for(self.A), "path": self.A}],
-            failures=[{"path": self.B, "zarr": store_rel_for(self.B),
-                       "code": "corrupt_or_truncated", "reason": "...", "detail": "..."}],
+            failures=[
+                {
+                    "path": self.B,
+                    "zarr": store_rel_for(self.B),
+                    "code": "corrupt_or_truncated",
+                    "reason": "...",
+                    "detail": "...",
+                }
+            ],
             pending=[{"path": self.C, "reason": "infra_failure", "last_error": "boom"}],
             discovered=[self.A, self.B, self.C],
         )
         self.assertEqual(index["discovered_count"], 3)
-        self.assertEqual((index["store_count"], index["failure_count"],
-                          index["pending_count"]), (1, 1, 1))
+        self.assertEqual(
+            (index["store_count"], index["failure_count"], index["pending_count"]), (1, 1, 1)
+        )
         check_index_invariant(index)
 
     def test_partial_run_lists_the_untouched_recordings(self):
@@ -9970,8 +10636,10 @@ class TestCoverageInvariant(unittest.TestCase):
         self.assertEqual(reasons[self.B]["zarr"], store_rel_for(self.B))
 
     def test_entries_for_undiscovered_paths_are_dropped(self):
-        prior = {"source_commit": "a" * 40,
-                 "stores": [{"zarr": store_rel_for(self.C), "path": self.C}]}
+        prior = {
+            "source_commit": "a" * 40,
+            "stores": [{"zarr": store_rel_for(self.C), "path": self.C}],
+        }
         index = self.build(
             prior=prior,
             converted=[{"zarr": store_rel_for(self.A), "path": self.A}],
@@ -9996,8 +10664,7 @@ class TestCoverageInvariant(unittest.TestCase):
         prior = {
             "source_commit": "a" * 40,
             "stores": [
-                {"zarr": store_rel_for(legacy), "path": legacy,
-                 "source_key": "SHA256E-s9--legacy"},
+                {"zarr": store_rel_for(legacy), "path": legacy, "source_key": "SHA256E-s9--legacy"},
             ],
         }
         buf = io.StringIO()
@@ -10026,14 +10693,18 @@ class TestCoverageInvariant(unittest.TestCase):
         still gone from the index a client fetches next. Counting from the merge
         would report 0 on exactly the path that matters.
         """
-        prior = {"stores": [
-            {"path": "derivatives/prep/a_eeg.set", "zarr": "derivatives/prep/a_eeg.zarr"},
-            {"path": "sourcedata/b_eeg.set", "zarr": "sourcedata/b_eeg.zarr"},
-            {"path": "code/c_eeg.set", "zarr": "code/c_eeg.zarr"},
-            {"path": "sub-01/meg/sub-01_acq-crosstalk_meg.fif",
-             "zarr": "sub-01/meg/sub-01_acq-crosstalk_meg.zarr"},
-            {"path": self.A, "zarr": store_rel_for(self.A)},
-        ]}
+        prior = {
+            "stores": [
+                {"path": "derivatives/prep/a_eeg.set", "zarr": "derivatives/prep/a_eeg.zarr"},
+                {"path": "sourcedata/b_eeg.set", "zarr": "sourcedata/b_eeg.zarr"},
+                {"path": "code/c_eeg.set", "zarr": "code/c_eeg.zarr"},
+                {
+                    "path": "sub-01/meg/sub-01_acq-crosstalk_meg.fif",
+                    "zarr": "sub-01/meg/sub-01_acq-crosstalk_meg.zarr",
+                },
+                {"path": self.A, "zarr": store_rel_for(self.A)},
+            ]
+        }
         dropped = generate_zarr.non_raw_store_paths(prior)
         self.assertEqual(len(dropped), 4, dropped)
         self.assertNotIn(self.A, dropped)
@@ -10056,13 +10727,27 @@ class TestCoverageInvariant(unittest.TestCase):
         prior = {
             "source_commit": "a" * 40,
             "stores": [],
-            "failures": [{"path": "derivatives/prep/x-epo.fif", "zarr": "derivatives/prep/x-epo.zarr",
-                          "code": "not_continuous", "reason": "..."}],
+            "failures": [
+                {
+                    "path": "derivatives/prep/x-epo.fif",
+                    "zarr": "derivatives/prep/x-epo.zarr",
+                    "code": "not_continuous",
+                    "reason": "...",
+                }
+            ],
             "pending": [{"path": "code/y_eeg.set", "reason": "infra_failure", "attempts": 2}],
         }
         index = merge_index(
-            prior, "on008083", self.HEAD, [], [], "2026-09-02T00:00:00Z", [], [],
-            discovered=[self.A], prior_pending=prior["pending"],
+            prior,
+            "on008083",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
+            discovered=[self.A],
+            prior_pending=prior["pending"],
         )
         self.assertEqual(index["failure_count"], 0)
         self.assertEqual([p["path"] for p in index["pending"]], [self.A])
@@ -10071,8 +10756,14 @@ class TestCoverageInvariant(unittest.TestCase):
     def test_errors_counts_this_runs_failures_typed_and_not(self):
         index = self.build(
             converted=[{"zarr": store_rel_for(self.A), "path": self.A}],
-            failures=[{"path": self.B, "zarr": store_rel_for(self.B),
-                       "code": "not_continuous", "reason": "..."}],
+            failures=[
+                {
+                    "path": self.B,
+                    "zarr": store_rel_for(self.B),
+                    "code": "not_continuous",
+                    "reason": "...",
+                }
+            ],
             pending=[{"path": self.C, "reason": "infra_failure"}],
             discovered=[self.A, self.B, self.C],
             errors=2,
@@ -10103,7 +10794,13 @@ class TestPendingRetries(unittest.TestCase):
 
     def run_round(self, prior_pending, reason="infra_failure", last_error="boom"):
         return merge_index(
-            None, "on008083", self.HEAD, [], [], "2026-09-02T00:00:00Z", [],
+            None,
+            "on008083",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
             [{"path": self.PATH, "reason": reason, "last_error": last_error}],
             discovered=[self.PATH],
             prior_pending=prior_pending,
@@ -10143,9 +10840,14 @@ class TestPendingRetries(unittest.TestCase):
     def test_converting_clears_the_pending_entry(self):
         first = self.run_round(None)
         index = merge_index(
-            None, "on008083", self.HEAD,
+            None,
+            "on008083",
+            self.HEAD,
             [{"zarr": store_rel_for(self.PATH), "path": self.PATH}],
-            [], "2026-09-02T01:00:00Z", [], [],
+            [],
+            "2026-09-02T01:00:00Z",
+            [],
+            [],
             discovered=[self.PATH],
             prior_pending=first["pending"],
         )
@@ -10155,9 +10857,13 @@ class TestPendingRetries(unittest.TestCase):
 
     def test_a_path_is_never_in_two_lists(self):
         index = merge_index(
-            None, "on008083", self.HEAD,
+            None,
+            "on008083",
+            self.HEAD,
             [{"zarr": store_rel_for(self.PATH), "path": self.PATH}],
-            [], "2026-09-02T00:00:00Z", [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
             [{"path": self.PATH, "reason": "infra_failure"}],
             discovered=[self.PATH],
         )
@@ -10170,8 +10876,16 @@ class TestPendingRetries(unittest.TestCase):
         pending = None
         for _ in range(PENDING_MAX_ATTEMPTS + 2):
             index = merge_index(
-                None, "on008083", self.HEAD, [], [], "2026-09-02T00:00:00Z", [], [],
-                discovered=[self.PATH], prior_pending=pending,
+                None,
+                "on008083",
+                self.HEAD,
+                [],
+                [],
+                "2026-09-02T00:00:00Z",
+                [],
+                [],
+                discovered=[self.PATH],
+                prior_pending=pending,
             )
             pending = index["pending"]
         self.assertEqual(index["pending_count"], 1)
@@ -10188,25 +10902,55 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
 
     def index(self):
         return merge_index(
-            None, "on007763", self.HEAD,
-            [{"zarr": "sub-01/eeg/a_eeg.zarr", "path": "sub-01/eeg/a_eeg.edf",
-              "updated_utc": "2026-09-02T00:00:00Z", "source_tree": "raw",
-              "derived": False, "modalities": ["eeg"],
-              "groups": [{"name": "eeg_200hz", "modality": "EEG", "rate": 200.0,
-                          "n_channels": 4, "n_samples": 12000, "duration_s": 60.0,
-                          "n_view_levels": 3, "view_chunk_columns": 1024,
-                          "source_rate_hz": 200.0, "chunk_samples": 800,
-                          "shard_samples": 12000}],
-              "n_events": 3, "trial_types": {"go": 2, "stop": 1},
-              "units_report": {"converted": 1, "relabelled": 0,
-                               "kept_importer_unit": 0, "units_column_present": True}}],
-            [], "2026-09-02T00:00:00Z",
-            [{"path": "sub-02/eeg/b_eeg.edf", "zarr": "sub-02/eeg/b_eeg.zarr",
-              "code": "file_read_error", "reason": "...", "detail": "OSError: ..."}],
-            [{"path": "sub-03/eeg/c_eeg.edf", "reason": "infra_failure",
-              "last_error": "boom"}],
-            discovered=["sub-01/eeg/a_eeg.edf", "sub-02/eeg/b_eeg.edf",
-                        "sub-03/eeg/c_eeg.edf"],
+            None,
+            "on007763",
+            self.HEAD,
+            [
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "path": "sub-01/eeg/a_eeg.edf",
+                    "updated_utc": "2026-09-02T00:00:00Z",
+                    "source_tree": "raw",
+                    "derived": False,
+                    "modalities": ["eeg"],
+                    "groups": [
+                        {
+                            "name": "eeg_200hz",
+                            "modality": "EEG",
+                            "rate": 200.0,
+                            "n_channels": 4,
+                            "n_samples": 12000,
+                            "duration_s": 60.0,
+                            "n_view_levels": 3,
+                            "view_chunk_columns": 1024,
+                            "source_rate_hz": 200.0,
+                            "chunk_samples": 800,
+                            "shard_samples": 12000,
+                        }
+                    ],
+                    "n_events": 3,
+                    "trial_types": {"go": 2, "stop": 1},
+                    "units_report": {
+                        "converted": 1,
+                        "relabelled": 0,
+                        "kept_importer_unit": 0,
+                        "units_column_present": True,
+                    },
+                }
+            ],
+            [],
+            "2026-09-02T00:00:00Z",
+            [
+                {
+                    "path": "sub-02/eeg/b_eeg.edf",
+                    "zarr": "sub-02/eeg/b_eeg.zarr",
+                    "code": "file_read_error",
+                    "reason": "...",
+                    "detail": "OSError: ...",
+                }
+            ],
+            [{"path": "sub-03/eeg/c_eeg.edf", "reason": "infra_failure", "last_error": "boom"}],
+            discovered=["sub-01/eeg/a_eeg.edf", "sub-02/eeg/b_eeg.edf", "sub-03/eeg/c_eeg.edf"],
             biosigio_version="1.2.6",
         )
 
@@ -10258,7 +11002,14 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         included), present only as `no_raw_recordings`, and nothing else."""
         self.assertNotIn("empty_reason", self.index())
         empty = merge_index(
-            None, "on007763", self.HEAD, [], [], "2026-09-02T00:00:00Z", [], [],
+            None,
+            "on007763",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
             discovered=[],
         )
         self.assertEqual(empty["empty_reason"], generate_zarr.NO_RAW_RECORDINGS)
@@ -10310,11 +11061,23 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
 
     def test_dataset_provenance_is_hoisted_to_the_top_level(self):
         index = merge_index(
-            None, "on007763", self.HEAD, [], [], "2026-09-02T00:00:00Z", [], [],
+            None,
+            "on007763",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
             discovered=[],
-            dataset_row={"name": "N", "authors": "Doe J", "concept_doi": "10.82901/x",
-                         "license": "CC0", "hed_version": "8.2.0",
-                         "created_at": "2024-01-01"},
+            dataset_row={
+                "name": "N",
+                "authors": "Doe J",
+                "concept_doi": "10.82901/x",
+                "license": "CC0",
+                "hed_version": "8.2.0",
+                "created_at": "2024-01-01",
+            },
         )
         self.assertEqual(index["doi"], "10.82901/x")
         self.assertEqual(index["license"], "CC0")
@@ -10326,7 +11089,14 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         # Already fetched once per run, so publishing it is free -- but a catalog
         # that has no DOI yet must yield null rather than an invented string.
         index = merge_index(
-            None, "on007763", self.HEAD, [], [], "2026-09-02T00:00:00Z", [], [],
+            None,
+            "on007763",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
             discovered=[],
         )
         for key in ("doi", "license", "citation", "hed_version"):
@@ -10337,7 +11107,12 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         # A dataset whose every recording failed still publishes an index, and it
         # is the shape most likely to be built by a path nobody exercised.
         index = merge_index(
-            None, "on008083", self.HEAD, [], [], "2026-09-02T00:00:00Z",
+            None,
+            "on008083",
+            self.HEAD,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
             [_failure_entry("sub-01/eeg/a_eeg.edf", "file_read_error", "OSError: x")],
             [],
             discovered=["sub-01/eeg/a_eeg.edf"],
@@ -10359,8 +11134,11 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         prior = self.index()
         old = prior["stores"][0]
         old["units_report"] = {
-            "converted": n, "relabelled": 0, "kept_importer_unit": 0,
-            "units_column_present": True, "unmatched_channels": 0,
+            "converted": n,
+            "relabelled": 0,
+            "kept_importer_unit": 0,
+            "units_column_present": True,
+            "unmatched_channels": 0,
             "matched_case_insensitive": raw,
         }
         # The premise: as published, that prior index is refused.
@@ -10368,14 +11146,27 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
             validate_document(prior, INDEX_SCHEMA_PATH, "index")
         prior_before = json.loads(json.dumps(prior))
 
-        new_store = {**old, "zarr": "sub-02/eeg/b_eeg.zarr", "path": "sub-02/eeg/b_eeg.edf",
-                     "units_report": {"converted": 1, "relabelled": 0,
-                                      "kept_importer_unit": 0, "units_column_present": True}}
+        new_store = {
+            **old,
+            "zarr": "sub-02/eeg/b_eeg.zarr",
+            "path": "sub-02/eeg/b_eeg.edf",
+            "units_report": {
+                "converted": 1,
+                "relabelled": 0,
+                "kept_importer_unit": 0,
+                "units_column_present": True,
+            },
+        }
         merged = merge_index(
-            prior, "on007763", "f" * 40, [new_store], [], "2026-09-03T00:00:00Z", [],
+            prior,
+            "on007763",
+            "f" * 40,
+            [new_store],
+            [],
+            "2026-09-03T00:00:00Z",
+            [],
             [{"path": "sub-03/eeg/c_eeg.edf", "reason": "infra_failure", "last_error": "boom"}],
-            discovered=["sub-01/eeg/a_eeg.edf", "sub-02/eeg/b_eeg.edf",
-                        "sub-03/eeg/c_eeg.edf"],
+            discovered=["sub-01/eeg/a_eeg.edf", "sub-02/eeg/b_eeg.edf", "sub-03/eeg/c_eeg.edf"],
             biosigio_version="1.2.10",
             prior_pending=prior["pending"],
         )
@@ -10389,11 +11180,17 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
             [f"Fp{i}-F{i} -> FP{i}-F{i}" for i in range(generate_zarr.CASE_MATCH_EXAMPLES_MAX)],
         )
         # Everything else the old report said is carried as it was.
-        for key in ("converted", "relabelled", "kept_importer_unit",
-                    "units_column_present", "unmatched_channels"):
+        for key in (
+            "converted",
+            "relabelled",
+            "kept_importer_unit",
+            "units_column_present",
+            "unmatched_channels",
+        ):
             self.assertEqual(healed[key], old["units_report"][key], key)
-        self.assertEqual(by_zarr["sub-02/eeg/b_eeg.zarr"]["units_report"],
-                         new_store["units_report"])
+        self.assertEqual(
+            by_zarr["sub-02/eeg/b_eeg.zarr"]["units_report"], new_store["units_report"]
+        )
         # merge_index is pure: the prior document is left as it was read.
         self.assertEqual(prior, prior_before)
 
@@ -10405,7 +11202,14 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
 
     def _merge_carrying(self, prior):
         return merge_index(
-            prior, "on007763", "f" * 40, [], [], "2026-09-03T00:00:00Z", [], [],
+            prior,
+            "on007763",
+            "f" * 40,
+            [],
+            [],
+            "2026-09-03T00:00:00Z",
+            [],
+            [],
             discovered=["sub-01/eeg/a_eeg.edf"],
             prior_pending=prior["pending"],
         )
@@ -10425,9 +11229,7 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         validate_document(merged, INDEX_SCHEMA_PATH, "index")
         store = next(e for e in merged["stores"] if e["zarr"] == "sub-01/eeg/a_eeg.zarr")
         # Parity: the healed entry is what a fresh conversion of the same events writes.
-        self.assertEqual(
-            store["trial_types"], events_summary(self._events_tsv(old))["trial_types"]
-        )
+        self.assertEqual(store["trial_types"], events_summary(self._events_tsv(old))["trial_types"])
         self.assertEqual(len(store["trial_types"]), 51)
         # sha256 of the 279 bytes of _record_value(0.0), from a file, with shasum -a 256
         #   -> f7b38eb9d52cad...
@@ -10469,8 +11271,16 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
             stores.append(entry)
         prior["stores"] = stores
         merged = merge_index(
-            prior, "on007763", "f" * 40, [], [], "2026-09-03T00:00:00Z", [], [],
-            discovered=[e["path"] for e in stores] + ["sub-02/eeg/b_eeg.edf", "sub-03/eeg/c_eeg.edf"],
+            prior,
+            "on007763",
+            "f" * 40,
+            [],
+            [],
+            "2026-09-03T00:00:00Z",
+            [],
+            [],
+            discovered=[e["path"] for e in stores]
+            + ["sub-02/eeg/b_eeg.edf", "sub-03/eeg/c_eeg.edf"],
             prior_pending=prior["pending"],
         )
         validate_document(merged, INDEX_SCHEMA_PATH, "index")
@@ -10483,7 +11293,11 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
     def test_a_trial_types_that_is_not_an_object_is_left_alone(self):
         for odd in (None, ["go"], "go"):
             entry = _normalize_store_entry(
-                {"zarr": "sub-01/eeg/a_eeg.zarr", "path": "sub-01/eeg/a_eeg.edf", "trial_types": odd}
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "path": "sub-01/eeg/a_eeg.edf",
+                    "trial_types": odd,
+                }
             )
             self.assertEqual(entry["trial_types"], odd)
 
@@ -10530,17 +11344,22 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         ):
             doc = json.loads(json.dumps(self.index_with_events()))
             mutate(doc)
-            with self.subTest(mutation=str(mutate)), self.assertRaises(
-                jsonschema.ValidationError
-            ):
+            with self.subTest(mutation=str(mutate)), self.assertRaises(jsonschema.ValidationError):
                 validate_document(doc, INDEX_SCHEMA_PATH, "index")
 
     def test_a_built_manifest_validates(self):
         manifest = merge_manifest(
-            None, "on007763",
-            [{"zarr": "sub-01/eeg/a_eeg.zarr", "source_key": "SHA256E-s100--a.edf",
-              "size_bytes": 100}],
-            ["sub-01/eeg/a_eeg.zarr"], "2026-09-02T00:00:00Z",
+            None,
+            "on007763",
+            [
+                {
+                    "zarr": "sub-01/eeg/a_eeg.zarr",
+                    "source_key": "SHA256E-s100--a.edf",
+                    "size_bytes": 100,
+                }
+            ],
+            ["sub-01/eeg/a_eeg.zarr"],
+            "2026-09-02T00:00:00Z",
         )
         validate_document(manifest, MANIFEST_SCHEMA_PATH, "manifest")
 
@@ -10548,9 +11367,11 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
         import jsonschema
 
         manifest = merge_manifest(
-            None, "on007763",
+            None,
+            "on007763",
             [{"zarr": "sub-01/eeg/a_eeg.zarr", "source_key": "k", "size_bytes": 1}],
-            ["sub-01/eeg/a_eeg.zarr"], "2026-09-02T00:00:00Z",
+            ["sub-01/eeg/a_eeg.zarr"],
+            "2026-09-02T00:00:00Z",
         )
         manifest["stores"][0]["zarr"] = "sub-01/eeg/a_eeg.set"  # not a store path
         with self.assertRaises(jsonschema.ValidationError):
@@ -10558,7 +11379,11 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
 
     def test_the_manifest_records_the_published_events_file(self):
         manifest = merge_manifest(
-            None, "on007763", [], [], "2026-09-02T00:00:00Z",
+            None,
+            "on007763",
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
             events_file={"name": EVENTS_PARQUET_NAME, "size_bytes": 4096, "row_count": 3},
         )
         self.assertEqual(manifest["files"][0]["size_bytes"], 4096)
@@ -10582,12 +11407,14 @@ class TestIndexSchemaSelfCheck(unittest.TestCase):
             lambda d: d["files"][0].__setitem__("stray", 1),
         ):
             manifest = merge_manifest(
-                None, "on007763", [], [], "2026-09-02T00:00:00Z",
+                None,
+                "on007763",
+                [],
+                [],
+                "2026-09-02T00:00:00Z",
                 events_file={"name": EVENTS_PARQUET_NAME, "size_bytes": 1, "row_count": 1},
             )
-            with self.subTest(mutation=str(mutate)), self.assertRaises(
-                jsonschema.ValidationError
-            ):
+            with self.subTest(mutation=str(mutate)), self.assertRaises(jsonschema.ValidationError):
                 mutate(manifest)
                 validate_document(manifest, MANIFEST_SCHEMA_PATH, "manifest")
 
@@ -10615,22 +11442,15 @@ class TestRealRecordingV3Fields(unittest.TestCase):
         cls.recording = build_real_edf(d, "sub-01_task-rest_eeg")
         cls.channels = os.path.join(d, "sub-01_task-rest_channels.tsv")
         with open(cls.channels, "w") as fh:
-            fh.writelines(
-                ["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(4)]
-            )
+            fh.writelines(["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(4)])
         cls.events = os.path.join(d, "sub-01_task-rest_events.tsv")
         with open(cls.events, "w") as fh:
             fh.writelines(
                 ["onset\tduration\ttrial_type\n"]
-                + [
-                    f"{i * 5.0}\t0.5\t{'go' if i % 2 == 0 else 'stop'}\n"
-                    for i in range(6)
-                ]
+                + [f"{i * 5.0}\t0.5\t{'go' if i % 2 == 0 else 'stop'}\n" for i in range(6)]
             )
         cls.store = os.path.join(d, "sub-01_task-rest_eeg.zarr")
-        convert_recording(
-            cls.recording, cls.events, cls.store, channels_local=cls.channels
-        )
+        convert_recording(cls.recording, cls.events, cls.store, channels_local=cls.channels)
         cls.meta = store_metadata(cls.store)
 
     @classmethod
@@ -10732,7 +11552,8 @@ class TestRealRecordingV3Fields(unittest.TestCase):
             filtered = os.path.join(d, "sss_sub-01_task-rest_eeg.edf")
             shutil.copyfile(self.recording, filtered)
             self.assertEqual(
-                [f for f in os.listdir(d) if f.endswith("_channels.tsv")], [],
+                [f for f in os.listdir(d) if f.endswith("_channels.tsv")],
+                [],
                 "the fixture must have NO sidecar beside the recording",
             )
             store = os.path.join(d, "out.zarr")
@@ -10763,7 +11584,7 @@ class TestRealRecordingV3Fields(unittest.TestCase):
             self.assertNotIn("units_report", store_metadata(store))
 
     def test_bids_channels_arg_is_the_path_or_off_never_auto(self):
-        """"auto" is biosigIO's default and is always wrong here: it resolves the
+        """ "auto" is biosigIO's default and is always wrong here: it resolves the
         sidecar as a SIBLING of the file the exporter was handed, which is a
         scratch materialization (and, on the MaxShield path, a filtered copy).
         The driver therefore passes the resolved path, or "off" when no sidecar
@@ -10773,9 +11594,7 @@ class TestRealRecordingV3Fields(unittest.TestCase):
         self.assertEqual(generate_zarr.bids_channels_arg(""), "off")
         # Staged but missing (a failed sidecar read) is "off", not a path the
         # exporter would raise on.
-        self.assertEqual(
-            generate_zarr.bids_channels_arg("/no/such/_channels.tsv"), "off"
-        )
+        self.assertEqual(generate_zarr.bids_channels_arg("/no/such/_channels.tsv"), "off")
 
     def test_the_streaming_exporter_applies_the_sidecar_too(self):
         """The two exporters must not disagree about a recording's units.
@@ -10800,9 +11619,7 @@ class TestRealRecordingV3Fields(unittest.TestCase):
                 self.assertTrue(
                     generate_zarr.should_stream(self.recording, os.path.getsize(self.recording))
                 )
-                convert_recording(
-                    self.recording, None, store, channels_local=self.channels
-                )
+                convert_recording(self.recording, None, store, channels_local=self.channels)
             finally:
                 generate_zarr.STREAM_EDF_MIN_BYTES = saved
             report = store_metadata(store)["units_report"]
@@ -10819,7 +11636,8 @@ class TestRealRecordingV3Fields(unittest.TestCase):
             filtered = os.path.join(d, "sss_sub-01_task-rest_eeg.edf")
             shutil.copyfile(self.recording, filtered)
             self.assertEqual(
-                [f for f in os.listdir(d) if f.endswith("_channels.tsv")], [],
+                [f for f in os.listdir(d) if f.endswith("_channels.tsv")],
+                [],
                 "the fixture must have NO sidecar beside the recording",
             )
             store = os.path.join(d, "out.zarr")
@@ -10829,9 +11647,7 @@ class TestRealRecordingV3Fields(unittest.TestCase):
                 convert_recording(filtered, None, store, channels_local=self.channels)
             finally:
                 generate_zarr.STREAM_EDF_MIN_BYTES = saved
-            self.assertIs(
-                store_metadata(store)["units_report"]["units_column_present"], True
-            )
+            self.assertIs(store_metadata(store)["units_report"]["units_column_present"], True)
 
     def test_channels_tsv_resolution_is_shared_with_the_fidelity_gate(self):
         head = {
@@ -10866,6 +11682,7 @@ class TestMainRefusesToPublish(unittest.TestCase):
         self.dir = self._tmp.name
         self.repo = os.path.join(self.dir, "repo")
         os.makedirs(self.repo)
+
         def run(*args):
             subprocess.run(args, cwd=self.repo, check=True, capture_output=True)
 
@@ -10903,17 +11720,22 @@ class TestMainRefusesToPublish(unittest.TestCase):
         """A valid draft 2020-12 schema that no instance satisfies."""
         path = os.path.join(self.dir, "reject.schema.json")
         with open(path, "w") as fh:
-            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema",
-                       "not": {}}, fh)
+            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema", "not": {}}, fh)
         return path
 
     def run_main(self) -> int:
         argv = [
             "generate_zarr.py",
-            "--dataset-id", "on008083",
-            "--repo-dir", self.repo,
-            "--bucket", "nemar-test",
-            "--callback-out", self.callback,
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            "on008083",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            self.callback,
             "--clean",
         ]
         saved, sys.argv = sys.argv, argv
@@ -10938,9 +11760,19 @@ class TestMainRefusesToPublish(unittest.TestCase):
         # Same shape as the total-failure branch, so the backend's one handler
         # reads all three exits identically.
         for key in (
-            "store_count", "commit", "converted", "removed", "errors", "failed",
-            "failure_count", "data_failures", "deterministic", "pool_breaks",
-            "pending_count", "discovered_count", "not_attempted_count",
+            "store_count",
+            "commit",
+            "converted",
+            "removed",
+            "errors",
+            "failed",
+            "failure_count",
+            "data_failures",
+            "deterministic",
+            "pool_breaks",
+            "pending_count",
+            "discovered_count",
+            "not_attempted_count",
             "provenance_fetch_failed",
         ):
             self.assertIn(key, body, key)
@@ -11143,7 +11975,9 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         run("git", "commit", "-q", "-m", "init")
         self.head = subprocess.run(
             ["git", "-C", self.repo, "rev-parse", "HEAD"],
-            check=True, capture_output=True, text=True,
+            check=True,
+            capture_output=True,
+            text=True,
         ).stdout.strip()
 
         # A real `aws` stand-in over local files: `cp s3://... -` reads,
@@ -11184,10 +12018,16 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
 
     def prior_v3(self, **overrides):
         doc = {
-            "dataset_id": "on008083", "format": "nemar-zarr-index",
-            "format_version": 3, "source_commit": "a" * 40,
-            "store_count": 0, "stores": [], "failure_count": 0, "failures": [],
-            "pending_count": 0, "pending": [],
+            "dataset_id": "on008083",
+            "format": "nemar-zarr-index",
+            "format_version": 3,
+            "source_commit": "a" * 40,
+            "store_count": 0,
+            "stores": [],
+            "failure_count": 0,
+            "failures": [],
+            "pending_count": 0,
+            "pending": [],
         }
         doc.update(overrides)
         return doc
@@ -11195,10 +12035,16 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
     def run_main(self, *extra):
         argv = [
             "generate_zarr.py",
-            "--dataset-id", "on008083",
-            "--repo-dir", self.repo,
-            "--bucket", "nemar-test",
-            "--callback-out", self.callback,
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            "on008083",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            self.callback,
             "--clean",
             *extra,
         ]
@@ -11225,14 +12071,25 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
 
     def test_a_clean_run_over_a_v1_prior_index(self):
         # The realistic first re-conversion: what is on S3 today is v1.
-        self.put("index.json", {
-            "dataset_id": "on008083", "format": "nemar-zarr-index",
-            "format_version": 1, "source_commit": "a" * 40, "store_count": 1,
-            "stores": [{"path": "sub-01/eeg/a_eeg.edf",
+        self.put(
+            "index.json",
+            {
+                "dataset_id": "on008083",
+                "format": "nemar-zarr-index",
+                "format_version": 1,
+                "source_commit": "a" * 40,
+                "store_count": 1,
+                "stores": [
+                    {
+                        "path": "sub-01/eeg/a_eeg.edf",
                         "zarr": "sub-01/eeg/a_eeg.zarr",
-                        "source_key": "SHA256E-s1--a"}],
-            "failure_count": 0, "failures": [],
-        })
+                        "source_key": "SHA256E-s1--a",
+                    }
+                ],
+                "failure_count": 0,
+                "failures": [],
+            },
+        )
         # It serves a raw store and the tree has no raw recording, so without the
         # acknowledgment the run refuses outright (#1802; TestMainKeepsTheServingCopy).
         self.assert_no_raw_recordings(self.run_main("--ack-remove-all-stores"))
@@ -11260,12 +12117,22 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
 
     def test_the_manifest_is_published_alongside_the_index(self):
         self.put("index.json", self.prior_v3())
-        self.put("manifest.json", {
-            "format": "nemar-zarr-manifest", "format_version": 1,
-            "dataset_id": "on008083", "updated_utc": "2026-09-01T00:00:00Z",
-            "stores": [{"zarr": "sub-01/eeg/a_eeg.zarr",
-                        "source_key": "SHA256E-s1--a", "size_bytes": 1}],
-        })
+        self.put(
+            "manifest.json",
+            {
+                "format": "nemar-zarr-manifest",
+                "format_version": 1,
+                "dataset_id": "on008083",
+                "updated_utc": "2026-09-01T00:00:00Z",
+                "stores": [
+                    {
+                        "zarr": "sub-01/eeg/a_eeg.zarr",
+                        "source_key": "SHA256E-s1--a",
+                        "size_bytes": 1,
+                    }
+                ],
+            },
+        )
         self.assert_no_raw_recordings(self.run_main())
         manifest = self.published("manifest.json")
         # Restricted to the rels the index publishes, so the two documents can
@@ -11284,13 +12151,22 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         and `retry_exhausted` would be unreachable in production.
         """
         path = "sub-01/eeg/a_eeg.edf"
-        self.put("index.json", self.prior_v3(
-            pending_count=1,
-            pending=[{"path": path, "zarr": store_rel_for(path),
-                      "reason": "infra_failure", "attempts": 4,
-                      "last_error": "RuntimeError: boom",
-                      "last_attempt_utc": "2026-09-01T00:00:00Z"}],
-        ))
+        self.put(
+            "index.json",
+            self.prior_v3(
+                pending_count=1,
+                pending=[
+                    {
+                        "path": path,
+                        "zarr": store_rel_for(path),
+                        "reason": "infra_failure",
+                        "attempts": 4,
+                        "last_error": "RuntimeError: boom",
+                        "last_attempt_utc": "2026-09-01T00:00:00Z",
+                    }
+                ],
+            ),
+        )
         self.assert_no_raw_recordings(self.run_main())
         # The recording is not at HEAD any more, so the entry drops rather than
         # aging -- what is asserted here is that `main` READ it: the attempt
@@ -11299,7 +12175,13 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         # And the merge does age it when the recording IS still discovered,
         # through the same argument main passes.
         index = merge_index(
-            None, "on008083", self.head, [], [], "2026-09-02T00:00:00Z", [],
+            None,
+            "on008083",
+            self.head,
+            [],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
             [{"path": path, "reason": "infra_failure", "last_error": "boom"}],
             discovered=[path],
             prior_pending=self.prior_v3(
@@ -11312,16 +12194,26 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         self.assertEqual(index["failures"][0]["attempts"], PENDING_MAX_ATTEMPTS)
 
     def test_non_raw_stores_are_dropped_reported_and_logged(self):
-        self.put("index.json", self.prior_v3(
-            store_count=2,
-            stores=[
-                {"path": "derivatives/prep/a_eeg.set",
-                 "zarr": "derivatives/prep/a_eeg.zarr",
-                 "source_tree": "raw", "derived": False},
-                {"path": "sourcedata/b_eeg.set", "zarr": "sourcedata/b_eeg.zarr",
-                 "source_tree": "raw", "derived": False},
-            ],
-        ))
+        self.put(
+            "index.json",
+            self.prior_v3(
+                store_count=2,
+                stores=[
+                    {
+                        "path": "derivatives/prep/a_eeg.set",
+                        "zarr": "derivatives/prep/a_eeg.zarr",
+                        "source_tree": "raw",
+                        "derived": False,
+                    },
+                    {
+                        "path": "sourcedata/b_eeg.set",
+                        "zarr": "sourcedata/b_eeg.zarr",
+                        "source_tree": "raw",
+                        "derived": False,
+                    },
+                ],
+            ),
+        )
         # Non-raw stores are not served raw stores, so the zero-discovery guard
         # does not hold the run; the callback's `non_raw_dropped` count is pinned
         # on a `ready` run (TestMainKeepsTheServingCopy).
@@ -11338,7 +12230,9 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         self.assert_no_raw_recordings(self.run_main())
         body = self.callback_body()
         for key in (
-            "pending_count", "discovered_count", "not_attempted_count",
+            "pending_count",
+            "discovered_count",
+            "not_attempted_count",
             "provenance_fetch_failed",
         ):
             self.assertIn(key, body, key)
@@ -11378,9 +12272,11 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
         path = os.path.join(self.dir, "aws.log")
         os.environ["ZARR_TEST_S3_LOG"] = path
         self.addCleanup(lambda: os.environ.pop("ZARR_TEST_S3_LOG", None))
-        return lambda: [
-            line.strip() for line in open(path) if os.path.exists(path)
-        ] if os.path.exists(path) else []
+        return lambda: (
+            [line.strip() for line in open(path) if os.path.exists(path)]
+            if os.path.exists(path)
+            else []
+        )
 
     def publish_competitor_before(self, reads):
         """Publish a DIFFERENT document immediately after the run's first
@@ -11403,9 +12299,13 @@ class TestMainCleanRunAgainstPriorIndexes(unittest.TestCase):
                 # retry just read -- republishing identical bytes would leave the
                 # ETag unchanged and quietly turn the two-conflict case into the
                 # one-conflict case.
-                self.put("index.json", self.prior_v3(
-                    source_commit="c" * 40, competitor_round=seen["reads"],
-                ))
+                self.put(
+                    "index.json",
+                    self.prior_v3(
+                        source_commit="c" * 40,
+                        competitor_round=seen["reads"],
+                    ),
+                )
             return index, etag
 
         generate_zarr.read_index_with_etag = read_then_publish
@@ -11596,29 +12496,34 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         if onsets is not None:
             with open(os.path.join(eeg, f"{sub}_task-rest_events.tsv"), "w") as fh:
                 fh.writelines(
-                    ["onset\tduration\ttrial_type\n"]
-                    + [f"{onset}\t0.2\tgo\n" for onset in onsets]
+                    ["onset\tduration\ttrial_type\n"] + [f"{onset}\t0.2\tgo\n" for onset in onsets]
                 )
         return f"{sub}/eeg/{stem}.edf"
 
     def commit(self, message: str) -> None:
         subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True, capture_output=True)
         subprocess.run(
-            ["git", "commit", "-q", "-m", message], cwd=self.repo, check=True,
+            ["git", "commit", "-q", "-m", message],
+            cwd=self.repo,
+            check=True,
             capture_output=True,
         )
 
     def run_main(self, *extra):
         argv = [
             "generate_zarr.py",
-            "--dataset-id", "on007763",
-            "--repo-dir", self.repo,
-            "--bucket", "nemar-test",
-            "--callback-out", self.callback,
+            "--dataset-id",
+            "on007763",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            self.callback,
             "--local",
-            # Nothing is listening there, so the catalog read fails fast instead
-            # of reaching the real api.nemar.org from a unit test.
-            "--api-base", "http://127.0.0.1:1",
+            # A local catalog, so a unit test never reaches the real api.nemar.org.
+            "--api-base",
+            public_catalog(),
             *extra,
         ]
         saved, sys.argv = sys.argv, argv
@@ -11664,9 +12569,7 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         # Joins to stores[].zarr, which is the whole point of the column.
         self.assertEqual({index["stores"][0]["zarr"]}, set(table["store_path"]))
         rate = index["stores"][0]["groups"][0]["rate"]
-        self.assertEqual(
-            table["sample_index"], [sample_index_for(o, rate) for o in self.onsets]
-        )
+        self.assertEqual(table["sample_index"], [sample_index_for(o, rate) for o in self.onsets])
         self.assertEqual(set(table["group_name"]), {index["stores"][0]["groups"][0]["name"]})
         self.assertEqual(table["subject"], ["01"] * 5)
         self.assertEqual(table["session"], ["1"] * 5)
@@ -11695,9 +12598,7 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         entry = manifest["files"][0]
         self.assertEqual(entry["name"], EVENTS_PARQUET_NAME)
         self.assertEqual(entry["row_count"], 5)
-        self.assertEqual(
-            entry["size_bytes"], os.path.getsize(self.published(EVENTS_PARQUET_NAME))
-        )
+        self.assertEqual(entry["size_bytes"], os.path.getsize(self.published(EVENTS_PARQUET_NAME)))
         validate_document(manifest, MANIFEST_SCHEMA_PATH, "manifest")
 
     def test_a_run_that_publishes_no_file_claims_no_bytes(self):
@@ -11733,19 +12634,23 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
     def test_a_dataset_with_no_events_publishes_no_file(self):
         """Absent means absent: a client must not fetch a file to learn there are
         no events, and `events_parquet` is what says whether to fetch at all."""
-        os.remove(os.path.join(
-            self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"
-        ))
+        os.remove(
+            os.path.join(self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv")
+        )
         subprocess.run(["git", "add", "-A"], cwd=self.repo, check=True, capture_output=True)
-        subprocess.run(["git", "commit", "-q", "-m", "drop events"],
-                       cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "drop events"],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+        )
         self.assertEqual(self.run_main("--clean"), 0)
         index = self.index()
         self.assertNotIn("events_parquet", index)
         self.assertNotIn("events_row_count", index)
-        self.assertFalse(os.path.exists(
-            os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME)
-        ))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME))
+        )
         self.assertIsNone(self.callback_body()["events_row_count"])
         self.assertIs(self.callback_body()["events_upload_failed"], False)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -11761,9 +12666,9 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         rel = store_rel_for(self.primary)
         self.assertEqual(len(set(self.events_table()["store_path"])), 2)
 
-        os.remove(os.path.join(
-            self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"
-        ))
+        os.remove(
+            os.path.join(self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv")
+        )
         self.commit("drop the first store's events")
         self.assertEqual(self.run_main("--clean"), 0)
         table = self.events_table()
@@ -11790,9 +12695,9 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
     def test_an_onset_past_the_end_is_published_unclamped(self):
         """A client bound-checks against groups[].n_samples; a clamped index
         would be indistinguishable from an event on the last sample."""
-        with open(os.path.join(
-            self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"
-        ), "a") as fh:
+        with open(
+            os.path.join(self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"), "a"
+        ) as fh:
             fh.write("999.0\t0.5\tlate\tim9.png\n")  # the recording is 30 s
         self.commit("add an event past the end")
         self.assertEqual(self.run_main("--clean"), 0)
@@ -11806,9 +12711,9 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
     def test_a_store_whose_onsets_all_fail_to_parse_is_warned_and_counted(self):
         """Rows with nothing but null sample indices are events a client cannot
         epoch, and the row count alone cannot show it."""
-        with open(os.path.join(
-            self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"
-        ), "w") as fh:
+        with open(
+            os.path.join(self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"), "w"
+        ) as fh:
             fh.write("onset\tduration\ttrial_type\n")
             fh.writelines(["n/a\t0.5\tgo\n", "later\t0.5\tstop\n"])
         self.commit("break every onset")
@@ -11833,15 +12738,14 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         published = self.published(EVENTS_PARQUET_NAME)
         with open(published, "rb") as fh:
             before = fh.read()
-        with open(os.path.join(
-            self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"
-        ), "a") as fh:
+        with open(
+            os.path.join(self.repo, "sub-01/ses-1/eeg/sub-01_ses-1_task-rest_run-2_events.tsv"), "a"
+        ) as fh:
             fh.write("29.0\t0.5\textra\tim9.png\n")  # would change the bytes
         self.commit("add an event")
         reject = os.path.join(self.dir, "reject.schema.json")
         with open(reject, "w") as fh:
-            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema",
-                       "not": {}}, fh)
+            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema", "not": {}}, fh)
         saved = generate_zarr.INDEX_SCHEMA_PATH
         try:
             generate_zarr.INDEX_SCHEMA_PATH = reject
@@ -11864,11 +12768,14 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         that can say an object was rewritten by a run that published nothing."""
         schema = os.path.join(self.dir, "row-count-zero.schema.json")
         with open(schema, "w") as fh:
-            json.dump({
-                "$schema": "https://json-schema.org/draft/2020-12/schema",
-                "type": "object",
-                "properties": {"events_row_count": {"const": 0}},
-            }, fh)
+            json.dump(
+                {
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "type": "object",
+                    "properties": {"events_row_count": {"const": 0}},
+                },
+                fh,
+            )
         saved = generate_zarr.INDEX_SCHEMA_PATH
         try:
             generate_zarr.INDEX_SCHEMA_PATH = schema
@@ -11881,9 +12788,9 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         # The upload DID happen before the refusal, and the callback says so.
         self.assertEqual(body["events_row_count"], 5)
         self.assertIs(body["events_upload_failed"], False)
-        self.assertTrue(os.path.exists(
-            os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME)
-        ))
+        self.assertTrue(
+            os.path.exists(os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME))
+        )
         # ...and no index was published at all.
         self.assertFalse(os.path.exists(os.path.join(self.s3, "on007763_zarr_index.json")))
 
@@ -11911,9 +12818,9 @@ class TestMainPublishesEventsParquet(unittest.TestCase):
         self.assertIs(body["events_upload_failed"], True)
         self.assertIsNone(body["events_row_count"])
         self.assertIn("events.parquet was not published", self.log)
-        self.assertFalse(os.path.exists(
-            os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME)
-        ))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.s3, "on007763_zarr_" + EVENTS_PARQUET_NAME))
+        )
 
     def test_without_pyarrow_the_run_succeeds_and_publishes_no_events(self):
         """The Hallu fallback install (biosigio only, no requirements.txt) has
@@ -12003,14 +12910,11 @@ class TestConvertOneEndToEnd(unittest.TestCase):
         self.primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         build_real_edf(self.eeg, "sub-01_task-rest_eeg", seconds=30)
         with open(os.path.join(self.eeg, "sub-01_task-rest_channels.tsv"), "w") as fh:
-            fh.writelines(
-                ["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(4)]
-            )
+            fh.writelines(["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(4)])
         with open(os.path.join(self.eeg, "sub-01_task-rest_events.tsv"), "w") as fh:
             fh.writelines(
                 ["onset\tduration\ttrial_type\n"]
-                + [f"{i * 2.0}\t0.5\t{'go' if i % 2 == 0 else 'stop'}\n"
-                   for i in range(8)]
+                + [f"{i * 2.0}\t0.5\t{'go' if i % 2 == 0 else 'stop'}\n" for i in range(8)]
             )
         # `aws s3 sync` is the only external call convert_one makes in local
         # mode; a real no-op executable absorbs it.
@@ -12029,21 +12933,34 @@ class TestConvertOneEndToEnd(unittest.TestCase):
         self._tmp.cleanup()
 
     def convert(self, head_files=None, dataset_row=None, provenance_failed=False):
-        files = head_files if head_files is not None else {
-            self.primary,
-            "sub-01/eeg/sub-01_task-rest_channels.tsv",
-            "sub-01/eeg/sub-01_task-rest_events.tsv",
-        }
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on007763",
-            "head": "b" * 40, "head_files": files, "local": True,
-            "tmp": self._work.name, "updated": "2026-09-02T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org",
-            "engine_version": "3",
-            "dataset_row": dataset_row,
-            "provenance_fetch_failed": provenance_failed,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        files = (
+            head_files
+            if head_files is not None
+            else {
+                self.primary,
+                "sub-01/eeg/sub-01_task-rest_channels.tsv",
+                "sub-01/eeg/sub-01_task-rest_events.tsv",
+            }
+        )
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on007763",
+                "head": "b" * 40,
+                "head_files": files,
+                "local": True,
+                "tmp": self._work.name,
+                "updated": "2026-09-02T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": dataset_row,
+                "provenance_fetch_failed": provenance_failed,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         return convert_one(self.primary)
 
     def test_the_entry_carries_the_sidecar_annotation(self):
@@ -12079,8 +12996,15 @@ class TestConvertOneEndToEnd(unittest.TestCase):
         # what the producer enforces before publishing.
         entry = self.convert()["entry"]
         index = merge_index(
-            None, "on007763", "b" * 40, [entry], [], "2026-09-02T00:00:00Z",
-            [], [], discovered=[self.primary],
+            None,
+            "on007763",
+            "b" * 40,
+            [entry],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
+            discovered=[self.primary],
         )
         check_index_invariant(index)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -12091,9 +13015,7 @@ class TestConvertOneEndToEnd(unittest.TestCase):
         every channel the file declares. The disagreement is disclosed on the
         entry, and the entry still satisfies the closed schema."""
         with open(os.path.join(self.eeg, "sub-01_task-rest_channels.tsv"), "w") as fh:
-            fh.writelines(
-                ["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(6)]
-            )
+            fh.writelines(["name\ttype\tunits\n"] + [f"E{i + 1}\tEEG\tV\n" for i in range(6)])
         result = self.convert()
         self.assertTrue(result["ok"], result.get("error"))
         entry = result["entry"]
@@ -12102,8 +13024,15 @@ class TestConvertOneEndToEnd(unittest.TestCase):
             {"channels_tsv": 6, "in_file": 4, "in_store": 4},
         )
         index = merge_index(
-            None, "on007763", "b" * 40, [entry], [], "2026-09-02T00:00:00Z",
-            [], [], discovered=[self.primary],
+            None,
+            "on007763",
+            "b" * 40,
+            [entry],
+            [],
+            "2026-09-02T00:00:00Z",
+            [],
+            [],
+            discovered=[self.primary],
         )
         check_index_invariant(index)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -12117,8 +13046,9 @@ class TestConvertOneEndToEnd(unittest.TestCase):
         generate_zarr._NON_UTF8_WARNED.clear()  # the warning is once per path
         with open(os.path.join(self.eeg, "sub-01_task-rest_channels.tsv"), "wb") as fh:
             fh.write(
-                ("name\ttype\tunits\n" + "".join(f"E{i + 1}\tEEG\tµV\n" for i in range(4)))
-                .encode("latin-1")
+                ("name\ttype\tunits\n" + "".join(f"E{i + 1}\tEEG\tµV\n" for i in range(4))).encode(
+                    "latin-1"
+                )
             )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -12196,9 +13126,7 @@ class TestConvertOneStreamsIntoItsOwnScratch(unittest.TestCase):
 
         work_root = os.path.join(self._tmp.name, "work")
         os.makedirs(work_root)
-        work, store_local, scratch = generate_zarr.recording_scratch_paths(
-            work_root, self.PRIMARY
-        )
+        work, store_local, scratch = generate_zarr.recording_scratch_paths(work_root, self.PRIMARY)
         seen: dict = {}
         real = biosigio.stream_to_zarr
 
@@ -12213,14 +13141,25 @@ class TestConvertOneStreamsIntoItsOwnScratch(unittest.TestCase):
 
         biosigio.stream_to_zarr = spy
         self.addCleanup(setattr, biosigio, "stream_to_zarr", real)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on000117",
-            "head": "b" * 40, "head_files": {self.PRIMARY}, "local": True,
-            "tmp": work_root, "updated": "2026-10-06T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on000117",
+                "head": "b" * 40,
+                "head_files": {self.PRIMARY},
+                "local": True,
+                "tmp": work_root,
+                "updated": "2026-10-06T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             result = convert_one(self.PRIMARY)
         self.assertTrue(result["ok"], result.get("error"))
@@ -12238,7 +13177,6 @@ class TestConvertOneStreamsIntoItsOwnScratch(unittest.TestCase):
         leftovers = [n for n in os.listdir(stores_parent)] if os.path.isdir(stores_parent) else []
         self.assertEqual(leftovers, [], "nothing may remain beside the store")
 
-
     def test_a_volume_that_fills_under_the_exporter_is_an_uncoded_failure_and_leaves_nothing(self):
         # The case the admission gate exists to avoid, and what happens when it
         # misses: the exporter has made its memmap and half a store when the volume
@@ -12253,9 +13191,7 @@ class TestConvertOneStreamsIntoItsOwnScratch(unittest.TestCase):
 
         work_root = os.path.join(self._tmp.name, "work")
         os.makedirs(work_root)
-        work, store_local, scratch = generate_zarr.recording_scratch_paths(
-            work_root, self.PRIMARY
-        )
+        work, store_local, scratch = generate_zarr.recording_scratch_paths(work_root, self.PRIMARY)
         real = biosigio.stream_to_zarr
 
         # Names `exclude_subject_info` like the real exporter, or `write_store`
@@ -12270,14 +13206,25 @@ class TestConvertOneStreamsIntoItsOwnScratch(unittest.TestCase):
 
         biosigio.stream_to_zarr = full_volume
         self.addCleanup(setattr, biosigio, "stream_to_zarr", real)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on000117",
-            "head": "b" * 40, "head_files": {self.PRIMARY}, "local": True,
-            "tmp": work_root, "updated": "2026-10-07T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on000117",
+                "head": "b" * 40,
+                "head_files": {self.PRIMARY},
+                "local": True,
+                "tmp": work_root,
+                "updated": "2026-10-07T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             result = convert_one(self.PRIMARY)
         self.assertFalse(result["ok"])
@@ -12337,14 +13284,25 @@ class TestConvertOneFifSidecarOvercount(unittest.TestCase):
             )
         work = os.path.join(self._tmp.name, "work")
         os.makedirs(work, exist_ok=True)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on000117",
-            "head": "b" * 40, "head_files": {self.PRIMARY, self.TSV}, "local": True,
-            "tmp": work, "updated": "2026-09-28T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on000117",
+                "head": "b" * 40,
+                "head_files": {self.PRIMARY, self.TSV},
+                "local": True,
+                "tmp": work,
+                "updated": "2026-09-28T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         return convert_one(self.PRIMARY)
 
     def test_an_over_declaring_sidecar_publishes_and_discloses(self):
@@ -12358,8 +13316,15 @@ class TestConvertOneFifSidecarOvercount(unittest.TestCase):
             {"channels_tsv": n + 9, "in_file": n, "in_store": n},
         )
         index = merge_index(
-            None, "on000117", "b" * 40, [entry], [], "2026-09-28T00:00:00Z",
-            [], [], discovered=[self.PRIMARY],
+            None,
+            "on000117",
+            "b" * 40,
+            [entry],
+            [],
+            "2026-09-28T00:00:00Z",
+            [],
+            [],
+            discovered=[self.PRIMARY],
         )
         check_index_invariant(index)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -12465,14 +13430,25 @@ class TestConvertOneEeglabSidecarOvercount(unittest.TestCase):
         tracked = {self.PRIMARY, self.TSV}
         if os.path.exists(os.path.join(self.repo, fdt)):
             tracked.add(fdt)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on003645",
-            "head": "b" * 40, "head_files": tracked, "local": True,
-            "tmp": work, "updated": "2026-09-29T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on003645",
+                "head": "b" * 40,
+                "head_files": tracked,
+                "local": True,
+                "tmp": work,
+                "updated": "2026-09-29T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             result = convert_one(self.PRIMARY)
@@ -12488,8 +13464,15 @@ class TestConvertOneEeglabSidecarOvercount(unittest.TestCase):
             {"channels_tsv": tsv_rows, "in_file": self.N, "in_store": self.N},
         )
         index = merge_index(
-            None, "on003645", "b" * 40, [entry], [], "2026-09-29T00:00:00Z",
-            [], [], discovered=[self.PRIMARY],
+            None,
+            "on003645",
+            "b" * 40,
+            [entry],
+            [],
+            "2026-09-29T00:00:00Z",
+            [],
+            [],
+            discovered=[self.PRIMARY],
         )
         check_index_invariant(index)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -12592,17 +13575,25 @@ class TestSidecarJoinReport(unittest.TestCase):
         report = sidecar_join_report(
             ["FP1-F7", "T8-P8-0", "T8-P8-1"], ["FP1-F7", "T8-P8", "T8-P8"], renames
         )
-        self.assertEqual(report, {
-            "unmatched_channels": 2, "unmatched_raw_label": 2,
-            "unmatched_examples": ["T8-P8-0", "T8-P8-1"],
-        })
+        self.assertEqual(
+            report,
+            {
+                "unmatched_channels": 2,
+                "unmatched_raw_label": 2,
+                "unmatched_examples": ["T8-P8-0", "T8-P8-1"],
+            },
+        )
 
     def test_a_case_only_difference_is_reported(self):
         report = sidecar_join_report(["FP1-F7", "F7-T7"], ["Fp1-F7", "F7-T7"], {})
-        self.assertEqual(report, {
-            "unmatched_channels": 1, "unmatched_case_only": 1,
-            "unmatched_examples": ["FP1-F7"],
-        })
+        self.assertEqual(
+            report,
+            {
+                "unmatched_channels": 1,
+                "unmatched_case_only": 1,
+                "unmatched_examples": ["FP1-F7"],
+            },
+        )
 
     def test_a_case_only_match_biosigio_reported_is_not_unmatched(self):
         # biosigio 1.2.10 applied `Fp1-F7` to `FP1-F7` and said so; a row it
@@ -12618,10 +13609,14 @@ class TestSidecarJoinReport(unittest.TestCase):
             {},
             {"Fp1-F7": "FP1-F7"},
         )
-        self.assertEqual(report, {
-            "unmatched_channels": 1, "unmatched_case_only": 1,
-            "unmatched_examples": ["T8"],
-        })
+        self.assertEqual(
+            report,
+            {
+                "unmatched_channels": 1,
+                "unmatched_case_only": 1,
+                "unmatched_examples": ["T8"],
+            },
+        )
         # Without the map the same inputs count both, which is 1.2.9's truth.
         self.assertEqual(
             sidecar_join_report(["FP1-F7", "F7-T7", "T8"], ["Fp1-F7", "F7-T7", "t8"], {})[
@@ -12635,11 +13630,14 @@ class TestSidecarJoinReport(unittest.TestCase):
         out = generate_zarr.positions_for_renamed_labels(
             positions, {"Fp1-0": "Fp1", "Fp1-1": "Fp1", "--0": "-"}
         )
-        self.assertEqual(out, {
-            "Fp1": [1.0, 2.0, 3.0],
-            "Fp1-0": [1.0, 2.0, 3.0],
-            "Fp1-1": [9.0, 9.0, 9.0],  # the sidecar named it; left as it is
-        })
+        self.assertEqual(
+            out,
+            {
+                "Fp1": [1.0, 2.0, 3.0],
+                "Fp1-0": [1.0, 2.0, 3.0],
+                "Fp1-1": [9.0, 9.0, 9.0],  # the sidecar named it; left as it is
+            },
+        )
         self.assertEqual(positions, {"Fp1": [1.0, 2.0, 3.0], "Fp1-1": [9.0, 9.0, 9.0]})
 
     def test_the_example_bound_is_the_published_schema_bound(self):
@@ -12661,8 +13659,11 @@ class TestSidecarJoinReport(unittest.TestCase):
         n = 300
         full = {f"ch{i:03d}": f"CH{i:03d}" for i in range(n)}
         biosigio_report = {
-            "converted": n, "relabelled": 0, "kept_importer_unit": 0,
-            "units_column_present": True, "matched_case_insensitive": full,
+            "converted": n,
+            "relabelled": 0,
+            "kept_importer_unit": 0,
+            "units_column_present": True,
+            "matched_case_insensitive": full,
         }
         published, matches = bound_units_report(biosigio_report)
         self.assertEqual(matches, full)
@@ -12679,8 +13680,12 @@ class TestSidecarJoinReport(unittest.TestCase):
         self.assertIs(biosigio_report["matched_case_insensitive"], full)
 
     def test_no_case_match_leaves_the_report_as_biosigio_wrote_it(self):
-        report = {"converted": 2, "relabelled": 0, "kept_importer_unit": 0,
-                  "units_column_present": True}
+        report = {
+            "converted": 2,
+            "relabelled": 0,
+            "kept_importer_unit": 0,
+            "units_column_present": True,
+        }
         self.assertEqual(bound_units_report(report), (report, {}))
 
     def test_a_case_match_value_of_an_unknown_shape_is_dropped(self):
@@ -12704,7 +13709,9 @@ class TestSidecarJoinReport(unittest.TestCase):
         labels = [f"X{i}" for i in range(12)]
         report = sidecar_join_report(labels, [], {})
         self.assertEqual(report["unmatched_channels"], 12)
-        self.assertEqual(report["unmatched_examples"], labels[:generate_zarr.UNMATCHED_EXAMPLES_MAX])
+        self.assertEqual(
+            report["unmatched_examples"], labels[: generate_zarr.UNMATCHED_EXAMPLES_MAX]
+        )
         self.assertNotIn("unmatched_case_only", report)
         self.assertNotIn("unmatched_raw_label", report)
 
@@ -12788,14 +13795,25 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
             head_files.add(self.TSV)
         work = os.path.join(self._tmp.name, "work")
         os.makedirs(work, exist_ok=True)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "nm000110",
-            "head": "c" * 40, "head_files": head_files, "local": True,
-            "tmp": work, "updated": "2026-09-28T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": ZARR_ENGINE_VERSION,
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "nm000110",
+                "head": "c" * 40,
+                "head_files": head_files,
+                "local": True,
+                "tmp": work,
+                "updated": "2026-09-28T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": ZARR_ENGINE_VERSION,
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         with contextlib.redirect_stdout(io.StringIO()) as out:
             result = convert_one(self.PRIMARY)
         return result, out.getvalue()
@@ -12852,18 +13870,27 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
                 # biosigIO's record of what it renamed, in the store itself.
                 self.assertEqual(
                     root.attrs["recording_metadata"]["channel_labels_deduplicated"],
-                    {"--0": "-", "--1": "-", "--2": "-",
-                     "T8-P8-0": "T8-P8", "T8-P8-1": "T8-P8"},
+                    {"--0": "-", "--1": "-", "--2": "-", "T8-P8-0": "T8-P8", "T8-P8-1": "T8-P8"},
                 )
 
                 index = merge_index(
-                    None, "nm000110", "c" * 40, [entry], [], "2026-09-28T00:00:00Z",
-                    [], [], discovered=[self.PRIMARY],
+                    None,
+                    "nm000110",
+                    "c" * 40,
+                    [entry],
+                    [],
+                    "2026-09-28T00:00:00Z",
+                    [],
+                    [],
+                    discovered=[self.PRIMARY],
                 )
                 check_index_invariant(index)
                 validate_document(index, INDEX_SCHEMA_PATH, "index")
                 manifest = merge_manifest(
-                    None, "nm000110", [result["manifest"]], [entry["zarr"]],
+                    None,
+                    "nm000110",
+                    [result["manifest"]],
+                    [entry["zarr"]],
                     "2026-09-28T00:00:00Z",
                 )
                 validate_document(manifest, MANIFEST_SCHEMA_PATH, "manifest")
@@ -12944,21 +13971,26 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
     def test_a_nan_cell_never_reaches_the_store_root(self):
         """`float("NaN")` parses, and `json.dump` writes a bare `NaN` that `JSON.parse`
         (the viewer's reader, and the scrub stage's) refuses."""
-        text, attrs = self.converted_root({
-            "sub-01/eeg/sub-01_electrodes.tsv":
-                "name\tx\ty\tz\nFp1\tNaN\t0.08\t0.0\nF7\t-0.07\tinf\t0.0\nFz\t0.0\t0.05\t0.09\n",
-        })
+        text, attrs = self.converted_root(
+            {
+                "sub-01/eeg/sub-01_electrodes.tsv": "name\tx\ty\tz\nFp1\tNaN\t0.08\t0.0\nF7\t-0.07\tinf\t0.0\nFz\t0.0\t0.05\t0.09\n",
+            }
+        )
         self.assertEqual(self.parse_strictly(text)["attributes"], attrs)
         self.assertEqual(attrs["electrode_positions"], {"Fz": [0.0, 0.05, 0.09]})
 
     def test_a_subject_file_says_subject_and_names_its_files(self):
         elec = "sub-01/eeg/sub-01_electrodes.tsv"
         cs = "sub-01/eeg/sub-01_coordsystem.json"
-        _, attrs = self.converted_root({
-            elec: "name\tx\ty\tz\nFp1\t-0.03\t0.08\t0.0\nF7\t-0.07\t0.04\t0.0\n",
-            cs: json.dumps({"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "m"}),
-        })
-        self.assertEqual(attrs["electrode_positions"], {"Fp1": [-0.03, 0.08, 0.0], "F7": [-0.07, 0.04, 0.0]})
+        _, attrs = self.converted_root(
+            {
+                elec: "name\tx\ty\tz\nFp1\t-0.03\t0.08\t0.0\nF7\t-0.07\t0.04\t0.0\n",
+                cs: json.dumps({"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "m"}),
+            }
+        )
+        self.assertEqual(
+            attrs["electrode_positions"], {"Fp1": [-0.03, 0.08, 0.0], "F7": [-0.07, 0.04, 0.0]}
+        )
         self.assertEqual(attrs["electrode_coordinate_system"], "CapTrak")
         self.assertEqual(attrs["electrode_coordinate_units"], "m")
         self.assertEqual(attrs["electrode_positions_source"], "subject")
@@ -12969,9 +14001,11 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
         self.assertEqual(written, list(self.ELECTRODE_ATTRS))
 
     def test_a_dataset_file_says_dataset_and_has_no_coordsystem_attribute(self):
-        _, attrs = self.converted_root({
-            "space-CapTrak_electrodes.tsv": "name\tx\ty\tz\nFz\t0.0\t0.05\t0.09\n",
-        })
+        _, attrs = self.converted_root(
+            {
+                "space-CapTrak_electrodes.tsv": "name\tx\ty\tz\nFz\t0.0\t0.05\t0.09\n",
+            }
+        )
         self.assertEqual(attrs["electrode_positions"], {"Fz": [0.0, 0.05, 0.09]})
         self.assertEqual(attrs["electrode_positions_source"], "dataset")
         self.assertEqual(attrs["electrode_positions_file"], "space-CapTrak_electrodes.tsv")
@@ -12982,10 +14016,12 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
     def test_a_space_file_with_a_nan_cell_reaches_the_store_as_valid_json(self):
         elec = "sub-01/eeg/sub-01_space-CapTrak_electrodes.tsv"
         cs = "sub-01/eeg/sub-01_space-CapTrak_coordsystem.json"
-        text, attrs = self.converted_root({
-            elec: "name\tx\ty\tz\nFp1\tNaN\t0.08\t0.0\nF7\t-0.07\tinf\t0.0\nFz\t0.0\t0.05\t0.09\n",
-            cs: json.dumps({"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "m"}),
-        })
+        text, attrs = self.converted_root(
+            {
+                elec: "name\tx\ty\tz\nFp1\tNaN\t0.08\t0.0\nF7\t-0.07\tinf\t0.0\nFz\t0.0\t0.05\t0.09\n",
+                cs: json.dumps({"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "m"}),
+            }
+        )
         # The store root parses the way a browser parses it, whatever the cells said.
         root = self.parse_strictly(text)["attributes"]
         self.assertEqual(root, attrs)
@@ -13003,8 +14039,15 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
         """The entry validates inside a real merged index, the way `main`
         publishes it, against the served schema."""
         index = merge_index(
-            None, "nm000110", "c" * 40, [result["entry"]], [], "2026-09-28T00:00:00Z",
-            [], [], discovered=[self.PRIMARY],
+            None,
+            "nm000110",
+            "c" * 40,
+            [result["entry"]],
+            [],
+            "2026-09-28T00:00:00Z",
+            [],
+            [],
+            discovered=[self.PRIMARY],
         )
         check_index_invariant(index)
         validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -13055,9 +14098,10 @@ class TestDuplicateLabelsThroughConvertOne(unittest.TestCase):
                 # The store keeps biosigIO's own full account; only the index
                 # entry is bounded.
                 root = self.synced_store(entry)
-                units_attr = root.attrs.get("channels_tsv_units") or root.attrs[
-                    "recording_metadata"
-                ]["channels_tsv_units"]
+                units_attr = (
+                    root.attrs.get("channels_tsv_units")
+                    or root.attrs["recording_metadata"]["channels_tsv_units"]
+                )
                 self.assertEqual(units_attr["matched_case_insensitive"], {"Fp1-F7": "FP1-F7"})
                 self.entry_is_published(result)
 
@@ -13131,26 +14175,30 @@ def build_edf_family(
     bdf = file_type in (pyedflib.FILETYPE_BDF, pyedflib.FILETYPE_BDFPLUS)
     dmax, dmin = (8388607, -8388608) if bdf else (32767, -32768)
     writer = pyedflib.EdfWriter(path, len(signals), file_type=file_type)
-    writer.setSignalHeaders([
-        {
-            "label": label,
-            # A BioSemi Status channel is a trigger word, not a voltage.
-            "dimension": "Boolean" if label == "Status" else "uV",
-            "sample_frequency": rate,
-            "physical_max": dmax if label == "Status" else 3000.0,
-            "physical_min": dmin if label == "Status" else -3000.0,
-            "digital_max": dmax,
-            "digital_min": dmin,
-            "transducer": "",
-            "prefilter": "",
-        }
-        for label, rate in signals
-    ])
+    writer.setSignalHeaders(
+        [
+            {
+                "label": label,
+                # A BioSemi Status channel is a trigger word, not a voltage.
+                "dimension": "Boolean" if label == "Status" else "uV",
+                "sample_frequency": rate,
+                "physical_max": dmax if label == "Status" else 3000.0,
+                "physical_min": dmin if label == "Status" else -3000.0,
+                "digital_max": dmax,
+                "digital_min": dmin,
+                "transducer": "",
+                "prefilter": "",
+            }
+            for label, rate in signals
+        ]
+    )
     rng = np.random.default_rng(0)
-    writer.writeSamples([
-        np.zeros(rate * seconds) if label == "Status" else rng.normal(0, 20, rate * seconds)
-        for label, rate in signals
-    ])
+    writer.writeSamples(
+        [
+            np.zeros(rate * seconds) if label == "Status" else rng.normal(0, 20, rate * seconds)
+            for label, rate in signals
+        ]
+    )
     if annotations:
         writer.writeAnnotation(1.0, -1, "stimulus")
         writer.writeAnnotation(4.5, 0.5, "response")
@@ -13165,21 +14213,28 @@ def write_plain_edf(path: str, labels: list[str], rate: int = 128, seconds: int 
     signal, and some legacy writers did exactly that."""
     ns = len(labels)
     fixed = (
-        "0".ljust(8) + "X".ljust(80) + "X".ljust(80) + "01.01.26" + "00.00.00"
-        + str(256 * (ns + 1)).ljust(8) + "".ljust(44) + str(seconds).ljust(8)
-        + "1".ljust(8) + str(ns).ljust(4)
+        "0".ljust(8)
+        + "X".ljust(80)
+        + "X".ljust(80)
+        + "01.01.26"
+        + "00.00.00"
+        + str(256 * (ns + 1)).ljust(8)
+        + "".ljust(44)
+        + str(seconds).ljust(8)
+        + "1".ljust(8)
+        + str(ns).ljust(4)
     )
     per_signal = (
         "".join(label.ljust(16) for label in labels)
-        + "".ljust(80) * ns                    # transducer type
-        + "uV".ljust(8) * ns                   # physical dimension
-        + "-3000".ljust(8) * ns                # physical minimum
-        + "3000".ljust(8) * ns                 # physical maximum
-        + "-32768".ljust(8) * ns               # digital minimum
-        + "32767".ljust(8) * ns                # digital maximum
-        + "".ljust(80) * ns                    # prefiltering
-        + str(rate).ljust(8) * ns              # samples per data record
-        + "".ljust(32) * ns                    # reserved
+        + "".ljust(80) * ns  # transducer type
+        + "uV".ljust(8) * ns  # physical dimension
+        + "-3000".ljust(8) * ns  # physical minimum
+        + "3000".ljust(8) * ns  # physical maximum
+        + "-32768".ljust(8) * ns  # digital minimum
+        + "32767".ljust(8) * ns  # digital maximum
+        + "".ljust(80) * ns  # prefiltering
+        + str(rate).ljust(8) * ns  # samples per data record
+        + "".ljust(32) * ns  # reserved
     )
     header = (fixed + per_signal).encode("ascii")
     assert len(header) == 256 * (ns + 1)
@@ -13315,16 +14370,28 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         self.addCleanup(setattr, generate_zarr, "enforce_channel_gate", real_gate)
         work = os.path.join(self._tmp.name, "work")
         os.makedirs(work, exist_ok=True)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "nm000110",
-            "head": "d" * 40, "head_files": head_files, "local": True,
-            "tmp": work, "updated": "2026-09-28T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": ZARR_ENGINE_VERSION,
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "nm000110",
+                "head": "d" * 40,
+                "head_files": head_files,
+                "local": True,
+                "tmp": work,
+                "updated": "2026-09-28T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": ZARR_ENGINE_VERSION,
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         self.assertEqual(
-            file_declared_channel_count(os.path.join(self.repo, primary)), in_file,
+            file_declared_channel_count(os.path.join(self.repo, primary)),
+            in_file,
             "the header count this case is about",
         )
         with contextlib.redirect_stdout(io.StringIO()):
@@ -13335,7 +14402,8 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         self.assertEqual(store_total_channels(entry), in_store)
         self.assertGreaterEqual(in_store, in_file)
         self.assertEqual(
-            gate_calls, [(primary, in_store, None, in_file)],
+            gate_calls,
+            [(primary, in_store, None, in_file)],
             "convert_one must hand the gate the file's own header count even "
             "when no channels.tsv gives a count",
         )
@@ -13354,7 +14422,8 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
 
         primary = "sub-01/eeg/sub-01_task-rest_eeg.bdf"
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("Status", 256)],
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("Status", 256)],
             pyedflib.FILETYPE_BDF,
         )
         self.assert_published_whole(primary, set(), 3, 3)
@@ -13364,8 +14433,10 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
 
         primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
-            pyedflib.FILETYPE_EDFPLUS, annotations=True,
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
+            pyedflib.FILETYPE_EDFPLUS,
+            annotations=True,
         )
         self.assert_published_whole(primary, set(), 3, 3)
 
@@ -13374,8 +14445,10 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
 
         primary = "sub-01/eeg/sub-01_task-rest_eeg.bdf"
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("Status", 256)],
-            pyedflib.FILETYPE_BDFPLUS, annotations=True,
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("Status", 256)],
+            pyedflib.FILETYPE_BDFPLUS,
+            annotations=True,
         )
         self.assert_published_whole(primary, set(), 3, 3)
 
@@ -13385,7 +14458,8 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
 
         primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("ECG", 128), ("Resp", 32)],
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("ECG", 128), ("Resp", 32)],
             pyedflib.FILETYPE_EDFPLUS,
         )
         self.assert_published_whole(primary, set(), 4, 4)
@@ -13405,7 +14479,10 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         # Three `split-NN` files (see TestFifDeclaredChannelCount for the cost).
         build_real_fif(
             self.place("sub-01/meg/sub-01_task-rest_meg.fif"),
-            rate=1000.0, seconds=120, split_size="2MB", split_naming="bids",
+            rate=1000.0,
+            seconds=120,
+            split_size="2MB",
+            split_naming="bids",
         )
         meg = os.path.join(self.repo, "sub-01", "meg")
         splits = sorted(f"sub-01/meg/{n}" for n in os.listdir(meg) if "_split-" in n)
@@ -13425,8 +14502,10 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         path = self.place(primary)
         build_edf_family(
-            path, [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
-            pyedflib.FILETYPE_EDFPLUS, annotations=True,
+            path,
+            [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
+            pyedflib.FILETYPE_EDFPLUS,
+            annotations=True,
         )
         with open(path, "r+b") as fh:
             fh.seek(252)
@@ -13455,7 +14534,8 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         tsv = "sub-01/eeg/sub-01_task-rest_channels.tsv"
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
             pyedflib.FILETYPE_EDFPLUS,
         )
         with open(self.place(tsv), "w") as fh:
@@ -13468,7 +14548,8 @@ class TestHeaderGateFalseRefusalMatrix(unittest.TestCase):
         primary = "sub-01/eeg/sub-01_task-rest_eeg.edf"
         tsv = "sub-01/eeg/sub-01_task-rest_channels.tsv"  # listed at HEAD, never written
         build_edf_family(
-            self.place(primary), [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
+            self.place(primary),
+            [("Fp1", 256), ("Fp2", 256), ("Cz", 256)],
             pyedflib.FILETYPE_EDFPLUS,
         )
         self.assert_published_whole(primary, set(), 3, 3, unusable_sidecar=tsv)
@@ -13542,12 +14623,22 @@ class TestMainRoutesSingleRecordingsThroughThePool(unittest.TestCase):
 
     def run_main(self, jobs: int) -> str:
         argv = [
-            "generate_zarr.py", "--dataset-id", "on008083", "--repo-dir", self.repo,
-            "--bucket", "nemar-test", "--callback-out", os.path.join(self.dir, "cb.json"),
-            "--local", "--clean", "--jobs", str(jobs),
-            # Closed port: the catalog read fails fast instead of reaching the
-            # real API; provenance is best-effort and not under test here.
-            "--api-base", "http://127.0.0.1:9",
+            "generate_zarr.py",
+            "--dataset-id",
+            "on008083",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            os.path.join(self.dir, "cb.json"),
+            "--local",
+            "--clean",
+            "--jobs",
+            str(jobs),
+            # A local catalog, never the real API; provenance is not under test here.
+            "--api-base",
+            public_catalog(),
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -13576,23 +14667,29 @@ class TestPendingRetryWorklist(unittest.TestCase):
     A = "sub-01/eeg/sub-01_task-rest_eeg.edf"
     B = "sub-02/eeg/sub-02_task-rest_eeg.edf"
     ROW: ClassVar[dict] = {
-        "dataset_id": "on008083", "license": "CC0", "concept_doi": "10.5281/zenodo.1"
+        "dataset_id": "on008083",
+        "license": "CC0",
+        "concept_doi": "10.5281/zenodo.1",
     }
 
     def index(self, *, head=HEAD, row=ROW, biosigio="1.2.7", pending=(B,), discovered=(A, B)):
         """A real v3 index, built by `merge_index` exactly as a run publishes it."""
         return merge_index(
-            None, "on008083", head,
-            [{"path": self.A, "zarr": store_rel_for(self.A)}], [],
-            "2026-09-22T00:00:00Z", [],
+            None,
+            "on008083",
+            head,
+            [{"path": self.A, "zarr": store_rel_for(self.A)}],
+            [],
+            "2026-09-22T00:00:00Z",
+            [],
             [{"path": p, "reason": "memory_budget", "last_error": "x"} for p in pending],
-            discovered=list(discovered), biosigio_version=biosigio, dataset_row=row,
+            discovered=list(discovered),
+            biosigio_version=biosigio,
+            dataset_row=row,
         )
 
     def worklist(self, index, *, discovered=(A, B), row=ROW, failed=False, biosigio="1.2.7"):
-        return pending_retry_worklist(
-            index, self.HEAD, list(discovered), row, failed, biosigio
-        )
+        return pending_retry_worklist(index, self.HEAD, list(discovered), row, failed, biosigio)
 
     def test_a_current_index_retries_only_its_pending_recordings(self):
         # Round trip through the published shape: the provenance comparison is
@@ -13619,7 +14716,8 @@ class TestPendingRetryWorklist(unittest.TestCase):
                 {"row": {**self.ROW, "authors": ["Doe, J."], "name": "A dataset"}},
             ),
             "nothing pending": (
-                self.index(pending=(), discovered=(self.A,)), {"discovered": (self.A,)}
+                self.index(pending=(), discovered=(self.A,)),
+                {"discovered": (self.A,)},
             ),
             "pending recording gone from HEAD": (self.index(), {"discovered": (self.A,)}),
         }
@@ -13721,7 +14819,12 @@ class TestMainRetryPendingRound(unittest.TestCase):
         os.environ["ZARR_TEST_S3_ROOT"] = self.s3
         self.addCleanup(self._restore_env, saved)
 
-        self.row = {"dataset_id": "on008083", "license": "CC0", "concept_doi": "10.5281/zenodo.1"}
+        self.row = {
+            "dataset_id": "on008083",
+            "visibility": "public",
+            "license": "CC0",
+            "concept_doi": "10.5281/zenodo.1",
+        }
         self.api = self._serve_catalog()
         self.callback = os.path.join(self.dir, "cb.json")
 
@@ -13736,28 +14839,10 @@ class TestMainRetryPendingRound(unittest.TestCase):
     def _serve_catalog(self) -> str:
         """A local catalog answering GET /datasets/<id> with `self.row`, read
         per request so a test can change the dataset between runs."""
-        import threading
-        from http.server import BaseHTTPRequestHandler, HTTPServer
-
-        test = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802 - BaseHTTPRequestHandler API
-                body = json.dumps(test.row).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *_args):
-                pass
-
-        server = HTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server, _ = serve_catalog(lambda _id: (200, {"dataset": self.row}))
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        return f"http://127.0.0.1:{server.server_port}"
+        return base_url(server)
 
     def materialize_b(self):
         """`git annex get` for B: the content becomes readable, HEAD does not move."""
@@ -13765,9 +14850,22 @@ class TestMainRetryPendingRound(unittest.TestCase):
 
     def run_main(self, *extra, clean: bool = True) -> tuple[int, str, dict]:
         argv = [
-            "generate_zarr.py", "--dataset-id", "on008083", "--repo-dir", self.repo,
-            "--bucket", "nemar-test", "--callback-out", self.callback, "--local",
-            "--api-base", self.api, "--jobs", "2", *(["--clean"] if clean else []), *extra,
+            "generate_zarr.py",
+            "--dataset-id",
+            "on008083",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            self.callback,
+            "--local",
+            "--api-base",
+            self.api,
+            "--jobs",
+            "2",
+            *(["--clean"] if clean else []),
+            *extra,
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -13843,7 +14941,6 @@ class TestMainRetryPendingRound(unittest.TestCase):
         self.assertNotIn("--retry-pending", log)
         self.assertIn(f"converted {self.A}", log)
 
-
     def _no_scratch(self):
         """Headroom larger than any volume leaves a budget of zero, so no recording
         fits and every one is deferred. Returns a function that gives the room
@@ -13853,7 +14950,9 @@ class TestMainRetryPendingRound(unittest.TestCase):
         self.addCleanup(setattr, generate_zarr, "SCRATCH_HEADROOM_BYTES", saved)
         # The re-samples before a deferral are ADMISSION_RECHECK_SECONDS apart.
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -13975,14 +15074,15 @@ class TestMainRetryPendingRound(unittest.TestCase):
         conn.commit()
         claim_next(conn)
         mark_done(
-            conn, "on008083", "v1.0.0",
+            conn,
+            "on008083",
+            "v1.0.0",
             pending_count=body["pending_count"],
             not_attempted_count=body["not_attempted_count"],
         )
         conn.commit()
         return conn.execute(
-            "SELECT retry_round, next_retry_at, pending_count FROM jobs "
-            "WHERE dataset_id='on008083'"
+            "SELECT retry_round, next_retry_at, pending_count FROM jobs WHERE dataset_id='on008083'"
         ).fetchone()
 
     def test_a_deferral_spends_no_queue_retry_round_end_to_end(self):
@@ -14002,7 +15102,8 @@ class TestMainRetryPendingRound(unittest.TestCase):
         self.assertIn("left untouched", log)
         for body in (deferred_once, deferred_twice):
             self.assertEqual(
-                (body["pending_count"], body["not_attempted_count"]), (1, 1),
+                (body["pending_count"], body["not_attempted_count"]),
+                (1, 1),
                 "the deferred recording must be counted as not attempted",
             )
         conn = self._queue()
@@ -14119,7 +15220,9 @@ class TestMainRetryPendingRound(unittest.TestCase):
         generate_zarr.STREAM_EDF_MIN_BYTES = 1000
         generate_zarr.SCRATCH_STREAM_FACTOR = 1e12
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -14130,8 +15233,15 @@ class TestMainRetryPendingRound(unittest.TestCase):
         # serving it, and a rebuild would have given A null provenance.
         self.first_round()
         self._no_scratch()
-        rc, log, body = self.run_main("--api-base", "http://127.0.0.1:9")
+        # It answers the public check and then goes down, so only the comparison misses.
+        server, asked = serve_catalog(
+            lambda _id: (200, {"dataset": self.row}) if len(asked) == 1 else (503, {})
+        )
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        rc, log, body = self.run_main("--api-base", base_url(server))
         self.assertEqual(rc, 0, log)
+        self.assertGreater(len(asked), 1)
         self.assertIn("deferred ", log)
         index = self.published_index()
         self.assertEqual([s["path"] for s in index["stores"]], [self.A], "A is still served")
@@ -14170,7 +15280,8 @@ class TestMainRetryPendingRound(unittest.TestCase):
         manifest = self._manifest()
         by_rel = {e["zarr"]: e for e in manifest["stores"]}
         self.assertEqual(
-            sorted(by_rel), sorted(e["zarr"] for e in index["stores"]),
+            sorted(by_rel),
+            sorted(e["zarr"] for e in index["stores"]),
             "the manifest and the index must list the same stores",
         )
         self.assertEqual(by_rel[store_rel_for(self.A)], entry, "A's entry carried unchanged")
@@ -14271,7 +15382,9 @@ class TestMainRetryPendingRound(unittest.TestCase):
     def test_a_pool_run_converts_what_fits_and_defers_what_does_not(self):
         self._make_b_enormous()
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -14280,7 +15393,9 @@ class TestMainRetryPendingRound(unittest.TestCase):
     def test_a_serial_run_converts_what_fits_and_defers_what_does_not(self):
         self._make_b_enormous()
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -14298,7 +15413,9 @@ class TestSerialAdmissionBoundary(unittest.TestCase):
 
     def _drain(self, peak, budget):
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.0
@@ -14306,8 +15423,13 @@ class TestSerialAdmissionBoundary(unittest.TestCase):
         deferred: dict[str, str] = {}
         with contextlib.redirect_stdout(io.StringIO()):
             generate_zarr.drain_serially(
-                ["a"], {"a": peak}, lambda _in_flight: budget, None, deferred,
-                lambda p: {"ok": True, "primary": p}, lambda r, _i: ran.append(r["primary"]),
+                ["a"],
+                {"a": peak},
+                lambda _in_flight: budget,
+                None,
+                deferred,
+                lambda p: {"ok": True, "primary": p},
+                lambda r, _i: ran.append(r["primary"]),
             )
         return ran, deferred
 
@@ -14359,7 +15481,9 @@ class TestOrphanKillNeverTouchesThisProcess(unittest.TestCase):
                 fh.write(b"aws\0s3\0cp\0" + os.path.join(root, "work", "x").encode() + b"\0")
             signalled: list[int] = []
             report = generate_zarr.kill_orphans_under(
-                root, proc_root=proc, wait_seconds=0.1,
+                root,
+                proc_root=proc,
+                wait_seconds=0.1,
                 send_signal=lambda pid, _sig: signalled.append(pid),
             )
         self.assertEqual(signalled, [])
@@ -14422,8 +15546,13 @@ class TestPoolBreakWarningContract(unittest.TestCase):
         boom = "sub-boom/eeg/sub-boom_task-rest_eeg.vhdr"
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             _drain_with_admission(
-                [boom], {boom: 1024}, 1, 10**9, {"tmp": tmp},
-                lambda r, i: None, worker=_scratch_worker,
+                [boom],
+                {boom: 1024},
+                1,
+                10**9,
+                {"tmp": tmp},
+                lambda r, i: None,
+                worker=_scratch_worker,
                 scratch_volume=lambda: (200 * self.GIB, 500 * self.GIB),
             )
         self.assertRegex(
@@ -14455,8 +15584,10 @@ class TestDeferredRunsAgainstALiveIndex(TestMainRetryPendingRound):
         os.makedirs(os.path.join(self.repo, "sub-03", "eeg"))
         with open(os.path.join(self.repo, self.C), "wb") as fh:
             fh.write(b"this is not an EDF file\n" * 40)
-        for rel, onsets in (("sub-01/eeg/sub-01_task-rest_events.tsv", (0.5, 1.5, 2.5)),
-                            ("sub-02/eeg/sub-02_task-rest_events.tsv", (0.25, 0.75))):
+        for rel, onsets in (
+            ("sub-01/eeg/sub-01_task-rest_events.tsv", (0.5, 1.5, 2.5)),
+            ("sub-02/eeg/sub-02_task-rest_events.tsv", (0.25, 0.75)),
+        ):
             with open(os.path.join(self.repo, rel), "w") as fh:
                 fh.write("onset\tduration\ttrial_type\n")
                 fh.writelines(f"{t}\t0.1\tgo\n" for t in onsets)
@@ -14475,7 +15606,9 @@ class TestDeferredRunsAgainstALiveIndex(TestMainRetryPendingRound):
         index it published."""
         self._make_b_enormous()
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -14509,7 +15642,8 @@ class TestDeferredRunsAgainstALiveIndex(TestMainRetryPendingRound):
         # Not deterministic: B is still owed, so the dataset is not all data failures.
         self.assertIs(body["deterministic"], False)
         self.assertEqual(
-            body["index_etag"], hashlib.md5(self._index_bytes()).hexdigest(),
+            body["index_etag"],
+            hashlib.md5(self._index_bytes()).hexdigest(),
             "the ETag of the published index, unquoted",
         )
         self.assertEqual(body["commit"], live["source_commit"])
@@ -14619,12 +15753,16 @@ class TestDeferredRunsAgainstALiveIndex(TestMainRetryPendingRound):
         self._git("add", "-A")
         self._git("commit", "-q", "-m", "B has a sized primary and an unsized companion")
         self.addCleanup(
-            setattr, generate_zarr, "SCRATCH_UNKNOWN_SIZE_BYTES",
+            setattr,
+            generate_zarr,
+            "SCRATCH_UNKNOWN_SIZE_BYTES",
             generate_zarr.SCRATCH_UNKNOWN_SIZE_BYTES,
         )
         generate_zarr.SCRATCH_UNKNOWN_SIZE_BYTES = 10**18
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.01
@@ -14703,13 +15841,19 @@ class TestLiveAdmissionCeiling(unittest.TestCase):
         if now is not None:
             os.makedirs(os.path.join(self.proc, str(pid)))
             with open(os.path.join(self.proc, str(pid), "status"), "w") as fh:
-                fh.write(f"Name:\tpython3\nVmRSS:\t{now // 1024} kB\n"
-                         f"RssAnon:\t{now // 1024} kB\nRssFile:\t 2048 kB\n")
+                fh.write(
+                    f"Name:\tpython3\nVmRSS:\t{now // 1024} kB\n"
+                    f"RssAnon:\t{now // 1024} kB\nRssFile:\t 2048 kB\n"
+                )
 
     def ceiling(self, running_peak, *, static=3 * GIB, hard=None):
         return live_admission_ceiling(
-            static, hard, running_peak, self.track,
-            meminfo_path=self.meminfo, proc_root=self.proc,
+            static,
+            hard,
+            running_peak,
+            self.track,
+            meminfo_path=self.meminfo,
+            proc_root=self.proc,
         )
 
     def test_idle_it_is_the_headroom_of_what_is_available_now(self):
@@ -14797,7 +15941,9 @@ class TestAdmissionFollowsTheCeiling(unittest.TestCase):
         self.limit = os.path.join(self._tmp.name, "limit")
         self.set_limit(150)  # room for one recording at a time
         self.addCleanup(
-            setattr, generate_zarr, "ADMISSION_RECHECK_SECONDS",
+            setattr,
+            generate_zarr,
+            "ADMISSION_RECHECK_SECONDS",
             generate_zarr.ADMISSION_RECHECK_SECONDS,
         )
         generate_zarr.ADMISSION_RECHECK_SECONDS = 0.05
@@ -14824,8 +15970,14 @@ class TestAdmissionFollowsTheCeiling(unittest.TestCase):
             timer.start()
             self.addCleanup(timer.cancel)
         _drain_with_admission(
-            primaries, {p: self.RESERVE for p in primaries}, 3, 10**12, {},
-            lambda r, i: results.append(r), worker=_timed_worker, ceiling=self.ceiling,
+            primaries,
+            {p: self.RESERVE for p in primaries},
+            3,
+            10**12,
+            {},
+            lambda r, i: results.append(r),
+            worker=_timed_worker,
+            ceiling=self.ceiling,
         )
         self.assertEqual(len(results), 3)
         return sorted(r["span"] for r in results)
@@ -14844,9 +15996,15 @@ class TestAdmissionFollowsTheCeiling(unittest.TestCase):
         self.assertLess(spans[2][0], first_end)
 
 
-def write_eeglab_set(set_path: str, fdt_path: str | None, *, nbchan: int = 4,
-                     pnts: int = 1000, srate: float = 250.0,
-                     embedded: str = "orig_name.fdt") -> None:
+def write_eeglab_set(
+    set_path: str,
+    fdt_path: str | None,
+    *,
+    nbchan: int = 4,
+    pnts: int = 1000,
+    srate: float = 250.0,
+    embedded: str = "orig_name.fdt",
+) -> None:
     """A real classic EEGLAB `.set` (fields saved flat, as EEGLAB's own
     `pop_saveset` does) whose samples are a float32 `.fdt` written column-major
     at `fdt_path`, which need NOT sit beside the `.set`. `fdt_path=None` embeds
@@ -14892,8 +16050,9 @@ class TestBlobKeyAndSize(unittest.TestCase):
         self.repo = tmp.name
 
         def git(*args):
-            return subprocess.run(["git", *args], cwd=self.repo, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ).stdout.strip()
 
         git("init", "-q", "-b", "main")
         git("config", "user.email", "t@example.org")
@@ -14904,8 +16063,9 @@ class TestBlobKeyAndSize(unittest.TestCase):
             fh.write(b"\x01" * 10)
         with open(os.path.join(self.repo, "unlocked.fdt"), "w") as fh:
             fh.write(f"/annex/objects/{self.KEY}\n")
-        os.symlink(f".git/annex/objects/Xx/Yy/{self.KEY}/{self.KEY}",
-                   os.path.join(self.repo, "locked.fdt"))
+        os.symlink(
+            f".git/annex/objects/Xx/Yy/{self.KEY}/{self.KEY}", os.path.join(self.repo, "locked.fdt")
+        )
         git("add", "-A")
         git("commit", "-q", "-m", "fixture")
         self.head = git("rev-parse", "HEAD")
@@ -14945,7 +16105,11 @@ class TestFdtDeclarationFile(unittest.TestCase):
         return {"datasets": {"on000001": {"reviewed": "2026-09-28", "recordings": recordings}}}
 
     ENTRY: ClassVar[dict] = {
-        "fdt": "derivatives/fdt/a.fdt", "nbchan": 2, "pnts": 10, "trials": 1, "fdt_bytes": 80,
+        "fdt": "derivatives/fdt/a.fdt",
+        "nbchan": 2,
+        "pnts": 10,
+        "trials": 1,
+        "fdt_bytes": 80,
         "annex_key": "SHA256E-s80--" + "0" * 64 + ".fdt",
     }
 
@@ -14980,34 +16144,51 @@ class TestFdtDeclarationFile(unittest.TestCase):
     def test_a_valid_entry_loads(self):
         path = self.write(self.doc({"sub-01/eeg/sub-01_eeg.set": dict(self.ENTRY)}))
         self.assertEqual(
-            generate_zarr.load_fdt_declarations(path)["on000001"]["sub-01/eeg/sub-01_eeg.set"]["fdt"],
+            generate_zarr.load_fdt_declarations(path)["on000001"]["sub-01/eeg/sub-01_eeg.set"][
+                "fdt"
+            ],
             "derivatives/fdt/a.fdt",
         )
 
     def test_refusals(self):
         cases = {
-            "bytes disagree with the dimensions":
-                {"sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "fdt_bytes": 84}},
+            "bytes disagree with the dimensions": {
+                "sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "fdt_bytes": 84}
+            },
             "unknown key": {"sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "fdt_path": "x.fdt"}},
-            "missing key": {"sub-01/eeg/sub-01_eeg.set": {
-                k: v for k, v in self.ENTRY.items() if k != "pnts"}},
+            "missing key": {
+                "sub-01/eeg/sub-01_eeg.set": {k: v for k, v in self.ENTRY.items() if k != "pnts"}
+            },
             "one fdt for two sets": {
                 "sub-01/eeg/sub-01_eeg.set": dict(self.ENTRY),
                 "sub-02/eeg/sub-02_eeg.set": dict(self.ENTRY),
             },
             "a non-raw recording": {"derivatives/x/sub-01_eeg.set": dict(self.ENTRY)},
-            "path escapes the repo": {"sub-01/eeg/sub-01_eeg.set": {
-                **self.ENTRY, "fdt": "../elsewhere/a.fdt"}},
+            "path escapes the repo": {
+                "sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "fdt": "../elsewhere/a.fdt"}
+            },
             "a boolean count": {"sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "trials": True}},
             "an entry that is not an object": {"sub-01/eeg/sub-01_eeg.set": ["x.fdt"]},
-            "no annex_key": {"sub-01/eeg/sub-01_eeg.set": {
-                k: v for k, v in self.ENTRY.items() if k != "annex_key"}},
-            "annex_key size disagrees": {"sub-01/eeg/sub-01_eeg.set": {
-                **self.ENTRY, "annex_key": "SHA256E-s84--" + "0" * 64 + ".fdt"}},
-            "annex_key is not SHA-256": {"sub-01/eeg/sub-01_eeg.set": {
-                **self.ENTRY, "annex_key": "MD5E-s80--" + "0" * 32 + ".fdt"}},
-            "annex_key is not a string": {"sub-01/eeg/sub-01_eeg.set": {
-                **self.ENTRY, "annex_key": 80}},
+            "no annex_key": {
+                "sub-01/eeg/sub-01_eeg.set": {
+                    k: v for k, v in self.ENTRY.items() if k != "annex_key"
+                }
+            },
+            "annex_key size disagrees": {
+                "sub-01/eeg/sub-01_eeg.set": {
+                    **self.ENTRY,
+                    "annex_key": "SHA256E-s84--" + "0" * 64 + ".fdt",
+                }
+            },
+            "annex_key is not SHA-256": {
+                "sub-01/eeg/sub-01_eeg.set": {
+                    **self.ENTRY,
+                    "annex_key": "MD5E-s80--" + "0" * 32 + ".fdt",
+                }
+            },
+            "annex_key is not a string": {
+                "sub-01/eeg/sub-01_eeg.set": {**self.ENTRY, "annex_key": 80}
+            },
             "one content for two sets": {
                 "sub-01/eeg/sub-01_eeg.set": dict(self.ENTRY),
                 "sub-02/eeg/sub-02_eeg.set": {**self.ENTRY, "fdt": "derivatives/fdt/b.fdt"},
@@ -15035,17 +16216,21 @@ class TestFdtDeclarationFile(unittest.TestCase):
         shapes = {
             "no `reviewed`": {"datasets": {"on000001": {"recordings": {}}}},
             "recordings is not an object": {
-                "datasets": {"on000001": {"reviewed": "2026-09-28", "recordings": []}}},
+                "datasets": {"on000001": {"reviewed": "2026-09-28", "recordings": []}}
+            },
             "a dataset that is not an object": {"datasets": {"on000001": "x"}},
             "datasets is not an object": {"datasets": []},
             "unknown top-level key": {"datasets": {}, "extra": 1},
-            "unknown dataset key": {"datasets": {"on000001": {
-                "reviewed": "2026-09-28", "recordings": {}, "notes": "x"}}},
+            "unknown dataset key": {
+                "datasets": {"on000001": {"reviewed": "2026-09-28", "recordings": {}, "notes": "x"}}
+            },
             # fullmatch: a prefix match would accept a trailing suffix.
-            "dataset id with a suffix": {"datasets": {"on000001x": {
-                "reviewed": "2026-09-28", "recordings": {}}}},
-            "dataset id with a newline": {"datasets": {"on000001\n": {
-                "reviewed": "2026-09-28", "recordings": {}}}},
+            "dataset id with a suffix": {
+                "datasets": {"on000001x": {"reviewed": "2026-09-28", "recordings": {}}}
+            },
+            "dataset id with a newline": {
+                "datasets": {"on000001\n": {"reviewed": "2026-09-28", "recordings": {}}}
+            },
         }
         for name, doc in shapes.items():
             with self.subTest(name), self.assertRaises(generate_zarr.FdtDeclarationFileError):
@@ -15076,8 +16261,12 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.repo = os.path.join(self._tmp.name, "repo")
-        write_eeglab_set(os.path.join(self.repo, self.SET), os.path.join(self.repo, self.FDT),
-                         nbchan=self.NBCHAN, pnts=self.PNTS)
+        write_eeglab_set(
+            os.path.join(self.repo, self.SET),
+            os.path.join(self.repo, self.FDT),
+            nbchan=self.NBCHAN,
+            pnts=self.PNTS,
+        )
         # The reviewed content, pinned before any test alters the file.
         self.key = sha256e_key(os.path.join(self.repo, self.FDT))
         bindir = os.path.join(self._tmp.name, "bin")
@@ -15091,8 +16280,9 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
 
     def commit(self) -> str:
         def git(*args):
-            return subprocess.run(["git", *args], cwd=self.repo, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ).stdout.strip()
 
         git("init", "-q", "-b", "main")
         git("config", "user.email", "t@example.org")
@@ -15102,23 +16292,40 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
         return git("rev-parse", "HEAD")
 
     def decl(self, **over) -> dict:
-        d = {"fdt": self.FDT, "nbchan": self.NBCHAN, "pnts": self.PNTS, "trials": 1,
-             "fdt_bytes": self.NBCHAN * self.PNTS * 4, "annex_key": self.key}
+        d = {
+            "fdt": self.FDT,
+            "nbchan": self.NBCHAN,
+            "pnts": self.PNTS,
+            "trials": 1,
+            "fdt_bytes": self.NBCHAN * self.PNTS * 4,
+            "annex_key": self.key,
+        }
         d.update(over)
         return d
 
     def convert(self, declarations, *, local=True, head="b" * 40, extra_files=()):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on000001",
-            "head": head, "head_files": {self.SET, self.FDT, *extra_files}, "local": local,
-            "tmp": work.name, "updated": "2026-09-28T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-            "fdt_declarations": declarations,
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on000001",
+                "head": head,
+                "head_files": {self.SET, self.FDT, *extra_files},
+                "local": local,
+                "tmp": work.name,
+                "updated": "2026-09-28T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+                "fdt_declarations": declarations,
+            }
+        )
         return convert_one(self.SET)
 
     def assert_converted(self, result):
@@ -15141,7 +16348,9 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
     def test_a_declared_fdt_converts_in_local_mode(self):
         self.assert_converted(self.convert({self.SET: self.decl()}))
         # The working tree is untouched: nothing was written beside the .set.
-        self.assertFalse(os.path.exists(os.path.join(self.repo, "sub-01/eeg/sub-01_task-x_eeg.fdt")))
+        self.assertFalse(
+            os.path.exists(os.path.join(self.repo, "sub-01/eeg/sub-01_task-x_eeg.fdt"))
+        )
 
     def test_the_header_gate_reads_the_staged_set(self):
         # The gate reads the header of the `.set` actually converted, here the
@@ -15167,9 +16376,7 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
         path = os.path.join(self.repo, self.FDT)
         os.remove(path)
         if shape == "locked":
-            os.symlink(
-                f"../../../.git/annex/objects/Xx/Yy/{self.key}/{self.key}", path
-            )
+            os.symlink(f"../../../.git/annex/objects/Xx/Yy/{self.key}/{self.key}", path)
             self.assertFalse(os.path.exists(path), "the control: the link dangles")
         else:
             with open(path, "w") as fh:
@@ -15253,10 +16460,16 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
         cases = (
             ("EIO", OSError(errno.EIO, "Input/output error"), None),
             ("EACCES", OSError(errno.EACCES, "Permission denied"), None),
-            ("ENOMEM", OSError(errno.ENOMEM, "Cannot allocate memory"),
-             generate_zarr.RecordingMemoryExceeded.code),
-            ("parse error", ValueError("Unknown mat file type, version 0, 0"),
-             "fdt_declaration_refused"),
+            (
+                "ENOMEM",
+                OSError(errno.ENOMEM, "Cannot allocate memory"),
+                generate_zarr.RecordingMemoryExceeded.code,
+            ),
+            (
+                "parse error",
+                ValueError("Unknown mat file type, version 0, 0"),
+                "fdt_declaration_refused",
+            ),
         )
         real = scipy.io.loadmat
         for name, injected, expected in cases:
@@ -15275,22 +16488,29 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
                 self.assertEqual(result["code"], expected, result["error"])
                 self.assertIn(str(injected), result["error"])
 
-    def test_the_remote_path_requires_bucket_and_dataset_id(self):
+    def test_the_remote_path_requires_bucket_and_storage_root(self):
         head = self.commit()
-        for missing in ("bucket", "dataset_id"):
+        for missing in ("bucket", "storage_root"):
             with self.subTest(missing), tempfile.TemporaryDirectory() as work:
-                kwargs = {"bucket": "nemar-test", "dataset_id": "on000001", missing: None}
+                kwargs = {"bucket": "nemar-test", "storage_root": "on000001/", missing: None}
                 with self.assertRaises(ValueError):
                     generate_zarr.stage_declared_fdt(
-                        cast("generate_zarr.FdtDeclaration", self.decl()), self.SET, os.path.join(self.repo, self.SET), work,
-                        repo=self.repo, head_files={self.SET, self.FDT}, head=head,
-                        local=False, **kwargs,
+                        cast("generate_zarr.FdtDeclaration", self.decl()),
+                        self.SET,
+                        os.path.join(self.repo, self.SET),
+                        work,
+                        repo=self.repo,
+                        head_files={self.SET, self.FDT},
+                        head=head,
+                        local=False,
+                        **kwargs,
                     )
                 self.assertEqual(os.listdir(work), [], "nothing staged")
 
     def test_a_set_with_inline_samples_is_refused(self):
-        write_eeglab_set(os.path.join(self.repo, self.SET), None,
-                         nbchan=self.NBCHAN, pnts=self.PNTS)
+        write_eeglab_set(
+            os.path.join(self.repo, self.SET), None, nbchan=self.NBCHAN, pnts=self.PNTS
+        )
         result = self.convert({self.SET: self.decl()})
         self.assertEqual(result["code"], "fdt_declaration_refused")
         self.assertIn("inline", result["error"])
@@ -15316,8 +16536,9 @@ class TestDeclaredFdtConvertOne(unittest.TestCase):
         # names but the tree at that commit lacks is refused, never fetched.
         ghost = "derivatives/fdt_files/ghost.fdt"
         head = self.commit()
-        result = self.convert({self.SET: self.decl(fdt=ghost)}, local=False, head=head,
-                              extra_files=(ghost,))
+        result = self.convert(
+            {self.SET: self.decl(fdt=ghost)}, local=False, head=head, extra_files=(ghost,)
+        )
         self.assertEqual(result["code"], "fdt_declaration_refused")
         self.assertIn("not in the tree", result["error"])
 
@@ -15348,14 +16569,16 @@ class TestDeclaredFdtAnnexed(unittest.TestCase):
         self.s3 = os.path.join(self.dir, "s3")
         os.makedirs(self.s3)
         content = os.path.join(self.dir, "content.fdt")
-        write_eeglab_set(os.path.join(self.repo, self.SET), content,
-                         nbchan=self.NBCHAN, pnts=self.PNTS)
+        write_eeglab_set(
+            os.path.join(self.repo, self.SET), content, nbchan=self.NBCHAN, pnts=self.PNTS
+        )
         self.key = sha256e_key(content)
         shutil.copyfile(content, os.path.join(self.s3, f"on000001_objects_{self.key}"))
 
         def git(*args):
-            return subprocess.run(["git", *args], cwd=self.repo, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ).stdout.strip()
 
         self.git = git
         git("init", "-q", "-b", "main")
@@ -15397,21 +16620,38 @@ class TestDeclaredFdtAnnexed(unittest.TestCase):
         self.head = self.git("rev-parse", "HEAD")
 
     def decl(self) -> dict:
-        return {"fdt": self.FDT, "nbchan": self.NBCHAN, "pnts": self.PNTS, "trials": 1,
-                "fdt_bytes": self.NBCHAN * self.PNTS * 4, "annex_key": self.key}
+        return {
+            "fdt": self.FDT,
+            "nbchan": self.NBCHAN,
+            "pnts": self.PNTS,
+            "trials": 1,
+            "fdt_bytes": self.NBCHAN * self.PNTS * 4,
+            "annex_key": self.key,
+        }
 
     def convert(self) -> dict:
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "on000001",
-            "head": self.head, "head_files": {self.SET, self.FDT}, "local": False,
-            "tmp": work.name, "updated": "2026-09-28T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-            "fdt_declarations": {self.SET: self.decl()},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "on000001",
+                "head": self.head,
+                "head_files": {self.SET, self.FDT},
+                "local": False,
+                "tmp": work.name,
+                "updated": "2026-09-28T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+                "fdt_declarations": {self.SET: self.decl()},
+            }
+        )
         return convert_one(self.SET)
 
     def fetched_objects(self) -> list[str]:
@@ -15463,18 +16703,19 @@ class TestDeclaredFdtWiring(unittest.TestCase):
         self.assertNotIn(code, generate_zarr.RETRYABLE_CODES)
         entry = generate_zarr._failure_entry(self.SET, code, "detail")
         self.assertEqual(generate_zarr.count_infra_failures([self.SET], [entry]), 0)
-        self.assertIn("did not match the recording's header",
-                      generate_zarr.reason_for_code(code))
-        self.assertNotEqual(generate_zarr.reason_for_code(code),
-                            generate_zarr.reason_for_code("an_unknown_code"))
+        self.assertIn("did not match the recording's header", generate_zarr.reason_for_code(code))
+        self.assertNotEqual(
+            generate_zarr.reason_for_code(code), generate_zarr.reason_for_code("an_unknown_code")
+        )
 
     def test_admission_counts_the_declared_fdt(self):
         with tempfile.TemporaryDirectory() as repo:
             write_eeglab_set(os.path.join(repo, self.SET), os.path.join(repo, self.FDT))
 
             def git(*args):
-                return subprocess.run(["git", *args], cwd=repo, check=True,
-                                      capture_output=True, text=True).stdout.strip()
+                return subprocess.run(
+                    ["git", *args], cwd=repo, check=True, capture_output=True, text=True
+                ).stdout.strip()
 
             git("init", "-q", "-b", "main")
             git("config", "user.email", "t@example.org")
@@ -15484,8 +16725,12 @@ class TestDeclaredFdtWiring(unittest.TestCase):
             head = git("rev-parse", "HEAD")
             head_set = set(generate_zarr.git_ls_files(repo, head))
             decl: generate_zarr.FdtDeclaration = {
-                "fdt": self.FDT, "nbchan": 4, "pnts": 1000, "trials": 1,
-                "fdt_bytes": 16000, "annex_key": "SHA256E-s16000--" + "0" * 64 + ".fdt",
+                "fdt": self.FDT,
+                "nbchan": 4,
+                "pnts": 1000,
+                "trials": 1,
+                "fdt_bytes": 16000,
+                "annex_key": "SHA256E-s16000--" + "0" * 64 + ".fdt",
             }
             bare = generate_zarr.admission_sizes(repo, [self.SET], head_set, head, {})
             declared = generate_zarr.admission_sizes(
@@ -15533,9 +16778,13 @@ class TestMainConvertsADeclaredFdt(unittest.TestCase):
         self.s3 = os.path.join(self.dir, "s3")
         os.makedirs(self.s3)
         write_eeglab_set(os.path.join(self.repo, self.SET), os.path.join(self.repo, self.FDT))
-        for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@example.org"),
-                     ("config", "user.name", "t"), ("add", "-A"),
-                     ("commit", "-q", "-m", "fixture")):
+        for args in (
+            ("init", "-q", "-b", "main"),
+            ("config", "user.email", "t@example.org"),
+            ("config", "user.name", "t"),
+            ("add", "-A"),
+            ("commit", "-q", "-m", "fixture"),
+        ):
             subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
         self.decl_path = os.path.join(self.dir, "decl.json")
         saved_path = generate_zarr.FDT_DECLARATIONS_PATH
@@ -15564,15 +16813,32 @@ class TestMainConvertsADeclaredFdt(unittest.TestCase):
 
     def declare(self, recordings: dict) -> None:
         with open(self.decl_path, "w") as fh:
-            json.dump({"description": "test", "datasets": {"on000001": {
-                "reviewed": "2026-09-28", "recordings": recordings}}}, fh)
+            json.dump(
+                {
+                    "description": "test",
+                    "datasets": {"on000001": {"reviewed": "2026-09-28", "recordings": recordings}},
+                },
+                fh,
+            )
 
     def run_main(self, jobs: int) -> tuple[int, str, dict]:
         callback = os.path.join(self.dir, f"cb{jobs}.json")
         argv = [
-            "generate_zarr.py", "--dataset-id", "on000001", "--repo-dir", self.repo,
-            "--bucket", "nemar-test", "--callback-out", callback,
-            "--local", "--clean", "--jobs", str(jobs), "--api-base", "http://127.0.0.1:9",
+            "generate_zarr.py",
+            "--dataset-id",
+            "on000001",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            callback,
+            "--local",
+            "--clean",
+            "--jobs",
+            str(jobs),
+            "--api-base",
+            public_catalog(),
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -15584,10 +16850,18 @@ class TestMainConvertsADeclaredFdt(unittest.TestCase):
             return rc, out.getvalue(), json.load(fh)
 
     def test_a_declared_fdt_converts_in_process_and_in_a_pool_worker(self):
-        self.declare({self.SET: {
-            "fdt": self.FDT, "nbchan": 4, "pnts": 1000, "trials": 1, "fdt_bytes": 16000,
-            "annex_key": sha256e_key(os.path.join(self.repo, self.FDT)),
-        }})
+        self.declare(
+            {
+                self.SET: {
+                    "fdt": self.FDT,
+                    "nbchan": 4,
+                    "pnts": 1000,
+                    "trials": 1,
+                    "fdt_bytes": 16000,
+                    "annex_key": sha256e_key(os.path.join(self.repo, self.FDT)),
+                }
+            }
+        )
         # --jobs 2 first, from an empty context: it must convert while leaving
         # this process's context untouched, i.e. in a pool worker.
         generate_zarr._CTX.clear()
@@ -15786,9 +17060,17 @@ class BucketStandIn:
             fh.write(BUCKET_AWS)
         os.chmod(os.path.join(bindir, "aws"), 0o755)
         self.log = os.path.join(root, "aws.log")
-        saved = {k: os.environ.get(k) for k in
-                 ("PATH", "ZARR_TEST_BUCKET_ROOT", "ZARR_TEST_BUCKET_LOG", "ZARR_TEST_BUCKET_FAIL",
-                  "ZARR_TEST_BUCKET_SHORT_ONCE", "ZARR_TEST_BUCKET_NO_LIST")}
+        saved = {
+            k: os.environ.get(k)
+            for k in (
+                "PATH",
+                "ZARR_TEST_BUCKET_ROOT",
+                "ZARR_TEST_BUCKET_LOG",
+                "ZARR_TEST_BUCKET_FAIL",
+                "ZARR_TEST_BUCKET_SHORT_ONCE",
+                "ZARR_TEST_BUCKET_NO_LIST",
+            )
+        }
         os.environ["PATH"] = bindir + os.pathsep + (saved["PATH"] or "")
         os.environ["ZARR_TEST_BUCKET_ROOT"] = self.root
         os.environ["ZARR_TEST_BUCKET_LOG"] = self.log
@@ -15816,9 +17098,11 @@ class BucketStandIn:
     def put_chunked(self, key: str, data: bytes, chunk_size: int) -> int:
         """Store `data` the way git-annex `chunk=<chunk_size>` does; returns the
         number of chunks."""
-        pieces = [data[i:i + chunk_size] for i in range(0, len(data), chunk_size)] or [b""]
+        pieces = [data[i : i + chunk_size] for i in range(0, len(data), chunk_size)] or [b""]
         for n, piece in enumerate(pieces, start=1):
-            with open(os.path.join(self.objects, generate_zarr.annex_chunk_key(key, chunk_size, n)), "wb") as fh:
+            with open(
+                os.path.join(self.objects, generate_zarr.annex_chunk_key(key, chunk_size, n)), "wb"
+            ) as fh:
                 fh.write(piece)
         return len(pieces)
 
@@ -15851,12 +17135,14 @@ class TestChunkedAnnexFetch(unittest.TestCase):
 
     def fetch(self, key: str, name: str = "out") -> str:
         dst = os.path.join(self.scratch, name)
-        generate_zarr.fetch_annex_object(self.s3.BUCKET, self.s3.DATASET, key, dst)
+        generate_zarr.fetch_annex_object(self.s3.BUCKET, f"{self.s3.DATASET}/", key, dst)
         return dst
 
     def assert_bytes(self, path: str, data: bytes) -> None:
         with open(path, "rb") as fh:
-            self.assertEqual(hashlib.sha256(fh.read()).hexdigest(), hashlib.sha256(data).hexdigest())
+            self.assertEqual(
+                hashlib.sha256(fh.read()).hexdigest(), hashlib.sha256(data).hexdigest()
+            )
 
     def test_a_plain_key_costs_one_request_as_before(self):
         data = os.urandom(5000)
@@ -15884,8 +17170,10 @@ class TestChunkedAnnexFetch(unittest.TestCase):
         fetched = [c.split()[2] for c in self.s3.calls("s3 cp")][1:]
         self.assertEqual(
             fetched,
-            [f"s3://nemar/nm000276/objects/{generate_zarr.annex_chunk_key(key, self.CHUNK, n)}"
-             for n in range(1, 6)],
+            [
+                f"s3://nemar/nm000276/objects/{generate_zarr.annex_chunk_key(key, self.CHUNK, n)}"
+                for n in range(1, 6)
+            ],
             "chunks are fetched in order, each once",
         )
         self.assertEqual(os.listdir(self.scratch), ["out"], "no chunk or assembly file left")
@@ -15921,7 +17209,9 @@ class TestChunkedAnnexFetch(unittest.TestCase):
         data = os.urandom(self.CHUNK * 2 + 10)
         key = sha256e(data, ".eeg")
         self.s3.put_chunked(key, data, self.CHUNK)
-        with open(os.path.join(self.s3.objects, generate_zarr.annex_chunk_key(key, self.CHUNK, 2)), "wb") as fh:
+        with open(
+            os.path.join(self.s3.objects, generate_zarr.annex_chunk_key(key, self.CHUNK, 2)), "wb"
+        ) as fh:
             fh.write(b"\0" * 1000)
         self.assert_refused(key, "chunk C2", "1000 bytes", f"expected {self.CHUNK}")
 
@@ -15981,8 +17271,11 @@ class TestChunkedAnnexFetch(unittest.TestCase):
         self.assertIsNone(getattr(cm.exception, "code", None))
         self.assertIn("(403)", str(cm.exception))
         plain = f"s3://nemar/nm000276/objects/{key}"
-        self.assertEqual([c.split()[2] for c in self.s3.calls("s3 cp")], [plain, plain],
-                         "the plain key, retried; no chunk fetched")
+        self.assertEqual(
+            [c.split()[2] for c in self.s3.calls("s3 cp")],
+            [plain, plain],
+            "the plain key, retried; no chunk fetched",
+        )
         self.assertEqual(self.s3.calls("s3api"), [], "a 403 is not a 404; no chunk discovery")
         self.assertEqual(os.listdir(self.scratch), [])
 
@@ -16003,17 +17296,17 @@ class TestChunkedAnnexFetch(unittest.TestCase):
         self.assertIn("AccessDenied", str(cm.exception))
         self.assertEqual(len(self.s3.calls("s3api list-objects-v2")), 2, "retried")
         self.assertEqual(len(self.s3.calls("s3 cp")), 1, "the plain 404 only; no chunk fetched")
-        self.assertNotIn(("nemar", "nm000276"), generate_zarr._ANNEX_CHUNK_SIZE)
+        self.assertNotIn(("nemar", "nm000276/"), generate_zarr._ANNEX_CHUNK_SIZE)
 
     def test_the_chunk_size_is_discovered_once_per_dataset(self):
         blobs = [os.urandom(n) for n in (3000, 982, 2500)]
         keys = [sha256e(b, ".eeg") for b in blobs]
-        for key, data in zip(keys, blobs):
+        for key, data in zip(keys, blobs, strict=True):
             self.s3.put_chunked(key, data, self.CHUNK)
-        for i, (key, data) in enumerate(zip(keys, blobs)):
+        for i, (key, data) in enumerate(zip(keys, blobs, strict=True)):
             self.assert_bytes(self.fetch(key, f"f{i}"), data)
         self.assertEqual(len(self.s3.calls("s3api list-objects-v2")), 1)
-        self.assertEqual(generate_zarr._ANNEX_CHUNK_SIZE[("nemar", "nm000276")], self.CHUNK)
+        self.assertEqual(generate_zarr._ANNEX_CHUNK_SIZE[("nemar", "nm000276/")], self.CHUNK)
 
     def test_a_key_stored_under_another_chunk_size_is_still_found(self):
         a, b = os.urandom(3000), os.urandom(3000)
@@ -16096,8 +17389,9 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
         self.repo = os.path.join(self.dir, "repo")
 
         def git(*args):
-            return subprocess.run(["git", *args], cwd=self.repo, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ).stdout.strip()
 
         os.makedirs(self.repo)
         git("init", "-q", "-b", "main")
@@ -16105,8 +17399,9 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
         git("config", "user.name", "t")
         self.keys = {}
         for rec in self.RECS:
-            content = build_labeled_edf(os.path.join(self.dir, os.path.basename(rec)),
-                                        ["C1", "C2", "C3"])
+            content = build_labeled_edf(
+                os.path.join(self.dir, os.path.basename(rec)), ["C1", "C2", "C3"]
+            )
             with open(content, "rb") as fh:
                 data = fh.read()
             key = sha256e(data, ".edf")
@@ -16120,15 +17415,26 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
         git("commit", "-q", "-m", "chunked fixture")
         self.head = git("rev-parse", "HEAD")
         self.work = os.path.join(self.dir, "work")
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": self.s3.BUCKET, "dataset_id": self.s3.DATASET,
-            "head": self.head, "head_files": set(self.RECS), "local": False,
-            "tmp": self.work, "updated": "2026-09-29T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": "3",
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-            "fdt_declarations": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": self.s3.BUCKET,
+                "dataset_id": self.s3.DATASET,
+                "head": self.head,
+                "head_files": set(self.RECS),
+                "local": False,
+                "tmp": self.work,
+                "updated": "2026-09-29T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": "3",
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+                "fdt_declarations": {},
+            }
+        )
 
     def test_chunked_recordings_convert_and_publish(self):
         for rec in self.RECS:
@@ -16139,8 +17445,14 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
                 self.assertEqual(group["n_channels"], 3)
                 # Provenance names the key the pointer holds, not a chunk.
                 self.assertEqual(result["manifest"]["source_key"], self.keys[rec])
-                store = os.path.join(self.s3.root, self.s3.BUCKET, self.s3.DATASET, "zarr",
-                                     store_rel_for(rec), "zarr.json")
+                store = os.path.join(
+                    self.s3.root,
+                    self.s3.BUCKET,
+                    self.s3.DATASET,
+                    "zarr",
+                    store_rel_for(rec),
+                    "zarr.json",
+                )
                 self.assertTrue(os.path.isfile(store), "store published to the bucket")
         # One listing for the whole dataset: the second recording reuses the
         # discovered chunk size.
@@ -16149,8 +17461,11 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
 
     def test_a_missing_chunk_refuses_the_recording_as_data(self):
         rec = self.RECS[0]
-        os.remove(os.path.join(self.s3.objects,
-                               generate_zarr.annex_chunk_key(self.keys[rec], self.CHUNK, 2)))
+        os.remove(
+            os.path.join(
+                self.s3.objects, generate_zarr.annex_chunk_key(self.keys[rec], self.CHUNK, 2)
+            )
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             result = convert_one(rec)
         self.assertFalse(result["ok"])
@@ -16160,9 +17475,10 @@ class TestChunkedAnnexConvertOne(unittest.TestCase):
         entry = _failure_entry(rec, result["code"], result["detail"])
         self.assertEqual(count_infra_failures([rec], [entry]), 0)
         self.assertIn("missing or incomplete", generate_zarr.reason_for_code(result["code"]))
-        self.assertFalse(os.path.exists(os.path.join(self.s3.root, self.s3.BUCKET, self.s3.DATASET, "zarr")),
-                         "nothing published for a refused recording")
-
+        self.assertFalse(
+            os.path.exists(os.path.join(self.s3.root, self.s3.BUCKET, self.s3.DATASET, "zarr")),
+            "nothing published for a refused recording",
+        )
 
 
 class TestAnnexMissingDatasetVerdict(unittest.TestCase):
@@ -16177,7 +17493,7 @@ class TestAnnexMissingDatasetVerdict(unittest.TestCase):
 
     def verdict(self, *codes: str | None) -> bool:
         paths = [f"sub-{i:02d}/eeg/r.edf" for i in range(len(codes))]
-        entries = [self.entry(p, c) for p, c in zip(paths, codes) if c]
+        entries = [self.entry(p, c) for p, c in zip(paths, codes, strict=True) if c]
         return generate_zarr.dataset_failure_is_deterministic(paths, entries)
 
     def test_the_code_is_a_storage_state_code_and_not_a_retryable_one(self):
@@ -16206,16 +17522,22 @@ class TestAnnexMissingDatasetVerdict(unittest.TestCase):
         summary = generate_zarr.annex_missing_summary(
             [("sub-02/eeg/b.edf", "KEY-B"), ("sub-01/eeg/a.edf", "KEY-A")]
         )
-        self.assertEqual(summary, {
-            "annex_missing_count": 2,
-            "annex_missing_first_path": "sub-01/eeg/a.edf",
-            "annex_missing_first_key": "KEY-A",
-        })
-        self.assertEqual(generate_zarr.annex_missing_summary([]), {
-            "annex_missing_count": 0,
-            "annex_missing_first_path": None,
-            "annex_missing_first_key": None,
-        })
+        self.assertEqual(
+            summary,
+            {
+                "annex_missing_count": 2,
+                "annex_missing_first_path": "sub-01/eeg/a.edf",
+                "annex_missing_first_key": "KEY-A",
+            },
+        )
+        self.assertEqual(
+            generate_zarr.annex_missing_summary([]),
+            {
+                "annex_missing_count": 0,
+                "annex_missing_first_path": None,
+                "annex_missing_first_key": None,
+            },
+        )
 
     def test_the_exception_keeps_its_key_across_a_pickle(self):
         import pickle
@@ -16254,8 +17576,9 @@ class TestMainAnnexMissingVerdict(unittest.TestCase):
         in the key matches and biosigIO is what refuses it)."""
 
         def git(*args):
-            return subprocess.run(["git", *args], cwd=self.repo, check=True,
-                                  capture_output=True, text=True).stdout.strip()
+            return subprocess.run(
+                ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True
+            ).stdout.strip()
 
         git("init", "-q", "-b", "main")
         git("config", "user.email", "t@example.org")
@@ -16267,15 +17590,14 @@ class TestMainAnnexMissingVerdict(unittest.TestCase):
                 # ("Filesize"), and biosigIO's tolerant read cannot recover it
                 # (unlike a late first onset). Stored plain with a key that
                 # vouches for exactly these bytes.
-                content = build_truncated_bdfplus(
-                    os.path.join(self.dir, os.path.basename(rec))
-                )
+                content = build_truncated_bdfplus(os.path.join(self.dir, os.path.basename(rec)))
                 ext = ".bdf"
             else:
                 # Distinct labels per recording: identical files would share one
                 # annex key, and storing one would store the other.
-                content = build_labeled_edf(os.path.join(self.dir, os.path.basename(rec)),
-                                            [f"R{i}C{n}" for n in (1, 2, 3)])
+                content = build_labeled_edf(
+                    os.path.join(self.dir, os.path.basename(rec)), [f"R{i}C{n}" for n in (1, 2, 3)]
+                )
                 ext = ".edf"
             with open(content, "rb") as fh:
                 data = fh.read()
@@ -16300,9 +17622,20 @@ class TestMainAnnexMissingVerdict(unittest.TestCase):
     def run_main(self) -> tuple[int, str, dict]:
         callback = os.path.join(self.dir, "cb.json")
         argv = [
-            "generate_zarr.py", "--dataset-id", self.s3.DATASET, "--repo-dir", self.repo,
-            "--bucket", self.s3.BUCKET, "--callback-out", callback,
-            "--clean", "--jobs", "1", "--api-base", "http://127.0.0.1:9",
+            "generate_zarr.py",
+            "--dataset-id",
+            self.s3.DATASET,
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            self.s3.BUCKET,
+            "--callback-out",
+            callback,
+            "--clean",
+            "--jobs",
+            "1",
+            "--api-base",
+            public_catalog(),
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -16425,7 +17758,9 @@ class TestTypedVerdictCodes(unittest.TestCase):
     @staticmethod
     def verdict(*codes: str | None) -> bool:
         paths = [f"sub-{i:02d}/eeg/r.edf" for i in range(len(codes))]
-        entries = [_failure_entry(p, c, f"{c} detail") for p, c in zip(paths, codes) if c]
+        entries = [
+            _failure_entry(p, c, f"{c} detail") for p, c in zip(paths, codes, strict=True) if c
+        ]
         return generate_zarr.dataset_failure_is_deterministic(paths, entries)
 
     def test_the_constants_spell_the_published_codes(self):
@@ -16499,8 +17834,10 @@ class TestVhdrDataFile(unittest.TestCase):
 
     def test_the_file_name(self):
         self.assertEqual(
-            self.parse("Brain Vision Data Exchange Header File Version 1.0\n"
-                       "[Common Infos]\nCodepage=UTF-8\nDataFile=x.eeg\nMarkerFile=x.vmrk\n"),
+            self.parse(
+                "Brain Vision Data Exchange Header File Version 1.0\n"
+                "[Common Infos]\nCodepage=UTF-8\nDataFile=x.eeg\nMarkerFile=x.vmrk\n"
+            ),
             "x.eeg",
         )
         # Spaces around the sign and after the value are not part of the name;
@@ -16510,10 +17847,16 @@ class TestVhdrDataFile(unittest.TestCase):
     def test_only_the_common_infos_section_counts(self):
         # A DataFile line in another section, ahead of or behind [Common Infos],
         # names nothing: MNE reads the key from that section alone.
-        self.assertIsNone(self.parse("[Marker Infos]\nDataFile=wrong.eeg\n[Common Infos]\nCodepage=UTF-8\n"))
-        self.assertIsNone(self.parse("[Common Infos]\nCodepage=UTF-8\n[Binary Infos]\nDataFile=wrong.eeg\n"))
+        self.assertIsNone(
+            self.parse("[Marker Infos]\nDataFile=wrong.eeg\n[Common Infos]\nCodepage=UTF-8\n")
+        )
+        self.assertIsNone(
+            self.parse("[Common Infos]\nCodepage=UTF-8\n[Binary Infos]\nDataFile=wrong.eeg\n")
+        )
         self.assertEqual(
-            self.parse("[Marker Infos]\nDataFile=wrong.eeg\n[Common Infos]\nDataFile=right.eeg\n[Binary Infos]\nDataFile=wrong.eeg\n"),
+            self.parse(
+                "[Marker Infos]\nDataFile=wrong.eeg\n[Common Infos]\nDataFile=right.eeg\n[Binary Infos]\nDataFile=wrong.eeg\n"
+            ),
             "right.eeg",
         )
         # The section name is matched exactly, as the channel count does.
@@ -16580,9 +17923,7 @@ class TestRequireCompanionsVhdr(unittest.TestCase):
                     "Brain Vision Data Exchange Header File Version 1.0\n"
                     f"[Common Infos]\nDataFile={data_file}\nMarkerFile=x.vmrk\n"
                 )
-        generate_zarr.require_companions(
-            primary, self.local, {primary, *tracked}, self.HEAD, False
-        )
+        generate_zarr.require_companions(primary, self.local, {primary, *tracked}, self.HEAD, False)
 
     def test_a_header_whose_data_file_is_tracked_passes(self):
         self.check({"sub-01/eeg/sub-01_task-rest_eeg.eeg"})
@@ -16639,8 +17980,8 @@ class TestRequireCompanionsVhdr(unittest.TestCase):
 
     def test_only_the_stem_of_this_recording_counts(self):
         for other in (
-            "sub-01/eeg/sub-01_task-other_eeg.eeg",   # another recording's data
-            "sub-02/eeg/sub-01_task-rest_eeg.eeg",    # the same name in another directory
+            "sub-01/eeg/sub-01_task-other_eeg.eeg",  # another recording's data
+            "sub-02/eeg/sub-01_task-rest_eeg.eeg",  # the same name in another directory
             "sub-01/eeg/sub-01_task-rest_eeg.eeg.bak",  # not an extension we read
         ):
             with self.subTest(other), self.assertRaises(generate_zarr.CompanionMissing):
@@ -16818,7 +18159,10 @@ class TestRequireCompanionsSet(unittest.TestCase):
 
     def test_a_tracked_sibling_of_another_recording_is_not_this_ones(self):
         write_fdt_backed_set(self.local, embedded="sub-01_task-rest_eeg.fdt")
-        for other in ("sub-01/eeg/sub-01_task-other_eeg.fdt", "sub-02/eeg/sub-01_task-rest_eeg.fdt"):
+        for other in (
+            "sub-01/eeg/sub-01_task-other_eeg.fdt",
+            "sub-02/eeg/sub-01_task-rest_eeg.fdt",
+        ):
             with self.subTest(other), self.assertRaises(generate_zarr.CompanionMissing):
                 self.check({other})
 
@@ -16843,7 +18187,9 @@ class TestRequireCompanionsSet(unittest.TestCase):
                 try:
                     build_eeglab_set(self.local, 4, v73=True, fdt=True, wrapped=wrapped)
                 except ImportError as exc:
-                    self.skipTest(f"{exc.name} not installed (the fast tier); the full tier runs this")
+                    self.skipTest(
+                        f"{exc.name} not installed (the fast tier); the full tier runs this"
+                    )
                 # build_eeglab_set wrote <stem>.fdt beside the .set on disk; the
                 # TREE is what is judged, and it tracks nothing.
                 with self.assertRaises(generate_zarr.CompanionMissing) as cm:
@@ -16860,7 +18206,9 @@ class TestRequireCompanionsSet(unittest.TestCase):
                 try:
                     build_eeglab_set(original, 4, v73=True, fdt=True, wrapped=wrapped)
                 except ImportError as exc:
-                    self.skipTest(f"{exc.name} not installed (the fast tier); the full tier runs this")
+                    self.skipTest(
+                        f"{exc.name} not installed (the fast tier); the full tier runs this"
+                    )
                 os.replace(original, self.local)
                 self.check({"sub-01/eeg/orig_name_eeg.fdt"})
                 with self.assertRaises(generate_zarr.CompanionMissing):
@@ -16875,7 +18223,9 @@ class TestRequireCompanionsSet(unittest.TestCase):
                 try:
                     build_eeglab_set(self.local, 4, v73=True, fdt=True, wrapped=wrapped, trials=4)
                 except ImportError as exc:
-                    self.skipTest(f"{exc.name} not installed (the fast tier); the full tier runs this")
+                    self.skipTest(
+                        f"{exc.name} not installed (the fast tier); the full tier runs this"
+                    )
                 self.check(set())
                 # The control: the same file with ONE epoch is refused, so the
                 # exemption is the epochs and nothing wider.
@@ -16936,8 +18286,12 @@ class TestRequireCompanionsUnfetched(unittest.TestCase):
 
     def check(self, primary: str, tracked, *, declared: bool = False) -> None:
         generate_zarr.require_companions(
-            primary, os.path.join(self.repo, primary), {primary, *tracked}, "0" * 40,
-            declared, local_repo=self.repo,
+            primary,
+            os.path.join(self.repo, primary),
+            {primary, *tracked},
+            "0" * 40,
+            declared,
+            local_repo=self.repo,
         )
 
     def test_a_named_brainvision_data_or_marker_file_that_is_unfetched_is_refused(self):
@@ -16979,7 +18333,8 @@ class TestRequireCompanionsUnfetched(unittest.TestCase):
     def test_a_tracked_same_stem_fdt_is_the_file_read_not_the_embedded_name(self):
         same, embedded = "sub-01/eeg/sub-01_task-x_eeg.fdt", "sub-01/eeg/orig_name.fdt"
         write_eeglab_set(
-            os.path.join(self.repo, self.SET), os.path.join(self.repo, embedded),
+            os.path.join(self.repo, self.SET),
+            os.path.join(self.repo, embedded),
             embedded="orig_name.fdt",
         )
         self.put(same, "content")
@@ -16994,7 +18349,8 @@ class TestRequireCompanionsUnfetched(unittest.TestCase):
     def test_an_unfetched_embedded_eeglab_fdt_is_refused(self):
         fdt = "sub-01/eeg/orig_name.fdt"
         write_eeglab_set(
-            os.path.join(self.repo, self.SET), os.path.join(self.repo, fdt),
+            os.path.join(self.repo, self.SET),
+            os.path.join(self.repo, fdt),
             embedded="orig_name.fdt",
         )
         self.check(self.SET, {fdt})  # the control: the content is there
@@ -17036,9 +18392,7 @@ class TestGitTreeNamesAreNotQuoted(unittest.TestCase):
         self.git("config", "user.name", "t")
         self.git("config", "core.quotePath", "true")
         os.makedirs(os.path.join(self.repo, "sub-01/eeg"))
-        write_brainvision(
-            os.path.join(self.repo, self.HEADER), ["Fz", "Cz"], rate=10, seconds=1
-        )
+        write_brainvision(os.path.join(self.repo, self.HEADER), ["Fz", "Cz"], rate=10, seconds=1)
         os.replace(
             os.path.join(self.repo, "sub-01/eeg/sub-01_task-rest_eeg.eeg"),
             os.path.join(self.repo, self.DATA),
@@ -17163,10 +18517,19 @@ class TestGitListingsAreByteExact(unittest.TestCase):
         self.git("config", "core.quotePath", "true")
         self.git("config", "diff.renames", "true")  # the default `git diff` would detect them
         self.first = self.commit(
-            [(self.DIR + name, b"100644", name) for name in (
-                self.SPACE, self.TAB, self.NEWLINE, self.QUOTE, self.BACKSLASH,
-                self.NOT_UTF8, self.NON_ASCII, self.EDGES,
-            )]
+            [
+                (self.DIR + name, b"100644", name)
+                for name in (
+                    self.SPACE,
+                    self.TAB,
+                    self.NEWLINE,
+                    self.QUOTE,
+                    self.BACKSLASH,
+                    self.NOT_UTF8,
+                    self.NON_ASCII,
+                    self.EDGES,
+                )
+            ]
         )
 
     def git(self, *args: str, stdin: bytes | None = None) -> bytes:
@@ -17189,7 +18552,9 @@ class TestGitListingsAreByteExact(unittest.TestCase):
         parents = []
         head = subprocess.run(
             ["git", "-C", self.repo, "rev-parse", "-q", "--verify", "HEAD"],
-            capture_output=True, text=True, check=False,
+            capture_output=True,
+            text=True,
+            check=False,
         )
         if head.returncode == 0:
             parents = ["-p", head.stdout.strip()]
@@ -17211,52 +18576,73 @@ class TestGitListingsAreByteExact(unittest.TestCase):
         self.assertNotIn("", listing, "the field after the last NUL is not a file")
         self.assertEqual(
             sorted(self.as_bytes(listing)),
-            sorted(self.paths(
-                self.SPACE, self.TAB, self.NEWLINE, self.QUOTE, self.BACKSLASH,
-                self.NOT_UTF8, self.NON_ASCII, self.EDGES,
-            )),
+            sorted(
+                self.paths(
+                    self.SPACE,
+                    self.TAB,
+                    self.NEWLINE,
+                    self.QUOTE,
+                    self.BACKSLASH,
+                    self.NOT_UTF8,
+                    self.NON_ASCII,
+                    self.EDGES,
+                )
+            ),
         )
         # The listing stays a path the file system can be asked for.
         self.assertIn(os.fsdecode(self.DIR + self.NOT_UTF8), listing)
 
     def test_discovery_finds_every_recording_among_those_names(self):
-        found = generate_zarr.discover_primaries(sorted(generate_zarr.git_ls_files(self.repo, "HEAD")))
+        found = generate_zarr.discover_primaries(
+            sorted(generate_zarr.git_ls_files(self.repo, "HEAD"))
+        )
         self.assertEqual(
             sorted(self.as_bytes(found)),
-            sorted(self.paths(
-                self.SPACE, self.TAB, self.NEWLINE, self.QUOTE, self.BACKSLASH,
-                self.NOT_UTF8, self.NON_ASCII,
-            )),
+            sorted(
+                self.paths(
+                    self.SPACE,
+                    self.TAB,
+                    self.NEWLINE,
+                    self.QUOTE,
+                    self.BACKSLASH,
+                    self.NOT_UTF8,
+                    self.NON_ASCII,
+                )
+            ),
         )
 
     def second_commit(self) -> None:
         """One of each status git reports with renames off, plus a rename."""
-        self.commit([
-            (self.DIR + self.ADDED, b"100644", b"added"),            # A
-            (self.DIR + self.NEWLINE, b"100644", None),               # D
-            (self.DIR + self.SPACE, b"100644", b"changed"),           # M
-            (self.DIR + self.QUOTE, b"120000", b"elsewhere"),         # T: file to symlink
-            (self.DIR + self.NOT_UTF8, b"100644", None),              # a rename ...
-            # ... with the content `setUp` gave the old name (its own name), so git
-            # sees a rename when asked to look for one
-            (self.DIR + self.RENAMED_NOT_UTF8, b"100644", self.NOT_UTF8),
-        ])
+        self.commit(
+            [
+                (self.DIR + self.ADDED, b"100644", b"added"),  # A
+                (self.DIR + self.NEWLINE, b"100644", None),  # D
+                (self.DIR + self.SPACE, b"100644", b"changed"),  # M
+                (self.DIR + self.QUOTE, b"120000", b"elsewhere"),  # T: file to symlink
+                (self.DIR + self.NOT_UTF8, b"100644", None),  # a rename ...
+                # ... with the content `setUp` gave the old name (its own name), so git
+                # sees a rename when asked to look for one
+                (self.DIR + self.RENAMED_NOT_UTF8, b"100644", self.NOT_UTF8),
+            ]
+        )
 
     def test_the_diff_keeps_every_status_and_every_name(self):
         self.second_commit()
         diff = generate_zarr.git_diff_name_status(self.repo, self.first, "HEAD")
         self.assertEqual(
             sorted((status, os.fsencode(path)) for status, path in diff),
-            sorted([
-                ("A", self.DIR + self.ADDED),
-                ("D", self.DIR + self.NEWLINE),
-                ("M", self.DIR + self.SPACE),
-                ("T", self.DIR + self.QUOTE),
-                # `--no-renames`: a rename is a deletion and an addition, each with
-                # one path, not an `R100` entry carrying two.
-                ("D", self.DIR + self.NOT_UTF8),
-                ("A", self.DIR + self.RENAMED_NOT_UTF8),
-            ]),
+            sorted(
+                [
+                    ("A", self.DIR + self.ADDED),
+                    ("D", self.DIR + self.NEWLINE),
+                    ("M", self.DIR + self.SPACE),
+                    ("T", self.DIR + self.QUOTE),
+                    # `--no-renames`: a rename is a deletion and an addition, each with
+                    # one path, not an `R100` entry carrying two.
+                    ("D", self.DIR + self.NOT_UTF8),
+                    ("A", self.DIR + self.RENAMED_NOT_UTF8),
+                ]
+            ),
         )
 
     def test_the_control_for_no_renames_git_would_detect_the_rename(self):
@@ -17339,15 +18725,26 @@ class ConvertOneLocalCase(unittest.TestCase):
     def convert(self, primary: str, head_files, **ctx) -> dict:
         work = os.path.join(self._tmp.name, "work")
         os.makedirs(work, exist_ok=True)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "nm099999",
-            "head": "d" * 40, "head_files": set(head_files), "local": True,
-            "tmp": work, "updated": "2026-10-15T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": ZARR_ENGINE_VERSION,
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-            **ctx,
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "nm099999",
+                "head": "d" * 40,
+                "head_files": set(head_files),
+                "local": True,
+                "tmp": work,
+                "updated": "2026-10-15T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": ZARR_ENGINE_VERSION,
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+                **ctx,
+            }
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             return convert_one(primary)
 
@@ -17359,7 +18756,9 @@ class ConvertOneLocalCase(unittest.TestCase):
         self.assertNotIn(code, RETRYABLE_CODES)
         entry = _failure_entry(result["primary"], result["code"], result["detail"])
         self.assertEqual(count_infra_failures([result["primary"]], [entry]), 0)
-        self.assertTrue(generate_zarr.dataset_failure_is_deterministic([result["primary"]], [entry]))
+        self.assertTrue(
+            generate_zarr.dataset_failure_is_deterministic([result["primary"]], [entry])
+        )
 
 
 class ConvertOneKeepingStoreCase(ConvertOneLocalCase):
@@ -17479,7 +18878,9 @@ class TestCompanionMissingThroughConvertOne(ConvertOneLocalCase):
 
     def test_an_epoched_v73_set_with_its_fdt_is_not_continuous_too(self):
         self.build_v73(trials=4)
-        self.assert_refused_as_data(self.convert(self.SET, {self.SET, self.SET_FDT}), "not_continuous")
+        self.assert_refused_as_data(
+            self.convert(self.SET, {self.SET, self.SET_FDT}), "not_continuous"
+        )
 
     def test_a_continuous_v73_set_without_its_fdt_is_companion_missing(self):
         # The control for the two above: the exemption is the epochs.
@@ -17629,7 +19030,7 @@ class TestFailureVerdict(unittest.TestCase):
             try:
                 raise refusal
             except Exception:  # noqa: BLE001 - any refusal, not only an OSError
-                raise make_next()
+                raise make_next()  # noqa: B904 - exercise implicit context
         except Exception as raised:  # noqa: BLE001 - the exception is the product
             return raised
         raise AssertionError("make_next() was not raised")
@@ -17679,9 +19080,7 @@ class TestFailureVerdict(unittest.TestCase):
 
         for depth in range(1, 6):
             with self.subTest(cause_at=depth):
-                code, detail = self.verdict(
-                    host_over(ValueError(text), depth), self.SPLIT_HEAD
-                )
+                code, detail = self.verdict(host_over(ValueError(text), depth), self.SPLIT_HEAD)
                 self.assertEqual(code, "split_part_missing")
                 self.assertIn(self.SPLIT_NEXT, detail or "")
         # One link further is out of reach.
@@ -17705,8 +19104,10 @@ class TestFailureVerdict(unittest.TestCase):
         split = ValueError(MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif"))
         for exc, code in (
             (chained(RecordingMemoryExceeded("out of memory"), split), "recording_memory_exceeded"),
-            (chained(generate_zarr.AnnexObjectMissing("KEY", "chunk C2 is absent"), split),
-             "annex_object_missing"),
+            (
+                chained(generate_zarr.AnnexObjectMissing("KEY", "chunk C2 is absent"), split),
+                "annex_object_missing",
+            ),
             (chained(MaxShieldUncalibrated("no pair"), split), "maxshield_uncalibrated"),
             (chained(generate_zarr.CompanionMissing("no fdt"), split), "companion_missing"),
             (chained(Refusal("x", "channel_count_mismatch"), split), "channel_count_mismatch"),
@@ -17749,11 +19150,15 @@ class TestFailureVerdict(unittest.TestCase):
     def test_a_tracked_next_part_is_not_relabeled(self):
         # The tree HAS the part: the file is missing from the working tree or was
         # not fetched, which is a fetch gap, not a property of the dataset.
-        for code_source in (self.probe_failure(),
-                            Refusal("corrupt", "corrupt_or_truncated"),
-                            Refusal("unreadable", "file_read_error")):
-            exc = chained(code_source, ValueError(
-                MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif")))
+        for code_source in (
+            self.probe_failure(),
+            Refusal("corrupt", "corrupt_or_truncated"),
+            Refusal("unreadable", "file_read_error"),
+        ):
+            exc = chained(
+                code_source,
+                ValueError(MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif")),
+            )
             with self.subTest(exc.code):
                 self.assertEqual(
                     self.verdict(exc, self.SPLIT_HEAD, tracked={self.SPLIT_NEXT}),
@@ -17764,8 +19169,11 @@ class TestFailureVerdict(unittest.TestCase):
         # MNE quotes wherever the file was materialized; the tree path is the
         # primary's directory plus that file's name.
         elsewhere = "sub-01/meg/other/sub-01_task-rest_split-02_meg.fif"
-        _, detail = self.verdict(self.probe_failure("/deep/ly/nested/" + os.path.basename(self.SPLIT_NEXT)),
-                                 self.SPLIT_HEAD, tracked={elsewhere})
+        _, detail = self.verdict(
+            self.probe_failure("/deep/ly/nested/" + os.path.basename(self.SPLIT_NEXT)),
+            self.SPLIT_HEAD,
+            tracked={elsewhere},
+        )
         self.assertIn(self.SPLIT_NEXT, detail or "")
 
     # -- rule 2: epoched EEGLAB ---------------------------------------------
@@ -17776,14 +19184,20 @@ class TestFailureVerdict(unittest.TestCase):
             "file_read_error",
         )
         self.assertEqual(self.verdict(exc, self.SET), ("epoched_recording", None))
-        self.assertEqual(self.verdict(exc, self.SET.replace(".set", ".SET"))[0], "epoched_recording")
+        self.assertEqual(
+            self.verdict(exc, self.SET.replace(".set", ".SET"))[0], "epoched_recording"
+        )
         # Through a cause, too.
-        wrapped = chained(Refusal("Could not read recording", "file_read_error"),
-                          ValueError("Must pass 2-d input. shape=(4, 500, 3)"))
+        wrapped = chained(
+            Refusal("Could not read recording", "file_read_error"),
+            ValueError("Must pass 2-d input. shape=(4, 500, 3)"),
+        )
         self.assertEqual(self.verdict(wrapped, self.SET)[0], "epoched_recording")
 
     def test_the_epoched_rule_is_for_eeglab_sets_only(self):
-        exc = Refusal("Could not read recording: Must pass 2-d input. shape=(4, 500, 3)", "file_read_error")
+        exc = Refusal(
+            "Could not read recording: Must pass 2-d input. shape=(4, 500, 3)", "file_read_error"
+        )
         for primary in ("sub-01/eeg/x_eeg.edf", "sub-01/eeg/x_eeg.vhdr", "sub-01/meg/x_meg.fif"):
             with self.subTest(primary):
                 self.assertEqual(self.verdict(exc, primary), ("file_read_error", None))
@@ -17798,8 +19212,9 @@ class TestFailureVerdict(unittest.TestCase):
         exc = Refusal(f"Could not read recording (/w/x.set): {message}", "file_read_error")
         self.assertEqual(self.verdict(exc, self.SET), ("corrupt_or_truncated", None))
         self.assertEqual(
-            self.verdict(chained(Refusal("unreadable", "file_read_error"), ValueError(message)),
-                         self.SET),
+            self.verdict(
+                chained(Refusal("unreadable", "file_read_error"), ValueError(message)), self.SET
+            ),
             ("corrupt_or_truncated", None),
         )
 
@@ -17809,7 +19224,8 @@ class TestFailureVerdict(unittest.TestCase):
         """An uncoded exception whose `__cause__` chain reaches `leaf` after
         `depth` links."""
         links = [RuntimeError(f"wrapper {i}") for i in range(depth)]
-        for outer, inner in zip(links, [*links[1:], leaf]):
+        # At depth zero, links is empty and zip skips the unwrapped leaf.
+        for outer, inner in zip(links, [*links[1:], leaf], strict=False):
             outer.__cause__ = inner
         return links[0] if links else leaf
 
@@ -17889,15 +19305,18 @@ class TestFailureVerdict(unittest.TestCase):
                 # the cause, so the verdict is the rule declining to read it.
                 self.assertIsNone(exc.__cause__)
                 self.assertIn(str(refusal), str(exc.__context__))
-                self.assertEqual(self.verdict(exc, primary, tracked), (getattr(exc, "code", None), None))
+                self.assertEqual(
+                    self.verdict(exc, primary, tracked), (getattr(exc, "code", None), None)
+                )
 
     def test_a_split_refusal_in_the_context_is_not_a_missing_part(self):
         refusal = ValueError(MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif"))
         self.assert_context_is_not_a_cause(refusal, self.SPLIT_HEAD)
         # The control for the control: as the explicit cause, the same refusal
         # is read, and the part the tree lacks is named.
-        code, detail = self.verdict(chained(OSError(errno.EIO, "Input/output error"), refusal),
-                                    self.SPLIT_HEAD)
+        code, detail = self.verdict(
+            chained(OSError(errno.EIO, "Input/output error"), refusal), self.SPLIT_HEAD
+        )
         self.assertEqual(code, "split_part_missing")
         self.assertIn(self.SPLIT_NEXT, detail or "")
 
@@ -17925,7 +19344,9 @@ class TestFailureVerdict(unittest.TestCase):
     def test_an_unmatched_generic_code_is_returned_as_it_was(self):
         for code in (None, "file_read_error", "corrupt_or_truncated", "maxshield_probe_failed"):
             with self.subTest(code):
-                self.assertEqual(self.verdict(Refusal("something else entirely", code)), (code, None))
+                self.assertEqual(
+                    self.verdict(Refusal("something else entirely", code)), (code, None)
+                )
 
     def test_a_code_that_is_not_a_nonempty_string_is_absent(self):
         # The code is tested for membership in a frozenset, which raises TypeError
@@ -17936,8 +19357,12 @@ class TestFailureVerdict(unittest.TestCase):
         # message refined and what keeps a stray value off the public index.
         cases = (
             ("plain", "read failed", "sub-01/eeg/sub-01_task-x_eeg.edf", None),
-            ("split", MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif"),
-             self.SPLIT_HEAD, "split_part_missing"),
+            (
+                "split",
+                MNE_SPLIT_REFUSAL.format(path="/w/sub-01_task-rest_split-02_meg.fif"),
+                self.SPLIT_HEAD,
+                "split_part_missing",
+            ),
             ("epoched", "Must pass 2-d input. shape=(4, 500, 3)", self.SET, "epoched_recording"),
             ("fdt", self.FDT_MISMATCH, self.SET, "corrupt_or_truncated"),
         )
@@ -17946,7 +19371,15 @@ class TestFailureVerdict(unittest.TestCase):
             # The control: an uncoded exception really is refined (or not) as
             # expected, so equality below compares against a non-trivial verdict.
             self.assertEqual(uncoded[0], refined, label)
-            for bad in (["file_read_error"], {"file_read_error"}, {"code": 1}, 7, b"x", "", object()):
+            for bad in (
+                ["file_read_error"],
+                {"file_read_error"},
+                {"code": 1},
+                7,
+                b"x",
+                "",
+                object(),
+            ):
                 with self.subTest(label, code=type(bad).__name__):
                     odd = type("OddCoded", (Exception,), {"code": bad})(message)
                     try:
@@ -17999,7 +19432,7 @@ def build_onset_shifted_edf_family(path: str, file_type: int, first_onset: int =
     per_signal = 16 + 80 + 8 + 8 + 8 + 8 + 8 + 80  # label ... prefiltering, per signal
     first_count = 256 + n_signals * per_signal
     samples = [
-        int(raw[first_count + 8 * i: first_count + 8 * (i + 1)].decode().strip())
+        int(raw[first_count + 8 * i : first_count + 8 * (i + 1)].decode().strip())
         for i in range(n_signals)
     ]
     header_bytes = 256 * (n_signals + 1)
@@ -18008,7 +19441,7 @@ def build_onset_shifted_edf_family(path: str, file_type: int, first_onset: int =
     for record in range((len(raw) - header_bytes) // record_bytes):
         start = header_bytes + record * record_bytes + (record_bytes - annotation_bytes)
         new = f"+{first_onset + record}".encode() + b"\x14\x14\x00"
-        raw[start:start + len(new)] = new
+        raw[start : start + len(new)] = new
     with open(path, "wb") as fh:
         fh.write(raw)
     return path
@@ -18114,10 +19547,12 @@ class TestStreamedEdfRefusalThroughConvertOne(ConvertOneLocalCase):
 
     REFUSED: ClassVar[dict[str, tuple[str, Callable[[str], str]]]] = {
         "truncated EDF+ (Filesize)": (
-            "sub-01/eeg/sub-01_task-rest_eeg.edf", build_truncated_edfplus,
+            "sub-01/eeg/sub-01_task-rest_eeg.edf",
+            build_truncated_edfplus,
         ),
         "truncated BDF+ (Filesize)": (
-            "sub-01/eeg/sub-01_task-rest_eeg.bdf", build_truncated_bdfplus,
+            "sub-01/eeg/sub-01_task-rest_eeg.bdf",
+            build_truncated_bdfplus,
         ),
     }
 
@@ -18133,9 +19568,7 @@ class TestStreamedEdfRefusalThroughConvertOne(ConvertOneLocalCase):
                         result = self.convert(primary, {primary})
                     # Which exporter ran, from what it was handed to write with:
                     # the second fixture used to stream in both halves.
-                    self.assertEqual(
-                        "stream_to_zarr" in writers, path_name == "streaming", writers
-                    )
+                    self.assertEqual("stream_to_zarr" in writers, path_name == "streaming", writers)
                     self.assert_refused_as_data(result, "corrupt_or_truncated")
                     self.assertNotIn("entry", result, "nothing is published for a refusal")
                     self.assertIn("not EDF(+) or BDF(+) compliant", result["detail"])
@@ -18149,8 +19582,10 @@ class TestStreamedEdfRefusalThroughConvertOne(ConvertOneLocalCase):
         primary = "sub-01/eeg/sub-01_task-rest_eeg.bdf"
         os.makedirs(os.path.join(self.repo, "sub-01/eeg"))
         build_edf_family(
-            os.path.join(self.repo, primary), [("Fz", 64), ("Cz", 64)],
-            pyedflib.FILETYPE_BDFPLUS, seconds=2,
+            os.path.join(self.repo, primary),
+            [("Fz", 64), ("Cz", 64)],
+            pyedflib.FILETYPE_BDFPLUS,
+            seconds=2,
         )
         StreamEdfThreshold.use(self, 1)
         result = self.convert(primary, {primary})
@@ -18197,7 +19632,8 @@ class TestPinnedStreamingRefusal(unittest.TestCase):
 
     def assert_typed(self, exc: BaseException, expected: type, code: str, text: str) -> None:
         self.assertIs(
-            type(exc), expected,
+            type(exc),
+            expected,
             f"biosigIO raised {type(exc).__name__} for a streamed refusal, not "
             f"{expected.__name__}: {exc}",
         )
@@ -18215,7 +19651,9 @@ class TestPinnedStreamingRefusal(unittest.TestCase):
             with self.subTest(label):
                 exc = self.streamed_error(build, name)
                 self.assert_typed(
-                    exc, CorruptFileError, "corrupt_or_truncated",
+                    exc,
+                    CorruptFileError,
+                    "corrupt_or_truncated",
                     "not EDF(+) or BDF(+) compliant",
                 )
 
@@ -18244,13 +19682,15 @@ def build_degenerate_range_edf(path: str) -> str:
     refusal is caught and a SECOND read of the file follows inside the `except`
     block that caught it."""
     directory, name = os.path.split(path)
-    written = build_real_edf(directory, os.path.splitext(name)[0], n_channels=2, rate=100, seconds=4)
+    written = build_real_edf(
+        directory, os.path.splitext(name)[0], n_channels=2, rate=100, seconds=4
+    )
     with open(written, "rb") as fh:
         raw = bytearray(fh.read())
     n_signals = int(raw[252:256].decode().strip())
     physical_min = 256 + n_signals * (16 + 80 + 8)  # label, transducer, dimension
     physical_max = physical_min + n_signals * 8
-    raw[physical_max:physical_max + 8] = raw[physical_min:physical_min + 8]
+    raw[physical_max : physical_max + 8] = raw[physical_min : physical_min + 8]
     with open(written, "wb") as fh:
         fh.write(raw)
     return written
@@ -18575,9 +20015,7 @@ class TestAbsentAnnexObjectThroughConvertOne(ConvertOneLocalCase):
         self.assertIn("working tree", local["reason"])
         self.assertNotIn("archive", local["reason"])
         self.assertIn("archive's storage", remote["reason"])
-        self.assertEqual(
-            generate_zarr.reason_for_code("annex_object_missing"), remote["reason"]
-        )
+        self.assertEqual(generate_zarr.reason_for_code("annex_object_missing"), remote["reason"])
         # Only that one code has its own local wording.
         self.assertEqual(
             generate_zarr.reason_for_code("corrupt_or_truncated", True),
@@ -18615,7 +20053,9 @@ class TestRealGitAnnexLayout(unittest.TestCase):
     def annexed_then_dropped(self, *, unlocked: bool) -> str:
         with open(os.path.join(self.repo, self.REL), "wb") as fh:
             fh.write(os.urandom(3000))
-        self.git("annex", "add", "-q", self.REL, config=("annex.addunlocked=true",) if unlocked else ())
+        self.git(
+            "annex", "add", "-q", self.REL, config=("annex.addunlocked=true",) if unlocked else ()
+        )
         self.git("commit", "-q", "-m", "add")
         key = self.git("annex", "lookupkey", self.REL)
         self.git("annex", "drop", "-q", "--force", self.REL)
@@ -18651,11 +20091,14 @@ class TestRealGitAnnexLayout(unittest.TestCase):
                 rel = f"sub-01/eeg/sub-0{int(unlocked) + 2}_task-rest_eeg.edf"
                 with open(os.path.join(self.repo, rel), "wb") as fh:
                     fh.write(os.urandom(3000))
-                self.git("annex", "add", "-q", rel,
-                         config=("annex.addunlocked=true",) if unlocked else ())
-                self.assertIsNone(
-                    generate_zarr.unfetched_annex_key(os.path.join(self.repo, rel))
+                self.git(
+                    "annex",
+                    "add",
+                    "-q",
+                    rel,
+                    config=("annex.addunlocked=true",) if unlocked else (),
                 )
+                self.assertIsNone(generate_zarr.unfetched_annex_key(os.path.join(self.repo, rel)))
                 generate_zarr.materialize_local(self.repo, rel, {rel})
 
 
@@ -18712,9 +20155,21 @@ class TestLocalRunPublishesAnnexObjectMissing(unittest.TestCase):
 
     def run_main(self, *extra: str) -> tuple[int, str]:
         argv = [
-            "generate_zarr.py", "--dataset-id", "on008083", "--repo-dir", self.repo,
-            "--bucket", "nemar-test", "--callback-out", self.callback, "--clean",
-            "--jobs", "1", *extra,
+            "generate_zarr.py",
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            "on008083",
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            "nemar-test",
+            "--callback-out",
+            self.callback,
+            "--clean",
+            "--jobs",
+            "1",
+            *extra,
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -18773,9 +20228,7 @@ class TestLateOnsetThroughConvertOne(ConvertOneKeepingStoreCase):
                     StreamEdfThreshold.use(self, threshold)
                     with StreamEdfThreshold.watching_writers() as writers:
                         result = self.convert(primary, {primary})
-                    self.assertEqual(
-                        "stream_to_zarr" in writers, path_name == "streaming", writers
-                    )
+                    self.assertEqual("stream_to_zarr" in writers, path_name == "streaming", writers)
                     self.assertTrue(result["ok"], result.get("error"))
                     (group,) = result["entry"]["groups"]
                     self.assertEqual((group["n_channels"], group["n_samples"]), (2, 128))
@@ -19128,8 +20581,10 @@ def write_edf_plus_with_onsets(
     position."""
     rate, per_record, ann_samples = 10, 10, 40
     width = 3 if bdf else 2
-    phys, dig = (("-1000", "1000"), ("-1000000", "1000000")) if bdf else (
-        ("-327.68", "327.67"), ("-32768", "32767")
+    phys, dig = (
+        (("-1000", "1000"), ("-1000000", "1000000"))
+        if bdf
+        else (("-327.68", "327.67"), ("-32768", "32767"))
     )
     scale = 1000 if bdf else 100
 
@@ -19146,8 +20601,17 @@ def write_edf_plus_with_onsets(
     header += field("1", 8) + field(str(n_signals), 4)
     signals = [
         ("EEG Ramp", "", "uV", *phys, *dig, "", str(per_record), ""),
-        ("BDF Annotations" if bdf else "EDF Annotations", "", "", "-1", "1", *dig, "",
-         str(ann_samples), ""),
+        (
+            "BDF Annotations" if bdf else "EDF Annotations",
+            "",
+            "",
+            "-1",
+            "1",
+            *dig,
+            "",
+            str(ann_samples),
+            "",
+        ),
     ]
     for column, size in enumerate([16, 80, 8, 8, 8, 8, 8, 80, 8, 32]):
         for sig in signals:
@@ -19190,7 +20654,9 @@ class TestGappedEdfPlusDThroughConvertOne(ConvertOneKeepingStoreCase):
     VERIFIED = "edf_discontinuous_verified_contiguous"
     PATHS: ClassVar[tuple[str, ...]] = ("in-memory", "streaming")
 
-    def write(self, onsets: list[float], *, label: str = "D", bdf: bool = False) -> tuple[str, set[str]]:
+    def write(
+        self, onsets: list[float], *, label: str = "D", bdf: bool = False
+    ) -> tuple[str, set[str]]:
         primary = f"{self.DIR}/sub-01_task-rest_eeg.{'bdf' if bdf else 'edf'}"
         os.makedirs(os.path.join(self.repo, self.DIR), exist_ok=True)
         write_edf_plus_with_onsets(os.path.join(self.repo, primary), onsets, label=label, bdf=bdf)
@@ -19273,9 +20739,7 @@ class TestGappedEdfPlusDThroughConvertOne(ConvertOneKeepingStoreCase):
             with self.subTest(path=path_name):
                 result = self.convert_on(path_name, primary, head_files)
                 self.assertTrue(result["ok"], result.get("error"))
-                self.assertNotIn(
-                    self.VERIFIED, self.published_recording_metadata(result["entry"])
-                )
+                self.assertNotIn(self.VERIFIED, self.published_recording_metadata(result["entry"]))
 
     def test_a_run_of_only_gapped_recordings_is_deterministic(self):
         # What `hallu-zarr.sh` turns into a terminal `data_failed`: no retry, no
@@ -19287,9 +20751,7 @@ class TestGappedEdfPlusDThroughConvertOne(ConvertOneKeepingStoreCase):
         self.assertIn("gaps between its data records", entry["reason"])
         self.assertNotIn(entry["code"], RETRYABLE_CODES)
         self.assertNotIn(entry["code"], generate_zarr.STORAGE_STATE_CODES)
-        self.assertTrue(
-            generate_zarr.dataset_failure_is_deterministic([primary], [entry])
-        )
+        self.assertTrue(generate_zarr.dataset_failure_is_deterministic([primary], [entry]))
 
 
 class TestMainOverAGappedAndAGoodEdfPlusD(unittest.TestCase):
@@ -19352,7 +20814,12 @@ class TestMainOverAGappedAndAGoodEdfPlusD(unittest.TestCase):
         os.environ["ZARR_TEST_S3_ROOT"] = self.s3
         self.addCleanup(self._restore_env, saved)
 
-        self.row = {"dataset_id": "on008083", "license": "CC0", "concept_doi": "10.5281/zenodo.1"}
+        self.row = {
+            "dataset_id": "on008083",
+            "visibility": "public",
+            "license": "CC0",
+            "concept_doi": "10.5281/zenodo.1",
+        }
         self.api = self._serve_catalog()
         self.callback = os.path.join(self.dir, "cb.json")
 
@@ -19498,8 +20965,10 @@ class TestReaderRefusalsThroughConvertOne(ConvertOneLocalCase):
 
     def write_fdt_set(self, **kwargs) -> None:
         write_eeglab_set(
-            os.path.join(self.repo, self.SET), os.path.join(self.repo, self.FDT),
-            embedded="sub-01_task-x_eeg.fdt", **kwargs,
+            os.path.join(self.repo, self.SET),
+            os.path.join(self.repo, self.FDT),
+            embedded="sub-01_task-x_eeg.fdt",
+            **kwargs,
         )
 
     def test_a_fdt_of_the_wrong_size_is_corrupt_or_truncated(self):
@@ -19535,7 +21004,10 @@ class TestReaderRefusalsThroughConvertOne(ConvertOneLocalCase):
         os.makedirs(os.path.join(self.repo, "sub-01/meg"))
         build_real_fif(
             os.path.join(self.repo, "sub-01/meg/sub-01_task-rest_meg.fif"),
-            rate=1000.0, seconds=120, split_size="2MB", split_naming="bids",
+            rate=1000.0,
+            seconds=120,
+            split_size="2MB",
+            split_naming="bids",
         )
         for part in self.SPLITS:
             self.assertTrue(os.path.exists(os.path.join(self.repo, part)), part)
@@ -19576,16 +21048,27 @@ class TestReaderRefusalsThroughConvertOne(ConvertOneLocalCase):
 # metadata when they are non-empty, which is what the 2026-10-05 census found in
 # every store root of nm000186.
 EDF_HEADER_SUBJECT_MEMBERS = {
-    "patientcode", "gender", "birthdate", "patient_additional",
-    "admincode", "technician", "equipment", "recording_additional",
+    "patientcode",
+    "gender",
+    "birthdate",
+    "patient_additional",
+    "admincode",
+    "technician",
+    "equipment",
+    "recording_additional",
 }
 # Maps whose KEYS are channel labels, sidecar rows, electrode names or event
 # codes rather than member names, so a channel labeled `Sex` is not a finding.
 # The first two are the ones biosigIO's own removal never descends into.
-LABEL_KEYED_ATTRS = frozenset({
-    "channels_tsv_units", "channel_labels_deduplicated",
-    "electrode_positions", "label_map", "value_descriptions",
-})
+LABEL_KEYED_ATTRS = frozenset(
+    {
+        "channels_tsv_units",
+        "channel_labels_deduplicated",
+        "electrode_positions",
+        "label_map",
+        "value_descriptions",
+    }
+)
 
 
 def member_names(value: object) -> set[str]:
@@ -19603,8 +21086,9 @@ def member_names(value: object) -> set[str]:
     return names
 
 
-def build_edf_with_subject_header(path: str, labels: list[str], rate: int = 200,
-                                  seconds: int = 10) -> str:
+def build_edf_with_subject_header(
+    path: str, labels: list[str], rate: int = 200, seconds: int = 10
+) -> str:
     """A REAL EDF+ written by pyedflib with every patient and recording header
     field it can set, as biosigIO's own tests write one. The values are
     synthetic and never asserted on."""
@@ -19615,15 +21099,22 @@ def build_edf_with_subject_header(path: str, labels: list[str], rate: int = 200,
 
     writer = pyedflib.EdfWriter(path, len(labels), file_type=pyedflib.FILETYPE_EDFPLUS)
     try:
-        writer.setSignalHeaders([
-            {
-                "label": label, "dimension": "uV", "sample_frequency": rate,
-                "physical_max": 500.0, "physical_min": -500.0,
-                "digital_max": 32767, "digital_min": -32768,
-                "transducer": "", "prefilter": "",
-            }
-            for label in labels
-        ])
+        writer.setSignalHeaders(
+            [
+                {
+                    "label": label,
+                    "dimension": "uV",
+                    "sample_frequency": rate,
+                    "physical_max": 500.0,
+                    "physical_min": -500.0,
+                    "digital_max": 32767,
+                    "digital_min": -32768,
+                    "transducer": "",
+                    "prefilter": "",
+                }
+                for label in labels
+            ]
+        )
         writer.setPatientCode("SUBJ-0042")
         writer.setPatientName("Test_Person")
         writer.setSex(1)
@@ -19696,52 +21187,86 @@ class TestSubjectInfoProblems(unittest.TestCase):
 
     def problems(self, installed="1.2.14", imported="1.2.14", strip=_strip_nothing, **writers):
         return generate_zarr.subject_info_problems(
-            installed_version=installed, imported_version=imported,
-            writers={**CAPABLE_WRITERS, **writers}, strip=strip,
+            installed_version=installed,
+            imported_version=imported,
+            writers={**CAPABLE_WRITERS, **writers},
+            strip=strip,
         )
 
     def test_a_capable_biosigio_passes(self):
         # "1.10.0" is the case a string comparison gets wrong: as strings it
         # sorts below "1.2.14".
-        for version in ("1.2.14", "1.2.14.0", "1.2.14.post1", "1.2.14+local.1",
-                        "1.2.15", "1.3", "1.10.0", "2.0.0"):
+        for version in (
+            "1.2.14",
+            "1.2.14.0",
+            "1.2.14.post1",
+            "1.2.14+local.1",
+            "1.2.15",
+            "1.3",
+            "1.10.0",
+            "2.0.0",
+        ):
             with self.subTest(version):
                 self.assertEqual(self.problems(version, version), [])
 
     def test_a_release_below_the_floor_is_refused(self):
-        for version in ("1.2.13", "1.2.13.post1", "1.2.12", "1.2.12.post1", "1.2.11",
-                        "1.2.11.post1", "1.2.10", "1.2.10.post1", "1.2.9", "1.1.99", "0.9.9"):
+        for version in (
+            "1.2.13",
+            "1.2.13.post1",
+            "1.2.12",
+            "1.2.12.post1",
+            "1.2.11",
+            "1.2.11.post1",
+            "1.2.10",
+            "1.2.10.post1",
+            "1.2.9",
+            "1.1.99",
+            "0.9.9",
+        ):
             with self.subTest(version):
                 problems = self.problems(version, version)
-                self.assertEqual(problems, [
-                    f"the installed biosigIO is {version}, below 1.2.14",
-                    f"the imported biosigIO is {version}, below 1.2.14",
-                ])
+                self.assertEqual(
+                    problems,
+                    [
+                        f"the installed biosigIO is {version}, below 1.2.14",
+                        f"the imported biosigIO is {version}, below 1.2.14",
+                    ],
+                )
 
     def test_a_pre_release_or_unreadable_version_is_refused(self):
         # `1.2.14rc1` sorts BELOW 1.2.14; read by its leading digits it would pass.
-        for version in ("1.2.14rc1", "1.2.14.dev0", "1.2.14a1", "1.2.15.dev0",
-                        "1.2.14.post1.dev0", "not-a-version", "", None):
+        for version in (
+            "1.2.14rc1",
+            "1.2.14.dev0",
+            "1.2.14a1",
+            "1.2.15.dev0",
+            "1.2.14.post1.dev0",
+            "not-a-version",
+            "",
+            None,
+        ):
             with self.subTest(version):
                 self.assertEqual(len(self.problems(version, version)), 2)
 
     def test_an_import_older_than_the_installed_release_is_refused(self):
         # An older copy shadowing the installed one, or imported before an
         # upgrade: the distribution says 1.2.14, the code that runs is 1.2.13.
-        self.assertEqual(self.problems("1.2.14", "1.2.13"),
-                         ["the imported biosigIO is 1.2.13, below 1.2.14"])
+        self.assertEqual(
+            self.problems("1.2.14", "1.2.13"), ["the imported biosigIO is 1.2.13, below 1.2.14"]
+        )
 
     def test_an_installed_release_older_than_the_import_is_refused(self):
-        self.assertEqual(self.problems("1.2.13", "1.2.14"),
-                         ["the installed biosigIO is 1.2.13, below 1.2.14"])
+        self.assertEqual(
+            self.problems("1.2.13", "1.2.14"), ["the installed biosigIO is 1.2.13, below 1.2.14"]
+        )
 
     def test_every_writer_must_name_the_option(self):
         for name in generate_zarr.BIOSIGIO_STORE_WRITERS:
             with self.subTest(name):
                 problems = self.problems(**{name: _writer_without_option})
-                self.assertEqual(problems, [
-                    f"biosigIO's {name} does not take exclude_subject_info"
-                ])
+                self.assertEqual(
+                    problems, [f"biosigIO's {name} does not take exclude_subject_info"]
+                )
 
     def test_a_missing_writer_is_refused(self):
         problems = self.problems(stream_to_zarr=None)
@@ -19750,13 +21275,16 @@ class TestSubjectInfoProblems(unittest.TestCase):
     def test_a_biosigio_without_strip_subject_info_is_refused(self):
         # The read-back of every written store needs it; without it every
         # recording would be refused one by one instead of the run up front.
-        self.assertEqual(self.problems(strip=None), [
-            "biosigIO has no strip_subject_info to check a written store with"
-        ])
+        self.assertEqual(
+            self.problems(strip=None),
+            ["biosigIO has no strip_subject_info to check a written store with"],
+        )
 
     def test_names_keyword_does_not_count_a_catch_all(self):
         self.assertTrue(generate_zarr.names_keyword(_writer_with_option, "exclude_subject_info"))
-        self.assertFalse(generate_zarr.names_keyword(_writer_without_option, "exclude_subject_info"))
+        self.assertFalse(
+            generate_zarr.names_keyword(_writer_without_option, "exclude_subject_info")
+        )
         self.assertFalse(generate_zarr.names_keyword(None, "exclude_subject_info"))
 
     def test_the_floor_is_the_pinned_release(self):
@@ -19768,8 +21296,9 @@ class TestSubjectInfoProblems(unittest.TestCase):
     def test_the_pin_installs_nothing_the_check_refuses(self):
         # requirements.txt is what the node installs; a floor below the check's
         # would install a biosigIO the converter then refuses on every run.
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               "requirements.txt")) as fh:
+        with open(
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
+        ) as fh:
             pins = [ln.strip() for ln in fh if ln.strip().startswith("biosigio[")]
         self.assertEqual(len(pins), 1, pins)
         match = re.search(r">=\s*([^,\s]+)", pins[0])
@@ -19789,8 +21318,10 @@ def write_root(store: str, attrs: dict) -> None:
         json.dump({"zarr_format": 3, "node_type": "group", "attributes": attrs}, fh)
 
 
-EXCLUDED_ROOT = {"subject_info_excluded": True,
-                 "recording_metadata": {"number_of_signals": 4, "startdate": "2020-01-02"}}
+EXCLUDED_ROOT = {
+    "subject_info_excluded": True,
+    "recording_metadata": {"number_of_signals": 4, "startdate": "2020-01-02"},
+}
 
 
 class TestWriteStore(unittest.TestCase):
@@ -19880,14 +21411,17 @@ class TestWriteStore(unittest.TestCase):
     def test_a_marked_store_that_still_carries_a_member_is_refused(self):
         # The mark is biosigIO's claim; the content check is biosigIO's own list
         # applied to what is actually there, at any depth.
-        for rec_meta in ({"patientcode": "x", "number_of_signals": 4},
-                         {"recording_info": {"Sex": "x"}, "number_of_signals": 4}):
+        for rec_meta in (
+            {"patientcode": "x", "number_of_signals": 4},
+            {"recording_info": {"Sex": "x"}, "number_of_signals": 4},
+        ):
             with self.subTest(sorted(member_names(rec_meta))):
                 shutil.rmtree(self.store, ignore_errors=True)
 
                 def writer(filepath, *, exclude_subject_info=False, rec_meta=rec_meta):
-                    write_root(filepath, {"subject_info_excluded": True,
-                                          "recording_metadata": rec_meta})
+                    write_root(
+                        filepath, {"subject_info_excluded": True, "recording_metadata": rec_meta}
+                    )
                     return filepath
 
                 with self.assertRaises(generate_zarr.SubjectInfoExclusionUnavailable):
@@ -19936,15 +21470,22 @@ class TestReadBackWhenStripUnavailable(unittest.TestCase):
             with open(os.path.join(d, "standin", "biosigio", "__init__.py"), "w") as fh:
                 fh.write('__version__ = "1.2.11"\n')
             proc = subprocess.run(
-                [sys.executable, "-c",
-                 "import sys; sys.path.insert(0, sys.argv[1]); import generate_zarr as g\n"
-                 "try:\n    g.require_subject_info_excluded(sys.argv[2])\n"
-                 "except g.SubjectInfoExclusionUnavailable as exc:\n"
-                 "    print('REFUSED', exc); sys.exit(0)\n"
-                 "print('ACCEPTED'); sys.exit(1)\n",
-                 os.path.dirname(os.path.abspath(generate_zarr.__file__)), store],
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys; sys.path.insert(0, sys.argv[1]); import generate_zarr as g\n"
+                    "try:\n    g.require_subject_info_excluded(sys.argv[2])\n"
+                    "except g.SubjectInfoExclusionUnavailable as exc:\n"
+                    "    print('REFUSED', exc); sys.exit(0)\n"
+                    "print('ACCEPTED'); sys.exit(1)\n",
+                    os.path.dirname(os.path.abspath(generate_zarr.__file__)),
+                    store,
+                ],
                 env={**os.environ, "PYTHONPATH": os.path.join(d, "standin")},
-                capture_output=True, text=True, timeout=60, check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
             )
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertIn("strip_subject_info is unavailable", proc.stdout)
@@ -19988,8 +21529,9 @@ class TestSyncStore(unittest.TestCase):
 
     @_requires_biosigio_strip
     def test_a_store_that_gained_a_member_is_not_uploaded(self):
-        write_root(self.store, {"subject_info_excluded": True,
-                                "recording_metadata": {"gender": "x"}})
+        write_root(
+            self.store, {"subject_info_excluded": True, "recording_metadata": {"gender": "x"}}
+        )
         with self.assertRaises(generate_zarr.SubjectInfoExclusionUnavailable):
             generate_zarr.sync_store(self.store, "s3://nemar-test/nm000186/zarr/rec.zarr")
         self.assertEqual(self.calls(), [])
@@ -20002,12 +21544,22 @@ class TestSyncStore(unittest.TestCase):
         write_root(self.store, EXCLUDED_ROOT)
         prefix = "s3://nemar-test/nm000186/zarr/rec.zarr"
         generate_zarr.sync_store(self.store, prefix)
-        self.assertEqual(self.calls(), [[
-            "s3", "sync", self.store, prefix,
-            "--delete", "--only-show-errors",
-            "--cache-control", "public, max-age=86400",
-            *_AWS_TIMEOUTS,
-        ]])
+        self.assertEqual(
+            self.calls(),
+            [
+                [
+                    "s3",
+                    "sync",
+                    self.store,
+                    prefix,
+                    "--delete",
+                    "--only-show-errors",
+                    "--cache-control",
+                    "public, max-age=86400",
+                    *_AWS_TIMEOUTS,
+                ]
+            ],
+        )
 
 
 def aws_sync_builders(source: str) -> list[tuple[int, str]]:
@@ -20026,8 +21578,11 @@ def aws_sync_builders(source: str) -> list[tuple[int, str]]:
             words = {e.value for e in node.elts if isinstance(e, ast.Constant)}
             if {"s3", "sync"} <= words:
                 found.append((node.lineno, function))
-        elif (isinstance(node, ast.Constant) and isinstance(node.value, str)
-              and node.value.lstrip().startswith("aws s3 sync")):
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.lstrip().startswith("aws s3 sync")
+        ):
             found.append((node.lineno, function))
         for child in ast.iter_child_nodes(node):
             visit(child, function)
@@ -20062,8 +21617,11 @@ class TestOnlySyncStoreUploadsAStore(unittest.TestCase):
             n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "convert_one"
         ]
         calls = [
-            n for n in ast.walk(convert_one_def)
-            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "sync_store"
+            n
+            for n in ast.walk(convert_one_def)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "sync_store"
         ]
         self.assertEqual(len(calls), 1)
 
@@ -20116,9 +21674,12 @@ def writer_references(
     for node in ast.walk(tree):
         if inspector_allowed and (
             (isinstance(node, ast.FunctionDef) and node.name == _WRITER_INSPECTOR)
-            or (isinstance(node, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == _WRITER_NAMES_CONSTANT
-                        for t in node.targets))
+            or (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(t, ast.Name) and t.id == _WRITER_NAMES_CONSTANT for t in node.targets
+                )
+            )
         ):
             exempt |= {id(inner) for inner in ast.walk(node)}
         if not isinstance(node, ast.Call) or not node.args:
@@ -20216,13 +21777,26 @@ class TestEveryStoreWriteExcludesSubjectInfo(unittest.TestCase):
         )
         self.assertEqual(
             sorted(stray, key=lambda s: int(s.split(":")[0])),
-            ["1:to_zarr", "2:stream_to_zarr", "3:ZarrExporter", "4:to_zarr",
-             "5:stream_to_zarr", "7:stream_to_zarr as s2z", "8:s2z",
-             "9:ZarrExporter as ZE", "10:'to_zarr'", "11:'stream_to_zarr'",
-             "12:'stream_to_zarr'", "13:'to_zarr'", "14:'to_zarr'", "15:'to_zarr'",
-             # Outside generate_zarr.py the inspector's name and the tuple's
-             # name buy nothing.
-             "17:'to_zarr'", "18:'stream_to_zarr'"],
+            [
+                "1:to_zarr",
+                "2:stream_to_zarr",
+                "3:ZarrExporter",
+                "4:to_zarr",
+                "5:stream_to_zarr",
+                "7:stream_to_zarr as s2z",
+                "8:s2z",
+                "9:ZarrExporter as ZE",
+                "10:'to_zarr'",
+                "11:'stream_to_zarr'",
+                "12:'stream_to_zarr'",
+                "13:'to_zarr'",
+                "14:'to_zarr'",
+                "15:'to_zarr'",
+                # Outside generate_zarr.py the inspector's name and the tuple's
+                # name buy nothing.
+                "17:'to_zarr'",
+                "18:'stream_to_zarr'",
+            ],
         )
         self.assertEqual(through, {"to_zarr"})
 
@@ -20236,10 +21810,20 @@ class TestFixSourceFileAttrAfterExclusion(unittest.TestCase):
         for written in ("sub-01_task-rest_eeg.edf", "sss_sub-01_task-rest_meg.fif"):
             with self.subTest(written), tempfile.TemporaryDirectory() as d:
                 with open(os.path.join(d, "zarr.json"), "w") as fh:
-                    json.dump({"zarr_format": 3, "node_type": "group", "attributes": {
-                        "subject_info_excluded": True,
-                        "recording_metadata": {"source_file": written, "number_of_signals": 4},
-                    }}, fh)
+                    json.dump(
+                        {
+                            "zarr_format": 3,
+                            "node_type": "group",
+                            "attributes": {
+                                "subject_info_excluded": True,
+                                "recording_metadata": {
+                                    "source_file": written,
+                                    "number_of_signals": 4,
+                                },
+                            },
+                        },
+                        fh,
+                    )
                 fix_source_file_attr(d, "sub-01/eeg/sub-01_task-rest_eeg.edf")
                 with open(os.path.join(d, "zarr.json")) as fh:
                     attrs = json.load(fh)["attributes"]
@@ -20268,7 +21852,9 @@ class TestTheInstalledBiosigioExcludesSubjectInfo(unittest.TestCase):
     def test_the_mark_is_the_one_biosigio_writes(self):
         import biosigio
 
-        self.assertEqual(generate_zarr.SUBJECT_INFO_EXCLUDED_ATTR, biosigio.SUBJECT_INFO_EXCLUDED_ATTR)
+        self.assertEqual(
+            generate_zarr.SUBJECT_INFO_EXCLUDED_ATTR, biosigio.SUBJECT_INFO_EXCLUDED_ATTR
+        )
 
 
 class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
@@ -20293,10 +21879,14 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
     # The synthetic header values `build_edf_with_subject_header` writes, by the
     # field that carries each. Only ever searched for, never printed.
     HEADER_VALUES: ClassVar[dict[str, str]] = {
-        "patientcode": "SUBJ-0042", "patientname": "Test_Person",
-        "patient_additional": "left_handed", "admincode": "ADM-7",
-        "technician": "Operator_A", "equipment": "Amplifier_1000",
-        "recording_additional": "pilot_session", "birthdate": "1970",
+        "patientcode": "SUBJ-0042",
+        "patientname": "Test_Person",
+        "patient_additional": "left_handed",
+        "admincode": "ADM-7",
+        "technician": "Operator_A",
+        "equipment": "Amplifier_1000",
+        "recording_additional": "pilot_session",
+        "birthdate": "1970",
     }
 
     @classmethod
@@ -20320,17 +21910,21 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
         self.edf = build_edf_with_subject_header(
             os.path.join(self.repo, self.PRIMARY), list(self.LABELS)
         )
-        self.write(self.TSV, "name\ttype\tunits\n"
-                   + "".join(f"{n}\tEEG\tuV\n" for n in self.SUFFIXED))
+        self.write(
+            self.TSV, "name\ttype\tunits\n" + "".join(f"{n}\tEEG\tuV\n" for n in self.SUFFIXED)
+        )
         self.write(self.SIDECAR, json.dumps({"PowerLineFrequency": 60}))
         # Named by the file's own labels, so the converter has to carry E2's
         # position to both de-duplicated channels (`label_renames`).
-        self.write(self.ELECTRODES, "name\tx\ty\tz\n"
-                   + "".join(f"{n}\t{i}.0\t0.0\t0.0\n"
-                             for i, n in enumerate(("E1", "E2", "E3"))))
-        self.write(self.COORDSYSTEM, json.dumps(
-            {"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "mm"}
-        ))
+        self.write(
+            self.ELECTRODES,
+            "name\tx\ty\tz\n"
+            + "".join(f"{n}\t{i}.0\t0.0\t0.0\n" for i, n in enumerate(("E1", "E2", "E3"))),
+        )
+        self.write(
+            self.COORDSYSTEM,
+            json.dumps({"EEGCoordinateSystem": "CapTrak", "EEGCoordinateUnits": "mm"}),
+        )
         self.synced_dir = os.path.join(self._tmp.name, "synced")
         self.aws_log = os.path.join(self._tmp.name, "aws.log")
         bindir = os.path.join(self._tmp.name, "bin")
@@ -20362,16 +21956,31 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
         shutil.rmtree(self.synced_dir, ignore_errors=True)
         if os.path.exists(self.aws_log):
             os.unlink(self.aws_log)
-        generate_zarr._init_worker({
-            "repo": self.repo, "bucket": "nemar-test", "dataset_id": "nm000186",
-            "head": "d" * 40,
-            "head_files": {self.PRIMARY, self.TSV, self.SIDECAR, self.ELECTRODES,
-                           self.COORDSYSTEM},
-            "local": True, "tmp": work, "updated": "2026-10-05T00:00:00Z",
-            "contract_base": "https://zarr.nemar.org", "engine_version": ZARR_ENGINE_VERSION,
-            "dataset_row": None, "provenance_fetch_failed": False,
-            "mem_budget": None, "hard_ceiling": None, "projections": {},
-        })
+        generate_zarr._init_worker(
+            {
+                "repo": self.repo,
+                "bucket": "nemar-test",
+                "dataset_id": "nm000186",
+                "head": "d" * 40,
+                "head_files": {
+                    self.PRIMARY,
+                    self.TSV,
+                    self.SIDECAR,
+                    self.ELECTRODES,
+                    self.COORDSYSTEM,
+                },
+                "local": True,
+                "tmp": work,
+                "updated": "2026-10-05T00:00:00Z",
+                "contract_base": "https://zarr.nemar.org",
+                "engine_version": ZARR_ENGINE_VERSION,
+                "dataset_row": None,
+                "provenance_fetch_failed": False,
+                "mem_budget": None,
+                "hard_ceiling": None,
+                "projections": {},
+            }
+        )
         with contextlib.redirect_stdout(io.StringIO()):
             return convert_one(self.PRIMARY)
 
@@ -20419,8 +22028,10 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
     def test_no_store_carries_a_subject_member_on_either_exporter(self):
         from biosigio import SUBJECT_INFO_KEYS, is_subject_info_key
 
-        for path_name, threshold in (("in-memory", generate_zarr.STREAM_EDF_MIN_BYTES),
-                                     ("streaming", 1)):
+        for path_name, threshold in (
+            ("in-memory", generate_zarr.STREAM_EDF_MIN_BYTES),
+            ("streaming", 1),
+        ):
             with self.subTest(path_name):
                 generate_zarr.STREAM_EDF_MIN_BYTES = threshold
                 result = self.convert()
@@ -20456,8 +22067,14 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
                 )
                 if path_name == "in-memory":
                     self.assertLessEqual(
-                        {"startdate", "filetype", "file_duration", "datarecord_duration",
-                         "source_format", "channels_tsv_units"},
+                        {
+                            "startdate",
+                            "filetype",
+                            "file_duration",
+                            "datarecord_duration",
+                            "source_format",
+                            "channels_tsv_units",
+                        },
                         names,
                     )
                 else:
@@ -20484,8 +22101,15 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
                 self.assertEqual(rec_meta["source_file"], self.PRIMARY)
 
                 index = merge_index(
-                    None, "nm000186", "d" * 40, [entry], [], "2026-10-05T00:00:00Z",
-                    [], [], discovered=[self.PRIMARY],
+                    None,
+                    "nm000186",
+                    "d" * 40,
+                    [entry],
+                    [],
+                    "2026-10-05T00:00:00Z",
+                    [],
+                    [],
+                    discovered=[self.PRIMARY],
                 )
                 check_index_invariant(index)
                 validate_document(index, INDEX_SCHEMA_PATH, "index")
@@ -20513,8 +22137,10 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
         biosigio.Recording.to_zarr = to_zarr_1_2_10
         biosigio.stream_to_zarr = stream_to_zarr_1_2_10
 
-        for path_name, threshold in (("in-memory", generate_zarr.STREAM_EDF_MIN_BYTES),
-                                     ("streaming", 1)):
+        for path_name, threshold in (
+            ("in-memory", generate_zarr.STREAM_EDF_MIN_BYTES),
+            ("streaming", 1),
+        ):
             with self.subTest(path_name):
                 generate_zarr.STREAM_EDF_MIN_BYTES = threshold
                 result = self.convert()
@@ -20530,7 +22156,7 @@ class TestSubjectInfoNeverReachesAStore(unittest.TestCase):
 # three writers' signatures. It cannot convert, and is not meant to.
 # Placeholders are replaced with str.replace, not str.format, so the source can
 # hold braces.
-_STANDIN_INIT = '''\
+_STANDIN_INIT = """\
 import json
 import os
 
@@ -20567,31 +22193,38 @@ def stream_to_zarr(filepath, store_path, *, dtype="int16", __STREAM__**kwargs):
 
 def strip_subject_info(metadata):
     return dict(metadata)
-'''
-_STANDIN_BIDS = '''\
+"""
+_STANDIN_BIDS = """\
 def apply_events_tsv(rec, path):
     return rec
 
 
 def read_events_tsv(path):
     return None
-'''
-_STANDIN_EXPORTER = '''\
+"""
+_STANDIN_EXPORTER = """\
 class ZarrExporter:
     @staticmethod
     def export(rec, filepath, *, dtype="int16", __EXPORT__**kwargs):
         raise RuntimeError("stand-in biosigIO writes nothing")
-'''
+"""
 # An install whose Zarr exporter cannot be imported (the [zarr] extra missing,
 # say): the package imports, the writer module does not.
 _STANDIN_BROKEN_EXPORTER = 'raise ImportError("stand-in: no module named zarr")\n'
 
 # aws calls that write, delete or list (the `--wipe` probe) in the serving
 # bucket. A refused run makes none of them.
-_MUTATING_AWS = {("s3", "sync"), ("s3", "rm"), ("s3", "mv"), ("s3", "ls"),
-                 ("s3api", "put-object"), ("s3api", "delete-object"),
-                 ("s3api", "delete-objects"), ("s3api", "list-objects"),
-                 ("s3api", "list-objects-v2")}
+_MUTATING_AWS = {
+    ("s3", "sync"),
+    ("s3", "rm"),
+    ("s3", "mv"),
+    ("s3", "ls"),
+    ("s3api", "put-object"),
+    ("s3api", "delete-object"),
+    ("s3api", "delete-objects"),
+    ("s3api", "list-objects"),
+    ("s3api", "list-objects-v2"),
+}
 
 
 def mutating_aws_calls(calls: list[str]) -> list[str]:
@@ -20673,8 +22306,13 @@ sys.exit(0)
 
 
 def write_biosigio_standin(
-    root: str, *, version: str = "1.2.14", dist_version: str | None = None,
-    lacking: str | None = None, exporter_imports: bool = True, mode: str = "read_nothing",
+    root: str,
+    *,
+    version: str = "1.2.14",
+    dist_version: str | None = None,
+    lacking: str | None = None,
+    exporter_imports: bool = True,
+    mode: str = "read_nothing",
 ) -> str:
     """Write a stand-in biosigIO package under `root` (emptied first) and return
     `root`, for a `main` run in a subprocess with `PYTHONPATH=root`, so that
@@ -20704,7 +22342,8 @@ def write_biosigio_standin(
     with open(os.path.join(pkg, "exporters", "zarr.py"), "w") as fh:
         fh.write(
             _STANDIN_EXPORTER.replace("__EXPORT__", option("ZarrExporter.export"))
-            if exporter_imports else _STANDIN_BROKEN_EXPORTER
+            if exporter_imports
+            else _STANDIN_BROKEN_EXPORTER
         )
     dist = os.path.join(root, f"biosigio-{dist_version or version}.dist-info")
     os.makedirs(dist)
@@ -20767,25 +22406,50 @@ class TestMainRefusesWithoutSubjectInfoExclusion(unittest.TestCase):
         git("add", "-A")
         git("commit", "-q", "-m", "init")
 
-    def standin(self, version: str = "1.2.14", dist_version: str | None = None,
-                lacking: str | None = None, exporter_imports: bool = True,
-                mode: str = "read_nothing") -> str:
+    def standin(
+        self,
+        version: str = "1.2.14",
+        dist_version: str | None = None,
+        lacking: str | None = None,
+        exporter_imports: bool = True,
+        mode: str = "read_nothing",
+    ) -> str:
         """Write the stand-in package (`write_biosigio_standin`)."""
         return write_biosigio_standin(
-            os.path.join(self.dir, "standin"), version=version, dist_version=dist_version,
-            lacking=lacking, exporter_imports=exporter_imports, mode=mode,
+            os.path.join(self.dir, "standin"),
+            version=version,
+            dist_version=dist_version,
+            lacking=lacking,
+            exporter_imports=exporter_imports,
+            mode=mode,
         )
 
     def run_main(self, standin: str, *extra: str) -> tuple[int, str]:
         if os.path.exists(self.aws_log):
             os.unlink(self.aws_log)
         proc = subprocess.run(
-            [sys.executable, generate_zarr.__file__,
-             "--dataset-id", "on008083", "--repo-dir", self.repo,
-             "--bucket", "nemar-test", "--callback-out", self.callback,
-             "--local", "--clean", "--api-base", "http://127.0.0.1:9", *extra],
+            [
+                sys.executable,
+                generate_zarr.__file__,
+                "--dataset-id",
+                "on008083",
+                "--repo-dir",
+                self.repo,
+                "--bucket",
+                "nemar-test",
+                "--callback-out",
+                self.callback,
+                "--local",
+                "--clean",
+                "--api-base",
+                public_catalog(),
+                *extra,
+            ],
             env={**self.env, "PYTHONPATH": standin},
-            capture_output=True, text=True, timeout=120, check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
         )
         return proc.returncode, proc.stdout + proc.stderr
 
@@ -20817,28 +22481,35 @@ class TestMainRefusesWithoutSubjectInfoExclusion(unittest.TestCase):
         self.assertEqual(mutating_aws_calls(calls), [])
 
     def test_the_mutating_call_filter_sees_what_it_must(self):
-        self.assertEqual(mutating_aws_calls([
-            "s3api get-object --bucket b --key k /tmp/x",
-            "s3 cp s3://b/k -",
-            "s3 sync /tmp/s s3://b/p --delete",
-            "s3api list-objects-v2 --bucket b --prefix p",
-            "s3 rm s3://b/p --recursive",
-            "s3 cp /tmp/x s3://b/k",
-            "s3api put-object --bucket b --key k --body /tmp/x",
-        ]), [
-            "s3 sync /tmp/s s3://b/p --delete",
-            "s3api list-objects-v2 --bucket b --prefix p",
-            "s3 rm s3://b/p --recursive",
-            "s3 cp /tmp/x s3://b/k",
-            "s3api put-object --bucket b --key k --body /tmp/x",
-        ])
+        self.assertEqual(
+            mutating_aws_calls(
+                [
+                    "s3api get-object --bucket b --key k /tmp/x",
+                    "s3 cp s3://b/k -",
+                    "s3 sync /tmp/s s3://b/p --delete",
+                    "s3api list-objects-v2 --bucket b --prefix p",
+                    "s3 rm s3://b/p --recursive",
+                    "s3 cp /tmp/x s3://b/k",
+                    "s3api put-object --bucket b --key k --body /tmp/x",
+                ]
+            ),
+            [
+                "s3 sync /tmp/s s3://b/p --delete",
+                "s3api list-objects-v2 --bucket b --prefix p",
+                "s3 rm s3://b/p --recursive",
+                "s3 cp /tmp/x s3://b/k",
+                "s3api put-object --bucket b --key k --body /tmp/x",
+            ],
+        )
 
     def test_each_writer_without_the_option_is_refused(self):
         self.commit(with_recording=True)
         for name in generate_zarr.BIOSIGIO_STORE_WRITERS:
             with self.subTest(name):
                 rc, log = self.run_main(self.standin(lacking=name), "--wipe")
-                self.assert_refused(rc, log, f"biosigIO's {name} does not take exclude_subject_info")
+                self.assert_refused(
+                    rc, log, f"biosigIO's {name} does not take exclude_subject_info"
+                )
 
     def test_a_release_below_the_floor_is_refused(self):
         self.commit(with_recording=True)
@@ -20868,7 +22539,17 @@ class TestMainRefusesWithoutSubjectInfoExclusion(unittest.TestCase):
         # The control. The stand-in cannot convert, so the run still fails, but
         # in the conversion and with the ordinary exit, not with the refusal.
         self.commit(with_recording=True)
-        rc, log = self.run_main(self.standin())
+        # The catalog answers the public check, then goes down.
+        server, asked = serve_catalog(
+            lambda did: (
+                (200, {"dataset": {"dataset_id": did, "visibility": "public"}})
+                if len(asked) == 1
+                else (503, {})
+            )
+        )
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        rc, log = self.run_main(self.standin(), "--api-base", base_url(server))
         self.assertEqual(rc, 1, log)
         self.assertNotIn("does not meet the converter's floor", log)
         self.assertIn(f"conversion failed for {self.PRIMARY}", log)
@@ -20876,7 +22557,7 @@ class TestMainRefusesWithoutSubjectInfoExclusion(unittest.TestCase):
         self.assertNotIn("error", body)
         # The total failure's callback carries what the run measured: one
         # uncoded failure, pending and retryable, and the catalog read failed
-        # (the closed port above).
+        # (it went down after the public check).
         self.assertEqual((body["errors"], body["failed"]), (1, [self.PRIMARY]))
         self.assertEqual(body["pending_count"], 1)
         self.assertFalse(body["deterministic"])
@@ -20931,9 +22612,7 @@ class TestMainRefusesWithoutSubjectInfoExclusion(unittest.TestCase):
     def test_rm_recursive_without_keep_still_erases_everything(self):
         keep = self._seed_tree()
         env = {**self.env, "PYTHONPATH": os.path.dirname(generate_zarr.__file__)}
-        code = (
-            "import generate_zarr as g; g._rm_recursive('s3://nemar-test/on008083/zarr/')"
-        )
+        code = "import generate_zarr as g; g._rm_recursive('s3://nemar-test/on008083/zarr/')"
         subprocess.run([sys.executable, "-c", code], env=env, check=True, capture_output=True)
         self.assertEqual(self._remaining(), [])
         self.assertTrue(keep)
@@ -21000,22 +22679,29 @@ class TestFailedCallbackBody(unittest.TestCase):
 
     def body(self, **overrides):
         fields: dict[str, Any] = {
-            "dataset_id": "nm000186", "head": "e" * 40, "prior": {"store_count": 7},
+            "dataset_id": "nm000186",
+            "head": "e" * 40,
+            "prior": {"store_count": 7},
             "discovered": ["a", "b", "c", "d"],
             "failures": ["sub-01/eeg/a_eeg.edf", "sub-01/eeg/b_eeg.edf"],
             "failure_entries": self.FAILURES,
             "annex_missing": [("sub-01/eeg/b_eeg.edf", "SHA256E-s1--b")],
             "pool_breaks": 3,
-            "pending_entries": [{"path": "c", "reason": "infra_failure"},
-                                {"path": "d", "reason": "not_attempted"},
-                                {"path": "e", "reason": "not_attempted"}],
+            "pending_entries": [
+                {"path": "c", "reason": "infra_failure"},
+                {"path": "d", "reason": "not_attempted"},
+                {"path": "e", "reason": "not_attempted"},
+            ],
             # Six deferred recordings: both counts then differ from their
             # `pending_entries`-only values (3 and 2) and from every other
             # number in the body.
-            "deferred": {f"f{i}": "deferred: needs 9 GiB of scratch, 1 GiB available"
-                         for i in range(6)},
-            "provenance_fetch_failed": True, "events_row_count": 11,
-            "events_upload_failed": True, "events_stores_without_rows": 2,
+            "deferred": {
+                f"f{i}": "deferred: needs 9 GiB of scratch, 1 GiB available" for i in range(6)
+            },
+            "provenance_fetch_failed": True,
+            "events_row_count": 11,
+            "events_upload_failed": True,
+            "events_stores_without_rows": 2,
             "error": generate_zarr.INDEX_REFUSED,
             "error_detail": "boom /some/path",
             "deterministic": None,
@@ -21025,32 +22711,35 @@ class TestFailedCallbackBody(unittest.TestCase):
         return generate_zarr.failed_callback_body(**fields)
 
     def test_every_key(self):
-        self.assertEqual(self.body(), {
-            "dataset_id": "nm000186",
-            "status": "failed",
-            "store_count": 7,
-            "commit": "e" * 40,
-            "converted": [],
-            "removed": [],
-            "errors": 2,
-            "failed": ["sub-01/eeg/a_eeg.edf", "sub-01/eeg/b_eeg.edf"],
-            "failure_count": 2,
-            "data_failures": self.FAILURES,
-            "deterministic": True,
-            "annex_missing_count": 1,
-            "annex_missing_first_path": "sub-01/eeg/b_eeg.edf",
-            "annex_missing_first_key": "SHA256E-s1--b",
-            "pool_breaks": 3,
-            "pending_count": 9,
-            "discovered_count": 4,
-            "not_attempted_count": 8,
-            "provenance_fetch_failed": True,
-            "events_row_count": 11,
-            "events_upload_failed": True,
-            "events_stores_without_rows": 2,
-            "error": "index_refused",
-            "error_detail": "boom /some/path",
-        })
+        self.assertEqual(
+            self.body(),
+            {
+                "dataset_id": "nm000186",
+                "status": "failed",
+                "store_count": 7,
+                "commit": "e" * 40,
+                "converted": [],
+                "removed": [],
+                "errors": 2,
+                "failed": ["sub-01/eeg/a_eeg.edf", "sub-01/eeg/b_eeg.edf"],
+                "failure_count": 2,
+                "data_failures": self.FAILURES,
+                "deterministic": True,
+                "annex_missing_count": 1,
+                "annex_missing_first_path": "sub-01/eeg/b_eeg.edf",
+                "annex_missing_first_key": "SHA256E-s1--b",
+                "pool_breaks": 3,
+                "pending_count": 9,
+                "discovered_count": 4,
+                "not_attempted_count": 8,
+                "provenance_fetch_failed": True,
+                "events_row_count": 11,
+                "events_upload_failed": True,
+                "events_stores_without_rows": 2,
+                "error": "index_refused",
+                "error_detail": "boom /some/path",
+            },
+        )
 
     def test_no_error_means_no_error_key(self):
         self.assertNotIn("error", self.body(error=None, error_detail=None))
@@ -21084,11 +22773,22 @@ class TestFailedCallbackBody(unittest.TestCase):
         # never measured (the refactor once had defaults, and five dropped
         # fields went unnoticed by the whole suite).
         complete: dict[str, Any] = {
-            "dataset_id": "x", "head": "h", "prior": None, "discovered": [], "failures": [],
-            "failure_entries": [], "annex_missing": [], "pool_breaks": 0,
-            "pending_entries": [], "deferred": {}, "provenance_fetch_failed": False,
-            "events_row_count": None, "events_upload_failed": False,
-            "events_stores_without_rows": 0, "error": None, "error_detail": None,
+            "dataset_id": "x",
+            "head": "h",
+            "prior": None,
+            "discovered": [],
+            "failures": [],
+            "failure_entries": [],
+            "annex_missing": [],
+            "pool_breaks": 0,
+            "pending_entries": [],
+            "deferred": {},
+            "provenance_fetch_failed": False,
+            "events_row_count": None,
+            "events_upload_failed": False,
+            "events_stores_without_rows": 0,
+            "error": None,
+            "error_detail": None,
             "deterministic": None,
             "published_failures": None,
         }
@@ -21145,9 +22845,13 @@ class TestEveryFailedRunErrorIsACode(unittest.TestCase):
                 keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
                 if "status" in keys and "error" in keys:
                     values.append(node.values[keys.index("error")])
-            elif isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "publish_then_fail" for t in node.targets
-            ) and isinstance(node.value, ast.Tuple):
+            elif (
+                isinstance(node, ast.Assign)
+                and any(
+                    isinstance(t, ast.Name) and t.id == "publish_then_fail" for t in node.targets
+                )
+                and isinstance(node.value, ast.Tuple)
+            ):
                 values.append(node.value.elts[0])
             for value in values:
                 seen.append(ast.unparse(value))
@@ -21240,8 +22944,10 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
             with open(target, "wb") as fh:
                 if path.endswith(".vhdr"):
                     # Names a data file the tree does not hold: `companion_missing`.
-                    fh.write(b"Brain Vision Data Exchange Header File Version 1.0\n"
-                             b"[Common Infos]\nDataFile=absent.eeg\n")
+                    fh.write(
+                        b"Brain Vision Data Exchange Header File Version 1.0\n"
+                        b"[Common Infos]\nDataFile=absent.eeg\n"
+                    )
                 else:
                     # Never read: the stand-in reads nothing.
                     fh.write((b"1" if path in changed else b"0") * 256)
@@ -21249,8 +22955,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         self.git("commit", "-q", "--allow-empty", "-m", f"tree of {len(paths)}")
         return self.git("rev-parse", "HEAD")
 
-    def serve(self, *paths: str, source_commit: str = "a" * 40,
-              failures: tuple[str, ...] = ()) -> bytes:
+    def serve(
+        self, *paths: str, source_commit: str = "a" * 40, failures: tuple[str, ...] = ()
+    ) -> bytes:
         """Publish stores for `paths` (objects and all) and an index serving them,
         listing `failures` as typed failures; return the index's bytes."""
         for path in paths:
@@ -21261,7 +22968,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
             with open(os.path.join(store, "c", "0"), "wb") as fh:
                 fh.write(path.encode())
         index = {
-            "format": "nemar-zarr-index", "format_version": 3, "dataset_id": self.DATASET,
+            "format": "nemar-zarr-index",
+            "format_version": 3,
+            "dataset_id": self.DATASET,
             "source_commit": source_commit,
             "store_count": len(paths),
             "stores": [self.store_entry(p) for p in paths],
@@ -21270,7 +22979,8 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
                 generate_zarr._failure_entry(p, "companion_missing", "named file absent")
                 for p in failures
             ],
-            "pending_count": 0, "pending": [],
+            "pending_count": 0,
+            "pending": [],
         }
         data = json.dumps(index).encode()
         with open(os.path.join(self.zarr, "index.json"), "wb") as fh:
@@ -21282,17 +22992,35 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         """A served store entry in the full v3 shape, so an index that carries it
         forward validates."""
         return {
-            "zarr": store_rel_for(path), "path": path,
-            "updated_utc": "2026-09-02T00:00:00Z", "source_tree": "raw", "derived": False,
+            "zarr": store_rel_for(path),
+            "path": path,
+            "updated_utc": "2026-09-02T00:00:00Z",
+            "source_tree": "raw",
+            "derived": False,
             "modalities": ["eeg"],
-            "groups": [{"name": "eeg_200hz", "modality": "EEG", "rate": 200.0,
-                        "n_channels": 4, "n_samples": 12000, "duration_s": 60.0,
-                        "n_view_levels": 3, "view_chunk_columns": 1024,
-                        "source_rate_hz": 200.0, "chunk_samples": 800,
-                        "shard_samples": 12000}],
-            "n_events": 0, "trial_types": {},
-            "units_report": {"converted": 1, "relabelled": 0,
-                             "kept_importer_unit": 0, "units_column_present": True},
+            "groups": [
+                {
+                    "name": "eeg_200hz",
+                    "modality": "EEG",
+                    "rate": 200.0,
+                    "n_channels": 4,
+                    "n_samples": 12000,
+                    "duration_s": 60.0,
+                    "n_view_levels": 3,
+                    "view_chunk_columns": 1024,
+                    "source_rate_hz": 200.0,
+                    "chunk_samples": 800,
+                    "shard_samples": 12000,
+                }
+            ],
+            "n_events": 0,
+            "trial_types": {},
+            "units_report": {
+                "converted": 1,
+                "relabelled": 0,
+                "kept_importer_unit": 0,
+                "units_column_present": True,
+            },
         }
 
     def index_bytes(self) -> bytes | None:
@@ -21321,8 +23049,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
     def removals(self) -> list[str]:
         return self.stand_in.calls("s3 rm")
 
-    def run_main(self, *extra: str, clean: bool = True,
-                 env_extra: dict[str, str] | None = None) -> tuple[int, str, dict]:
+    def run_main(
+        self, *extra: str, clean: bool = True, env_extra: dict[str, str] | None = None
+    ) -> tuple[int, str, dict]:
         """`main` in a subprocess, `import biosigio` resolving to the stand-in."""
         if os.path.exists(self.stand_in.log):
             os.unlink(self.stand_in.log)
@@ -21340,21 +23069,46 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
             **(env_extra or {}),
         }
         proc = subprocess.run(
-            [sys.executable, generate_zarr.__file__,
-             "--dataset-id", self.DATASET, "--repo-dir", self.repo,
-             "--bucket", self.BUCKET, "--callback-out", self.callback,
-             "--local", "--jobs", "1", "--api-base", "http://127.0.0.1:9",
-             *(["--clean"] if clean else []), *extra],
-            env=env, capture_output=True, text=True, timeout=300, check=False,
+            [
+                sys.executable,
+                generate_zarr.__file__,
+                "--dataset-id",
+                self.DATASET,
+                "--repo-dir",
+                self.repo,
+                "--bucket",
+                self.BUCKET,
+                "--callback-out",
+                self.callback,
+                "--local",
+                "--jobs",
+                "1",
+                "--api-base",
+                public_catalog(),
+                *(["--clean"] if clean else []),
+                *extra,
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
         )
         log = proc.stdout + proc.stderr
         self.assertTrue(os.path.exists(self.callback), log)
         with open(self.callback) as fh:
             return proc.returncode, log, json.load(fh)
 
-    def assert_refused(self, rc: int, log: str, body: dict, error: str,
-                       index_before: bytes, objects_before: list[str],
-                       exit_code: int = 1) -> None:
+    def assert_refused(
+        self,
+        rc: int,
+        log: str,
+        body: dict,
+        error: str,
+        index_before: bytes,
+        objects_before: list[str],
+        exit_code: int = 1,
+    ) -> None:
         """Removed nothing, published nothing, and said why, retryably."""
         self.assertEqual(rc, exit_code, log)
         self.assertEqual(self.index_bytes(), index_before, "the live index changed")
@@ -21382,8 +23136,18 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         """`main` in this process, so a schema path can be swapped for one that
         refuses every document (a producer bug is otherwise not reachable)."""
         argv = [
-            "generate_zarr.py", "--dataset-id", self.DATASET, "--repo-dir", self.repo,
-            "--bucket", self.BUCKET, "--callback-out", self.callback, *extra,
+            "generate_zarr.py",
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            self.DATASET,
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            self.BUCKET,
+            "--callback-out",
+            self.callback,
+            *extra,
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -21404,8 +23168,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         objects = self.store_objects()
         self.assertEqual(len(objects), 4)
         rc, log, body = self.run_main()
-        self.assert_refused(rc, log, body, generate_zarr.ZERO_DISCOVERY_WITH_PRIOR_STORES,
-                            before, objects)
+        self.assert_refused(
+            rc, log, body, generate_zarr.ZERO_DISCOVERY_WITH_PRIOR_STORES, before, objects
+        )
         self.assertEqual((body["discovered_count"], body["store_count"]), (0, 2))
         # Revert check: on the epic branch `data_failures` is [] and
         # `failure_count` 0 beside an index that lists one typed failure.
@@ -21420,8 +23185,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, self.B, source_commit=first)
         objects = self.store_objects()
         rc, log, body = self.run_main(clean=False)
-        self.assert_refused(rc, log, body, generate_zarr.ZERO_DISCOVERY_WITH_PRIOR_STORES,
-                            before, objects)
+        self.assert_refused(
+            rc, log, body, generate_zarr.ZERO_DISCOVERY_WITH_PRIOR_STORES, before, objects
+        )
 
     def test_acknowledged_zero_discovery_takes_the_no_prior_branch(self):
         self.commit()
@@ -21468,8 +23234,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, failures=(self.VHDR,))
         objects = self.store_objects()
         rc, log, body = self.run_main()
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects)
+        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE, before, objects)
         # The live index's failure, as that index lists it: its reason is the
         # fixture's, not the one this run's attempt wrote.
         self.assert_restates(body, before)
@@ -21477,7 +23242,9 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         # The one attempted recording failed typed and not as a storage state, so
         # the derived verdict would be deterministic; the refusal forces False.
         self.assertEqual([e["code"] for e in body["data_failures"]], ["companion_missing"])
-        self.assertTrue(generate_zarr.dataset_failure_is_deterministic(body["failed"], body["data_failures"]))
+        self.assertTrue(
+            generate_zarr.dataset_failure_is_deterministic(body["failed"], body["data_failures"])
+        )
         self.assertEqual(body["store_count"], 1, "what the live index still serves")
 
         # The same run, acknowledged, proceeds as before this guard existed.
@@ -21497,8 +23264,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, self.B)
         objects = self.store_objects()
         rc, log, body = self.run_main()
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects)
+        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE, before, objects)
         self.assertEqual(body["failed"], [self.B])
 
     def test_an_incremental_run_that_would_remove_every_store_refuses(self):
@@ -21509,8 +23275,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, source_commit=first, failures=(self.VHDR,))
         objects = self.store_objects()
         rc, log, body = self.run_main(clean=False)
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects)
+        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE, before, objects)
         # Revert check: on the epic branch `data_failures` is [] (nothing was
         # attempted) and `failure_count` 0 beside an index that lists VHDR.
         self.assert_restates(body, before)
@@ -21519,16 +23284,21 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
     def test_a_node_refusal_keeps_its_exit_and_still_removes_nothing(self):
         # The stand-in in `unmarked` mode reads A and writes a root without the
         # subject-information mark, so `write_store` refuses it: the node's fault.
-        self.biosigio = write_biosigio_standin(
-            os.path.join(self.dir, "standin"), mode="unmarked"
-        )
+        self.biosigio = write_biosigio_standin(os.path.join(self.dir, "standin"), mode="unmarked")
         self.commit(self.A)
         old = "sub-05/eeg/sub-05_task-rest_eeg.edf"
         before = self.serve(old)
         objects = self.store_objects()
         rc, log, body = self.run_main()
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects, exit_code=generate_zarr.EXIT_SUBJECT_INFO_UNAVAILABLE)
+        self.assert_refused(
+            rc,
+            log,
+            body,
+            generate_zarr.WOULD_REMOVE_EVERY_STORE,
+            before,
+            objects,
+            exit_code=generate_zarr.EXIT_SUBJECT_INFO_UNAVAILABLE,
+        )
         self.assertIn("refused at write or upload", log)
 
     # --- total failure ------------------------------------------------------
@@ -21614,8 +23384,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.DERIVED, source_commit=head, failures=(self.VHDR,))
         reject = os.path.join(self.dir, "reject.schema.json")
         with open(reject, "w") as fh:
-            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema",
-                       "not": {}}, fh)
+            json.dump({"$schema": "https://json-schema.org/draft/2020-12/schema", "not": {}}, fh)
         for name, attr in (("index", "INDEX_SCHEMA_PATH"), ("manifest", "MANIFEST_SCHEMA_PATH")):
             with self.subTest(name):
                 saved = getattr(generate_zarr, attr)
@@ -21636,8 +23405,12 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         without converting: an incremental run over an unchanged tree, whose
         index serves no raw store and lists its one recording as a failure."""
         head = self.commit(self.VHDR)
-        self.serve(self.DERIVED, "sourcedata/sub-01/eeg/sub-01_task-rest_eeg.edf",
-                   source_commit=head, failures=(self.VHDR,))
+        self.serve(
+            self.DERIVED,
+            "sourcedata/sub-01/eeg/sub-01_task-rest_eeg.edf",
+            source_commit=head,
+            failures=(self.VHDR,),
+        )
         rc, log, body = self.run_main(clean=False)
         self.assertEqual(rc, 0, log)
         self.assertEqual(body["status"], "ready")
@@ -21661,7 +23434,8 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
     # No volume can keep this much free, so the gate defers every recording; and
     # it defers at once, without re-sampling the volume.
     NO_SCRATCH: ClassVar[dict[str, str]] = {
-        "ZARR_SCRATCH_HEADROOM_BYTES": str(10**18), "ZARR_SCRATCH_DEFER_RESAMPLES": "0",
+        "ZARR_SCRATCH_HEADROOM_BYTES": str(10**18),
+        "ZARR_SCRATCH_DEFER_RESAMPLES": "0",
     }
 
     def test_every_served_recording_deferred_at_a_new_head_refuses(self):
@@ -21669,8 +23443,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, self.B)  # built from another commit
         objects = self.store_objects()
         rc, log, body = self.run_main(env_extra=self.NO_SCRATCH)
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects)
+        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE, before, objects)
         self.assertIn("deferred", log)
         self.assertEqual(body["not_attempted_count"], 2, "both were deferred")
 
@@ -21680,8 +23453,7 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         before = self.serve(self.A, source_commit=first)
         objects = self.store_objects()
         rc, log, body = self.run_main(clean=False, env_extra=self.NO_SCRATCH)
-        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE,
-                            before, objects)
+        self.assert_refused(rc, log, body, generate_zarr.WOULD_REMOVE_EVERY_STORE, before, objects)
 
     def test_a_partial_deferral_still_publishes_what_it_serves(self):
         # B is unchanged and stays served, so the guard has nothing to protect and
@@ -21722,8 +23494,17 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         generate_zarr.read_index_with_etag = read_then_publish
         self.addCleanup(setattr, generate_zarr, "read_index_with_etag", original)
         argv = [
-            "generate_zarr.py", "--dataset-id", self.DATASET, "--repo-dir", self.repo,
-            "--bucket", self.BUCKET, "--callback-out", self.callback,
+            "generate_zarr.py",
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            self.DATASET,
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            self.BUCKET,
+            "--callback-out",
+            self.callback,
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -21760,16 +23541,24 @@ class TestMainKeepsTheServingCopy(unittest.TestCase):
         def read_then_publish(bucket, dataset_id):
             index, etag = original(bucket, dataset_id)
             if not newer:
-                newer["bytes"] = self.serve(
-                    self.A, source_commit="c" * 40, failures=(self.GONE,)
-                )
+                newer["bytes"] = self.serve(self.A, source_commit="c" * 40, failures=(self.GONE,))
             return index, etag
 
         generate_zarr.read_index_with_etag = read_then_publish
         self.addCleanup(setattr, generate_zarr, "read_index_with_etag", original)
         argv = [
-            "generate_zarr.py", "--dataset-id", self.DATASET, "--repo-dir", self.repo,
-            "--bucket", self.BUCKET, "--callback-out", self.callback, "--clean",
+            "generate_zarr.py",
+            "--api-base",
+            public_catalog(),
+            "--dataset-id",
+            self.DATASET,
+            "--repo-dir",
+            self.repo,
+            "--bucket",
+            self.BUCKET,
+            "--callback-out",
+            self.callback,
+            "--clean",
         ]
         saved, sys.argv = sys.argv, argv
         try:

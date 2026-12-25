@@ -7,7 +7,7 @@
  * through the real service functions with only the database swapped: the email
  * claim (an `UPDATE ... RETURNING` read with `.first()`) and its compare-and-set
  * release, the conditional store, both watchdog passes, and the acknowledgment.
- * Resend is the shared capture; nothing leaves the machine.
+ * The EMAIL binding is the shared capture; nothing leaves the machine.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -18,16 +18,15 @@ import {
   sweepIdentifierScreens,
 } from "../src/services/identifier-screen";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { cleanScreenReportBody } from "./helpers/identifier-screen";
-import { applyMigrations, d1PoolForFile, migrationFiles } from "./helpers/miniflare-d1";
+import { d1PoolForFile } from "./helpers/miniflare-d1";
 import { MINIFLARE_RESET_BUDGET_MS } from "./helpers/miniflare-lifecycle";
-import { asSend, withFakeResend } from "./helpers/resend";
 
 const DATASET = "nm000470";
 
 async function seededD1(): Promise<D1Database> {
   const d1 = (await pool.next()) as unknown as D1Database;
-  await applyMigrations(d1, migrationFiles());
   await d1
     .prepare(
       `INSERT INTO users (id, username, email, password_hash, status, role, email_verified)
@@ -51,7 +50,7 @@ function env(d1: D1Database): Bindings {
   return {
     DB: d1,
     ENVIRONMENT: "production",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
   } as Bindings;
 }
@@ -82,7 +81,7 @@ describe("the screen's statements on D1", () => {
     "store once, claim and send once, and a replay stores nothing",
     async () => {
       const d1 = await seededD1();
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const stored = await storeScreenResult(env(d1), {
           requestId: 1,
           datasetId: DATASET,
@@ -102,7 +101,7 @@ describe("the screen's statements on D1", () => {
 
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("sent");
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("not-claimed");
-        const sends = calls.filter((c) => c.path === "/emails").map(asSend);
+        const sends = calls;
         expect(sends).toHaveLength(1);
         expect(sends[0].subject).toEndWith("IDENTIFIER SCREEN: clean");
         expect((await screenRow(d1))?.identifier_screen_emailed_at).not.toBeNull();
@@ -121,11 +120,11 @@ describe("the screen's statements on D1", () => {
         nonce: "n1",
         body: cleanScreenReportBody(DATASET),
       });
-      await withFakeResend(
+      await withMailCapture(
         async () => {
           expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("undelivered");
         },
-        { status: 500 },
+        { code: "E_INTERNAL_SERVER_ERROR" },
       );
       expect((await screenRow(d1))?.identifier_screen_emailed_at).toBeNull();
       expect((await screenRow(d1))?.identifier_screen_mail_claimed_at).toBeNull();
@@ -148,7 +147,7 @@ describe("the screen's statements on D1", () => {
           "UPDATE publication_requests SET identifier_screen_mail_claimed_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = 1",
         )
         .run();
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("not-claimed");
         await d1
           .prepare(
@@ -156,7 +155,7 @@ describe("the screen's statements on D1", () => {
           )
           .run();
         expect(await notifyAdminsOfScreen(env(d1), 1)).toBe("sent");
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(1);
+        expect(calls).toHaveLength(1);
         const row = await screenRow(d1);
         expect(row?.identifier_screen_emailed_at).not.toBeNull();
         expect(row?.identifier_screen_mail_claimed_at).toBeNull();
@@ -174,7 +173,7 @@ describe("the screen's statements on D1", () => {
           "UPDATE publication_requests SET identifier_screen_dispatched_at = datetime('now', '-2 hours') WHERE id = 1",
         )
         .run();
-      await withFakeResend(async (calls) => {
+      await withMailCapture(async (calls) => {
         const first = await sweepIdentifierScreens(env(d1));
         expect(first).toMatchObject({ timedOut: 1, emailed: 1, errors: 0 });
         expect((await screenRow(d1))?.identifier_screen_status).toBe("unreported");
@@ -190,7 +189,7 @@ describe("the screen's statements on D1", () => {
           .run();
         const second = await sweepIdentifierScreens(env(d1));
         expect(second).toMatchObject({ timedOut: 0, emailed: 1, errors: 0 });
-        expect(calls.filter((c) => c.path === "/emails")).toHaveLength(2);
+        expect(calls).toHaveLength(2);
 
         const late = await storeScreenResult(env(d1), {
           requestId: 1,

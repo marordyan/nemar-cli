@@ -4,6 +4,7 @@
 **Date:** 2026-11-13
 **Accepted:** 2026-11-14
 **Owner:** Seyed Yahya Shirazi
+**Amended by:** [A pipeline release is a manifest stored under its image digest, and the owner policy names the current one](0190-a-pipeline-release-is-a-manifest-stored-under-its-image-digest.md) (the job’s digest is also its release key).
 
 Epic #2145.
 This Architecture Decision Record (ADR) records how a compute job's container is built, signed and run, so that the same job runs on a lab workstation and on a cluster.

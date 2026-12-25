@@ -25,9 +25,11 @@ A grant is never recorded on GitHub's acceptance of a request alone, and a read 
   "GitHub could not be read" is not a state: the column's CHECK refuses it and no code path maps it to `absent`.
 - **Read, act, read back.**
   The one function both routes call (`ensureCollaboratorGrant`, `backend/src/services/collaborator-grants.ts`) reads the repository's direct collaborators and invitations, each to its last page.
-  It sends nothing when GitHub already shows a collaborator who can push or an open invitation, deletes an expired invitation, sends one PUT, and reads again.
-  That second read is the verdict: an open invitation or a collaborator who can push is recorded, whatever the PUT answered, and anything else records nothing new.
-  A direct collaborator whose role is below write is not the grant: the PUT raises the role (GitHub mails nobody for an existing collaborator) and the read-back decides.
+  It sends nothing when GitHub shows a collaborator or an open invitation with the required access.
+  Otherwise it corrects the role where needed or replaces a missing or expired invitation, then reads again.
+  The second read confirms an open invitation at the requested tier or a direct collaborator at or above that tier, regardless of the write's answer.
+  For a write grant this requires push; for a read grant any role at or above read confirms access.
+  GitHub mails nobody when a direct collaborator's role changes.
 - **A read is complete or it is unavailable.**
   A non-2xx answer (401, 403 and 404 included), a network error, a timeout, a body that does not parse, an entry without the fields a match needs (an invitation whose `expired` is not a boolean or whose `created_at` is not a time), a later page that fails, or a list longer than 5 pages makes the whole read unavailable.
   The one entry passed over is an invitation whose invitee is null, which is a deleted GitHub account.
@@ -61,8 +63,8 @@ This refines ADR 0002 (access control rides on GitHub collaboration, not a NEMAR
   A 403 on the list is a distinct, logged failure (`invitations_list_forbidden`) that records nothing.
 - A repository with more than 500 direct collaborators or more than 500 invitations cannot be invited to: the call answers 503 with `collaborator_list_too_long` until entries are removed on GitHub.
 - An approval that loses a race with a denial records nothing and withdraws the invitation its own PUT created (a best-effort delete, logged); an invitation that was already there before the call is left alone.
-  Residual: if the delete fails, or the person accepted the invitation (or had their role raised) before the approval came to record, they hold push on GitHub with no NEMAR record. That is logged at error level with the dataset and the login for an admin to act on; nothing repairs it automatically.
-- A kept row whose collaborator is on the repository without push is not stamped: none of the four states describes it.
+  Residual: if the delete fails, or the person accepted the invitation (or had their role raised) before the approval came to record, they may hold repository access on GitHub with no NEMAR record, including push for a write grant. That is logged at error level with the dataset and the login for an admin to act on; nothing repairs it automatically.
+- The grant path leaves a kept row unstamped when it cannot confirm the requested tier, such as write when the direct collaborator still lacks push.
 
 Residuals, none of them closed by this decision:
 
@@ -81,10 +83,12 @@ Residuals, none of them closed by this decision:
   The reconcile stamps `accepted` for the writers its own collaborator list showed, and no other state, because it reads no invitations.
 - **The columns are refreshed by reads, never by writes.**
   A daily production job (`runCollaboratorReconcile`, `backend/src/services/collaborator-reconcile.ts`), the collaborator listing and an administrator's reconcile re-read GitHub and stamp what a complete read shows.
-  None of them sends, renews or deletes an invitation or removes anyone; the one exception is the administrator's route with `apply` and `reinvite`, which runs `ensureCollaboratorGrant`.
+  The administrator's route uses `apply` alone to correct direct roles in production and on dev-owned datasets.
+  With `apply` and `reinvite`, it also runs `ensureCollaboratorGrant` to renew invitations.
   A repository that cannot be read is stamped nothing and is retried every night.
   An organization owner, who is in neither list, is recognized from the organization's owners; when those cannot be read, a row with no recorded id is left as it is.
-  A direct collaborator without push is stamped `accepted` by these readers, since GitHub does show them on the repository; the label then reads as access while the person cannot push, until the repository reconcile or a renewed invite raises the role.
+  The readers stamp direct collaborators `accepted` even below their tier, such as a write-tier collaborator without push.
+  The admin reconcile reports these datasets as accepted below tier.
 
 ## Amendment, 2026-12-06: ending a grant ends its invitation, and what GitHub has not confirmed is recorded as owed
 
@@ -149,6 +153,48 @@ Receipts of this amendment: `backend/src/db/migrations/0191_github_removals_owed
 - **Hold the NEMAR-side grant until the invitation is accepted:** closer to "access means GitHub access", but it changes when a collaborator can list, read manifests and upload, and it needs a job that watches for acceptance. Left as the owner's separate question.
 - **Delete a row whose invitation is gone:** it would let a failed renewal or a GitHub outage remove an owner's decision and the upload permission with it.
 - **A lock per dataset and invitee:** prevents the double mail of two simultaneous calls at the price of a lease table for a double click.
+
+## Amendment, 2026-12-17: attestation and collaborator tiers
+
+On 2026-12-17 the owner required attestation and separate read and write collaborator tiers (#1016).
+A dataset owner or acting administrator attests when inviting a collaborator, approving a request, or changing a tier.
+The attestation text lives in `shared/contract/account-copy.ts`.
+Changing it requires a new `COLLABORATOR_ATTESTATION_VERSION` and a matching SHA-256 entry in the account-copy test.
+Invite, approve and tier change use `cliVersionGuard` and return 400 `attestation_required` for a missing or stale version before any GitHub request.
+
+The default tier is `read` (S3 permission `read`), and an explicit `write` grant sets `read_write`.
+Both upload routes also require the collaborator's own service access under [Upload access is requested once, by the person who wants it](0042-upload-access-is-requested-once-by-the-person-who-wants-it.md).
+A collaborator's repository role follows the tier on grant, tier change, and reconcile: `read` maps to `pull` and `write` to `push`.
+This closes the gap where a read collaborator held repository push.
+For direct collaborators, only `push` or `write` is lowered to `pull`.
+`triage` is kept at the read tier and raised at the write tier; `maintain` and `admin` are preserved.
+The repository reconcile reports a collaborator with no tier row as untouched.
+That collaborator is neither invited, promoted nor demoted by the repository reconcile.
+Existing `read_write` rows keep `push` until the owner changes their tier.
+
+A GitHub failure during a tier change leaves the NEMAR tier in place, with an audit action of `collaborator_github_role_owed`.
+An administrator settles owed direct roles by running `nemar admin users collaborations <username> --apply` through all pages for that account, optionally scoped with `--dataset`.
+A transient repository read failure stops the page at that dataset.
+A repository that needs repair is reported with its reason and the cursor advances.
+After repairing it, retry with `--dataset`.
+For an open invitation, retry the tier change before acceptance.
+No scheduled job retries role changes.
+The daily job for `github_removals_owed` handles removals only.
+
+The grant stores the attester in `granted_by`, the time in `attested_at`, and the text version in `attestation_version`.
+The `dataset_access_granted` audit records the granted tier and submitted version.
+A same-tier re-invite refreshes the attestation and its actor while preserving the tier and original grant date.
+A different tier returns 409 `collaborator_access_differs` and directs the owner to the tier-change command.
+An admin reconcile renewal records GitHub's confirmation without a new attestation or permission, and withdraws its new invitation if the grant was removed during renewal.
+
+`PUT /datasets/:id/collaborators/:username/access` changes the tier and updates `granted_by` to the attester in the same batch as the new time and version.
+The `dataset_access_changed` audit keeps the previous grantor, the grantee, the previous and new tiers, and the attestation version.
+The dataset creator's access is fixed.
+A downgrade applies to newly issued upload credentials and URLs.
+Existing STS tokens (up to 7200 seconds) and presigned URLs remain valid until expiry, as with removal.
+Earlier grants keep their NULL attestation and stored permissions until the owner converts them or explicitly attests again for the grant.
+
+Receipts of this amendment: #1016, `0211_collaborator_attestation.sql`, `collaborator-invite-route.test.ts`, `collaborator-access-route.test.ts`, `collaborator-attestation-migration.test.ts`, `upload-gate-permission.test.ts`, `reconcile-collaborators.test.ts`, and `collaborator-reconcile-route.test.ts`.
 
 ## Receipts
 

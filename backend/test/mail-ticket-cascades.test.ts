@@ -26,7 +26,7 @@ let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 
 function env(): Bindings {
-  return { DB: realD1(db), ENVIRONMENT: "test", RESEND_API_KEY: "" } as unknown as Bindings;
+  return { DB: realD1(db), ENVIRONMENT: "test", EMAIL: undefined } as unknown as Bindings;
 }
 
 async function seedActor(): Promise<void> {

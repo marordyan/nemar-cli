@@ -110,7 +110,7 @@ describe.skipIf(!ready)("a new version", () => {
     });
     expect(w.reuse.filesLinked).toBe(chunkFiles(w.versionDir, S1.zarr).length * 2);
     expect(w.reuse.filesCopied).toBe(0);
-    // Without digests, 3 chunks per STORE are HEADed (ADR 0185 decision 6), nothing more.
+    // Without digests, 3 chunks per STORE are HEADed (ADR 0196 decision 6), nothing more.
     expect(chunkHeads().length).toBe(2 * 3);
     expect(w.reuse.headRequests).toBe(2 * 3);
     for (const z of [S1.zarr, S3.zarr]) {

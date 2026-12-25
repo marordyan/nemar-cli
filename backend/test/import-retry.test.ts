@@ -10,7 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { Hono } from "hono";
 import {
   NEMAR_ANNEX_UUID_CONFLICT_MARKER,
@@ -53,8 +53,8 @@ import {
   sweepImportRetries,
 } from "../src/services/import-retry";
 import type { Bindings } from "../src/types/bindings";
+import { CAPTURE_EMAIL, subjects, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
-import { subjects, withFakeResend } from "./helpers/resend";
 
 // ---------------------------------------------------------------------------
 // decideRetryAction
@@ -1090,7 +1090,53 @@ describe("stampMaintainerNotified (real D1) -- the #969 placeholder/bind fix", (
   });
 });
 
-describe("sendMaintainerReportIfDue dry-run (real D1, no email network)", () => {
+describe("sendMaintainerReportIfDue (real D1, no email network)", () => {
+  test("skips the maintainer report without EMAIL and retries it with EMAIL", async () => {
+    using db = freshDb();
+    const datasetId = "on000001";
+    const sourceId = "ds000001";
+    const recipient = "maintainer@example.test";
+    insertJob(db, {
+      dataset_id: datasetId,
+      source_id: sourceId,
+      status: "quarantined",
+      blocklisted: 1,
+    });
+    const env = {
+      DB: realD1(db),
+      ENVIRONMENT: "production",
+      FROM_EMAIL: "NEMAR <noreply@example.test>",
+      OPENNEURO_MAINTAINER_EMAIL_ENABLED: "true",
+      OPENNEURO_SUPPORT_EMAIL: recipient,
+      EMAIL: undefined,
+    } as Bindings;
+    const candidates = [{ datasetId, sourceId }];
+    const stamp = db.query("SELECT maintainer_notified_at FROM import_jobs WHERE dataset_id = ?");
+
+    await withMailCapture(async (sent) => {
+      const errors = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await sendMaintainerReportIfDue(env, candidates);
+        expect(errors.mock.calls).toContainEqual([
+          "[import-retry] maintainer report send skipped: the EMAIL send_email binding is not configured",
+        ]);
+        expect(errors.mock.calls.map(([message]) => message)).not.toContain(
+          "[import-retry] maintainer report send failed:",
+        );
+      } finally {
+        errors.mockRestore();
+      }
+      expect(sent).toHaveLength(0);
+      expect(stamp.get(datasetId)).toEqual({ maintainer_notified_at: null });
+
+      await sendMaintainerReportIfDue({ ...env, EMAIL: CAPTURE_EMAIL }, candidates);
+      expect(sent).toMatchObject([
+        { to: recipient, subject: "NEMAR: 1 OpenNeuro dataset(s) appear inaccessible" },
+      ]);
+      expect(stamp.get(datasetId)).toEqual({ maintainer_notified_at: expect.any(String) });
+    });
+  });
+
   test("mixed batch (one already-notified, one new): filters correctly, no throw, nothing stamped when the flag is unset", async () => {
     const db = freshDb();
     insertJob(db, {
@@ -1539,7 +1585,7 @@ describe("a retried quarantine mails the admins only for a new cause (through th
       at(now - 3600_000),
     ]);
     expect((await runFastFirstRetries(retryEnv(db), { now, budget: 5 })).dispatched).toBe(1);
-    return withFakeResend(async (mailed) => {
+    return withMailCapture(async (mailed) => {
       const app = new Hono();
       app.route("/webhooks", webhooks);
       const pending: Promise<unknown>[] = [];
@@ -1564,7 +1610,7 @@ describe("a retried quarantine mails the admins only for a new cause (through th
           ENVIRONMENT: "test",
           DEV_ADMIN_NOTIFICATIONS: "1",
           DEV_EMAIL_ALLOWLIST: ADMIN,
-          RESEND_API_KEY: "re_test",
+          EMAIL: CAPTURE_EMAIL,
         } as never,
         {
           waitUntil: (p: Promise<unknown>) => pending.push(p),

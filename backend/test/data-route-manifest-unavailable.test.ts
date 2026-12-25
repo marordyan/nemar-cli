@@ -28,6 +28,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { publicStorageRoot } from "../../shared/storage-location";
 import worker from "../src/index";
 import {
   ERROR_POINTS_PER_MINUTE,
@@ -424,19 +425,21 @@ describe("getManifest and headManifestObject", () => {
   test("fetchManifestObject and getManifest distinguish 404 from a surviving 403", async () => {
     const opts = s3OptionsFromEnv(env());
     s3.setFixedStatus(V1, 403);
-    expect(await fetchManifestObject(opts, ID, "v1.0.0")).toEqual({
+    expect(await fetchManifestObject(opts, publicStorageRoot(ID), "v1.0.0")).toEqual({
       kind: "unavailable",
       reason: "signed-fallback-refused",
       cause: "HTTP 403",
     });
-    await expect(getManifest(opts, ID, "v1.0.0")).rejects.toThrow("HTTP 403");
+    await expect(getManifest(opts, publicStorageRoot(ID), "v1.0.0")).rejects.toThrow("HTTP 403");
     // Clear the refusal and exercise the stand-in's normal NoSuchKey path.
     s3.setFixedStatus(V1, null);
     s3.remove(V1);
-    expect(await fetchManifestObject(opts, ID, "v1.0.0")).toEqual({ kind: "absent" });
+    expect(await fetchManifestObject(opts, publicStorageRoot(ID), "v1.0.0")).toEqual({
+      kind: "absent",
+    });
     expect(s3.log.at(-1)).toMatchObject({ path: V1, signed: false, status: 404 });
     expect(s3.objects.has(V1)).toBe(false);
-    expect(await getManifest(opts, ID, "v1.0.0")).toBeNull();
+    expect(await getManifest(opts, publicStorageRoot(ID), "v1.0.0")).toBeNull();
   });
 
   test("getManifest throws for an unbuildable signed retry and a 500", async () => {
@@ -445,19 +448,23 @@ describe("getManifest and headManifestObject", () => {
     const noCreds = s3OptionsFromEnv(
       env({ AWS_ACCESS_KEY_ID: undefined, AWS_SECRET_ACCESS_KEY: undefined }),
     );
-    await expect(getManifest(noCreds, ID, "v1.0.0")).rejects.toThrow("signed-fallback-failed");
+    await expect(getManifest(noCreds, publicStorageRoot(ID), "v1.0.0")).rejects.toThrow(
+      "signed-fallback-failed",
+    );
     s3.setFixedStatus(V1, 500);
-    await expect(getManifest(opts, ID, "v1.0.0")).rejects.toThrow("HTTP 500");
+    await expect(getManifest(opts, publicStorageRoot(ID), "v1.0.0")).rejects.toThrow("HTTP 500");
   });
 
   test("headManifestObject: 404 is absent, a surviving 403 is unavailable", async () => {
     const opts = s3OptionsFromEnv(env());
     s3.remove(V1);
-    expect(await headManifestObject(opts, ID, "v1.0.0")).toEqual({ kind: "absent" });
+    expect(await headManifestObject(opts, publicStorageRoot(ID), "v1.0.0")).toEqual({
+      kind: "absent",
+    });
     s3.put(V1, manifest("1.0.0", [FILE]));
     s3.setFixedStatus(V1, 403);
     const before = s3.log.length;
-    expect(await headManifestObject(opts, ID, "v1.0.0")).toEqual({
+    expect(await headManifestObject(opts, publicStorageRoot(ID), "v1.0.0")).toEqual({
       kind: "unavailable",
       reason: "signed-fallback-refused",
       cause: "HTTP 403",
@@ -473,7 +480,7 @@ describe("getManifest and headManifestObject", () => {
     const noCreds = s3OptionsFromEnv(
       env({ AWS_ACCESS_KEY_ID: undefined, AWS_SECRET_ACCESS_KEY: undefined }),
     );
-    expect(await headManifestObject(noCreds, ID, "v1.0.0")).toEqual({
+    expect(await headManifestObject(noCreds, publicStorageRoot(ID), "v1.0.0")).toEqual({
       kind: "unavailable",
       reason: "signed-fallback-failed",
     });

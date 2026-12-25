@@ -48,7 +48,8 @@ function mailModules(tree: Tree): Set<string> {
   return new Set(tree.walk(SRC).filter((f) => /(^|\/)[^/]*(email|mail|resend)[^/]*\.ts$/i.test(f)));
 }
 
-const SENDERS = /\b(?:RESEND_API_KEY|SEND_EMAIL|sendEmail|sendMail|sendAdminEmail|notifyAdmins)\b/;
+const SENDERS =
+  /\b(?:isMailConfigured|SEND_EMAIL|sendEmail|sendMail|sendAdminEmail|notifyAdmins)\b|\.\s*EMAIL\b|\[\s*["']EMAIL["']\s*\]/;
 
 /** Chains from a root to a mail module, and the files in the closure that name a sender. */
 function mailFindings(tree: Tree): string[] {
@@ -140,7 +141,7 @@ describe("the re-pull code sends no mail", () => {
     });
     expect(mailFindings(dynamic).some((f) => f.startsWith("imports"))).toBe(true);
     const named = createTree({
-      "services/datasetId.ts": `${base.read(`${SRC}/services/datasetId.ts`)}\nexport const x = (env: { RESEND_API_KEY?: string }) => env.RESEND_API_KEY;\n`,
+      "services/datasetId.ts": `${base.read(`${SRC}/services/datasetId.ts`)}\nexport const x = (env: { EMAIL?: unknown }) => env.EMAIL;\n`,
     });
     expect(mailFindings(named).some((f) => f.startsWith("names a sender"))).toBe(true);
   }, 60_000);

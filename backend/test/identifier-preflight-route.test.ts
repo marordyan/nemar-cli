@@ -17,6 +17,7 @@ import type { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { datasetRoutes } from "../src/routes/datasets";
+import { reconcileAttestationUpstream } from "../src/services/attestation-upstream";
 import {
   PREFLIGHT_WITHOUT_ATTESTATION,
   preflightRecording,
@@ -279,6 +280,166 @@ describe("PUT /datasets/:id/attestation records both on a resumed upload", () =>
     });
     expect(res.status).toBe(400);
     expect(storedAttestation("xx090118")).toBeNull();
+  });
+});
+
+describe("an attestation write never drops a stored preflight", () => {
+  test.each([
+    { label: "DOI", original: "10.5281/zenodo.11048928" },
+    { label: "JSON null", original: null },
+  ])(
+    "PUT keeps the first attested upstream source ($label) after derivation",
+    async ({ original }) => {
+      const datasetId = "xx090123";
+      seedDataset(datasetId);
+      const path = `/datasets/${datasetId}/attestation`;
+      const attestation = {
+        deposit_type: "redistribution",
+        key_status: "retained",
+        deidentified: true,
+        no_duplicate: true,
+      };
+      const initial = await call("PUT", path, OWNER_KEY, {
+        attestation: {
+          ...attestation,
+          ...(original === null ? {} : { upstream_source: original }),
+        },
+        identifier_preflight: preflight(),
+      });
+      expect(initial.status).toBe(200);
+
+      const current = "10.5281/zenodo.11048929";
+      const github = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url);
+          if (url.pathname !== "/repos/nemarDatasets/fixture/contents/dataset_description.json") {
+            return new Response(null, { status: 404 });
+          }
+          const description = JSON.stringify({ SourceDatasets: [{ DOI: current }] });
+          return Response.json({ encoding: "base64", content: btoa(description) });
+        },
+      });
+      const githubTest = globalThis as { NEMAR_GITHUB_API_URL?: string };
+      const previousUrl = githubTest.NEMAR_GITHUB_API_URL;
+      githubTest.NEMAR_GITHUB_API_URL = github.url.origin;
+      try {
+        const derived = await reconcileAttestationUpstream(
+          { ...env(), GITHUB_ADMIN_PAT: "preflight-fixture-token" },
+          { datasetId, repo: "fixture", userId: ownerId },
+        );
+        expect(derived).toEqual({ kind: "set", previous: original, current });
+        expect(JSON.parse(storedAttestation(datasetId) ?? "null")).toMatchObject({
+          upstream_source_attested: original,
+          upstream_source_derived_at: expect.any(String),
+        });
+      } finally {
+        githubTest.NEMAR_GITHUB_API_URL = previousUrl;
+        github.stop(true);
+      }
+
+      const resumedSource = "10.5281/zenodo.24539621";
+      const resumed = await call("PUT", path, OWNER_KEY, {
+        attestation: { ...attestation, upstream_source: resumedSource },
+      });
+      expect(resumed.status).toBe(200);
+      const stored = JSON.parse(storedAttestation(datasetId) ?? "null");
+      expect(stored).toMatchObject({
+        upstream_source: resumedSource,
+        upstream_source_attested: original,
+        identifier_preflight: preflight(),
+      });
+      expect(stored).not.toHaveProperty("upstream_source_derived_at");
+    },
+  );
+
+  test("PUT keeps a preflight across missing and refused reports, then accepts a newer one", async () => {
+    const datasetId = "xx090121";
+    seedDataset(datasetId);
+    const path = `/datasets/${datasetId}/attestation`;
+    const first = await call("PUT", path, OWNER_KEY, {
+      attestation: ATTESTATION,
+      identifier_preflight: preflight(),
+    });
+    expect(first.status).toBe(200);
+
+    const second = await call("PUT", path, OWNER_KEY, {
+      attestation: {
+        deposit_type: "redistribution",
+        key_status: "retained",
+        deidentified: true,
+        no_duplicate: true,
+        upstream_source: "https://github.com/lab/data",
+      },
+    });
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ recorded: true, identifier_preflight_recorded: false });
+    expect(JSON.parse(storedAttestation(datasetId) ?? "null")).toEqual({
+      deposit_type: "redistribution",
+      key_status: "retained",
+      deidentified: 1,
+      no_duplicate: 1,
+      upstream_source: "https://github.com/lab/data",
+      accepted_at: expect.any(String),
+      identifier_preflight: preflight(),
+    });
+
+    const refused = await call("PUT", path, OWNER_KEY, {
+      attestation: ATTESTATION,
+      identifier_preflight: preflight({ scanner: `nemar-cli@1.0.0 ${HOSTILE}` }),
+    });
+    expect(refused.status).toBe(200);
+    expect(await refused.json()).toEqual({
+      recorded: true,
+      identifier_preflight_recorded: false,
+      identifier_preflight_refused: "preflight-scanner",
+    });
+    expect(readRecordedPreflight(storedAttestation(datasetId))).toEqual({
+      state: "recorded",
+      preflight: preflight(),
+    });
+
+    const newer = preflight({
+      scan: {
+        ...(preflight().scan as Record<string, unknown>),
+        scanned_at: "2026-10-07T12:00:00.000Z",
+      },
+    });
+    const replaced = await call("PUT", path, OWNER_KEY, {
+      attestation: ATTESTATION,
+      identifier_preflight: newer,
+    });
+    expect(replaced.status).toBe(200);
+    expect(await replaced.json()).toEqual({ recorded: true, identifier_preflight_recorded: true });
+    expect(readRecordedPreflight(storedAttestation(datasetId))).toEqual({
+      state: "recorded",
+      preflight: newer,
+    });
+  });
+
+  test("a second create with the same name keeps the preflight in the resume write", async () => {
+    const datasetId = "xx090122";
+    seedDataset(datasetId);
+    const body = { name: NAME, sandbox: true, attestation: ATTESTATION };
+    const first = await call("POST", "/datasets", OWNER_KEY, {
+      ...body,
+      identifier_preflight: preflight(),
+    });
+    expect(first.status).toBe(500); // The fixture has no S3 credentials, after the write under test.
+    expect(readRecordedPreflight(storedAttestation(datasetId))).toEqual({
+      state: "recorded",
+      preflight: preflight(),
+    });
+    const second = await call("POST", "/datasets", OWNER_KEY, {
+      ...body,
+      attestation: { ...ATTESTATION, key_status: "retained" },
+    });
+    expect(second.status).toBe(500);
+    expect(JSON.parse(storedAttestation(datasetId) ?? "null")).toMatchObject({
+      key_status: "retained",
+      identifier_preflight: preflight(),
+    });
   });
 });
 

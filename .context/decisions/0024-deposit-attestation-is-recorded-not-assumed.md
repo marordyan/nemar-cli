@@ -47,3 +47,13 @@ NULL columns mean "no attestation on record"
 - **Persist attestation in `dataset_description.json` / GitHub only.** Rejected: the repo is depositor-writable after upload, so it cannot serve as the tamper-evident record; D1 is the single table of record (ADR 0003).
 - **Let `--yes` cover the attestation.** Rejected: `--yes` exists to skip a proceed-confirmation, not to sign warranties; conflating them makes every CI run an unread legal affirmation.
 - **A separate attestations table.** Rejected: one attestation per dataset, read with the dataset; ADR 0003 says no side tables without a second-writer reason.
+
+## Amendment 2026-12-14 (owner, #3061): the upstream source follows SourceDatasets at a publication request
+
+At a publication request, before the license-evidence gate reads it, the Worker reconciles a redistribution deposit's `upstream_source` with `SourceDatasets` in `dataset_description.json` on `main` (owner, 2026-12-14, Q2 and OQ2).
+A value that names a source `SourceDatasets` does not name (as the license lineage reads both), or an empty one, is replaced by the `SourceDatasets` sources, even when they name a different record; a value naming only sources `SourceDatasets` names, or none, is kept.
+The depositor's value from upload stays in the attestation itself as `upstream_source_attested` (written at the first replacement, never overwritten), with `upstream_source_derived_at`, so the tamper-evident record keeps what the depositor attested; the administrator's review detail shows both values.
+Only those keys change: the warranties, `accepted_at` and the identifier preflight keep their values, and nothing changes on an owner deposit, a dataset without an attestation, a dataset that is public or was ever published, or when the description cannot be read.
+Each change also writes one `attestation_upstream_derived` audit row with the previous and the new value, and the request's answer names both.
+No command edits the attestation after upload: a depositor corrects `SourceDatasets` and requests publication again.
+An upload's attestation write keeps a stored identifier preflight when the request carries none that parses; only a newer preflight replaces it. A kept preflight may describe content uploaded before the current content; it is never trusted (ADR 0087), so keeping it changes no decision.

@@ -36,6 +36,7 @@ import {
   CLAIM_RELEASE_MIN_AGE_MINUTES,
 } from "../src/services/upstream-repull-verified";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1 } from "./helpers/d1";
 import {
   type RepullGitHub,
@@ -43,7 +44,6 @@ import {
   startRepullGitHub,
 } from "./helpers/repull-github-standin";
 import { type Row, rowAt } from "./helpers/repull-rows";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const ADMIN_KEY = "rpr-admin-key-0123456789abcdef0123456789abcdef0123";
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -57,7 +57,7 @@ let gh: RepullGitHub;
 let db: Database;
 let app: Hono<{ Bindings: Bindings; Variables: Variables }>;
 let adminId = 0;
-let mail: CapturedEmail[] = [];
+let mail: SentMail[] = [];
 let releaseMail: (() => void) | null = null;
 let mailDone: Promise<void> | null = null;
 
@@ -85,7 +85,7 @@ beforeEach(async () => {
     ADMIN_KEY.slice(0, 8),
   );
   await new Promise<void>((armed) => {
-    mailDone = withFakeResend(
+    mailDone = withMailCapture(
       (calls) =>
         new Promise<void>((done) => {
           mail = calls;
@@ -109,7 +109,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     GITHUB_ADMIN_PAT: "ghp_repull_resume_test",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;

@@ -282,9 +282,7 @@ class QueueTest(unittest.TestCase):
             {"dataset_id": "nm000004", "zarr_requeue_at": ""},
             {"zarr_requeue_at": "2026-09-16 01:00:00"},
         ]
-        self.assertEqual(
-            fetch_requeue_requests(rows), {"nm000001": "2026-09-16 01:00:00"}
-        )
+        self.assertEqual(fetch_requeue_requests(rows), {"nm000001": "2026-09-16 01:00:00"})
 
     def test_reconcile_filters_invalid_and_test_id(self):
         reconcile(self.conn, [("nm099999", "1"), ("bad", "1"), ("nm000001", "1.0.0")], 3600)
@@ -348,9 +346,7 @@ class QueueTest(unittest.TestCase):
                     check=False,
                 )
                 self.assertNotEqual(proc.returncode, 0)
-                self.assertIn(
-                    "refusing --accept-exemplars against the production API", proc.stderr
-                )
+                self.assertIn("refusing --accept-exemplars against the production API", proc.stderr)
 
     def test_reconcile_rejected_sample_is_capped_but_count_is_not(self):
         res = reconcile(self.conn, [(f"bad{i:02d}", "1") for i in range(8)], 3600)
@@ -397,8 +393,12 @@ class QueueTest(unittest.TestCase):
 
     def test_claim_orders_by_enqueued(self):
         reconcile(self.conn, [("nm000002", "1"), ("nm000001", "1")], 3600)
-        self.conn.execute("UPDATE jobs SET enqueued_at='2026-01-01T00:00:01Z' WHERE dataset_id='nm000002'")
-        self.conn.execute("UPDATE jobs SET enqueued_at='2026-01-01T00:00:00Z' WHERE dataset_id='nm000001'")
+        self.conn.execute(
+            "UPDATE jobs SET enqueued_at='2026-01-01T00:00:01Z' WHERE dataset_id='nm000002'"
+        )
+        self.conn.execute(
+            "UPDATE jobs SET enqueued_at='2026-01-01T00:00:00Z' WHERE dataset_id='nm000001'"
+        )
         self.conn.commit()
         self.assertEqual(claim_next(self.conn)["dataset_id"], "nm000001")
         self.assertEqual(claim_next(self.conn)["dataset_id"], "nm000002")
@@ -455,9 +455,7 @@ class QueueTest(unittest.TestCase):
         t_b = threading.Thread(target=run_b)
         t_b.start()
         self.addCleanup(t_b.join, timeout=5)
-        self.assertTrue(
-            conn_b_ready.wait(timeout=5), "conn_b never finished connecting"
-        )
+        self.assertTrue(conn_b_ready.wait(timeout=5), "conn_b never finished connecting")
 
         reached_pause = threading.Event()
         release_a = threading.Event()
@@ -567,8 +565,10 @@ class QueueTest(unittest.TestCase):
         for dataset_id in ("nm000001", "nm000002", "nm000003", "nm999999"):
             self.stale(dataset_id)
             self.assertEqual(heartbeat(self.conn, dataset_id), 0)
-        stamps = {r["dataset_id"]: r["updated_at"] for r in self.conn.execute(
-            "SELECT dataset_id, updated_at FROM jobs")}
+        stamps = {
+            r["dataset_id"]: r["updated_at"]
+            for r in self.conn.execute("SELECT dataset_id, updated_at FROM jobs")
+        }
         self.assertTrue(all(t < time.time() - 99000 for t in stamps.values()))
         self.assertEqual(self.status("nm000001"), "done")
         self.assertEqual(self.status("nm000002"), "failed")
@@ -618,7 +618,9 @@ class QueueTest(unittest.TestCase):
         claim_next(self.conn)
         mark_fail(self.conn, "nm000001", "boom", 1, 1800)  # -> failed (infra, exhausted)
         claim_next(self.conn)
-        mark_fail(self.conn, "nm000002", "unreadable", 5, 1800, deterministic=True)  # -> data_failed
+        mark_fail(
+            self.conn, "nm000002", "unreadable", 5, 1800, deterministic=True
+        )  # -> data_failed
         res = reconcile(self.conn, [("nm000001", "1.0.0"), ("nm000002", "1.0.0")], 3600)
         self.assertEqual(res["enqueued"], 0)
         self.assertEqual(self.status("nm000001"), "failed")
@@ -630,7 +632,9 @@ class QueueTest(unittest.TestCase):
         claim_next(self.conn)
         mark_fail(self.conn, "nm000001", "boom", 1, 1800)  # -> failed
         claim_next(self.conn)
-        mark_fail(self.conn, "nm000002", "unreadable", 5, 1800, deterministic=True)  # -> data_failed
+        mark_fail(
+            self.conn, "nm000002", "unreadable", 5, 1800, deterministic=True
+        )  # -> data_failed
         res = reconcile(self.conn, [("nm000001", "2.0.0"), ("nm000002", "2.0.0")], 3600)
         self.assertEqual(res["enqueued"], 2)
         self.assertEqual(self.status("nm000001"), "pending")
@@ -679,7 +683,6 @@ class QueueTest(unittest.TestCase):
         res = reconcile(self.conn, [("nm000001", "1.0.0")], 3600)
         self.assertEqual(res["enqueued"], 0)
         self.assertEqual(self.status("nm000001"), "done")
-
 
 
 class RequeueTest(unittest.TestCase):
@@ -749,9 +752,7 @@ class RequeueTest(unittest.TestCase):
         # wrong requeue resets the wrong production rows.
         for _ in range(5):
             mark_fail(self.conn, "nm000003", "worker crashed", max_attempts=5, backoff_base=1)
-        rows = requeue(
-            self.conn, ("failed", "data_failed"), dataset_id="nm000002", execute=True
-        )
+        rows = requeue(self.conn, ("failed", "data_failed"), dataset_id="nm000002", execute=True)
         self.assertEqual([r[0] for r in rows], ["nm000002"])
         self.assertEqual(self._status("nm000002")["status"], "pending")
         # The other terminal rows in BOTH statuses must be untouched.
@@ -767,9 +768,7 @@ class RequeueTest(unittest.TestCase):
         self.assertEqual(self._status("nm000003")["status"], "done")
 
         requeue(self.conn, ("failed", "data_failed"), execute=True)
-        self.assertEqual(
-            self._status("nm000003")["status"], "done", "`all` must not touch done"
-        )
+        self.assertEqual(self._status("nm000003")["status"], "done", "`all` must not touch done")
 
         requeue(self.conn, ("done",), dataset_id="nm000003", execute=True)
         self.assertEqual(self._status("nm000003")["status"], "pending")
@@ -1028,9 +1027,7 @@ class EngineStampMigrationTest(unittest.TestCase):
         with contextlib.redirect_stderr(buf):
             self.assertEqual(migrate_schema(conn), 0)
         self.assertEqual(buf.getvalue(), "")
-        row = conn.execute(
-            "SELECT engine_version FROM jobs WHERE dataset_id='nm000009'"
-        ).fetchone()
+        row = conn.execute("SELECT engine_version FROM jobs WHERE dataset_id='nm000009'").fetchone()
         self.assertIsNone(row["engine_version"])
 
     def test_the_migration_announces_itself(self):
@@ -1210,9 +1207,7 @@ class PendingRetryTest(unittest.TestCase):
     def due_now(self):
         """Make the row's backoff elapsed, so reconcile's decision is about the
         POLICY and not about waiting an hour in a test."""
-        self.conn.execute(
-            "UPDATE jobs SET next_retry_at=0 WHERE dataset_id='nm000001'"
-        )
+        self.conn.execute("UPDATE jobs SET next_retry_at=0 WHERE dataset_id='nm000001'")
         self.conn.commit()
 
     def test_a_clean_run_records_nothing_outstanding(self):
@@ -1334,9 +1329,7 @@ class PendingRetryTest(unittest.TestCase):
 
     def test_not_attempted_pendings_never_exhaust(self):
         for _ in range(PENDING_MAX_ROUNDS + 3):
-            mark_done(
-                self.conn, "nm000001", "1.0.0", pending_count=2, not_attempted_count=2
-            )
+            mark_done(self.conn, "nm000001", "1.0.0", pending_count=2, not_attempted_count=2)
             self.due_now()
             res = reconcile(self.conn, [("nm000001", "1.0.0")], 3600)
             self.assertEqual(res["pending_requeued"], 1)
@@ -1353,9 +1346,7 @@ class PendingRetryTest(unittest.TestCase):
 
     def test_only_attempted_pendings_drive_exhaustion(self):
         for _ in range(PENDING_MAX_ROUNDS):
-            mark_done(
-                self.conn, "nm000001", "1.0.0", pending_count=3, not_attempted_count=2
-            )
+            mark_done(self.conn, "nm000001", "1.0.0", pending_count=3, not_attempted_count=2)
             self.due_now()
             res = reconcile(self.conn, [("nm000001", "1.0.0")], 3600)
             if self.row()["status"] == "pending":
@@ -1384,8 +1375,16 @@ class PendingRetryTest(unittest.TestCase):
         # would leave every other test in this class green.
         db = os.path.join(self._tmp.name, "q.db")
         argv = [
-            "zarr_queue.py", "--db", db, "done", "nm000001", "1.0.0",
-            "--pending-count", "5", "--not-attempted-count", "5",
+            "zarr_queue.py",
+            "--db",
+            db,
+            "done",
+            "nm000001",
+            "1.0.0",
+            "--pending-count",
+            "5",
+            "--not-attempted-count",
+            "5",
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -1401,8 +1400,14 @@ class PendingRetryTest(unittest.TestCase):
         # threads to mark_done would leave every other test in this class green.
         db = os.path.join(self._tmp.name, "q.db")
         argv = [
-            "zarr_queue.py", "--db", db, "done", "nm000001", "1.0.0",
-            "--pending-count", "4",
+            "zarr_queue.py",
+            "--db",
+            db,
+            "done",
+            "nm000001",
+            "1.0.0",
+            "--pending-count",
+            "4",
         ]
         saved, sys.argv = sys.argv, argv
         try:
@@ -1589,7 +1594,12 @@ class EngineStampRequeueTest(unittest.TestCase):
         # reported as `failed_stale`, not `engine_stale`: the latter is what an
         # operator reads as the cost of a bump to the converted archive.
         mark_fail(
-            self.conn, "nm000001", "unreadable", 5, 1800, deterministic=True,
+            self.conn,
+            "nm000001",
+            "unreadable",
+            5,
+            1800,
+            deterministic=True,
             engine_version=self.OLD_ENGINE,
         )
         res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600)
@@ -1758,8 +1768,7 @@ class EngineBumpGuardTest(unittest.TestCase):
             [
                 r["status"]
                 for r in self.conn.execute(
-                    "SELECT status FROM jobs WHERE dataset_id IN"
-                    " ('nm000002','nm000003','nm000004')"
+                    "SELECT status FROM jobs WHERE dataset_id IN ('nm000002','nm000003','nm000004')"
                 )
             ],
             ["done", "done", "done"],
@@ -2135,7 +2144,10 @@ class RetryClassificationTest(unittest.TestCase):
             self.assertEqual(srv.count("/x.json"), 1)
 
     def test_the_index_fetch_reads_404_as_none_but_raises_on_500(self):
-        routes = {"/on000001/zarr/index.json": (404, None), "/on000002/zarr/index.json": (500, None)}
+        routes = {
+            "/on000001/zarr/index.json": (404, None),
+            "/on000002/zarr/index.json": (500, None),
+        }
         with _CannedHTTPServer(routes) as srv:
             self.assertIsNone(fetch_zarr_index(srv.base, "on000001", backoff=0))
             with self.assertRaises(urllib.error.HTTPError):
@@ -2220,7 +2232,9 @@ class SweepOrchestrationTest(unittest.TestCase):
         routes = {**self.catalog("xx099905", "on000001"), "/on000001/zarr/index.json": (404, None)}
         out = io.StringIO()
         with _CannedHTTPServer(routes) as srv, contextlib.redirect_stdout(out):
-            res = sweep_dir_format_backfill(self.conn, srv.base, srv.base, srv.base, sleep_seconds=0)
+            res = sweep_dir_format_backfill(
+                self.conn, srv.base, srv.base, srv.base, sleep_seconds=0
+            )
         self.assertEqual(res["candidates"], 1)
         self.assertEqual(res["id_rejected"], 1)
         self.assertEqual(res["id_rejected_sample"], ["xx099905"])
@@ -2240,7 +2254,12 @@ class SweepOrchestrationTest(unittest.TestCase):
         }
         with _CannedHTTPServer(routes) as srv, contextlib.redirect_stdout(io.StringIO()):
             res = sweep_dir_format_backfill(
-                self.conn, srv.base, srv.base, srv.base, sleep_seconds=0, execute=True,
+                self.conn,
+                srv.base,
+                srv.base,
+                srv.base,
+                sleep_seconds=0,
+                execute=True,
                 accept_exemplars=True,
             )
         self.assertEqual(res["id_rejected"], 0)
@@ -2310,8 +2329,9 @@ class SweepOrchestrationTest(unittest.TestCase):
         claim_next(self.conn)  # on000001 -> inprogress
         claim_next(self.conn)
         mark_fail(self.conn, "on000002", "unreadable", 5, 1800, deterministic=True)
-        self.assertEqual((self.status("on000001"), self.status("on000002")),
-                         ("inprogress", "data_failed"))
+        self.assertEqual(
+            (self.status("on000001"), self.status("on000002")), ("inprogress", "data_failed")
+        )
         routes = {
             **self.catalog("on000001", "on000002"),
             "/on000001/zarr/index.json": (404, None),
@@ -2490,8 +2510,13 @@ class FailedRowRearmTest(unittest.TestCase):
         claimed = claim_next(self.conn)
         self.assertEqual(claimed["dataset_id"], dataset_id)
         return mark_fail(
-            self.conn, dataset_id, "unreadable", max_attempts, 1800,
-            deterministic=deterministic, **stamps,
+            self.conn,
+            dataset_id,
+            "unreadable",
+            max_attempts,
+            1800,
+            deterministic=deterministic,
+            **stamps,
         )
 
     def row(self, dataset_id="nm000001"):
@@ -2509,18 +2534,14 @@ class FailedRowRearmTest(unittest.TestCase):
 
     def test_a_failure_under_the_current_code_stays(self):
         self.fail_one("nm000001", biosigio_version=self.READER)
-        res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.READER
-        )
+        res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.READER)
         self.assertEqual((res["enqueued"], res["failed_stale"]), (0, 0))
         self.assertEqual(res["failed_requeued"], 0)
         self.assertEqual(self.row()["status"], "data_failed")
 
     def test_a_biosigio_change_requeues_the_failure_once(self):
         self.fail_one("nm000001", biosigio_version=self.READER)
-        res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER
-        )
+        res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER)
         self.assertEqual((res["enqueued"], res["failed_stale"]), (1, 1))
         self.assertEqual(res["failed_requeued"], 1)
         row = self.row()
@@ -2530,9 +2551,7 @@ class FailedRowRearmTest(unittest.TestCase):
         # was: requeueing wrote nothing that reads as stale again.
         before = tuple(row)
         time.sleep(1.1)  # updated_at is in seconds; a touch would now show
-        res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER
-        )
+        res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER)
         self.assertEqual((res["enqueued"], res["failed_stale"]), (0, 0))
         self.assertEqual(tuple(self.row()), before)
 
@@ -2541,25 +2560,29 @@ class FailedRowRearmTest(unittest.TestCase):
         reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER)
         claim_next(self.conn)
         mark_fail(
-            self.conn, "nm000001", "still unreadable", 5, 1800,
-            deterministic=True, biosigio_version=self.NEW_READER,
+            self.conn,
+            "nm000001",
+            "still unreadable",
+            5,
+            1800,
+            deterministic=True,
+            biosigio_version=self.NEW_READER,
         )
-        res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER
-        )
+        res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.NEW_READER)
         self.assertEqual((res["enqueued"], res["failed_stale"]), (0, 0))
         self.assertEqual(self.row()["status"], "data_failed")
 
     def test_a_failure_under_an_older_engine_is_requeued(self):
         # An exhausted infra failure this time, the other terminal status.
         status = self.fail_one(
-            "nm000001", deterministic=False, max_attempts=1,
-            engine_version=self.OLD_ENGINE, biosigio_version=self.READER,
+            "nm000001",
+            deterministic=False,
+            max_attempts=1,
+            engine_version=self.OLD_ENGINE,
+            biosigio_version=self.READER,
         )
         self.assertEqual(status, "failed")
-        res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.READER
-        )
+        res = reconcile(self.conn, [("nm000001", "v1.0.0")], 3600, biosigio_version=self.READER)
         self.assertEqual((res["failed_stale"], res["failed_requeued"]), (1, 1))
         self.assertEqual(self.row()["status"], "pending")
 
@@ -2658,7 +2681,11 @@ class FailedRowRearmTest(unittest.TestCase):
         self.assertEqual(self.statuses(stale_ids + current_ids), ["data_failed"] * 6)
         # The ack applies all of them, and only them.
         res = reconcile(
-            self.conn, catalog, 3600, engine_requeue_limit=3, engine_requeue_ack=True,
+            self.conn,
+            catalog,
+            3600,
+            engine_requeue_limit=3,
+            engine_requeue_ack=True,
             biosigio_version=self.NEW_READER,
         )
         self.assertEqual((res["failed_requeue_blocked"], res["failed_requeued"]), (0, 4))
@@ -2668,8 +2695,11 @@ class FailedRowRearmTest(unittest.TestCase):
     def test_at_the_limit_needs_no_ack(self):
         stale_ids, _ = self._many(3, 0)
         res = reconcile(
-            self.conn, [(i, "v1.0.0") for i in stale_ids], 3600,
-            engine_requeue_limit=3, biosigio_version=self.NEW_READER,
+            self.conn,
+            [(i, "v1.0.0") for i in stale_ids],
+            3600,
+            engine_requeue_limit=3,
+            biosigio_version=self.NEW_READER,
         )
         self.assertEqual((res["failed_requeue_blocked"], res["failed_requeued"]), (0, 3))
 
@@ -2687,8 +2717,11 @@ class FailedRowRearmTest(unittest.TestCase):
             claim_next(self.conn)
             mark_done(self.conn, dataset_id, "v1.0.0", engine_version=self.OLD_ENGINE)
         res = reconcile(
-            self.conn, [(i, "v1.0.0") for i in stale_ids + done_ids], 3600,
-            engine_requeue_limit=3, biosigio_version=self.NEW_READER,
+            self.conn,
+            [(i, "v1.0.0") for i in stale_ids + done_ids],
+            3600,
+            engine_requeue_limit=3,
+            biosigio_version=self.NEW_READER,
         )
         self.assertFalse(res["engine_requeue_blocked"])
         self.assertEqual(res["engine_requeued"], 2)
@@ -2699,13 +2732,15 @@ class FailedRowRearmTest(unittest.TestCase):
     def test_the_suppression_flag_counts_but_does_not_requeue(self):
         self._many(1, 0)
         res = reconcile(
-            self.conn, [("nm000001", "v1.0.0")], 3600,
-            engine_requeue=False, biosigio_version=self.NEW_READER,
+            self.conn,
+            [("nm000001", "v1.0.0")],
+            3600,
+            engine_requeue=False,
+            biosigio_version=self.NEW_READER,
         )
         self.assertEqual((res["failed_stale"], res["failed_requeued"]), (1, 0))
         self.assertEqual(res["failed_requeue_blocked"], 0)
         self.assertEqual(self.row()["status"], "data_failed")
-
 
     def test_the_most_a_release_rearms_without_an_ack(self):
         """The bound the cron runs with, computed from the code: at the default
@@ -2729,7 +2764,9 @@ class FailedRowRearmTest(unittest.TestCase):
                     claim_next(self.conn)
                     mark_done(self.conn, dataset_id, "v1.0.0", engine_version=self.OLD_ENGINE)
                 res = reconcile(
-                    self.conn, [(i, "v1.0.0") for i in failed_ids + done_ids], 3600,
+                    self.conn,
+                    [(i, "v1.0.0") for i in failed_ids + done_ids],
+                    3600,
                     engine_requeue_limit=DEFAULT_ENGINE_REQUEUE_LIMIT,
                     biosigio_version=self.NEW_READER,
                 )
@@ -2844,8 +2881,9 @@ class FailedRowPreviewCliTest(unittest.TestCase):
         for dataset_id, reader in plan:
             reconcile(conn, [(dataset_id, "v1.0.0")], 3600)
             claim_next(conn)
-            mark_fail(conn, dataset_id, "unreadable", 5, 1800, deterministic=True,
-                      biosigio_version=reader)
+            mark_fail(
+                conn, dataset_id, "unreadable", 5, 1800, deterministic=True, biosigio_version=reader
+            )
         for dataset_id in ("on000001", "on000002"):
             reconcile(conn, [(dataset_id, "v1.0.0")], 3600)
             claim_next(conn)
@@ -2883,8 +2921,9 @@ class FailedRowPreviewCliTest(unittest.TestCase):
         conn = connect(self.db)
         reconcile(conn, [("nm000024", "v1.0.0")], 3600)
         claim_next(conn)
-        mark_fail(conn, "nm000024", "unreadable", 5, 1800, deterministic=True,
-                  biosigio_version="1.2.14")
+        mark_fail(
+            conn, "nm000024", "unreadable", 5, 1800, deterministic=True, biosigio_version="1.2.14"
+        )
         conn.close()
         out = self._main("engine-preview", "--biosigio-version", "1.2.16")
         self.assertIn("26 in all", out)
@@ -3046,6 +3085,47 @@ class SourceDriftTest(_DriftRepoTestCase):
         )
         self.assert_clones_deleted()
 
+    def test_a_repository_that_breaks_the_check_is_unchecked_and_the_scan_goes_on(self):
+        broken = "nm000002"
+        rows = []
+        for dataset_id in ("nm000001", broken, "nm000003"):
+            _, source = self.drifted_repo(dataset_id)
+            rows.append(self.row(dataset_id, source))
+        # This ref matches the ls-remote pattern and makes its output non-UTF-8.
+        repo = self.repos / broken
+        head = self.git(repo, "rev-parse", "HEAD")
+        with open(repo / ".git" / "packed-refs", "ab") as refs:
+            refs.write(head.encode() + b" refs/tags/\xff/refs/heads/main\n")
+
+        code, out, report = self.run_tool(self.catalog(rows))
+
+        self.assertEqual(code, find_source_drift.EXIT_REQUEUE)
+        self.assertEqual(
+            self.classes(report),
+            {"nm000001": "recording_changed", broken: "unchecked", "nm000003": "recording_changed"},
+        )
+        failed = next(r for r in report["datasets"] if r["dataset_id"] == broken)
+        reason = "the check failed: UnicodeDecodeError"
+        self.assertEqual(
+            failed,
+            {
+                "dataset_id": broken,
+                "zarr_status": "ready",
+                "source_commit": rows[1]["zarr_source_commit"],
+                "head_commit": None,
+                "class": "unchecked",
+                "reason": reason,
+            },
+        )
+        self.assertIn(f"unchecked {broken}: {reason}", out)
+        self.assertIn(f"{broken}: unchecked", self.stderr)
+        # The report header records the configured Git base as provenance.
+        result_text = {key: value for key, value in report.items() if key != "git_base"}
+        self.assertNotIn(str(self.repos), json.dumps(result_text))
+        self.assertNotIn(str(self.repos), out)
+        self.assertNotIn(str(self.repos), self.stderr)
+        self.assert_clones_deleted()
+
     def test_a_metadata_only_change_is_not_a_recording_change(self):
         # The guard that keeps the scan from asking for a reconversion of every
         # dataset whose README was edited. A sidecar JSON sits beside the
@@ -3127,7 +3207,6 @@ class SourceDriftTest(_DriftRepoTestCase):
         self.assertEqual(self.classes(report), {"nm000007": "unchecked"})
         self.assertEqual(code, find_source_drift.EXIT_NO_VERDICT)
 
-
     def test_a_failed_fetch_is_unchecked_never_a_verdict(self):
         # ls-remote reads only the refs, so it succeeds; the clone needs the
         # objects, and the served repository has lost the head's root tree (a
@@ -3203,8 +3282,13 @@ class SourceDriftTest(_DriftRepoTestCase):
         # or a crash would read as one of them.
         self.assertNotIn(1, (find_source_drift.EXIT_REQUEUE, find_source_drift.EXIT_NO_VERDICT))
         self.assertEqual(
-            len({find_source_drift.EXIT_CLEAN, find_source_drift.EXIT_REQUEUE,
-                 find_source_drift.EXIT_NO_VERDICT}),
+            len(
+                {
+                    find_source_drift.EXIT_CLEAN,
+                    find_source_drift.EXIT_REQUEUE,
+                    find_source_drift.EXIT_NO_VERDICT,
+                }
+            ),
             3,
         )
 
@@ -3221,17 +3305,22 @@ class DriftRequeueTest(_DriftRepoTestCase):
         mark_done(self.conn, dataset_id, "1.0.0")
 
     def job(self, dataset_id: str) -> sqlite3.Row:
-        return self.conn.execute(
-            "SELECT * FROM jobs WHERE dataset_id=?", (dataset_id,)
-        ).fetchone()
+        return self.conn.execute("SELECT * FROM jobs WHERE dataset_id=?", (dataset_id,)).fetchone()
 
     def run_reconcile(self, rows: list[dict], *extra: str) -> str:
         with _CannedHTTPServer(self.catalog(rows)) as api:
             result = subprocess.run(
                 [
-                    sys.executable, str(Path(__file__).with_name("zarr_queue.py")),
-                    "--db", str(self.db), "reconcile", "--api-base", api.base,
-                    "--git-base", self.repos.as_uri(), *extra,
+                    sys.executable,
+                    str(Path(__file__).with_name("zarr_queue.py")),
+                    "--db",
+                    str(self.db),
+                    "reconcile",
+                    "--api-base",
+                    api.base,
+                    "--git-base",
+                    self.repos.as_uri(),
+                    *extra,
                 ],
                 env={
                     **_DRIFT_GIT_ENV,
@@ -3239,7 +3328,10 @@ class DriftRequeueTest(_DriftRepoTestCase):
                     "TMPDIR": str(self.scratch),
                     "PYTHONDONTWRITEBYTECODE": "1",
                 },
-                capture_output=True, text=True, timeout=60, check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.last_stderr = result.stderr
@@ -3253,7 +3345,8 @@ class DriftRequeueTest(_DriftRepoTestCase):
         with self.conn:
             self.conn.execute(
                 "UPDATE jobs SET attempts=3, next_retry_at=1, last_error='old error'"
-                " WHERE dataset_id=?", (dataset_id,),
+                " WHERE dataset_id=?",
+                (dataset_id,),
             )
         out = self.run_reconcile([self.row(dataset_id, source)])
         row = self.job(dataset_id)
@@ -3261,15 +3354,19 @@ class DriftRequeueTest(_DriftRepoTestCase):
         self.assertEqual(row["drift_requeued_source"], source)
         self.assertEqual((row["attempts"], row["next_retry_at"], row["last_error"]), (0, 0, ""))
         self.assertIn("drift_checked=1 drift_requeued=1", out)
-        self.assertIn(f"drift-requeue {dataset_id} class=recording_changed source={source} head={head}", out)
+        self.assertIn(
+            f"drift-requeue {dataset_id} class=recording_changed source={source} head={head}", out
+        )
 
     def test_metadata_only_reuses_verdict_when_the_head_still_matches(self):
         dataset_id = "nm000002"
         repo, source = self.dataset_repo(dataset_id)
         head = self.commit(
             repo,
-            {"README.md": "Better described.\n",
-             "dataset_description.json": '{"Name":"A dataset","BIDSVersion":"1.10.0"}\n'},
+            {
+                "README.md": "Better described.\n",
+                "dataset_description.json": '{"Name":"A dataset","BIDSVersion":"1.10.0"}\n',
+            },
             "metadata",
         )
         self.seed_done(dataset_id)
@@ -3305,7 +3402,9 @@ class DriftRequeueTest(_DriftRepoTestCase):
 
         claim_next(self.conn)
         mark_done(self.conn, dataset_id, "1.0.0")
-        self.assertIn("drift_requeued=0 drift_unreachable=1 drift_repeat=1", self.run_reconcile(rows))
+        self.assertIn(
+            "drift_requeued=0 drift_unreachable=1 drift_repeat=1", self.run_reconcile(rows)
+        )
         self.assertEqual(self.job(dataset_id)["status"], "done")
 
         # A successful callback advances the source and invalidates the cached verdict.
@@ -3409,9 +3508,7 @@ class DriftRequeueTest(_DriftRepoTestCase):
         _, first = claim_drift_batch(self.conn, set(ids), 2)
         self.assertEqual([row["dataset_id"] for row in first], ids[:2])
         self.assertIn("drift_checked=2", self.run_reconcile(rows, "--drift-checks", "2"))
-        self.assertEqual(
-            {i for i in ids if self.job(i)["drift_class"] == "no_drift"}, set(ids[2:])
-        )
+        self.assertEqual({i for i in ids if self.job(i)["drift_class"] == "no_drift"}, set(ids[2:]))
         for dataset_id in ids[:2]:
             self.assertIsNone(self.job(dataset_id)["drift_class"])
 

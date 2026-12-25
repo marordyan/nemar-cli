@@ -1012,6 +1012,59 @@ describe("GET /admin/publish/requests: the review of each request", () => {
 // ============================================================================
 
 describe("what the list carries", () => {
+  const expected: readonly string[] = [
+    "anonymous",
+    "approval_dispatched_at",
+    "approval_in_flight",
+    "approval_requested_by",
+    "approved_at",
+    "approved_by",
+    "auto_denied",
+    "auto_release_tried_at",
+    "block_reason",
+    "closed_outcome",
+    "current_step",
+    "dataset_id",
+    "dataset_name",
+    "denied_at",
+    "denied_by",
+    "denied_reason",
+    "held_at",
+    "held_cause",
+    "held_detail",
+    "held_since",
+    "id",
+    "identifier_screen",
+    "identifier_screen_ack_at",
+    "identifier_screen_ack_automated",
+    "identifier_screen_ack_by",
+    "identifier_screen_ack_reason",
+    "identifier_screen_at",
+    "identifier_screen_batch_id",
+    "identifier_screen_batch_settled_at",
+    "identifier_screen_dispatched_at",
+    "identifier_screen_emailed_at",
+    "identifier_screen_mail_claimed_at",
+    "identifier_screen_status",
+    "last_error",
+    "min_requirements_reasons",
+    "prescreen_at",
+    "prescreen_issue_url",
+    "prescreen_reasons",
+    "prescreen_status",
+    "publication_review",
+    "requested_at",
+    "requested_by",
+    "requested_by_email",
+    "requested_by_username",
+    "resubmission_note",
+    "status",
+    "steps_completed",
+    "unpublished_at",
+    "updated_at",
+    "withdrawn_at",
+  ];
+
   test("a row gains the review and the dataset name, and the other joined dataset columns and every nonce stay off the wire", async () => {
     const { requestId, datasetId } = request();
     seedPublicationReview(db, {
@@ -1020,28 +1073,26 @@ describe("what the list carries", () => {
       state: "unreported",
       nonce: NONCE_SENTINEL,
     });
+    db.run("ALTER TABLE publication_requests ADD COLUMN zz_probe_column TEXT");
     db.run(
-      "UPDATE publication_requests SET prescreen_nonce = ?, identifier_screen_nonce = ? WHERE id = ?",
-      ["PRESCREEN-NONCE-SENTINEL", "SCREEN-NONCE-SENTINEL", requestId],
+      `UPDATE publication_requests
+       SET prescreen_nonce = ?, identifier_screen_nonce = ?, zz_probe_column = ?, previous_request_id = ?
+       WHERE id = ?`,
+      [
+        "PRESCREEN-NONCE-SENTINEL",
+        "SCREEN-NONCE-SENTINEL",
+        "PROBE-COLUMN-SENTINEL",
+        requestId + 1000,
+        requestId,
+      ],
     );
     const { text, rows } = await listBody();
     const row = rows.find((r) => r.dataset_id === datasetId) as ListRow;
 
-    const columns = db
-      .query<{ name: string }, []>("PRAGMA table_info(publication_requests)")
-      .all()
-      .map((c) => c.name);
-    const withheld = ["prescreen_nonce", "identifier_screen_nonce", "identifier_screen_report"];
-    const expected = [
-      ...columns.filter((c) => !withheld.includes(c)),
-      "requested_by_username",
-      "requested_by_email",
-      "dataset_name",
-      "approval_in_flight",
-      "identifier_screen",
-      "publication_review",
-    ].sort();
     expect(Object.keys(row).sort()).toEqual(expected);
+    expect(row).not.toHaveProperty("previous_request_id");
+    expect(row).not.toHaveProperty("zz_probe_column");
+    expect(text).not.toContain("PROBE-COLUMN-SENTINEL");
     expect(Object.keys(row.publication_review).sort()).toEqual(
       [
         "kind",
@@ -1072,6 +1123,30 @@ describe("what the list carries", () => {
     expect(keys.filter((k) => /nonce/i.test(k))).toEqual([]);
     for (const sentinel of [NONCE_SENTINEL, "PRESCREEN-NONCE-SENTINEL", "SCREEN-NONCE-SENTINEL"]) {
       expect(text).not.toContain(sentinel);
+    }
+  });
+
+  test("every publication request column is accounted for in the list contract", async () => {
+    const withheld = db
+      .query<{ name: string }, []>("PRAGMA table_info(publication_requests)")
+      .all()
+      .map((c) => c.name)
+      .filter((c) => !expected.includes(c) && c !== "identifier_screen_report")
+      .sort();
+    // min_requirements_head is the commit the minimums were judged against: the sweep reads
+    // it to tell a changed head from an unchanged one, so it stays off the admin list.
+    expect(withheld).toEqual([
+      "identifier_screen_nonce",
+      "min_requirements_head",
+      "prescreen_nonce",
+      "previous_request_id",
+    ]);
+
+    request();
+    const { rows } = await listBody();
+    expect(rows).toHaveLength(1);
+    for (const column of withheld) {
+      expect(rows[0]).not.toHaveProperty(column);
     }
   });
 
@@ -1345,6 +1420,7 @@ describe("GET /admin/publish/:id/review", () => {
       applies: true,
       gate: "enforced",
       outcome: "fail",
+      attestation_upstream: null,
     });
     // The contract's keys and no others, at every level: no row is ever spread onto the wire.
     expect(Object.keys(d).sort()).toEqual(
@@ -1360,6 +1436,7 @@ describe("GET /admin/publish/:id/review", () => {
         "screen_acknowledgment",
         "block_reason",
         "resubmission_note",
+        "attestation_upstream",
         "previous_request_id",
         "previous_denial",
         "started_publishing",

@@ -39,7 +39,7 @@ import {
   recordBackoff,
 } from "./auto-import.js";
 import { stampDatasetIntegrity } from "./dataset-metadata-columns.js";
-import { resolveEmailConfig, sendOpenNeuroMaintainerReport } from "./email.js";
+import { isMailConfigured, resolveEmailConfig, sendOpenNeuroMaintainerReport } from "./email.js";
 import { isNonProductionEnv } from "./environment.js";
 import { getDatasetsToken } from "./github-auth.js";
 import { classifyImportFailure, isDeterministicScrubRefusal } from "./import-failure-cause.js";
@@ -49,7 +49,12 @@ import {
 } from "./import-failure-issue.js";
 import { mirrorGapCovered } from "./import-gap.js";
 import type { DatasetVersionIntegrityResult } from "./import-integrity.js";
-import { integrityAuditSummary, verifyDatasetVersionS3 } from "./import-integrity.js";
+import {
+  ManifestTooLargeError,
+  SCHEDULED_VERSION_READ,
+  integrityAuditSummary,
+  verifyImportJobS3,
+} from "./import-integrity.js";
 import {
   ATTEMPT_START_SET_SQL,
   NOT_FOUND_UPSTREAM_NOTE_SQL,
@@ -519,6 +524,123 @@ async function writeAudit(
 }
 
 /**
+ * The bucket read every daily-engine lane makes for one row: the scheduled version read, capped and
+ * bounded in time (SCHEDULED_VERSION_READ, #3300). A test passes the same comparison over a bucket
+ * stand-in.
+ */
+export type ScheduledVerify = (
+  env: Bindings,
+  datasetId: string,
+  version?: string,
+  limits?: typeof SCHEDULED_VERSION_READ,
+) => Promise<DatasetVersionIntegrityResult>;
+
+/**
+ * The reclassify lane's claim, written BEFORE the row's bucket read (#3300): the row's own check
+ * stamp, which is what makes it a candidate (`integrity_checked_at IS NULL`). A row that settles
+ * writes it again; an ordinary failure releases it ({@link RECLASSIFY_RELEASE_SQL}), so the read is
+ * retried next tick as before. A row whose read ends the run, or is refused as
+ * `manifest_too_large`, keeps it: this lane never re-reads that row, permanently, so it cannot hold
+ * the front of the lane. Its `complete` status stands unverified here. The backstop is the
+ * operator-run data-integrity sweep (`nemar admin fleet sweep data-integrity`, `POST
+ * /admin/datasets/data-integrity-sweep`), which reads uncapped in a request's own invocation; for
+ * the largest manifests (over about 50,000 files) that read is itself past 128 MB, so those rows
+ * have no automatic re-check at all (the gap #3303 tracks for the availability report).
+ */
+export const RECLASSIFY_CLAIM_SQL =
+  "UPDATE import_jobs SET integrity_checked_at = datetime('now') WHERE dataset_id = ? AND integrity_checked_at IS NULL";
+
+/** Releases {@link RECLASSIFY_CLAIM_SQL}: the row is a reclassify candidate again. */
+export const RECLASSIFY_RELEASE_SQL =
+  "UPDATE import_jobs SET integrity_checked_at = NULL WHERE dataset_id = ?";
+
+/**
+ * How long a retry-lane or blocklist row is put back when its bucket read starts: the claim
+ * {@link verifyClaimedRow} writes to `next_retry_at` before the read, and keeps when the read is
+ * refused as `manifest_too_large` or never finishes (#3300). The blocklist's own re-check interval,
+ * so such a row is read again every three days instead of first on every tick.
+ */
+export const VERIFY_CLAIM_DEFER_MS = BLOCKLIST_RECHECK_MS;
+
+/**
+ * One retry-lane or blocklist row's bucket read, for the daily engine (#3300). Both lanes are
+ * ordered by `updated_at`, which the dispatch lease and the attempt guard read, so the read cannot
+ * be ordered by touching it; the claim is the row's `next_retry_at` instead:
+ *  1. before the read, `next_retry_at` is put back by {@link VERIFY_CLAIM_DEFER_MS}, so a read that
+ *     ends the run leaves the row out of both lanes until then, not first on the next tick;
+ *  2. a read that answers, or fails for any other reason, restores the value it had (only if the
+ *     claim is still there), and the lane goes on exactly as before: the decision writes its own;
+ *  3. a manifest over SCHEDULED_MANIFEST_MAX_BYTES is unknown, never complete or incomplete: the row
+ *     keeps the claim, nothing is decided, and the refusal is logged as `manifest_too_large` with
+ *     its byte size.
+ * Returns the integrity, or null when there is nothing to decide on this tick. The claim and its
+ * release are best-effort: a failure is logged and the read goes on.
+ */
+export async function verifyClaimedRow(
+  env: Bindings,
+  datasetId: string,
+  now: number,
+  what: string,
+  verify: ScheduledVerify = verifyImportJobS3,
+): Promise<DatasetVersionIntegrityResult | null> {
+  const claim = nowSqlite(now + VERIFY_CLAIM_DEFER_MS);
+  let previous: string | null = null;
+  let claimed = false;
+  try {
+    const [read] = await env.DB.batch([
+      env.DB.prepare("SELECT next_retry_at FROM import_jobs WHERE dataset_id = ?").bind(datasetId),
+      env.DB.prepare("UPDATE import_jobs SET next_retry_at = ? WHERE dataset_id = ?").bind(
+        claim,
+        datasetId,
+      ),
+    ]);
+    previous =
+      (read?.results?.[0] as { next_retry_at: string | null } | undefined)?.next_retry_at ?? null;
+    claimed = true;
+  } catch (err) {
+    console.error(
+      `[import-retry] ${what} claim failed for ${datasetId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+  const release = async () => {
+    if (!claimed) return;
+    try {
+      await env.DB.prepare(
+        "UPDATE import_jobs SET next_retry_at = ? WHERE dataset_id = ? AND next_retry_at = ?",
+      )
+        .bind(previous, datasetId, claim)
+        .run();
+    } catch (err) {
+      console.error(
+        `[import-retry] ${what} claim release failed for ${datasetId} (deferred to ${claim}):`,
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+  };
+
+  let verified: DatasetVersionIntegrityResult;
+  try {
+    verified = await verify(env, datasetId, undefined, SCHEDULED_VERSION_READ);
+  } catch (err) {
+    if (err instanceof ManifestTooLargeError) {
+      console.error(
+        `[import-retry] ${what} for ${datasetId}: ${err.message}; undecided, next read at ${claimed ? claim : "the next tick"}`,
+      );
+      return null;
+    }
+    await release();
+    console.error(
+      `[import-retry] ${what} failed for ${datasetId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return null;
+  }
+  await release();
+  return verified;
+}
+
+/**
  * Bounded, resumable sweep: re-verify up to RECLASSIFY_BATCH `complete` rows
  * that have never been integrity-checked. A row whose S3 content turns out
  * incomplete flips to `status='incomplete'`, becomes immediately eligible for
@@ -526,12 +648,16 @@ async function writeAudit(
  * (`import_reclassified_incomplete`). A healthy row just gets
  * integrity_checked_at stamped so it's never re-walked. Feeds
  * sweepImportRetries; also callable standalone (e.g. from a future backfill).
+ *
+ * The check stamp is claimed before the row's read ({@link RECLASSIFY_CLAIM_SQL}, #3300), and a
+ * manifest over SCHEDULED_MANIFEST_MAX_BYTES is unknown: the row keeps its `complete` status and
+ * the claim, nothing is stamped on the dataset, and the refusal is logged as `manifest_too_large`.
  */
 export async function reclassifyCompleteRows(
   env: Bindings,
   batchSize: number = RECLASSIFY_BATCH,
-  /** The integrity read: the bucket's, or, in a test, the same comparison over a listing it holds. */
-  deps: { verify?: typeof verifyDatasetVersionS3 } = {},
+  /** The integrity read: the bucket's, or, in a test, the same comparison over a bucket stand-in. */
+  deps: { verify?: ScheduledVerify } = {},
 ): Promise<{ checked: number; reclassified: number }> {
   if (isNonProductionEnv(env)) {
     console.log("[import-retry] reclassifyCompleteRows skipped (non-production)");
@@ -554,88 +680,122 @@ export async function reclassifyCompleteRows(
   let reclassified = 0;
 
   for (const row of rows) {
-    let verified: DatasetVersionIntegrityResult;
+    // Best-effort, like the other claims: a failed claim costs one unfair tick, never a verdict.
     try {
-      verified = await (deps.verify ?? verifyDatasetVersionS3)(env, row.dataset_id);
+      await env.DB.prepare(RECLASSIFY_CLAIM_SQL).bind(row.dataset_id).run();
     } catch (err) {
       console.error(
-        `[import-retry] reclassify verify failed for ${row.dataset_id}:`,
+        `[import-retry] reclassify claim failed for ${row.dataset_id}:`,
         err instanceof Error ? err.message : String(err),
       );
-      continue; // leave integrity_checked_at NULL -- retried next tick
     }
-
-    // Stamp datasets/dataset_versions from this same verification (#980):
-    // this is precisely where the #967 bug (a false-`complete` import_jobs
-    // row hiding a 0-byte S3 object) gets caught, so the catalog should
-    // reflect the honest result the moment it's known rather than waiting for
-    // the separate data-integrity-sweep to independently reach the dataset.
-    // A stamp failure (D1 error) must not abort the whole batch and starve
-    // sibling rows -- log and move on; the row stays a reclassify candidate
-    // for the next tick since integrity_checked_at below never gets reached.
-    try {
-      await stampDatasetIntegrity(env.DB, row.dataset_id, verified);
-    } catch (err) {
-      console.error(
-        `[import-retry] reclassify stamp failed for ${row.dataset_id}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-      continue;
+    const outcome = await reclassifyOne(env, row.dataset_id, deps.verify ?? verifyImportJobS3);
+    if (outcome === "reclassified") reclassified++;
+    else if (outcome === "unsettled") {
+      // Left as a candidate, as before the claim: retried next tick.
+      try {
+        await env.DB.prepare(RECLASSIFY_RELEASE_SQL).bind(row.dataset_id).run();
+      } catch (err) {
+        console.error(
+          `[import-retry] reclassify claim release failed for ${row.dataset_id}:`,
+          err instanceof Error ? err.message : String(err),
+        );
+      }
     }
-
-    // A mirror whose missing keys are exactly the gap its finalize recorded, covered by its
-    // recovery report, is as complete as its source allows (ADR 0164): left `complete`, or the
-    // retry engine would re-dispatch a published mirror forever. The stamp above still says what
-    // is missing. A read that fails decides nothing: the row is tried again next tick.
-    let judged: { complete: boolean };
-    try {
-      judged = await judgedIntegrity(env.DB, row.dataset_id, verified);
-    } catch (err) {
-      console.error(
-        `[import-retry] reclassify gap read failed for ${row.dataset_id}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-      continue;
-    }
-    if (judged.complete) {
-      await env.DB.prepare(
-        "UPDATE import_jobs SET integrity_checked_at = datetime('now') WHERE dataset_id = ?",
-      )
-        .bind(row.dataset_id)
-        .run();
-      continue;
-    }
-
-    const upd = await env.DB.prepare(
-      `UPDATE import_jobs
-          SET status = 'incomplete',
-              first_incomplete_at = COALESCE(first_incomplete_at, datetime('now')),
-              next_retry_at = datetime('now'),
-              integrity_checked_at = datetime('now'),
-              updated_at = datetime('now')
-        WHERE dataset_id = ?`,
-    )
-      .bind(row.dataset_id)
-      .run();
-    if ((upd.meta.changes ?? 0) === 0) {
-      console.error(
-        `[import-retry] reclassify-to-incomplete UPDATE matched 0 rows for ${row.dataset_id}`,
-      );
-    }
-    // The bounded summary (#1189), never the raw `verified`: its inlined
-    // key arrays are the same unbounded shape that made import_verify_forced
-    // rows unrestorable (#1188). The per-path detail belongs to the
-    // availability report the summary points at.
-    await writeAudit(
-      env.DB,
-      "import_reclassified_incomplete",
-      row.dataset_id,
-      integrityAuditSummary(verified),
-    );
-    reclassified++;
   }
 
   return { checked: rows.length, reclassified };
+}
+
+/** One reclassify row, claimed by the caller. `unsettled`: nothing was decided, release the claim. */
+async function reclassifyOne(
+  env: Bindings,
+  datasetId: string,
+  verify: ScheduledVerify,
+): Promise<"reclassified" | "settled" | "manifest_too_large" | "unsettled"> {
+  let verified: DatasetVersionIntegrityResult;
+  try {
+    verified = await verify(env, datasetId, undefined, SCHEDULED_VERSION_READ);
+  } catch (err) {
+    if (err instanceof ManifestTooLargeError) {
+      console.error(
+        `[import-retry] reclassify for ${datasetId}: ${err.message}; left complete, its check stamp kept, so this lane does not read it again`,
+      );
+      return "manifest_too_large";
+    }
+    console.error(
+      `[import-retry] reclassify verify failed for ${datasetId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return "unsettled"; // integrity_checked_at released -- retried next tick
+  }
+
+  // Stamp datasets/dataset_versions from this same verification (#980):
+  // this is precisely where the #967 bug (a false-`complete` import_jobs
+  // row hiding a 0-byte S3 object) gets caught, so the catalog should
+  // reflect the honest result the moment it's known rather than waiting for
+  // the separate data-integrity-sweep to independently reach the dataset.
+  // A stamp failure (D1 error) must not abort the whole batch and starve
+  // sibling rows -- log and move on; the row stays a reclassify candidate
+  // for the next tick since its claim is released.
+  try {
+    await stampDatasetIntegrity(env.DB, datasetId, verified);
+  } catch (err) {
+    console.error(
+      `[import-retry] reclassify stamp failed for ${datasetId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return "unsettled";
+  }
+
+  // A mirror whose missing keys are exactly the gap its finalize recorded, covered by its
+  // recovery report, is as complete as its source allows (ADR 0164): left `complete`, or the
+  // retry engine would re-dispatch a published mirror forever. The stamp above still says what
+  // is missing. A read that fails decides nothing: the row is tried again next tick.
+  let judged: { complete: boolean };
+  try {
+    judged = await judgedIntegrity(env.DB, datasetId, verified);
+  } catch (err) {
+    console.error(
+      `[import-retry] reclassify gap read failed for ${datasetId}:`,
+      err instanceof Error ? err.message : String(err),
+    );
+    return "unsettled";
+  }
+  if (judged.complete) {
+    await env.DB.prepare(
+      "UPDATE import_jobs SET integrity_checked_at = datetime('now') WHERE dataset_id = ?",
+    )
+      .bind(datasetId)
+      .run();
+    return "settled";
+  }
+
+  const upd = await env.DB.prepare(
+    `UPDATE import_jobs
+        SET status = 'incomplete',
+            first_incomplete_at = COALESCE(first_incomplete_at, datetime('now')),
+            next_retry_at = datetime('now'),
+            integrity_checked_at = datetime('now'),
+            updated_at = datetime('now')
+      WHERE dataset_id = ?`,
+  )
+    .bind(datasetId)
+    .run();
+  if ((upd.meta.changes ?? 0) === 0) {
+    console.error(`[import-retry] reclassify-to-incomplete UPDATE matched 0 rows for ${datasetId}`);
+  }
+  // The bounded summary (#1189), never the raw `verified`: its inlined
+  // key arrays are the same unbounded shape that made import_verify_forced
+  // rows unrestorable (#1188). The per-path detail belongs to the
+  // availability report the summary points at.
+  await writeAudit(
+    env.DB,
+    "import_reclassified_incomplete",
+    datasetId,
+    integrityAuditSummary(verified),
+  );
+  return "reclassified";
 }
 
 /** What {@link recoverRow} appends to a job's `last_error` (ADR 0158). */
@@ -1186,13 +1346,18 @@ export async function runDailyRetryTick(
  * shared nemarDatasets org, so it must never run off-prod even if the cron
  * allowlist in index.ts is ever miswired.
  */
-export async function sweepImportRetries(env: Bindings): Promise<void> {
+export async function sweepImportRetries(
+  env: Bindings,
+  /** The bucket read of every lane: the real one, or, in a test, the same read over a stand-in.
+   *  Every real caller omits it. */
+  deps: { verify?: ScheduledVerify } = {},
+): Promise<void> {
   if (isNonProductionEnv(env)) {
     console.log("[import-retry] sweepImportRetries skipped (non-production)");
     return;
   }
 
-  const reclassified = await reclassifyCompleteRows(env);
+  const reclassified = await reclassifyCompleteRows(env, RECLASSIFY_BATCH, deps);
 
   const now = Date.now();
   const nowSql = nowSqlite(now);
@@ -1213,16 +1378,8 @@ export async function sweepImportRetries(env: Bindings): Promise<void> {
 
   const inputs: RetryCandidateInput[] = [];
   for (const row of candidateRows) {
-    let verified: DatasetVersionIntegrityResult;
-    try {
-      verified = await verifyDatasetVersionS3(env, row.dataset_id);
-    } catch (err) {
-      console.error(
-        `[import-retry] verify failed for ${row.dataset_id}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-      continue;
-    }
+    const verified = await verifyClaimedRow(env, row.dataset_id, now, "verify", deps.verify);
+    if (verified === null) continue;
     // Stamp datasets/dataset_versions HERE, for every candidate regardless of
     // which decision it ends up with (#980 review fix): stamping only on the
     // `recover` branch below missed `dispatch`/`blocklist` candidates -- the
@@ -1273,16 +1430,14 @@ export async function sweepImportRetries(env: Bindings): Promise<void> {
   }
   let blocklistRecovered = 0;
   for (const row of recheckRows) {
-    let verified: DatasetVersionIntegrityResult;
-    try {
-      verified = await verifyDatasetVersionS3(env, row.dataset_id);
-    } catch (err) {
-      console.error(
-        `[import-retry] blocklist recheck verify failed for ${row.dataset_id}:`,
-        err instanceof Error ? err.message : String(err),
-      );
-      continue;
-    }
+    const verified = await verifyClaimedRow(
+      env,
+      row.dataset_id,
+      now,
+      "blocklist recheck verify",
+      deps.verify,
+    );
+    if (verified === null) continue;
     // Same stamp as the reclassify/recover paths above (#980): a blocklisted
     // row un-parking here is exactly as informative as any other recover, and
     // an access-restored dataset should not have to wait for the general
@@ -1388,8 +1543,10 @@ export async function sendMaintainerReportIfDue(
     console.error("[import-retry] maintainer report send skipped: no recipient configured");
     return;
   }
-  if (!env.RESEND_API_KEY) {
-    console.error("[import-retry] maintainer report send skipped: RESEND_API_KEY unset");
+  if (!isMailConfigured(env)) {
+    console.error(
+      "[import-retry] maintainer report send skipped: the EMAIL send_email binding is not configured",
+    );
     return;
   }
 
@@ -1403,7 +1560,6 @@ export async function sendMaintainerReportIfDue(
         firstIncompleteAt: d.first_incomplete_at,
         recoveryAttempts: d.recovery_attempts,
       })),
-      env.RESEND_API_KEY,
       fromEmail,
       replyTo,
       isDev,

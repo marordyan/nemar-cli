@@ -75,6 +75,20 @@ export interface PublishStatusResponse {
   steps_completed?: string[];
   current_step?: string | null;
   last_error?: string | null;
+  /** The move of a staged dataset to public storage, while it is under way (ADR 0194). `key` names the
+   *  file it stopped at, which `last_error` never does. */
+  promotion?: {
+    state: "running" | "stopped";
+    phase: string | null;
+    key: string | null;
+    reason: string | null;
+    /** How far it is. Absent from a Worker before 0.10.81; null when its files are not copied in lanes. */
+    pass?: number | null;
+    done?: { objects: number; bytes: number } | null;
+    total?: { objects: number; bytes: number } | null;
+    /** Whether nobody has worked on it for some minutes, so that it waits for an approval. */
+    quiet?: boolean;
+  };
   updated_at?: string;
   message?: string;
   block_reason?: string | null;
@@ -130,9 +144,7 @@ export interface PublishRequestsResponse {
     prescreen_reasons?: string | null;
     prescreen_issue_url?: string | null;
     // #1408: 1 when this request asks for an ANONYMOUS release rather than a
-    // publication. The route spreads `pr.*`, so the column was already on the
-    // wire and merely unrendered -- which left an admin approving the two
-    // outcomes from an identical line.
+    // publication. The list names this column, so clients can distinguish the outcomes.
     anonymous?: number | null;
     identifier_screen?: IdentifierScreenView;
     // The review of the request (ADR 0102), re-derived by the Worker on every list. Optional
@@ -141,12 +153,11 @@ export interface PublishRequestsResponse {
     // ADR 0080: a web approval holds the request (a live lease), so an administrator's approval
     // would run beside it. Already on the wire; optional for the same reason.
     approval_in_flight?: boolean;
-    // The request's block reason when it is blocked (`pr.*` carries the column).
+    // The request's block reason when it is blocked.
     block_reason?: string | null;
-    // The depositor's resubmission note and the denial this request answers (ADR 0139, decision
-    // 5; `pr.*` carries both columns). Absent from an older backend, which means unknown.
+    // The depositor's note (decision 5 of "A confirmed review fail denies a publication request automatically, and says so").
+    // Absent from an older backend, which means unknown. The review detail names the denial it answers.
     resubmission_note?: string | null;
-    previous_request_id?: number | null;
   }>;
   count: number;
 }
@@ -173,6 +184,7 @@ export interface PublishRequestResponse {
   // Whether the note sent with the request was recorded (ADR 0139, decision 5). Echoed like
   // `anonymous`; absent from an older backend, which means unknown, never "dropped".
   resubmission_note_recorded?: boolean;
+  upstream_source_derived?: { previous: string | null; current: string };
   identifier_screen?: IdentifierScreenView;
   request_notice?: string[];
 }
@@ -202,6 +214,12 @@ export interface PublishApproveResponse {
    *  these across pages to render a running total against `s3_lock_total`.
    */
   s3_lock_batch_count?: number;
+  /** Where the move to public storage stopped (`s3_promote`, ADR 0194); threaded back like the
+   *  lock's. Losing it costs the server a look over what is done, never a file. */
+  s3_promote_continuation_token?: string;
+  s3_promote_pass?: number;
+  s3_promote_done?: PromotionProgress["done"];
+  s3_promote_total?: PromotionProgress["total"];
   /** Legacy field — kept on the response type for back-compat but no
    *  longer populated by current servers. */
   s3_lock_offset?: number;
@@ -679,7 +697,7 @@ export interface PublishRetryInfo {
  *     after each batch response.
  *
  * `stepIndex` is 1-based against `stepTotal` so the CLI can render
- * "Step 14/17: s3 lock" without re-deriving from a step list.
+ * "Step n/total: s3 lock" without re-deriving from a step list.
  */
 export interface PublishProgressInfo {
   /** Current step name as reported by the orchestrator (e.g. "s3_lock"). */
@@ -702,6 +720,16 @@ export interface PublishProgressInfo {
    * honest rather than misleading. (#284)
    */
   s3LockResumed?: boolean;
+  /** How far the move of a staged dataset to public storage is (`s3_promote`). */
+  promotion?: PromotionProgress;
+}
+
+/** How far a promotion is. `total` is null when the server did not count. */
+export interface PromotionProgress {
+  /** 0 while the files are checked, before anything is changed; 1 while they are copied; later passes look for files that arrived meanwhile. */
+  pass: number;
+  done: { objects: number; bytes: number };
+  total: { objects: number; bytes: number } | null;
 }
 
 /**
@@ -826,6 +854,10 @@ export async function approvePublication(
   const MAX_ATTEMPTS = 5;
   const RETRY_DELAY_MS = retryDelayMs();
 
+  let s3_promote_continuation_token: string | undefined;
+  // Once the promotion of a staged dataset has answered, its recorded reason is in the audit log, and
+  // the gate reads the record: sent again it would write one row for each of the promotion's calls.
+  let acknowledged = false;
   let s3_lock_continuation_token: string | undefined;
   // Total object count for s3_lock — computed by the server on the first
   // s3_lock call and threaded back on every subsequent call so the
@@ -855,6 +887,7 @@ export async function approvePublication(
     stepsCompleted: string[],
     s3Locked?: number,
     s3Total?: number,
+    promotion?: PromotionProgress,
   ) {
     if (!onProgress) return;
     onProgress({
@@ -864,6 +897,7 @@ export async function approvePublication(
       s3LockLocked: s3Locked,
       s3LockTotal: s3Total,
       s3LockResumed: step === "s3_lock" && s3LockIsResumed ? true : undefined,
+      ...(promotion === undefined ? {} : { promotion }),
     });
   }
 
@@ -882,6 +916,8 @@ export async function approvePublication(
           `/admin/publish/${datasetId}/approve`,
           {
             method: "POST",
+            // Approval owns its resume-aware retry ladder.
+            retryTransient: false,
             headers: {
               "Content-Type": "application/json",
               // #1604: the proof that this run is the web click's, on every call of it (the
@@ -893,6 +929,7 @@ export async function approvePublication(
             body: JSON.stringify({
               resume: isFirstCall ? useResume : true,
               sandbox,
+              s3_promote_continuation_token,
               s3_lock_continuation_token,
               s3_lock_total,
               skip_ci_check: skipCiCheck,
@@ -900,7 +937,7 @@ export async function approvePublication(
               // over a screen that needs a person to look. Sent on every call:
               // a retry that lands before the run is marked approving passes
               // the gate again, and must carry the same reason.
-              ...(acknowledgeIdentifierScreen !== undefined
+              ...(acknowledgeIdentifierScreen !== undefined && !acknowledged
                 ? { acknowledge_identifier_screen: acknowledgeIdentifierScreen }
                 : {}),
               // ADR 0102: what the administrator approves over, the review shown and the reasons
@@ -940,19 +977,37 @@ export async function approvePublication(
         // paging. `result.step` is populated on hasMore responses; on the
         // final non-paging response we fall back to the last completed
         // step in `step_results` so the caller sees the last transition.
+        const promotion =
+          result.step === "s3_promote" && result.s3_promote_done !== undefined
+            ? {
+                pass: result.s3_promote_pass ?? 1,
+                done: result.s3_promote_done,
+                total: result.s3_promote_total ?? null,
+              }
+            : undefined;
         const currentStep =
           result.step ?? result.step_results?.[result.step_results.length - 1]?.step;
-        if (currentStep && (currentStep !== lastReportedStep || currentStep === "s3_lock")) {
+        if (
+          currentStep &&
+          (currentStep !== lastReportedStep || currentStep === "s3_lock" || promotion)
+        ) {
           emitProgress(
             currentStep,
             result.steps_completed ?? [],
             currentStep === "s3_lock" ? s3LockLocked : undefined,
             currentStep === "s3_lock" ? s3_lock_total : undefined,
+            promotion,
           );
           lastReportedStep = currentStep;
         }
 
-        if (result.hasMore && result.s3_lock_continuation_token !== undefined) {
+        if (result.hasMore && result.s3_promote_continuation_token !== undefined) {
+          s3_promote_continuation_token = result.s3_promote_continuation_token;
+          acknowledged = true;
+          // A promotion may take hours of calls, and each that answers has moved it on: the attempts are
+          // for failures in a row.
+          attempt = 1;
+        } else if (result.hasMore && result.s3_lock_continuation_token !== undefined) {
           s3_lock_continuation_token = result.s3_lock_continuation_token;
         } else {
           break;

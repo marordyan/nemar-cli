@@ -14,9 +14,9 @@ import { buildReferences } from "../src/services/mail-admin";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
 import { bindingError, headerRefusal, recordingBinding } from "./helpers/cloudflare-email";
+import { CAPTURE_EMAIL, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, realD1, wrapD1, yieldingD1 } from "./helpers/d1";
 import { r2ForFile } from "./helpers/miniflare-r2";
-import { withFakeResend } from "./helpers/resend";
 import { eml } from "./helpers/tickets";
 
 const KEYS = {
@@ -42,9 +42,7 @@ function env(): Bindings {
     DB: realD1(db),
     ENVIRONMENT: "production",
     FROM_EMAIL: "NEMAR Archive <noreply@nemar.org>",
-    EMAIL_PROVIDER: "cloudflare",
     EMAIL: binding.binding,
-    RESEND_API_KEY: "resend-key",
     MAIL_INBOUND: bucket,
     ...envOverrides,
   } as Bindings;
@@ -427,16 +425,16 @@ describe("reply", () => {
     expect(row(t).status).toBe("open");
   });
 
-  test("Resend sends the reply with no Message-ID header when it is the provider", async () => {
-    envOverrides = { EMAIL_PROVIDER: "resend", EMAIL: undefined };
+  test("the binding receives no Message-ID header on an unthreaded reply", async () => {
+    envOverrides = { EMAIL: CAPTURE_EMAIL };
     const t = ticket();
-    await withFakeResend(async (calls) => {
+    await withMailCapture(async (calls) => {
       const r = await call("admin", "POST", `/tickets/${t}/reply`, { text: "hi" });
       expect(r.status).toBe(200);
-      const body = calls[0].body as { headers?: Record<string, string>; reply_to: string };
+      const body = calls[0];
       // A ticket with no inbound Message-ID has nothing to thread by, and no Message-ID is set.
       expect(body.headers).toBeUndefined();
-      expect(body.reply_to).toStartWith("support+t");
+      expect(body.replyTo).toStartWith("support+t");
     });
   });
 

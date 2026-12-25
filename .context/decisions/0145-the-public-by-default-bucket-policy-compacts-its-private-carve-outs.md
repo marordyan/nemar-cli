@@ -27,7 +27,10 @@ The carve-out list is written in a canonical compacted form, computed from the s
    When all ten decades of a hundred are covered, one entry `.../<id minus its last two digits>??/*` replaces them.
    A wildcard is never written over an id that is not itself private, and never with `*` inside the id.
    Only ids of the allocator's shape (two lowercase letters and six digits) are grouped.
-2. Reading expands both forms back into the id set, so `listPrivateDatasets`, `isDatasetPrivate` and `derivePublicPrefixes`, through which every reader in this repository goes (`hasPublicRead`, the visibility transitions, the migration script), see a covered id as private.
+2. `readCarveOut` keeps explicit ids and the wildcard prefixes for decades, hundreds and ten-thousand-id blocks (amended 2026-12-16, see below).
+   `coversPrivateId` checks membership against both the explicit ids and the prefixes.
+   `expandPrivateIds` enumerates covered ids only for listing and writes.
+   `listPrivateDatasets`, `isDatasetPrivate` and `derivePublicPrefixes`, through which every reader in this repository goes (`hasPublicRead`, the visibility transitions, the migration script), see a covered id as private.
    Removing one id of a covered decade expands the wildcard, drops that id, and recompacts, so the other nine stay private.
    Removal can therefore grow the policy: publishing one id of a covered decade adds 8 entries, and of a covered hundred up to about 17 (nine decade wildcards and nine explicit ids replace one entry).
    Every transition prices the policy it would write before writing it; one that would exceed the cap fails with an error naming the cause and sends the full alert.
@@ -85,9 +88,39 @@ A dataset whose license is NoDerivatives (`license_tier` `noderiv`) or unknown (
 
 This does not replace the lasting design owed above: a later lasting policy design replaces the deny-list before the catalog's signals.
 
+## Amendment of 2026-12-16: publication size preflight (#3187) and ten-thousand-level compaction (#3209)
+
+1. **Ten-thousand-level wildcard compaction (`????`).**
+   Owner decision (2026-12-16): replace the proposed thousand level with the ten-thousand level for 0.10.77 because the id space already exceeds 1,500.
+   When all 100 hundreds of a 10,000-id block (such as `nm000000` through `nm009999`) are private, `compactPrivateIds` replaces them with one entry `arn:aws:s3:::<bucket>/nm00????/*`.
+   `readCarveOut` keeps the wildcard prefix, so `coversPrivateId` can check membership without enumerating the 10,000 ids.
+   The decade and hundred rules still apply, and a stored `???` entry is opaque and preserved verbatim on rewrite.
+   The same safety invariant holds: a wildcard is only emitted when every id it matches is private, and `*` is never used inside the id.
+   Removing one id from a covered 10,000-id block replaces its wildcard with 117 entries (99 hundred wildcards, 9 decade wildcards, and 9 explicit ids).
+2. **Read-only publication size preflight before entering `approving`.**
+   Before `runPublicationApproval` (`backend/src/services/publication-orchestrator.ts`) transitions a request into `approving`, if `s3_public_read` is in `stepsToRun`, it runs `preflightDatasetPublicPolicy` (`preflightPublicPolicySize` / `planVisibilityTransition` in `bucket-policy.ts`, using the exact same planner and `closedDerivativesArn` fallback as `markDatasetPublic`).
+   If the projected policy exceeds `MAX_BUCKET_POLICY_BYTES` (20,480), the approval stops immediately with HTTP `409` (`code: "bucket_policy_full"`), reporting `projected_bytes` vs `max_bytes`, logging `[bucket-policy:full]`, and alerting admins (`publication_full`, distinct daily stamp from `full` and `derivatives_full`). The preflight preserves the request's current state and the dataset's access controls, with no S3 write.
+   Because `409` is non-retryable (`isRetryablePublishError`), neither the CLI nor the orchestrator retries automatically; if `stepS3PublicRead` itself encounters `BucketPolicyFullError` (e.g., due to a concurrent write), it likewise answers `409`.
+3. **Reconciling an in-flight `approving` request stopped at `s3_public_read`.**
+   If an approval was already in `approving` and stopped at `s3_public_read` before this preflight (or due to a concurrent write):
+   - **Do not retry automatically and do not relax access controls** (never drop unrelated private carve-outs, `staging/*`, or restricted derivative carve-outs to make room).
+   - Inspect the live policy and D1 state read-only (`nemar admin storage policy rewrite --dry-run` and `nemar admin dataset publish status <id>`): verify `s3_public_read` is not in `steps_completed` and the dataset prefix is still private in S3.
+   - Free policy capacity through a verified capacity fix (e.g., deleting abandoned private drafts via the deletion path, compacting/rewriting stale entries, or landing an O(1) policy architecture under #3209) and verify headroom with a dry run so the projected candidate policy fits within 20,480 bytes.
+   - Only after capacity is verified, resume the approval explicitly (`nemar admin dataset publish approve <id> --resume`). The preflight re-checks projected size before re-entering the step loop and proceeds only when the write fits.
+
+## Amendment of 2026-12-21: a second static entry, `prepublish/*` (ADR 0194)
+
+[Unpublished data lives under one `prepublish/` prefix](0194-unpublished-data-lives-under-one-prepublish-prefix.md) needs one entry of this policy, and it is written here.
+
+1. Every policy write puts `arn:aws:s3:::<bucket>/prepublish/*` beside `staging/*`, whether or not new deposits go there.
+   It is never read as a dataset id, never compacted, and no transition removes it.
+2. A live policy written before the entry existed gets it at the next write, or on demand: `nemar admin storage policy rewrite` writes when it is the only thing missing, and its dry run says so (`adds_prepublish`).
+3. A dataset whose `storage_location` is `prepublish` gets no entry of any kind.
+   That includes the derivative entries of the 2026-12-10 amendment: a new deposit's license tier is `unknown`, so without the exclusion each one would add an entry at the next write of any other dataset.
+
 ## Alternatives considered
 
-- **Compact to thousands (`???`) or with `*`:** a `*` inside the id would match ids of other lengths and is never safe; a thousand wildcard would be safe under the same all-private rule, but no hundred is even fully private today, so it would only add a reading path.
+- **Compact to thousands (`???`) or with `*`:** a `*` inside the id would match ids of other lengths and is never safe. The owner chose the ten-thousand level in the 2026-12-16 amendment above.
 - **Make published datasets' carve-outs public faster, or clean orphans:** necessary hygiene, but does not bound the policy.
 - **Return to an allow-list:** it hit the same cap at about 149 public datasets (#673).
 

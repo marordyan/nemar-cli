@@ -1681,6 +1681,21 @@ export function locateFifIdentifiers(
   return out;
 }
 
+/**
+ * The one place the FIF reader decides whether a read was whole: the screen (`scanFif`) and the
+ * scrub (`patchOfRead`) both ask it, so they never disagree on a cut field.
+ */
+export function fifCoverage(
+  read: FifRead,
+  path: string,
+  originalMeasurementDay?: string,
+): { findings: Finding[]; incomplete?: ReaderIncompleteReason } {
+  const cut = new Set(read.cut);
+  const findings = scanFifHeader(read.header, path, cut, originalMeasurementDay);
+  const incomplete = cut.size > 0 ? "person-field-unread" : read.incomplete;
+  return { findings, incomplete };
+}
+
 export async function scanFif(
   src: RangeSource,
   path: string,
@@ -1688,9 +1703,7 @@ export async function scanFif(
   originalMeasurementDay?: string,
 ): Promise<ReaderResult> {
   const read = await readFif(src, limits);
-  const findings = scanFifHeader(read.header, path, read.cut, originalMeasurementDay);
-  // The walk and text rules can each mark a person field as partially read.
-  const incomplete = read.cut.size > 0 ? "person-field-unread" : read.incomplete;
+  const { findings, incomplete } = fifCoverage(read, path, originalMeasurementDay);
   return incomplete === undefined
     ? { findings, coverage: "complete" }
     : { findings, coverage: "partial", incomplete };

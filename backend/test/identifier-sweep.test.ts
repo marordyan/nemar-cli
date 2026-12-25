@@ -10,7 +10,7 @@
  * Real engine only: bun:sqlite behind realD1 with every migration applied, the
  * real routes through Hono's `app.request()`, a `Bun.serve()` stand-in for
  * api.github.com (NEMAR_GITHUB_API_URL) that records every request it gets, and
- * the shared Resend capture, which must stay empty: the sweep mails nobody
+ * the shared binding capture, which must stay empty: the sweep mails nobody
  * outside its weekly report (`identifier-sweep-report.test.ts`).
  */
 
@@ -46,8 +46,8 @@ import {
 } from "../src/services/identifier-sweep";
 import { hashApiKey } from "../src/services/token";
 import type { Bindings, Variables } from "../src/types/bindings";
+import { CAPTURE_EMAIL, type SentMail, withMailCapture } from "./helpers/cloudflare-email";
 import { freshDb, interceptingD1, realD1 } from "./helpers/d1";
-import { type CapturedEmail, withFakeResend } from "./helpers/resend";
 
 const SECRET = "sweep-test-secret";
 const ADMIN_KEY = "sweep-admin-key-0123456789abcdef0123456789abcdef";
@@ -116,7 +116,7 @@ function env(over: Partial<Bindings> = {}): Bindings {
     GITHUB_ADMIN_PAT: "ghp_sweep_test",
     PRESCREEN_CALLBACK_SECRET: SECRET,
     API_BASE_URL: "https://api.test.nemar.org",
-    RESEND_API_KEY: "re_test",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     ...over,
   } as Bindings;
@@ -570,7 +570,7 @@ describe("storing a result", () => {
 
   test("nothing in the store path mails anyone", async () => {
     seedDataset("nm000606");
-    await withFakeResend(async (calls: CapturedEmail[]) => {
+    await withMailCapture(async (calls: SentMail[]) => {
       await runIdentifierSweepTick(env());
       await answer(
         "nm000606",
@@ -1042,7 +1042,7 @@ describe("production only", () => {
         },
       });
       const before = [rawStamps("nm000650"), rawStamps("nm000651")];
-      await withFakeResend(async (calls: CapturedEmail[]) => {
+      await withMailCapture(async (calls: SentMail[]) => {
         const r = await runIdentifierSweepTick(env({ ENVIRONMENT: environment }));
         expect(r.skipped).toBe(true);
         expect(calls).toHaveLength(0);

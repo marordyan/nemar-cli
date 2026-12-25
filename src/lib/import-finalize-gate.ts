@@ -17,6 +17,7 @@ import {
   isOpenNeuroMirrorId,
   recoveryCovers,
 } from "../../shared/content-recovery-report.js";
+import { objectsPrefix, publicStorageRoot } from "../../shared/storage-location.js";
 import { keySetDigest } from "./content-recovery-report.js";
 import { batchSetKeysPresent } from "./git-annex/transfer.js";
 import {
@@ -198,7 +199,7 @@ export function treeGate(
         available,
         unsized,
         message: [
-          `${percent} of data keys available: ${unbacked.length} of ${treeKeys.size} annexed key(s) have no object in s3://${at.bucket}/${at.datasetId}/objects/,`,
+          `${percent} of data keys available: ${unbacked.length} of ${treeKeys.size} annexed key(s) have no object in s3://${at.bucket}/${objectsPrefix(publicStorageRoot(at.datasetId))},`,
           `and the content recovery recorded on ${recovery?.reported_at} UTC reported exactly those unrecoverable from the source (ADR 0164).`,
           present === 0
             ? "No data is available from the source: no key is registered, and the dataset is listed as such."
@@ -220,7 +221,7 @@ export function treeGate(
       available,
       message: [
         `${DATA_AVAILABILITY_MARKER} ${percent} of data keys available.`,
-        `${unbacked.length} of ${treeKeys.size} annexed key(s) in the tree have no object in s3://${at.bucket}/${at.datasetId}/objects/`,
+        `${unbacked.length} of ${treeKeys.size} annexed key(s) in the tree have no object in s3://${at.bucket}/${objectsPrefix(publicStorageRoot(at.datasetId))}`,
         `(e.g. ${unbacked.slice(0, 3).join(", ")}).`,
         `The manifest accounted for ${at.manifestItems}.`,
         "Refusing to register: those keys would be advertised as NEMAR content that no clone can fetch.",

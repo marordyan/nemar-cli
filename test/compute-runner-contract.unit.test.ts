@@ -426,7 +426,7 @@ describe("requests are closed and responses are open", () => {
   test("a response is never built from a request schema: the registration secret is a response only", () => {
     // A request that carried a credential would be a place to leak one: none of the five does.
     for (const s of REQUESTS) {
-      const keys = Object.keys((s.schema as z.AnyZodObject).shape);
+      const keys = Object.keys((s.schema as z.ZodObject).shape);
       for (const k of ["secret", "access_token", "token"]) expect(keys, s.name).not.toContain(k);
     }
   });
@@ -614,13 +614,14 @@ describe("the JSON Schema is the contract the runner copies", () => {
   test("the keys and the required keys of each shape are zod's", () => {
     for (const s of SHAPES) {
       const def = DEFS[s.name] as Json;
-      const shape = (s.schema as z.AnyZodObject).shape as Record<string, z.ZodTypeAny>;
+      const shape = (s.schema as z.ZodObject).shape as Record<string, z.ZodTypeAny>;
       const required = Object.keys(shape).filter((k) => !shape[k].isOptional());
       expect(Object.keys(def.properties).sort(), s.name).toEqual(Object.keys(shape).sort());
       expect([...def.required].sort(), s.name).toEqual(required.sort());
     }
     // The one optional key of a request: the heartbeat's live progress (ADR 0134).
     expect(DEFS.RunnerHeartbeatRequest?.required).not.toContain("progress");
+    expect(DEFS.RunnerCompleteRequest?.required).not.toContain("stopped_for");
     const jobDef = DEFS.RunnerClaimResponse?.properties.jobs.items as Json;
     expect(Object.keys(jobDef.properties).sort()).toEqual(
       Object.keys(RunnerClaimedJobSchema.shape).sort(),
@@ -652,6 +653,21 @@ describe("the JSON Schema is the contract the runner copies", () => {
       ...LAUNCHER_FAILURE_CODES,
       null,
     ]);
+  });
+
+  test("a completion accepts both runner stop forms and refuses unknown stop markers", () => {
+    const complete = SHAPES.find((s) => s.name === "RunnerCompleteRequest");
+    if (!complete) throw new Error("missing completion shape");
+    const schema = validatorFor(complete.name);
+    const base = { ...complete.valid(), exit_number: 13, launcher_failure_code: "runtime_error" };
+    for (const [fields, accepted] of [
+      [{ launcher_detail: "runner_stopping" }, true],
+      [{ launcher_detail: "terminated", stopped_for: "runner_stopping" }, true],
+      [{ launcher_detail: "terminated", stopped_for: "unknown" }, false],
+    ] as const) {
+      const body = { ...base, ...fields };
+      expect([schema(body), complete.schema.safeParse(body).success]).toEqual([accepted, accepted]);
+    }
   });
 
   test("every bound is read from the constants", () => {

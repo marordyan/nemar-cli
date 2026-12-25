@@ -20,8 +20,10 @@
  * self-call entirely; this is the same code path Phase 3's page-bundle
  * already uses for its summary fan-in.
  */
+import { type StorageRoot, storageRootDatasetId } from "../../../shared/storage-location.js";
 import type { Bindings } from "../types/bindings";
 import { S3ReadError, loadSummary, s3OptionsFromEnv } from "./s3";
+import { storageRootOf } from "./storage-root.js";
 
 export type SchemaState =
   | { kind: "ok"; schema_version: string }
@@ -49,12 +51,13 @@ export type ProbeErrorKind = "permission" | "transport" | "upstream_5xx" | "time
 
 export interface VersionRow {
   dataset_id: string;
+  storage_location: string;
   version: string;
   doi: string;
   concept_doi: string | null;
 }
 
-export interface VersionCoverage extends VersionRow {
+export interface VersionCoverage extends Omit<VersionRow, "storage_location"> {
   state: SchemaState;
 }
 
@@ -140,11 +143,11 @@ export function classifyProbeError(err: unknown): {
  * other I/O / permission failure so probeSummary can classify it as
  * `kind: "error"`.
  */
-export type SummaryFetcher = (datasetId: string, version: string) => Promise<string | null>;
+export type SummaryFetcher = (root: StorageRoot, version: string) => Promise<string | null>;
 
 function defaultSummaryFetcher(env: Bindings): SummaryFetcher {
   const opts = s3OptionsFromEnv(env);
-  return (datasetId, version) => loadSummary(opts, datasetId, version);
+  return (root, version) => loadSummary(opts, root, version);
 }
 
 /**
@@ -176,7 +179,7 @@ export async function listAllPublishedVersions(env: Bindings): Promise<VersionRo
   // trigger `--fix` to regenerate an S3 artifact that nobody can read.
   // Mirror the public-only predicate that every public data route enforces.
   const result = await env.DB.prepare(
-    `SELECT v.dataset_id, v.version, v.doi, d.concept_doi
+    `SELECT v.dataset_id, d.storage_location, v.version, v.doi, d.concept_doi
        FROM dataset_versions v
        JOIN datasets d ON d.dataset_id = v.dataset_id
        WHERE d.visibility = 'public'
@@ -209,7 +212,7 @@ export async function listAllPublishedVersions(env: Bindings): Promise<VersionRo
  */
 export async function probeSummary(
   fetchSummary: SummaryFetcher,
-  datasetId: string,
+  root: StorageRoot,
   version: string,
   timeoutMs: number = PROBE_TIMEOUT_MS,
 ): Promise<SchemaState> {
@@ -222,7 +225,7 @@ export async function probeSummary(
     // subrequest cap eventually reclaims that. Real fix is plumbing an
     // AbortSignal through loadSummary; tracked as a follow-up.
     const raw = await Promise.race([
-      fetchSummary(datasetId, version),
+      fetchSummary(root, version),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new ProbeTimeoutError(timeoutMs)), timeoutMs);
       }),
@@ -230,7 +233,7 @@ export async function probeSummary(
     if (raw === null) return { kind: "missing" };
     const corrupt = (reason: string): SchemaState => {
       console.error(
-        `[${CORRUPT_SUMMARY_LOG_TAG}] dataset=${datasetId} version=${version} bytes=${raw.length} reason=${JSON.stringify(reason)}`,
+        `[${CORRUPT_SUMMARY_LOG_TAG}] dataset=${storageRootDatasetId(root)} version=${version} bytes=${raw.length} reason=${JSON.stringify(reason)}`,
       );
       return { kind: "corrupt", reason, preview: raw.slice(0, CORRUPT_PREVIEW_CHARS) };
     };
@@ -294,10 +297,12 @@ async function probeAll(
     while (true) {
       const i = cursor++;
       if (i >= rows.length) return;
-      const row = rows[i];
+      // The location builds the key and is not part of the report.
+      const { storage_location, ...row } = rows[i];
+      const root = storageRootOf({ dataset_id: row.dataset_id, storage_location });
       out[i] = {
         ...row,
-        state: await probeSummary(fetchSummary, row.dataset_id, row.version, timeoutMs),
+        state: await probeSummary(fetchSummary, root, row.version, timeoutMs),
       };
     }
   }

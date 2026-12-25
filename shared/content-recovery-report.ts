@@ -33,6 +33,9 @@
  */
 
 import { isVersionTag } from "./contract/version.js";
+import { KEY_SET_DIGEST_RE, type KeySet } from "./key-set-digest.js";
+
+export { KEY_SET_DIGEST_RE, type KeySet, keySetDigestWeb } from "./key-set-digest.js";
 
 /** An OpenNeuro mirror's id: `source = 'openneuro'` is the same set as the `on` band (ADR 0164). */
 export const OPENNEURO_MIRROR_ID_RE = /^on\d{6}$/;
@@ -41,9 +44,6 @@ export const OPENNEURO_MIRROR_ID_RE = /^on\d{6}$/;
 export function isOpenNeuroMirrorId(datasetId: string): boolean {
   return OPENNEURO_MIRROR_ID_RE.test(datasetId);
 }
-
-/** A key-set digest: SHA-256, lower-case hex. */
-export const KEY_SET_DIGEST_RE = /^[0-9a-f]{64}$/;
 
 /** What an applied recovery run posts (`POST /admin/imports/:id/recovery-report`). */
 export interface ContentRecoveryReportBody {
@@ -85,28 +85,8 @@ export interface ContentRecoveryReportResponse {
   report: ContentRecoveryReport | null;
 }
 
-/** A set of annex keys by count and digest: the keys the bucket cannot back, or a whole tree's. */
-export interface KeySet {
-  count: number;
-  digest: string;
-}
-
 /** The keys a tree names that the bucket cannot back. */
 export type MissingKeySet = KeySet;
-
-/**
- * The digest of a set of annex keys, with Web Crypto (the Worker's side; the CLI's synchronous
- * `keySetDigest` in `src/lib/content-recovery-report.ts` gives the same text, pinned by a test):
- * SHA-256 over the distinct keys, sorted by code unit, each followed by a newline.
- */
-export async function keySetDigestWeb(keys: Iterable<string>): Promise<string> {
-  const text = [...new Set(keys)]
-    .sort()
-    .map((key) => `${key}\n`)
-    .join("");
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 /**
  * Does the recorded recovery cover exactly these missing keys, in this tree? Yes only when a

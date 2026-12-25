@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { Miniflare } from "miniflare";
 import { dataVerifiedPayload } from "../../src/lib/import-openneuro";
+import { keySetDigest } from "../../src/lib/key-set-digest";
+import { assertLoopbackApi } from "../../test/helpers/loopback-api";
 import { adminRoutes } from "../src/routes/admin";
 import { validateImportStateBody } from "../src/routes/callbacks/import-state";
 import webhooks from "../src/routes/webhooks";
@@ -28,6 +30,12 @@ const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const body = () => dataVerifiedPayload("ds000123", "on000123", { commit: COMMIT, keys: 184 });
 
 describe("the unchecked attestation on workerd D1", () => {
+  const adminKey = "unchecked-test-admin-key-0123456789abcdef";
+  const token = "test-attestation-token";
+  const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+  app.route("/webhooks", webhooks);
+  app.route("/admin", adminRoutes);
+
   const kept = keepMiniflareForFile({
     start: () =>
       startMiniflare(
@@ -38,46 +46,96 @@ describe("the unchecked attestation on workerd D1", () => {
             compatibilityDate: "2024-12-01",
             d1Databases: ["DB"],
           }),
+        async (mf) => {
+          const db = await mf.getD1Database("DB");
+          // Install the finalized SQLite fixture schema without replaying migrations against D1.
+          using schema = freshDbWithForeignKeys();
+          const tables = schema
+            .query<{ sql: string }, []>(
+              `SELECT sql FROM sqlite_schema WHERE type = 'table'
+               AND name IN ('users', 'tokens', 'datasets', 'import_jobs', 'audit_log') ORDER BY rowid`,
+            )
+            .all();
+          await db.batch([
+            ...tables.map(({ sql }) => db.prepare(sql)),
+            db.prepare(
+              "INSERT INTO users (id, username, email, password_hash, role, status, email_verified) VALUES (1, 'attestationadmin', 'admin@example.test', 'x', 'admin', 'approved', 1)",
+            ),
+            db
+              .prepare(
+                "INSERT INTO tokens (user_id, api_key_hash, api_key_prefix) VALUES (1, ?, ?)",
+              )
+              .bind(await hashApiKey(adminKey), adminKey.slice(0, 8)),
+          ]);
+          const env = {
+            DB: db as unknown as Bindings["DB"],
+            NEMAR_WEBHOOK_TOKEN: token,
+            ENVIRONMENT: "test",
+          } as Bindings;
+          return { db, env };
+        },
       ),
     probe: async ({ mf }) => selectOne(await mf.getD1Database("DB")),
   });
 
+  const request = (path: string, method = "GET") =>
+    app.request(
+      path,
+      { method, headers: { Authorization: `Bearer ${adminKey}` } },
+      kept.current.env,
+    );
+
+  const statusText = async (...args: string[]) => {
+    const { env } = kept.current;
+    const home = mkdtempSync(join(tmpdir(), "nemar-import-status-"));
+    const server = Bun.serve({ port: 0, fetch: (req) => app.fetch(req, env) });
+    try {
+      const apiUrl = `http://127.0.0.1:${server.port}`;
+      writeFileSync(
+        join(home, "config.json"),
+        JSON.stringify({
+          activeAccount: "attestation-test",
+          accounts: { "attestation-test": { apiKey: adminKey, apiUrl } },
+        }),
+      );
+      const cli = join(import.meta.dir, "../../src/index.ts");
+      const childEnv = {
+        HOME: home,
+        TMPDIR: home,
+        NEMAR_CONFIG_DIR: home,
+        NEMAR_NO_UPDATE_CHECK: "1",
+        PATH: process.env.PATH ?? "",
+      };
+      assertLoopbackApi(childEnv, "admin import status test");
+      const child = Bun.spawn(
+        [process.execPath, "--no-env-file", cli, "admin", "import", "status", ...args],
+        {
+          env: childEnv,
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [out, err, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(code, err).toBe(0);
+      return out;
+    } finally {
+      server.stop(true);
+      rmSync(home, { recursive: true, force: true });
+    }
+  };
+
   test("the unchecked attestation is private, moves no status and clears on re-dispatch", async () => {
-    const db = await kept.current.mf.getD1Database("DB");
-    // Install the finalized schema from the repository's SQLite fixture on workerd. This exercises
-    // the actual D1 binding and route SQL without replaying migrations against D1.
-    using schema = freshDbWithForeignKeys();
-    const tables = schema
-      .query<{ sql: string }, []>(
-        `SELECT sql FROM sqlite_schema WHERE type = 'table'
-       AND name IN ('users', 'tokens', 'datasets', 'import_jobs', 'audit_log') ORDER BY rowid`,
-      )
-      .all();
-    await db.batch(tables.map(({ sql }) => db.prepare(sql)));
-
-    const adminKey = "unchecked-test-admin-key-0123456789abcdef";
-    await db.batch([
-      db.prepare(
-        "INSERT INTO users (id, username, email, password_hash, role, status, email_verified) VALUES (1, 'attestationadmin', 'admin@example.test', 'x', 'admin', 'approved', 1)",
-      ),
-      db
-        .prepare("INSERT INTO tokens (user_id, api_key_hash, api_key_prefix) VALUES (1, ?, ?)")
-        .bind(await hashApiKey(adminKey), adminKey.slice(0, 8)),
-      db.prepare(
+    const { db, env } = kept.current;
+    await db
+      .prepare(
         "INSERT INTO import_jobs (dataset_id, source, source_id, stage, status, last_error, attempt_started_at) VALUES ('on000123', 'openneuro', 'ds000123', 'prepare', 'preparing', 'previous error', '2026-01-01 00:00:00')",
-      ),
-    ]);
-
-    const token = "test-attestation-token";
-    const app = new Hono<{ Bindings: Bindings; Variables: Variables }>();
-    app.route("/webhooks", webhooks);
-    app.route("/admin", adminRoutes);
-    const env = {
-      DB: db as unknown as Bindings["DB"],
-      NEMAR_WEBHOOK_TOKEN: token,
-      ENVIRONMENT: "test",
-    } as Bindings;
-    const post = (dataset_id = "on000123") =>
+      )
+      .run();
+    const post = (dataset_id = "on000123", attestation: Record<string, unknown> = {}) =>
       app.request(
         "/webhooks/import-state",
         {
@@ -91,6 +149,7 @@ describe("the unchecked attestation on workerd D1", () => {
             status: "preparing",
             scrub_unchecked: recordings,
             scrub_unchecked_total: 201,
+            ...attestation,
           }),
         },
         env,
@@ -102,8 +161,6 @@ describe("the unchecked attestation on workerd D1", () => {
         word: "fif-corrupt",
       },
     ];
-    const request = (path: string, method = "GET") =>
-      app.request(path, { method, headers: { Authorization: `Bearer ${adminKey}` } }, env);
     const report = async () => {
       const response = await request("/admin/imports?dataset=on000123");
       expect(response.status).toBe(200);
@@ -120,38 +177,77 @@ describe("the unchecked attestation on workerd D1", () => {
       attempt_started_at: "2026-01-01 00:00:00",
       scrub_unchecked: recordings,
       scrub_unchecked_total: 201,
+      scrub_unchecked_keys: null,
+      scrub_unchecked_digest: null,
     });
 
-    const server = Bun.serve({ port: 0, fetch: (req) => app.fetch(req, env) });
-    const home = mkdtempSync(join(tmpdir(), "nemar-import-status-"));
-    try {
-      writeFileSync(
-        join(home, "config.json"),
-        JSON.stringify({
-          activeAccount: "attestation-test",
-          accounts: {
-            "attestation-test": { apiKey: adminKey, apiUrl: `http://127.0.0.1:${server.port}` },
-          },
-        }),
-      );
-      const cli = join(import.meta.dir, "../../src/index.ts");
-      const child = Bun.spawn(["bun", cli, "admin", "import", "status", "on000123"], {
-        env: { HOME: home, TMPDIR: home, NEMAR_CONFIG_DIR: home, PATH: process.env.PATH ?? "" },
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const [out, err, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      expect(code, err).toBe(0);
-      expect(out).toContain("unchecked recordings (1 of 201):");
-      expect(out).toContain(`${recordings[0].path}  ${recordings[0].key}  fif-corrupt`);
-    } finally {
-      server.stop(true);
-      rmSync(home, { recursive: true, force: true });
-    }
+    const wholeList = [
+      ...recordings,
+      {
+        path: "sub-02/meg/sub-02_task-test_meg.fif",
+        key: "WORM-s6-m18--recording.fif",
+        word: "fif-corrupt",
+      },
+    ];
+    const whole = {
+      scrub_unchecked: wholeList,
+      scrub_unchecked_total: 2,
+      scrub_unchecked_keys: 2,
+      scrub_unchecked_digest: keySetDigest(wholeList.map(({ key }) => key)),
+    };
+    const wrongDigest = await post("on000123", {
+      ...whole,
+      scrub_unchecked_digest: keySetDigest(["WORM--other.fif", "WORM--another.fif"]),
+    });
+    expect(wrongDigest.status).toBe(400);
+    expect(await wrongDigest.json()).toEqual({
+      error: "scrub_unchecked_digest does not match the listed keys",
+    });
+    expect((await post("on000123", { ...whole, scrub_unchecked_keys: 1 })).status).toBe(400);
+    expect(await report()).toMatchObject({
+      scrub_unchecked: recordings,
+      scrub_unchecked_total: 201,
+      scrub_unchecked_keys: null,
+      scrub_unchecked_digest: null,
+    });
+    expect(await (await post("on000123", whole)).json()).toEqual({
+      scrub_unchecked_recorded: true,
+    });
+    expect(await report()).toMatchObject(whole);
+
+    const status = () => statusText("on000123");
+    const out = await status();
+    expect(out).toContain("unchecked recordings (2 of 2):");
+    expect(out).toContain(`${recordings[0].path}  ${recordings[0].key}  fif-corrupt`);
+    expect(out).toContain("attested key set: 2 key(s)");
+    expect(out).not.toContain(whole.scrub_unchecked_digest);
+
+    await db
+      .prepare(
+        "UPDATE import_jobs SET scrub_unchecked_digest = 'invalid' WHERE dataset_id = 'on000123'",
+      )
+      .run();
+    const malformed = await status();
+    expect(malformed).toContain("import attestation malformed: invalid key digest");
+    expect(malformed).not.toContain("attested key set: 2 key(s)");
+
+    await db
+      .prepare(
+        "UPDATE import_jobs SET status = 'complete', scrub_unchecked_keys = NULL, scrub_unchecked_digest = NULL WHERE dataset_id = 'on000123'",
+      )
+      .run();
+    expect(await status()).toContain("attested key set: 2 key(s)");
+    await db
+      .prepare(
+        "UPDATE import_jobs SET status = 'preparing', scrub_unchecked_total = 201 WHERE dataset_id = 'on000123'",
+      )
+      .run();
+    expect(await status()).toContain(
+      "no attested key set: the server will not acknowledge this mirror by itself",
+    );
+    expect(await (await post("on000123", whole)).json()).toEqual({
+      scrub_unchecked_recorded: true,
+    });
 
     for (const status of ["complete", "quarantined"]) {
       await db
@@ -171,7 +267,32 @@ describe("the unchecked attestation on workerd D1", () => {
       status: "preparing",
       scrub_unchecked: null,
       scrub_unchecked_total: null,
+      scrub_unchecked_keys: null,
+      scrub_unchecked_digest: null,
     });
+  }, 30_000);
+
+  test("a corrupt unchecked attestation leaves import status available", async () => {
+    const { db } = kept.current;
+    await db
+      .prepare(
+        `INSERT INTO import_jobs (dataset_id, source, source_id, stage, status, scrub_unchecked, scrub_unchecked_total)
+         VALUES ('on000125', 'openneuro', 'ds000125', 'finalize', 'complete', '{', 1),
+                ('on000126', 'openneuro', 'ds000126', 'finalize', 'complete', NULL, NULL)`,
+      )
+      .run();
+
+    const response = await request("/admin/imports");
+    expect(response.status).toBe(200);
+    expect((await response.json()).imports).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ dataset_id: "on000125", scrub_unchecked: "{" }),
+        expect.objectContaining({ dataset_id: "on000126", scrub_unchecked: null }),
+      ]),
+    );
+    const out = await statusText();
+    expect(out).toContain("import attestation malformed: invalid unchecked recording JSON");
+    expect(out).toContain("on000126");
   }, 30_000);
 });
 

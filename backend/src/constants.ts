@@ -22,3 +22,9 @@ export const LIVE_DATASETS: ReadonlySet<string> = new Set([
 export function isLiveDataset(datasetId: string): boolean {
   return LIVE_DATASETS.has(datasetId);
 }
+
+/**
+ * The disposable end-to-end dataset, and the only one `POST /admin/datasets/:id/reset` takes. The reset
+ * makes its row private and writes no bucket-policy entry for it.
+ */
+export const RESETTABLE_TEST_DATASET_ID = "nm099999";

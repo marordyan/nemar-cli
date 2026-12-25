@@ -142,8 +142,12 @@ mode = "smart"
 #                  HELD_IMPORT_SWEEP_CRON) -- production-only, its own
 #                  invocation off the auto-import tick; it returns before the
 #                  daily section.
+#   "10,40 * * * *" runner feed -- production-only, with its own invocation.
+#   "50 3 * * *"   availability report sweep (AVAILABILITY_REPORT_SWEEP_CRON) --
+#                  production-only, its own invocation (#3300); it
+#                  returns before the daily section.
 [triggers]
-crons = ["0 3 * * *", "*/30 * * * *", "20 5 * * *", "15,45 * * * *"]
+crons = ["0 3 * * *", "*/30 * * * *", "20 5 * * *", "15,45 * * * *", "10,40 * * * *", "50 3 * * *"]
 
 # D1 Database (SCCN account)
 [[d1_databases]]
@@ -258,9 +262,8 @@ bucket_name = "nemar-compute-results"
 binding = "COMPUTE_DERIVATIVES"
 bucket_name = "nemar-compute-derivatives"
 
-# Outbound mail (epic #1893, ADR 0110). The Cloudflare Email Service binding.
-# Production sends through it (EMAIL_PROVIDER="cloudflare" below), with Resend as
-# the fallback for quota and account-level refusals only (EMAIL_FALLBACK="resend").
+# Outbound mail (epic #1893; ADR "Email moves to the Cloudflare Email Service", amended 2026-12-14).
+# Every message goes through this binding: there is no other provider and no fallback.
 [[send_email]]
 name = "EMAIL"
 allowed_sender_addresses = ["noreply@nemar.org", "support@nemar.org"]
@@ -314,9 +317,9 @@ COMPUTE_RESULTS_BUCKET_NAME = "nemar-compute-results"
 COMPUTE_DERIVATIVES_BUCKET_NAME = "nemar-compute-derivatives"
 # Runner compute in production (ADR 0121; ADR 0118, amendment of 2026-11-14, items 2 and 6): runner
 # jobs only, with no Tapis credential in this Worker, decided by the owner on 2026-11-30 and turned
-# on in release 0.10.67. COMPUTE_PIPELINES_DISPATCH_ENABLED (the daily dispatcher) stays absent:
-# runner jobs are dispatched by hand. backend/test/compute-switches-flag.test.ts pins exactly these
-# two lines.
+# on in release 0.10.67. COMPUTE_PIPELINES_DISPATCH_ENABLED (the daily Tapis dispatcher) and
+# COMPUTE_RUNNER_FEED_ENABLED (the automatic runner feed) both stay absent.
+# backend/test/compute-switches-flag.test.ts pins exactly the two lines below.
 COMPUTE_ENABLED = "1"
 COMPUTE_RUNNERS_ENABLED = "1"
 # Dataset pull-request review (ADR 0092). On in production from 2026-10-13. It lives in this
@@ -422,21 +425,13 @@ DERIVATIVES_HOSTNAME = "derivatives.nemar.org"
 # xx090001-xx099899 without repo-name collisions in the shared nemarDatasets org.
 # (xx099900+ is the reserved exemplar band, ADR 0068.)
 SANDBOX_ID_CEILING = "89999"
-# Sender + reply-to for outbound emails, whichever provider sends. The domain in
-# FROM_EMAIL must be verified with that provider (the Resend account tied to
-# RESEND_API_KEY, or the Cloudflare Email Service); otherwise sends are
-# refused and resolveEmailConfig logs once but does not propagate the failure.
+# Sender + reply-to for outbound emails. FROM_EMAIL must be one of the EMAIL binding's
+# allowed_sender_addresses, on a domain the Cloudflare Email Service has verified; otherwise
+# sends are refused and resolveEmailConfig logs once but does not propagate the failure.
 # A reply to account mail goes to support@, where the nemar.org catch-all makes it a ticket
 # (epic #1893 phase 6, ADR 0112).
 FROM_EMAIL = "NEMAR Archive <noreply@nemar.org>"
 REPLY_TO = "support@nemar.org"
-# Production sends through the Cloudflare Email Service binding (EMAIL, above), after
-# staging sent through it from 2026-10-23 (epic #1893 phase 2, ADR 0110). A Cloudflare
-# refusal for a quota or account-level reason (RESEND_FALLBACK_CODES in
-# services/email.ts) is retried once through Resend; any other refusal is final, so a
-# sign-in code is never sent twice. RESEND_API_KEY stays set until the fallback retires.
-EMAIL_PROVIDER = "cloudflare"
-EMAIL_FALLBACK = "resend"
 # DEV_EMAIL_ALLOWLIST (issue #957) is not set here: the delivery fence in
 # services/email.ts / services/broadcast.ts only engages outside
 # ENVIRONMENT="production", so production sends are never restricted by it.
@@ -522,7 +517,6 @@ OPENNEURO_MAINTAINER_EMAIL_ENABLED = "false"
 # - AWS_ACCESS_KEY_ID
 # - AWS_SECRET_ACCESS_KEY
 # - ENCRYPTION_KEY          (AES-GCM key -- MUST be identical to personal account; mismatch makes stored credentials undecryptable)
-# - RESEND_API_KEY
 # - TEST_BYPASS_TOKEN
 # - GITHUB_WEBHOOK_SECRET  (HMAC for GitHub App push webhooks; per #622)
 # - NEMAR_WEBHOOK_TOKEN    (bearer for dataset-workflow callbacks: /publish-version-doi, /llm-enrich; per #622. Without this, those routes fall back to GITHUB_WEBHOOK_SECRET — works in prod, breaks fresh dev/test installs.)
@@ -627,6 +621,24 @@ queue = "nemar-email-events"
 max_batch_size = 25
 max_retries = 5
 dead_letter_queue = "nemar-email-events-dlq"
+
+# Turns of the lanes a publication's files are copied in (ADR 0195, #3343): the approval sends one message a
+# lane, and this same Worker consumes them, one turn an invocation (max_batch_size = 1), at most 32 at a time for
+# all datasets together. Without these blocks the approval copies the files itself, one call after the other.
+# The queues must exist before the deploy that carries these blocks, or the deploy fails: `nemar-copy-lanes` and
+# its dead-letter queue `nemar-copy-lanes-dlq` (production), and `nemar-copy-lanes-dev` and
+# `nemar-copy-lanes-dev-dlq` (dev). A turn that fails is not a retry of its message (services/copy-lanes.ts):
+# max_retries is for a call that was cut off, or could not reach the database.
+[[queues.producers]]
+binding = "COPY_LANES"
+queue = "nemar-copy-lanes"
+
+[[queues.consumers]]
+queue = "nemar-copy-lanes"
+max_batch_size = 1
+max_concurrency = 32
+max_retries = 20
+dead_letter_queue = "nemar-copy-lanes-dlq"
 
 # Development environment (SCCN account)
 [env.dev]
@@ -737,10 +749,10 @@ bucket_name = "nemar-compute-results-dev"
 binding = "COMPUTE_DERIVATIVES"
 bucket_name = "nemar-compute-derivatives-dev"
 
-# Outbound mail for dev (epic #1893, ADR 0110; not inherited from top-level).
-# The Cloudflare Email Service binding the dev worker sends staging mail through
-# when EMAIL_PROVIDER="cloudflare" (see [env.dev.vars]). It is restricted to the
-# staging sender addresses, so this worker structurally cannot send as nemar.org.
+# Outbound mail for dev (epic #1893; not inherited from top-level). Every staging message
+# goes through this binding. It restricts the senders to the staging addresses, so this
+# worker structurally cannot send as nemar.org; it does not restrict recipients, so
+# DEV_EMAIL_ALLOWLIST is what keeps staging mail from real people.
 # Sending must be enabled for the staging subdomain before the first deploy that
 # carries this block.
 [[env.dev.send_email]]
@@ -777,6 +789,19 @@ queue = "nemar-email-events-dev"
 max_batch_size = 25
 max_retries = 5
 dead_letter_queue = "nemar-email-events-dev-dlq"
+
+# The lanes of a publication's files for dev (not inherited from top-level). Same shape as the production blocks
+# above, on the dev queues (names listed there), which must exist before the next dev deploy.
+[[env.dev.queues.producers]]
+binding = "COPY_LANES"
+queue = "nemar-copy-lanes-dev"
+
+[[env.dev.queues.consumers]]
+queue = "nemar-copy-lanes-dev"
+max_batch_size = 1
+max_concurrency = 32
+max_retries = 20
+dead_letter_queue = "nemar-copy-lanes-dev-dlq"
 
 # Observability for dev (not inherited from top-level)
 [env.dev.observability]
@@ -863,12 +888,7 @@ S3_BUCKET = "nemar-dev"
 # window ran to xx099999 and the fleet was protected only by its ids already
 # being taken.
 SANDBOX_ID_FLOOR = "90001"
-# Staging sends its mail through the Cloudflare Email Service binding (EMAIL, above)
-# from the test.nemar.org subdomain, not through Resend (epic #1893, ADR 0110);
-# production is unchanged. With EMAIL_PROVIDER="cloudflare" a missing binding is an
-# error, never a fall back to Resend. The dev RESEND_API_KEY secret stays set until
-# the final phase of the epic, only so the senders' key checks keep passing.
-EMAIL_PROVIDER = "cloudflare"
+# Staging sends its mail through the EMAIL binding above, from the test.nemar.org subdomain.
 FROM_EMAIL = "NEMAR Staging <noreply@test.nemar.org>"
 REPLY_TO = "support@test.nemar.org"
 # DEV_EMAIL_ALLOWLIST is a dev Worker SECRET, not a var: exact human addresses
@@ -980,7 +1000,7 @@ PUBLICATION_REVIEW_ENABLED = "1"
 #
 # The daily branch runs a REDUCED job set outside production, because this
 # worker's D1 is a partial production mirror (real nm* rows, real user email
-# addresses) and this worker holds a live RESEND_API_KEY. See the allowlist in
+# addresses) and this worker holds a live EMAIL send_email binding. See the allowlist in
 # backend/src/index.ts scheduled(): archive retry and DOI reconcile are
 # production-only, and scheduledCleanup skips its staleness-email and
 # import-recovery sections while narrowing sandbox deletion to the dev

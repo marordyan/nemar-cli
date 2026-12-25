@@ -31,6 +31,7 @@ import {
 import { COMPUTE_JOB_ID_RE } from "../../shared/contract/compute.js";
 import { failMessage, failWith, requireSignedIn } from "../lib/admin-command.js";
 import { getComputeMe, getMyComputeJob, listMyComputeJobs } from "../lib/api/compute.js";
+import { writeJson } from "../lib/json-output.js";
 import { plain } from "../lib/terminal-text.js";
 
 // --- Formatting ------------------------------------------------------------------------------------
@@ -151,7 +152,7 @@ export const balanceCommand = new Command("balance")
     await run(o, "Could not read your compute balance.", async () => {
       const me = await getComputeMe();
       if (o.json) {
-        console.log(JSON.stringify(me, null, 2));
+        await writeJson(me, 2);
         return;
       }
       console.log(`${chalk.bold("Compute access:")} ${stateLabel(me.access.state)}`);
@@ -210,7 +211,7 @@ export const limitsCommand = new Command("limits")
     await run(o, "Could not read your compute limits.", async () => {
       const me = await getComputeMe();
       if (o.json) {
-        console.log(JSON.stringify(me, null, 2));
+        await writeJson(me, 2);
         return;
       }
       console.log(
@@ -259,7 +260,7 @@ export const queueCommand = new Command("queue")
     await run(o, "Could not read the queue estimates.", async () => {
       const me = await getComputeMe();
       if (o.json) {
-        console.log(JSON.stringify(me, null, 2));
+        await writeJson(me, 2);
         return;
       }
       console.log(
@@ -350,7 +351,7 @@ export const listCommand = new Command("list")
         after = next ?? undefined;
       } while (o.all === true && next !== null);
       if (json) {
-        console.log(JSON.stringify({ jobs, next_after: o.all === true ? null : next }, null, 2));
+        await writeJson({ jobs, next_after: o.all === true ? null : next }, 2);
         return;
       }
       if (jobs.length === 0) {
@@ -401,7 +402,7 @@ export const statusCommand = new Command("status")
     await run(o, "Could not read that job.", async () => {
       const res = await getMyComputeJob(jobId);
       if (json) {
-        console.log(JSON.stringify(res, null, 2));
+        await writeJson(res, 2);
         return;
       }
       const job = res.job;

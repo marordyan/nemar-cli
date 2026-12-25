@@ -243,6 +243,7 @@ export const apiKeySummarySchema = z
   .object({
     id: z.number().int(),
     name: z.string().nullable(),
+    name_live_count: z.number().int().min(1).optional(),
     prefix: z.string(),
     created_at: z.string(),
     last_used_at: z.string().nullable(),

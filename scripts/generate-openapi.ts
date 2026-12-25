@@ -18,17 +18,20 @@
  * schema handed to the registry below is the EXACT object exported from
  * `shared/contract/*.ts` -- registered as-is, never hand-rebuilt, narrowed,
  * or given a different shape. `shared/contract/*.ts` itself is untouched by
- * this change (no `.describe()`/`.openapi()` annotations added there): this
- * file calls `extendZodWithOpenApi(z)` against the SAME `zod` module
- * instance those schemas were built from (both resolve "zod" from this
- * repo's root `node_modules`, since neither `scripts/` nor `shared/` has a
- * `node_modules` of its own to shadow it -- verified before writing this),
- * so `.openapi()` becomes callable on the already-constructed exports
- * without editing them. `OpenAPIRegistry#register()` also does not mutate
- * its argument (it returns a new wrapped clone, per
- * @asteasolutions/zod-to-openapi's own `ZodType.prototype.openapi`
- * implementation) so the exported contract objects are unchanged after this
- * script runs, in memory or on disk.
+ * this change (no `.describe()`/`.openapi()` annotations added there).
+ *
+ * NO `.openapi()` ON A SCHEMA THIS FILE DID NOT BUILD (issue #1316): zod 4
+ * copies `ZodType.prototype` methods onto each instance when it is
+ * constructed, so the prototype patch `extendZodWithOpenApi(z)` installs is
+ * invisible to every contract export built before it ran, and whether one
+ * was depends on the order modules load in (one `bun test` process imports
+ * `shared/contract/*` long before this file). Each export is therefore
+ * handed to the registry as `schema.meta({ description, example })`: zod 4's
+ * native `.meta()` returns a NEW schema built now, after the patch inside
+ * `buildOpenApiDocument()`, carrying the metadata zod-to-openapi reads, and
+ * leaves the export itself untouched. The patch is still applied because
+ * `OpenAPIRegistry#register()` calls `.openapi(refId)` on what it is given,
+ * which is always one of those fresh `.meta()` clones.
  *
  * NOT $ref'd, on purpose: nested shapes (CatalogItem, SearchHit, the facet
  * vocabulary entry, ...) are left to zod-to-openapi's own inline expansion
@@ -46,8 +49,8 @@
  * VersionTag IS registered as its own reusable component (per the issue),
  * using `strictVersionTagSchema` (the plain, non-transforming regex schema)
  * rather than the coercing `versionTagSchema` embedded in the contract's
- * `latest_version` field: zod-to-openapi represents a `ZodEffects` transform
- * by its PRE-transform (input) shape, since an arbitrary transform function's
+ * `latest_version` field: zod-to-openapi represents a transform (zod's pipe
+ * into a `ZodTransform`) by its PRE-transform (input) shape, since an arbitrary transform function's
  * output type is undecidable in general -- so the auto-generated inline
  * `latest_version` field describes what a caller could send in, while the
  * separately-registered `VersionTag` component describes the canonical
@@ -107,8 +110,6 @@ import {
   MAX_MODALITY_FILTER_TOKENS,
   MODALITY_FILTER_DESCRIPTION,
 } from "../shared/modality-filter.js";
-
-extendZodWithOpenApi(z);
 
 /** Fixed literal -- see the module doc's `info.version` note above. Bump
  *  when the documented contract's shape changes, not on a package release. */
@@ -316,7 +317,7 @@ const meshUnavailableHeaders = meshAttributionHeaders.extend({
 });
 
 /**
- * zod-to-openapi (as of 7.3.4) renders `z.enum([...]).nullable()` as
+ * zod-to-openapi 7.3.4 rendered `z.enum([...]).nullable()` as
  * `{ type: ["string", "null"], enum: [...] }` -- `type` correctly allows
  * null, but the `enum` array is never widened to include it, so the two
  * keywords disagree: per JSON Schema, `enum` is an independent constraint on
@@ -326,7 +327,9 @@ const meshUnavailableHeaders = meshAttributionHeaders.extend({
  * row). This walks the generated document and adds `null` to every `enum`
  * array whose sibling `type` allows it -- a mechanical fix to the OUTPUT
  * representation of an already-nullable Zod schema, not a change to what any
- * contract schema accepts.
+ * contract schema accepts. zod-to-openapi 8.5.0 widens the `enum` itself, so
+ * this walk changes nothing today; it stays as the guard that keeps the
+ * round-trip check true if a later release regresses.
  */
 function fixNullableEnums<T>(node: T): T {
   if (Array.isArray(node)) {
@@ -346,15 +349,16 @@ function fixNullableEnums<T>(node: T): T {
   return node;
 }
 
-/** Pure and side-effect-free beyond the module-level `extendZodWithOpenApi`
- *  call above: builds a fresh registry and document every call, so the
- *  drift-guard test can call it repeatedly and compare. */
+/** Pure apart from `extendZodWithOpenApi(z)`, which patches zod's prototype
+ *  once and is a no-op after: builds a fresh registry and document every
+ *  call, so the drift-guard test can call it repeatedly and compare. */
 export function buildOpenApiDocument(): OpenAPIObject {
+  extendZodWithOpenApi(z);
   const registry = new OpenAPIRegistry();
 
   const VersionTag = registry.register(
     "VersionTag",
-    strictVersionTagSchema.openapi({
+    strictVersionTagSchema.meta({
       description:
         "Canonical dataset-version tag as served on the wire: always the v-prefixed " +
         "semver form (vX.Y.Z). See shared/contract/version.ts -- toVersionTag()/" +
@@ -366,35 +370,35 @@ export function buildOpenApiDocument(): OpenAPIObject {
 
   const ErrorResponse = registry.register(
     "ErrorResponse",
-    errorResponseSchema.openapi({
+    errorResponseSchema.meta({
       description: "Generic error envelope returned by these routes on a 4xx/5xx.",
     }),
   );
 
   const DatasetListEnvelope = registry.register(
     "DatasetListEnvelope",
-    datasetListEnvelopeSchema.openapi({
+    datasetListEnvelopeSchema.meta({
       description: "GET /datasets response envelope: a page of the public dataset catalog.",
     }),
   );
 
   const DatasetDetailEnvelope = registry.register(
     "DatasetDetailEnvelope",
-    datasetDetailEnvelopeSchema.openapi({
+    datasetDetailEnvelopeSchema.meta({
       description: "GET /datasets/{id} response envelope: one dataset's full detail record.",
     }),
   );
 
   const DatasetSearchEnvelope = registry.register(
     "DatasetSearchEnvelope",
-    datasetSearchEnvelopeSchema.openapi({
+    datasetSearchEnvelopeSchema.meta({
       description: "GET /datasets/search response envelope: hybrid search hits.",
     }),
   );
 
   const DatasetFacetsEnvelope = registry.register(
     "DatasetFacetsEnvelope",
-    datasetFacetsEnvelopeSchema.openapi({
+    datasetFacetsEnvelopeSchema.meta({
       description:
         "GET /datasets/facets response envelope: the declared facet vocabulary with counts.",
     }),
@@ -505,17 +509,17 @@ export function buildOpenApiDocument(): OpenAPIObject {
 
   const MeshLookupResponse = registry.register(
     "MeshLookupResponse",
-    meshLookupResponseSchema.openapi({
+    meshLookupResponseSchema.meta({
       description: "NLM's descriptor lookup answer: a bare array, possibly empty.",
     }),
   );
   const MeshError = registry.register(
     "MeshError",
-    meshErrorSchema.openapi({ description: "Error envelope of the MeSH routes." }),
+    meshErrorSchema.meta({ description: "Error envelope of the MeSH routes." }),
   );
   const MeshService = registry.register(
     "MeshService",
-    meshServiceSchema.openapi({ description: "GET /mesh: what the MeSH mirror serves." }),
+    meshServiceSchema.meta({ description: "GET /mesh: what the MeSH mirror serves." }),
   );
 
   registry.registerPath({

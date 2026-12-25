@@ -35,7 +35,7 @@ import { setConfig } from "../src/lib/config";
 describe("stepIndexFor", () => {
   test("returns 1-based index for a known step", () => {
     expect(stepIndexFor("ci_check")).toBe(1);
-    expect(stepIndexFor("s3_lock")).toBe(15);
+    expect(stepIndexFor("s3_lock")).toBe(16);
     expect(stepIndexFor("notify_user")).toBe(PUBLICATION_STEPS.length);
   });
 
@@ -52,12 +52,12 @@ describe("stepIndexFor", () => {
 
   test("clamps fallback to step total so out-of-range completion doesn't overflow", () => {
     // If something writes 99 step names to steps_completed (corrupted
-    // resume payload), don't render "Step 100/17".
+    // resume payload), don't render "Step 100/18".
     const overlong = new Array(99).fill("ci_check");
     expect(stepIndexFor(undefined, overlong)).toBe(PUBLICATION_STEPS.length);
   });
 
-  test("PUBLICATION_STEPS list is the expected 17 backend steps", () => {
+  test("PUBLICATION_STEPS list is the expected 18 backend steps", () => {
     // Locks in the contract. Since #904 the CLI and the backend orchestrator
     // both import shared/publication-steps.ts, so this pins the single source
     // itself — in the TRUE execution order (s3_public_read runs before
@@ -66,6 +66,7 @@ describe("stepIndexFor", () => {
     expect(PUBLICATION_STEPS).toEqual([
       "ci_check",
       "enrichment_check",
+      "s3_promote",
       "s3_public_read",
       "repo_public",
       "tag_protect",
@@ -130,10 +131,12 @@ function startFakeApproveServer(
       }
       const body = (await req.json()) as FakeApproveCall["body"];
       calls.push({ body });
-      const resp = responses[Math.min(respIdx, responses.length - 1)];
+      const { httpStatus = 200, ...resp } = responses[
+        Math.min(respIdx, responses.length - 1)
+      ] as Record<string, unknown>;
       respIdx++;
       return new Response(JSON.stringify(resp), {
-        status: 200,
+        status: httpStatus as number,
         headers: { "Content-Type": "application/json" },
       });
     },
@@ -283,13 +286,61 @@ describe("approvePublication onProgress", () => {
     expect(s3Events[0].s3LockTotal).toBe(100);
     expect(s3Events[1].s3LockLocked).toBe(80);
     expect(s3Events[2].s3LockLocked).toBe(100);
-    // stepIndex stays anchored on the s3_lock position (15/17) the whole
+    // stepIndex stays anchored on the s3_lock position (16/18) the whole
     // time so the spinner doesn't jump backwards as completed steps fall
     // off the steps_completed window.
     for (const e of s3Events) {
-      expect(e.stepIndex).toBe(15);
+      expect(e.stepIndex).toBe(16);
       expect(e.stepTotal).toBe(PUBLICATION_STEPS.length);
     }
+  });
+
+  test("follows a promotion call by call: the continuation goes back, the reason goes once", async () => {
+    const page = (n: number) => ({
+      step: "s3_promote",
+      hasMore: true,
+      steps_completed: ["ci_check", "enrichment_check"],
+      s3_promote_continuation_token: `promote-${n}`,
+      s3_promote_pass: 1,
+      s3_promote_done: { objects: n, bytes: n * 10 },
+      s3_promote_total: { objects: 9, bytes: 90 },
+    });
+    const away = { httpStatus: 500, error: "a transient fault", step: "s3_promote" };
+    // Seven failures, more than a run may have in a row, with progress between them.
+    fake = startFakeApproveServer(DATASET, [
+      ...[1, 2, 3, 4, 5, 6, 7].flatMap((n) => [page(n), away]),
+      { message: "Published", dataset_id: DATASET, status: "published", step_results: [] },
+    ]);
+    process.env.TEST_API_URL = fake.url;
+    const savedDelay = process.env.NEMAR_APPROVE_RETRY_DELAY_MS;
+    process.env.NEMAR_APPROVE_RETRY_DELAY_MS = "0";
+    const events: PublishProgressInfo[] = [];
+    try {
+      const result = await approvePublication(
+        DATASET,
+        false,
+        false,
+        false,
+        undefined,
+        (info) => events.push(info),
+        "an administrator looked at it",
+      );
+      expect(result.status).toBe("published");
+    } finally {
+      if (savedDelay === undefined)
+        Reflect.deleteProperty(process.env, "NEMAR_APPROVE_RETRY_DELAY_MS");
+      else process.env.NEMAR_APPROVE_RETRY_DELAY_MS = savedDelay;
+    }
+    const sent = fake.calls.map((c) => c.body as Record<string, unknown>);
+    expect(sent.map((b) => b.s3_promote_continuation_token)).toEqual([
+      undefined,
+      ...[1, 2, 3, 4, 5, 6, 7].flatMap((n) => [`promote-${n}`, `promote-${n}`]),
+    ]);
+    expect(sent.map((b) => b.resume)).toEqual([false, ...Array(14).fill(true)]);
+    expect(sent.filter((b) => b.acknowledge_identifier_screen !== undefined)).toEqual([
+      sent[0] as Record<string, unknown>,
+    ]);
+    expect(events.map((e) => e.promotion?.done.objects)).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   test("threads s3_lock_total back to the server so it doesn't re-count per page", async () => {
@@ -480,10 +531,10 @@ describe("approvePublication onProgress", () => {
   // -------------------------------------------------------------------------
 
   test("notify_user failure: orchestrator completes and returns warning (non-fatal)", async () => {
-    // Simulate a Resend outage: orchestrator completes all steps (including
+    // Simulate an EMAIL binding outage: orchestrator completes all steps (including
     // notify_user which recorded a failure) and returns HTTP 200 with a
     // warning field. The notify_user step_result has status="failed".
-    const notifyErrMsg = "Resend API returned 503: service unavailable";
+    const notifyErrMsg = "Email binding failed: service unavailable";
     fake = startFakeApproveServer(DATASET, [
       {
         message: "Dataset published successfully",
@@ -533,7 +584,7 @@ describe("approvePublication onProgress", () => {
     const notifyResult = result.step_results?.find((sr) => sr.step === "notify_user");
     expect(notifyResult).toBeDefined();
     expect(notifyResult?.status).toBe("failed");
-    expect(notifyResult?.error).toContain("Resend API");
+    expect(notifyResult?.error).toContain("Email binding");
 
     // 4. Response includes the warning for operator visibility.
     expect(result.warning).toBeDefined();

@@ -3,7 +3,7 @@
  * #2021 phase D1, #2022; ADR 0118, the compute-access addendum), driven through the real entry point
  * against the REAL routes: the Worker's `userRoutes` and admin router behind their real authentication,
  * over real SQLite carrying every migration, served by `Bun.serve` on a loopback port and reached through
- * TEST_API_URL. What a command prints is what the route answers. Resend is a local server (the Worker runs
+ * TEST_API_URL. What a command prints is what the route answers. The EMAIL binding records each message (the Worker runs
  * in this process, so the mail fence and the templates are the real ones); nothing is stood in for.
  *
  * The properties, each with a test of its own:
@@ -29,6 +29,7 @@ import { join } from "node:path";
 import { spawn } from "bun";
 import { putPolicy } from "../backend/src/services/compute-policy";
 import { hashApiKey } from "../backend/src/services/token";
+import { CAPTURE_EMAIL, sendsTo, withMailCapture } from "../backend/test/helpers/cloudflare-email";
 import {
   COMPUTE_KEYS,
   type ComputeWho,
@@ -38,7 +39,6 @@ import {
 } from "../backend/test/helpers/compute-app";
 import { freshDb } from "../backend/test/helpers/d1";
 import { realD1 } from "../backend/test/helpers/d1";
-import { sendsTo, withFakeResend } from "../backend/test/helpers/resend";
 import { DEFAULT_COMPUTE_POLICY } from "../shared/contract/compute";
 import { COMPUTE_TERMS_VERSION } from "../shared/contract/compute-terms";
 
@@ -82,7 +82,7 @@ beforeEach(async () => {
     ENVIRONMENT: "test",
     DEV_ADMIN_NOTIFICATIONS: "1",
     DEV_EMAIL_ALLOWLIST: "@nemar.test,cmp-admin@example.org",
-    RESEND_API_KEY: "fake-resend-key",
+    EMAIL: CAPTURE_EMAIL,
     FROM_EMAIL: "NEMAR <noreply@nemar.org>",
     APP_BASE_URL: "https://app.example.test",
   };
@@ -205,7 +205,7 @@ const GOOD = ["--purpose", PURPOSE, "--accept-terms"];
 
 describe("nemar compute request-access", () => {
   test("records the request, mails the admins, and says what happens next", async () => {
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const r = await request("person", GOOD);
       expect(r.exitCode).toBe(0);
       expect(r.stdout).toContain("Your compute request is with an admin");
@@ -214,23 +214,23 @@ describe("nemar compute request-access", () => {
     });
     expect(row().compute_access).toBe("requested");
     expect(row().compute_terms_version).toBe(COMPUTE_TERMS_VERSION);
-    expect(calls.filter((c) => c.path === "/emails").length).toBeGreaterThanOrEqual(1);
+    expect(calls.length).toBeGreaterThanOrEqual(1);
     expect(sendsTo(calls, "cmp-admin@example.org").length).toBe(1);
   });
 
   test("asking twice exits 0, says it is already open and mails nobody again", async () => {
-    await withFakeResend(() => request("person", GOOD));
-    const calls = await withFakeResend(async (captured) => {
+    await withMailCapture(() => request("person", GOOD));
+    const calls = await withMailCapture(async (captured) => {
       const r = await request("person", GOOD);
       expect(r.exitCode).toBe(0);
       expect(r.stdout).toContain("An admin is reviewing your request.");
       return captured;
     });
-    expect(calls.filter((c) => c.path === "/emails")).toHaveLength(0);
+    expect(calls).toHaveLength(0);
   });
 
   test("--json prints one JSON document on standard output and nothing on standard error", async () => {
-    const r = await withFakeResend(() => request("person", [...GOOD, "--json"]));
+    const r = await withMailCapture(() => request("person", [...GOOD, "--json"]));
     expect(r.exitCode).toBe(0);
     expect(r.stderr.trim()).toBe("");
     expect(jsonOf(r)).toMatchObject({ ok: true, already_requested: false, email_sent: true });
@@ -375,7 +375,7 @@ describe("nemar admin compute access", () => {
     );
     const asked = await seedPerson({ compute_access: "requested" });
     const username = row(asked).username as string;
-    const r = await withFakeResend(() =>
+    const r = await withMailCapture(() =>
       admin("admin", ["grant", username, "--reason", "reviewed"]),
     );
     expect(r.exitCode).toBe(0);
@@ -387,7 +387,7 @@ describe("nemar admin compute access", () => {
 
   test("a grant under a zero default says nothing was opened and how to give SU", async () => {
     const asked = await seedPerson({ compute_access: "requested" });
-    const r = await withFakeResend(() => admin("admin", ["grant", "--id", String(asked)]));
+    const r = await withMailCapture(() => admin("admin", ["grant", "--id", String(asked)]));
     expect(r.exitCode).toBe(0);
     expect(r.stdout).toContain("No allocation opened: the owner policy's default is zero");
   });
@@ -400,7 +400,7 @@ describe("nemar admin compute access", () => {
       "test",
     );
     const asked = await seedPerson({ compute_access: "requested" });
-    await withFakeResend(async () => {
+    await withMailCapture(async () => {
       await admin("admin", ["grant", "--id", String(asked)]);
       await admin("admin", ["suspend", "--id", String(asked), ...noticeFor("suspend")]);
       const again = await admin("admin", ["grant", "--id", String(asked)]);
@@ -417,7 +417,7 @@ describe("nemar admin compute access", () => {
   ] as const) {
     test(`${decision} works by --id for an account with no username and by username, with --json pure`, async () => {
       const webOnly = await seedPerson({ compute_access: from, username: null });
-      const byId = await withFakeResend(() =>
+      const byId = await withMailCapture(() =>
         admin("admin", [decision, "--id", String(webOnly), ...noticeFor(decision)]),
       );
       expect(byId.exitCode).toBe(0);
@@ -427,7 +427,7 @@ describe("nemar admin compute access", () => {
 
       const named = await seedPerson({ compute_access: from });
       const username = row(named).username as string;
-      const asJson = await withFakeResend(() =>
+      const asJson = await withMailCapture(() =>
         admin("admin", [decision, username, "--json", ...noticeFor(decision)]),
       );
       expect(asJson.exitCode).toBe(0);
@@ -486,7 +486,7 @@ describe("the notice to the person", () => {
     for (const decision of ["suspend", "revoke"]) {
       for (const extra of [[], ["--notice", "   "], ["--notice", "n".repeat(1001)]]) {
         const id = await seedPerson({ compute_access: "active" });
-        const calls = await withFakeResend(async (captured) => {
+        const calls = await withMailCapture(async (captured) => {
           const r = await admin("admin", [decision, "--id", String(id), ...extra]);
           expect([decision, extra.length, r.exitCode]).toEqual([decision, extra.length, 1]);
           expect(r.stdout + r.stderr).toContain("--notice");
@@ -519,7 +519,7 @@ describe("the notice to the person", () => {
     ] as const) {
       const id = await seedPerson({ compute_access: from });
       const email = row(id).email as string;
-      const calls = await withFakeResend(async (captured) => {
+      const calls = await withMailCapture(async (captured) => {
         const r = await admin("admin", [
           decision,
           "--id",
@@ -538,7 +538,7 @@ describe("the notice to the person", () => {
       expect(html).not.toContain("REASON-CLI-8812");
     }
     const bare = await seedPerson({ compute_access: "requested" });
-    const r = await withFakeResend(() => admin("admin", ["deny", "--id", String(bare)]));
+    const r = await withMailCapture(() => admin("admin", ["deny", "--id", String(bare)]));
     expect(r.exitCode).toBe(0);
   });
 
@@ -547,7 +547,7 @@ describe("the notice to the person", () => {
     const text = `${"p".repeat(999)}Z`;
     const id = await seedPerson({ compute_access: "active" });
     const email = row(id).email as string;
-    const calls = await withFakeResend(async (captured) => {
+    const calls = await withMailCapture(async (captured) => {
       const r = await admin("admin", [
         "suspend",
         "--id",

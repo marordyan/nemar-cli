@@ -21,6 +21,7 @@ import { type McpToolName, SEARCH_DATASETS_MAX_FILTERS } from "../../../shared/c
 import { FACETS } from "../../../shared/facets.js";
 import type { RecordingToolDeps, ToolOutcome } from "../../../shared/mcp/deps.js";
 import { indexReadLimitNote } from "../../../shared/mcp/index-reader.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { registerRecordingTools } from "../../../shared/mcp/register.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../shared/modality-filter.js";
 import type { CacheLike } from "../routes/zarr-data.js";
@@ -64,6 +65,10 @@ export interface BuildMcpServerDeps {
   zarrRoutes: ZarrRoutesLike;
   rawGithubBase: string;
 }
+
+// The limit is shared with the CLI's local server (shared/mcp/limits.ts); the Worker's tests
+// import it from here.
+export { MCP_MAX_TOOL_INPUT_ELEMENTS };
 
 const INSTRUCTIONS = [
   "NEMAR (Neuroelectromagnetic Data Archive and Tools Resource) archives, describes, and serves",
@@ -145,6 +150,7 @@ export function buildMcpServer(deps: BuildMcpServerDeps): McpServer {
     {
       capabilities: { tools: {} },
       instructions: INSTRUCTIONS,
+      maxToolInputElements: MCP_MAX_TOOL_INPUT_ELEMENTS,
       // 24h: the tool registry is fixed at deploy time (design doc section
       // 2.2), so there is no reason for a client to re-fetch tools/list or
       // re-probe server/discover inside a day.

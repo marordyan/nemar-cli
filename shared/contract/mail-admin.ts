@@ -235,9 +235,8 @@ export interface ReplyResponse {
   message_id: number;
   /**
    * The Message-ID the mail provider reported for the sent reply, or null. It is set only when the
-   * provider returned a valid RFC 5322 msg-id (the Cloudflare binding does; Resend's opaque id is
-   * not one). The Worker no longer chooses the Message-ID: the provider controls it. Threading of
-   * the requester's answer never depends on this value.
+   * provider returned a valid RFC 5322 msg-id, which the Cloudflare binding does.
+   * The provider controls the Message-ID. Threading of the requester's answer never depends on it.
    */
   header_message_id: string | null;
   status: TicketStatus;

@@ -23,6 +23,7 @@ import { getS3Config } from "../routes/admin/shared.js";
 import type { Bindings } from "../types/bindings.js";
 import { isNonProductionEnv } from "./environment.js";
 import { type RecordingStats, getZarrIndex } from "./s3.js";
+import { type StorageLocationRow, storageRootOf } from "./storage-root.js";
 
 /**
  * Candidates: active datasets whose zarr conversion is known-ready but whose
@@ -38,7 +39,7 @@ import { type RecordingStats, getZarrIndex } from "./s3.js";
  * exemplar-fleet copies are legitimate catalog entries that should carry
  * duration too.
  */
-export const RECORDING_STATS_SWEEP_CANDIDATE_SQL = `SELECT dataset_id FROM datasets
+export const RECORDING_STATS_SWEEP_CANDIDATE_SQL = `SELECT dataset_id, storage_location FROM datasets
    WHERE status = 'active'
      AND zarr_status = 'ready'
      AND json_extract(sweep_stamps, '$.recording_stats_at') IS NULL
@@ -207,7 +208,7 @@ export async function runRecordingStatsSweep(
 
   const rows = await env.DB.prepare(RECORDING_STATS_SWEEP_CANDIDATE_SQL)
     .bind(limit)
-    .all<{ dataset_id: string }>();
+    .all<StorageLocationRow>();
   const candidates = rows.results ?? [];
 
   const s3 = getS3Config(env);
@@ -215,13 +216,14 @@ export async function runRecordingStatsSweep(
   let unmeasured = 0;
   const errors: { dataset_id: string; error: string }[] = [];
 
-  for (const { dataset_id } of candidates) {
+  for (const candidate of candidates) {
+    const { dataset_id } = candidate;
     // ONE signed GET of <id>/zarr/index.json. A throw keeps the row a
     // candidate for the next run (no write at all) -- see the module/
     // function doc comments for why this must not fall through to a write.
     let index: Awaited<ReturnType<typeof getZarrIndex>>;
     try {
-      index = await fetchIndex(s3, dataset_id);
+      index = await fetchIndex(s3, storageRootOf(candidate));
     } catch (err) {
       errors.push({
         dataset_id,

@@ -2,4 +2,4 @@
 # bunfig.toml, so the loopback default for Bun.serve() and the temporary NEMAR_CONFIG_DIR are
 # named here too. The root file says why.
 [test]
-preload = ["../test/helpers/loopback-serve-preload.ts", "../test/helpers/config-dir-preload.ts"]
+preload = ["../test/helpers/loopback-serve-preload.ts", "../test/helpers/config-dir-preload.ts", "../test/helpers/network-guard-preload.ts"]

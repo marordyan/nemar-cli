@@ -119,6 +119,8 @@ jobs:
             cli:
               - 'src/**'
               - 'package.json'
+              # A root lockfile-only change otherwise matched no filter (#3179).
+              - 'bun.lock'
               - 'tsconfig.json'
               # The root test type-check ratchet (#1444), read by `lint` and by
               # test/test-typecheck-ratchet.unit.test.ts; without this entry a change to the
@@ -138,6 +140,9 @@ jobs:
               # so unit-pure -- the job that actually runs
               # test/probe-github-token.test.ts -- silently skipped it.
               - 'scripts/ci/**'
+              # The scanner bootstrap and import-graph tests cover these entry points and helpers.
+              - 'scripts/identifier-screen-ci*.ts'
+              - 'scripts/identifier-fleet-*.ts'
               # The migration prefix check, read by test/migration-prefixes.unit.test.ts
               # (unit-pure); without this entry a change to it alone matched no filter.
               - 'scripts/migration-prefixes.ts'
@@ -146,6 +151,8 @@ jobs:
               # with the root tsconfig; a change to them alone must run lint and unit-pure.
               - 'scripts/neurobagel/**'
             backend:
+              # Keep the backend lockfile explicit alongside the backend tree (#3179).
+              - 'backend/bun.lock'
               - 'backend/**'
             tests:
               - 'test/**'
@@ -320,6 +327,13 @@ jobs:
       # docstring records, and py312 is the version its shebang pins.
       - name: Lint the MCP operational scripts
         run: uvx ruff check --target-version py312 --line-length 100 --extend-select E501,I,UP,B scripts/mcp/
+
+      # scripts/zarr/ruff.toml pins the version (required-version), so a run with another ruff fails
+      # loudly instead of reformatting differently (#2980).
+      - name: Lint and format check the zarr scripts
+        run: |
+          uvx ruff@0.17.7 check scripts/zarr
+          uvx ruff@0.17.7 format --check scripts/zarr
 
       # jsonschema + pyarrow ONLY -- deliberately not the whole requirements.txt.
       # This job is the fast, pure-Python tier: it has no biosigIO/MNE/zarr and
@@ -995,6 +1009,14 @@ jobs:
           locale -a | grep -ix 'de_DE.utf8'
 
 
+      # Each shard has its own checkout and the timing-based test routing can put
+      # account-copy parity on any shard. The offline test needs the integration tip.
+      - name: Fetch dev for account-copy parity
+        run: |
+          if ! git rev-parse --verify --quiet refs/remotes/origin/dev >/dev/null; then
+            git fetch --no-tags --depth=1 origin refs/heads/dev:refs/remotes/origin/dev
+          fi
+
       # The website's transcriptions of shared/contract/account-copy.ts and
       # shared/contract/publication-review-copy.ts, so test/account-copy-parity.test.ts
       # and test/publication-review-copy-parity.test.ts can actually compare them here
@@ -1041,30 +1063,12 @@ jobs:
           sparse-checkout-cone-mode: false
           ref: staging
 
-      # nemar-process's copy of the observation schema and the two documents its observer wrote (and of the
-      # Tapis execution-system template, for the queue-memory drift test, and of the two recipes' steps.py,
-      # uv.lock, for the recipe registry's tuple drift test), so
-      # test/compute-observation-contract.unit.test.ts can compare them with ours byte for byte (epic
-      # #2005 phase A7, ADR 0118 amendment of 2026-11-06). Without it that comparison found no checkout
-      # and skipped: the drift claim was enforced on developer machines and nowhere else.
-      #
-      # nemarOrg/nemar-process is PUBLIC, so no token is needed. Sparse, non-cone: one schema file, one
-      # fixture directory and the execution-system template (a few kilobytes), the two recipes'
-      # recipes/nemar_process/{nemar_floor,nemar_ica}/steps.py, the floor's width rule
-      # (nemar_floor/parallel.py, common/width.py), the Zarr input's constants (common/zarr_input.py)
-      # and docs/recipes.md, which states eegprep-lean's bytes per channel-sample, all of which the
-      # floor's memory grant copies (ADR 0163), a few hundred KB together, and uv.lock (about
-      # 600 KB, the one large file: the eegprep version and resolved commit the image installs come from
-      # it, not from pyproject.toml, whose pin text can be commented out). It lands in process-copy/
-      # at the repo root, which the unit-pure file glob does not reach.
-      #
-      # `dev`, not `main`: nemar-process releases by merging `dev` into `main` (docs/release.md there),
-      # so `main` lags every merged pull request, and a schema change made in both repositories would
-      # fail here until nemar-process released. If a path below is missing there, the drift tests FAIL
-      # (NEMAR_REQUIRE_PROCESS_OBSERVATION_DRIFT, NEMAR_REQUIRE_PROCESS_QUEUES and
-      # NEMAR_REQUIRE_PROCESS_RECIPES below), which is
-      # deliberate: a broken checkout must not quietly disable the comparison.
-      - name: Check out nemar-process's observation schema and fixtures
+      # The pin fixes the inputs for the contract and recipe drift checks.
+      - name: Read the nemar-process pin
+        id: nemar-process-pin
+        run: jq -r '"ref=\(.ref)"' test/fixtures/nemar-process-pin.json >> "$GITHUB_OUTPUT"
+
+      - name: Check out pinned nemar-process contracts and recipe sources
         uses: actions/checkout@v4
         with:
           repository: nemarOrg/nemar-process
@@ -1072,17 +1076,16 @@ jobs:
           sparse-checkout: |
             observer/schema/observation-v1.schema.json
             tests/observer/fixtures/
+            tests/fixtures/ica-views/
             deploy/tapis/systems/exec.json.tmpl
-            recipes/nemar_process/nemar_floor/steps.py
-            recipes/nemar_process/nemar_ica/steps.py
             recipes/nemar_process/nemar_floor/parallel.py
+            recipes/nemar_process/nemar_ica/parallel.py
             recipes/nemar_process/common/width.py
             recipes/nemar_process/common/zarr_input.py
             docs/recipes.md
-            recipes/nemar_process/cli.py
-            uv.lock
           sparse-checkout-cone-mode: false
-          ref: dev
+          ref: ${{ steps.nemar-process-pin.outputs.ref }}
+          fetch-depth: 0
 
       # The deployed copies of onboard-openneuro.yml, run-pr-review.yml,
       # run-publication-review.yml and run-upstream-repull.yml, for the same reason
@@ -1101,11 +1104,11 @@ jobs:
       # scripts/fixtures/annex_key_vectors.json, the central manifest generator's copy of the
       # annex key vectors, which test/dataset-workflow-parity.test.ts compares byte for byte with
       # backend/test/fixtures/annex-key-vectors.json (#2125, NEMAR_ANNEX_KEY_VECTORS_LIVE below).
-      # A workflow added to this list needs its own NEMAR_*_LIVE variable in the test step below, except
+      # An authored workflow added here needs its own NEMAR_*_LIVE variable
+      # in the test step below. The exception is
       # approve-publication.yml: it is not authored here, and
       # test/approve-publication-path.unit.test.ts reads it from the directory of
-      # NEMAR_DATASET_WORKFLOW_LIVE (#2348), so it skips exactly when the onboarding
-      # parity test does.
+      # NEMAR_DATASET_WORKFLOW_LIVE (#2348), so it shares onboarding's checkout discovery.
       - name: Check out the deployed dataset workflows
         uses: actions/checkout@v4
         with:
@@ -1120,6 +1123,27 @@ jobs:
             scripts/fixtures/annex_key_vectors.json
           sparse-checkout-cone-mode: false
           ref: main
+
+      # Like the ADR "Cross-repo parity compares pre-release branches, never `main`",
+      # cross-repo drift unrelated to a pull request should not block it. This counterpart
+      # has no pre-release branch. On PRs (#3154), skip parity only for authoring files
+      # unchanged from the base to the tested merge commit. Pushes always compare with
+      # live. A failed base fetch or diff fails the job. The live checkout is still required.
+      - name: Identify dataset workflow parity changes
+        if: github.event_name == 'pull_request'
+        id: dataset-workflow-parity
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          fi
+          changed_paths=$(git diff --name-only --no-renames "$BASE_SHA" HEAD |
+            jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "Paths changed since $BASE_SHA: $changed_paths"
+          echo "changed-paths=$changed_paths" >> "$GITHUB_OUTPUT"
 
       # The docs content tree, so test/docs-links.unit.test.ts can check that
       # every docs.nemar.org pointer in AGENTS.md and .rules/ resolves to a page
@@ -1196,24 +1220,19 @@ jobs:
           # Same checkout, same rule, for the page-owned words of the publication
           # review (ADR 0102, #1780): a path that is not there FAILS.
           NEMAR_WEBSITE_REVIEW_COPY: website-copy/src/lib/publication-review-copy.ts
-          # The nemar-process checkout above, for the observation schema and fixtures. A path that is
-          # not there FAILS, as above.
-          NEMAR_PROCESS_OBSERVATION_DIR: process-copy
-          NEMAR_REQUIRE_PROCESS_OBSERVATION_DRIFT: "1"
-          # The same checkout, for backend/test/compute-queues.test.ts: the queues' maxMemoryMB in the
-          # execution-system template (deploy/tapis/systems/exec.json.tmpl, added to the sparse list
-          # above) are compared with QUEUE_MAX_MEMORY_MB. Without these two the comparison SKIPPED
-          # in CI, so the drift check ran on developer machines only. A missing template FAILS.
+          # Require the checkout at the pin and the historical quality fixture blobs.
           NEMAR_PROCESS_DIR: process-copy
-          NEMAR_REQUIRE_PROCESS_QUEUES: "1"
-          # The same checkout, for test/compute-recipes-process-drift.unit.test.ts: each registry entry's
-          # version and engine are compared with RECIPE_VERSION and the eegprep block of uv.lock (the three
-          # files added to the sparse list above). A missing checkout or file FAILS.
+          NEMAR_REQUIRE_PROCESS_PIN: "1"
+          # Require the nemar-process source checks for the floor's memory sizing and the Zarr input's delta paths.
+          # A missing checkout or required source file fails the recipe drift test.
           NEMAR_REQUIRE_PROCESS_RECIPES: "1"
           NEMAR_DATASET_WORKFLOW_LIVE: dataset-workflows-live/.github/workflows/onboard-openneuro.yml
           NEMAR_PR_REVIEW_WORKFLOW_LIVE: dataset-workflows-live/.github/workflows/run-pr-review.yml
           NEMAR_PUBLICATION_REVIEW_WORKFLOW_LIVE: dataset-workflows-live/.github/workflows/run-publication-review.yml
           NEMAR_REPULL_WORKFLOW_LIVE: dataset-workflows-live/.github/workflows/run-upstream-repull.yml
+          # PRs get the changed authoring paths as JSON, even when the list is empty.
+          # Pushes get an empty string, so all comparisons are strict.
+          NEMAR_DATASET_WORKFLOW_PARITY_CHANGES: ${{ steps.dataset-workflow-parity.outputs.changed-paths }}
           # The central generator's annex key vectors, from the same checkout (#2125). Set, a missing
           # file FAILS: a broken checkout step must not quietly disable the comparison.
           NEMAR_ANNEX_KEY_VECTORS_LIVE: dataset-workflows-live/scripts/fixtures/annex_key_vectors.json
@@ -1533,13 +1552,13 @@ jobs:
           ' "${reports[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The process tier: test files whose header says `CI TIER: process`. They spawn child processes,
-  # serve the real Worker on a loopback port or need a host tool (`openssl`), so they run here, in
+  # serve the real Worker on a loopback port or need a host tool (`openssl`, and the distribution
+  # git-annex for a spawned `dataset` command), so they run here, in
   # one job of their own, and never inside a `unit-pure` shard: that tier is split across shards
   # and holds only tests that run inside the test process. The list comes from
   # scripts/ci/process-files.sh and `unit-pure-files.sh` skips exactly those files, so each file
   # runs in one tier. Same trigger as the shards (`unit_pure_due`). No secrets and no live
-  # backend; a file that needs either belongs in the integration tier. Not a required check yet:
-  # a name is added to branch protection by the owner.
+  # backend; a file that needs either belongs in the integration tier. Required on dev.
   process-tier:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1559,6 +1578,11 @@ jobs:
 
       - name: Install backend dependencies
         run: cd backend && bun install
+
+      # A spawned `dataset` command needs the distribution git-annex, as the other legs install it
+      # (not the gated build the annex-gate leg uses). See .github/actions/install-git-annex.
+      - name: Install git-annex
+        uses: ./.github/actions/install-git-annex
 
       - name: Tool versions
         run: openssl version
@@ -1635,6 +1659,7 @@ jobs:
             test/git-annex-unverified-remote.test.ts
             test/download-unverified-remote.test.ts
             test/push-upload-unverified-remote.test.ts
+            test/upload-resume-adopt-uuid.test.ts
             test/dataset-update-copy-cli.test.ts
             test/upload-size-check.test.ts
             test/upload-size-check-stamp.unit.test.ts
@@ -1648,6 +1673,9 @@ jobs:
             test/upload-data-steps.unit.test.ts
             test/push-copy-renewal.test.ts
             test/dataset-push-cli.test.ts
+            test/prepublish-deposit-cli.test.ts
+            test/promotion-cli.test.ts
+            test/promotion-canary.test.ts
             test/sts-policy-canary.test.ts
             test/import-prepare-pin.test.ts
             test/exemplar-clone.test.ts

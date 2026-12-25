@@ -10,6 +10,7 @@
  * the post-sync code reads the same files and every field must be equal, extra fields included
  * (the schemas pass unknown fields through).
  *
+ * The lock's `host`, `machine_id` and `boot_id` in the fixtures are placeholders, overwritten here.
  * The lock: the fixture's owner was a process of another machine and of the capture's time, so
  * the fields that name the machine and the process are replaced by this process's own (alive) or
  * a dead child's, and nothing else is touched. The pre-sync lock then behaves as it did: a second

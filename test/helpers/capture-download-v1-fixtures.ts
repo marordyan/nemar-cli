@@ -8,7 +8,8 @@
  * Writes `test/fixtures/zarr-download-v1/`: the `.nemar/` documents (manifest, store records)
  * of three data roots, a lock `owner.json` written by `acquireDownloadLock`, and
  * `expected.json`, what `parseDownloadManifest`, `parseStoreRecords` and `inspectLock` read from
- * each of them. Needs `uv`. Not part of the test suite; do not re-run it after the sync, the
+ * each of them. The lock owner's `host`, `machine_id` and `boot_id` are written as placeholders
+ * in both `owner.json` and `expected.json`, so no machine's identity is committed. Needs `uv`. Not part of the test suite; do not re-run it after the sync, the
  * point of the fixtures is that the old code wrote them.
  */
 
@@ -41,6 +42,12 @@ const V1 = "2026-12-10T11:00:00Z";
 const V2 = "2026-12-11T11:00:00Z";
 const at1 = Date.parse("2026-12-10T12:00:00Z");
 const at2 = Date.parse("2026-12-11T12:00:00Z");
+/** Written instead of the capturing machine's own host name, machine id and boot id. */
+const LOCK_PLACEHOLDERS = {
+  host: "fixture-host",
+  machine_id: "0".repeat(32),
+  boot_id: "00000000-0000-0000-0000-000000000000",
+};
 
 const src = mkdtempSync(join(tmpdir(), "v1fx-src-"));
 const alt = mkdtempSync(join(tmpdir(), "v1fx-alt-"));
@@ -164,13 +171,9 @@ keep("superseded", rootB);
 
 // 3. a lock taken by the real `acquireDownloadLock` in another process.
 const rootC = newRoot();
-const child = spawn(
-  "bun",
-  [join(import.meta.dir, "zarr-lock-runner.ts"), "hold", rootC, ID],
-  {
-    stdio: ["pipe", "pipe", "inherit"],
-  },
-);
+const child = spawn("bun", [join(import.meta.dir, "zarr-lock-runner.ts"), "hold", rootC, ID], {
+  stdio: ["pipe", "pipe", "inherit"],
+});
 await new Promise<void>((resolve, reject) => {
   child.stdout.once("data", (b) =>
     JSON.parse(String(b)).ok ? resolve() : reject(new Error(String(b))),
@@ -178,8 +181,16 @@ await new Promise<void>((resolve, reject) => {
 });
 const lockDir = join(OUT, "lock", ID, ".nemar", "download.lock");
 mkdirSync(lockDir, { recursive: true });
-cpSync(join(rootC, ID, ".nemar", "download.lock", "owner.json"), join(lockDir, "owner.json"));
-const lockRead = inspectLock(rootC, ID);
+const taken = JSON.parse(
+  readFileSync(join(rootC, ID, ".nemar", "download.lock", "owner.json"), "utf8"),
+);
+writeFileSync(
+  join(lockDir, "owner.json"),
+  `${JSON.stringify({ ...taken, ...LOCK_PLACEHOLDERS })}\n`,
+);
+const seen = inspectLock(rootC, ID);
+if (!seen.exists || seen.owner === null) throw new Error("the lock was not readable");
+const lockRead = { ...seen, owner: { ...seen.owner, ...LOCK_PLACEHOLDERS } };
 child.stdin.write("\n");
 await new Promise((r) => child.once("exit", r));
 

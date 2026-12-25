@@ -10,7 +10,8 @@
  * the post-sync code reads the same files and every field must be equal, extra fields included
  * (the schemas pass unknown fields through).
  *
- * The lock's `host`, `machine_id` and `boot_id` in the fixtures are placeholders, overwritten here.
+ * The lock's `host`, `machine_id` and `boot_id` in the fixtures are placeholders. One test reads
+ * the committed `owner.json` unchanged; the tests of taking the lock overwrite them.
  * The lock: the fixture's owner was a process of another machine and of the capture's time, so
  * the fields that name the machine and the process are replaced by this process's own (alive) or
  * a dead child's, and nothing else is touched. The pre-sync lock then behaves as it did: a second
@@ -145,6 +146,15 @@ describe("a lock written by the pre-sync CLI", () => {
     );
     return root;
   }
+
+  test("is read, as committed, exactly as before", () => {
+    const root = mkdtempSync(join(tmpdir(), "zarr-v1-lock-"));
+    roots.push(root);
+    cpSync(join(FIXTURES, "lock", ID, ".nemar", LOCK_DIR_NAME), lockPathFor(root, ID), {
+      recursive: true,
+    });
+    expect(inspectLock(root, ID)).toStrictEqual(expected[LOCK_KEY] as never);
+  });
 
   test("is read field by field as before", () => {
     const root = rootWithLock(process.pid, processStartTime(process.pid));

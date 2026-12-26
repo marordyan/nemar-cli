@@ -33,6 +33,7 @@ import {
   resetDebugStateForTesting,
   shouldEnableDebug,
 } from "../src/lib/debug-log";
+import { API_URL_SETTING } from "../src/lib/public-url";
 
 describe("redactHeaders", () => {
   test("redacts Authorization, Cookie, X-Api-Key regardless of case", () => {
@@ -400,7 +401,7 @@ describe("a transport's message about a custom API base", () => {
         error,
       });
       const [entry] = getRecordedHttpEntries();
-      expect(entry?.error).toContain("TEST_API_URL / the saved API URL");
+      expect(entry?.error).toContain(API_URL_SETTING);
       expect(JSON.stringify(entry).toLowerCase()).not.toContain("secrethost");
     } finally {
       resetDebugStateForTesting();

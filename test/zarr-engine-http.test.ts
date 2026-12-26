@@ -167,6 +167,8 @@ describe("host policy", () => {
     if (check.ok) throw new Error("not refused");
     expect(check.reason).not.toContain("secret");
     expect(check.reason).not.toContain("user");
+    // A URL with no origin has nothing to name: not the string "null".
+    expect(check.reason).not.toContain("null");
     // The fetcher's own message embeds the reason and must add nothing from the URL.
     const err = await createPublicFetcher()(value, {}).then(
       () => null,

@@ -47,10 +47,11 @@ Processing must later be able to start before a download finishes, so nothing de
    With a copy of another version only, the answer is remote and names both versions and the choice (`nemar zarr download <id> --update`, or the remote recipe); with a partly downloaded one it says what is not downloaded yet.
    Offline, a recording that the copy's index lists but the version does not hold is an error naming the recording and the version.
    No window is written to a file by default.
-4. **`nemar zarr download <id>`, and `--zarr` on the existing download, write into one explicitly configured data root.**
-   `nemar dataset download <id> --zarr` and `nemar download <id> --zarr` (the same `createDownloadCommand()`) run the same backend as `nemar zarr download`, and options shared with the BIDS download keep their meaning: the recording filters, `-j/--jobs`, `--no-data` (metadata only: `index.json`, the `zarr.json` objects, `events.parquet`), `--resume`, `--update`, `--prune`, `--require-complete` and `--no-verify`.
-   With `--zarr`, `--include`, `--exclude`, `--stimuli`, `--http`, `--skip-port-check` and OpenNeuro `ds` identifiers are refused: the Zarr copy covers raw recordings of NEMAR datasets only (ADR 0027) and is always fetched over HTTPS.
-   `-o` with `--zarr` is allowed but warned about: `read_window` and `nemar mcp serve` only use copies inside the data root, so the user confirms the folder or switches to the data root; with no terminal, `--yes` is the confirmation and without it the command refuses. An `-o` folder is laid out as a dataset folder in the data root (`zarr/<version>/`, `nemar-derivatives/`), so pointing the data root at its parent later makes it usable.
+4. **`nemar zarr download <id>` writes into one explicitly configured data root.**
+   Revised 2026-12-26: `nemar zarr download` is the only entry point. The `--zarr` flag this decision first put on `nemar dataset download` and `nemar download` is removed (see "Relation to ADR 0128, ADR 0176 and #2216" below).
+   Options it shares with the BIDS download keep their meaning: the recording filters, `-j/--jobs`, `--no-data` (metadata only: `index.json`, the `zarr.json` objects, `events.parquet`), `--resume`, `--update`, `--prune`, `--require-complete` and `--no-verify`.
+   It takes no `--include`, `--exclude`, `--stimuli`, `--http` or `--skip-port-check`, and refuses OpenNeuro `ds` identifiers: the Zarr copy covers raw recordings of NEMAR datasets only (ADR 0027) and is always fetched over HTTPS.
+   `-o` is allowed but warned about: `read_window` and `nemar mcp serve` only use copies inside the data root, so the user confirms the folder or switches to the data root; with no terminal, `--yes` is the confirmation and without it the command refuses. An `-o` folder is laid out as a dataset folder in the data root (`zarr/<version>/`, `nemar-derivatives/`), so pointing the data root at its parent later makes it usable.
    Before fetching, the command sums the bytes this run will fetch, after the filters and minus what is already on disk, and asks for confirmation above 50 GB (with no terminal, `--yes` is the confirmation and without it the command refuses). The free-space check is separate and `--yes` does not override it.
    The root is taken, for every command that reads or writes it, from `--data-root`, then `NEMAR_ZARR_DATA_ROOT`, then a top-level `zarrDataRoot` in `~/.config/nemar/config.json`; with none set the command refuses.
    `zarrDataRoot` sits beside `activeAccount`, not inside an account, because it describes the machine's disk: switching accounts never changes which copies `nemar mcp serve` sees.
@@ -64,7 +65,6 @@ Processing must later be able to start before a download finishes, so nothing de
    There is no channel filter: a level-0 shard and a view chunk each hold every channel of their group (keys `<group>/0/c/0/<j>` and `<group>/view/<L>/c/0/0/<j>`, chunked over time only), so fewer channels cannot mean fewer objects, and a store re-encoded with fewer channels would no longer be a verifiable copy of the served one.
    Channels are chosen when reading, as `nemar zarr read --channels` and `read_window` already do.
    The data root mirrors the bucket's prefixes: the serving copy lands in `<root>/<id>/zarr/<version>/`, beside a reserved `<root>/<id>/nemar-derivatives/` (decision 9), where the version is the index's `updated_utc` without colons plus the first 12 characters of `source_commit`; inside it, the S3 layout under `data_base`, `index.json`, `events.parquet` and `.nemar/manifest.json`.
-   With `--zarr`, `--derivatives` keeps its BIDS meaning, "also fetch derivatives, skipped by default", and means NEMAR's stored derivatives of decision 9; until that is built it is refused with a message saying so.
    `source_commit` alone is not a version: the same commit is re-converted (ADR 0120 already keys the cache on `updated_utc` as well), and it moves for NEMAR-only metadata commits (ADR 0144).
    The selection a dataset folder keeps only grows: a plain re-run or an `--update` adds what it names (an `--update` with filters processes only those recordings in that run, and the version stays `in_progress` until the rest is brought over), a level only widens, and a recorded part that matches nothing is kept and reported, not dropped.
 5. **A file at its final path is available; the manifest records what was asked and why it is trusted.**
@@ -109,9 +109,29 @@ Processing must later be able to start before a download finishes, so nothing de
    Pipeline products are stored in immutable folders at `{id}/nemar-derivatives/{folder}/` (ADR 0175), listed with their files' sizes and SHA-256 digests by `derivatives.nemar.org` (ADR 0178); the first signal will be nemar-floor's cleaned EEG as one `.bzx` per recording (ADR 0176).
    A download of them goes into `<root>/<id>/nemar-derivatives/{folder}/` under the same rules as decision 5, verified by `sha256` against the folder's `derivative.json`, and takes only what the host lists, never a file that is readable by address but not stored.
    `derivatives.nemar.org` and `s3://nemar/{id}/nemar-derivatives/` links join the link allowlist of decision 4, and `selection` gains a derivatives part.
-   The download itself already exists upstream as `nemar derivatives get` (temporary file, size and SHA-256 checked against the listing, then rename); `--zarr --derivatives` reuses it with `<root>/<id>/nemar-derivatives/` as its destination rather than writing a second downloader.
-   It is not built: `derivatives.nemar.org` listed nothing while the rest of this decision was built, so the download is left to a follow-up issue. The flag is refused until then.
-   Building it waits only for a listed derivative to test against; the layout, the manifest fields and the flag are fixed now so that it needs no change to them. Reading a `.bzx` through `read_window` or `nemar mcp serve` is not part of this decision.
+   The download itself already exists upstream as `nemar derivatives get` (temporary file, size and SHA-256 checked against the listing, then rename); the data root's download reuses it with `<root>/<id>/nemar-derivatives/` as its destination rather than writing a second downloader.
+   It is not built: `derivatives.nemar.org` listed nothing while the rest of this decision was built, so the download is left to a follow-up issue (revised 2026-12-26: no flag is named for it here, since the one first named went with decision 4's).
+   Building it waits only for a listed derivative to test against; the layout and the manifest fields are fixed now so that it needs no change to them. Reading a `.bzx` through `read_window` or `nemar mcp serve` is not part of this decision.
+
+### Relation to ADR 0128, ADR 0176 and #2216
+
+Added 2026-12-26.
+
+**Reservation.** `nemar dataset download --zarr` is reserved for the usage accepted upstream.
+ADR 0128 gives it to nemarOrg/nemar-cli#2216: it "writes a file snapshot of the BIDS tree with each data file swapped for a single-file `.bzx` package (OME-Zarr RFC-9 packing rules) and the rate-dependent sidecar fields rewritten mechanically".
+ADR 0176 holds it to the same `.bzx` packing rule as nemar-process's writer: "nemar-process's writer and `nemar dataset download --zarr` (#2216) both use the rule".
+This ADR does not use the flag.
+
+**What exists here that #2216 may reuse:**
+
+- the per-store download of a dataset's serving copy: ordered, resumable, and verified per object (producer MD5, ETag or size), with per-object records;
+- the per-dataset download lock;
+- the size bound and estimate before a run;
+- the version folder keyed by `updated_utc` and `source_commit`;
+- the selection by BIDS path and recording filters;
+- the link parser and its host allowlist.
+
+**What this ADR does not decide:** whether or how #2216 builds on any of this, and anything about `.bzx` packing, reading or the sidecar rewrite. Those belong to ADRs 0128, 0131 and 0176 and to nemarOrg/nemar-cli#2216.
 
 ## Consequences
 
@@ -123,7 +143,7 @@ Processing must later be able to start before a download finishes, so nothing de
 - The three thresholds (confirmation above 50 GB, three objects sampled per store without digests, three retries for a 403) are code constants, not options; only `--yes` is exposed.
 - Key derivation duplicates the converter's layout rules until every array carries its chunk digests (#3020), so a layout change in the converter must update `shared/contract` in the same change.
 - Reading while a download is still running, and serving one request from both sources, need only a policy change over decision 7, not a new layout.
-- Derivative download needs no change to the layout, the manifest or the flags when it is built, and reuses `nemar derivatives get`; it waits on NEMAR listing a derivative, not on this decision.
+- Derivative download needs no change to the layout or the manifest when it is built, and reuses `nemar derivatives get`; it waits on NEMAR listing a derivative, not on this decision.
 
 ## Alternatives considered
 

@@ -112,19 +112,22 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   // failure that came after the host had answered.
   const publicFetcher = (onUnreachable: () => void) => {
     let answered = false;
-    return createPublicFetcher(async (url, init) => {
-      try {
-        const response = await (options.fetch ?? fetch)(url, {
-          ...init,
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        answered = true;
-        return response;
-      } catch (err) {
-        if (!answered) onUnreachable();
-        throw err;
-      }
-    }, [{ base, label: "the NEMAR_ZARR_BASE address" }]);
+    return createPublicFetcher(
+      async (url, init) => {
+        try {
+          const response = await (options.fetch ?? fetch)(url, {
+            ...init,
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+          answered = true;
+          return response;
+        } catch (err) {
+          if (!answered) onUnreachable();
+          throw err;
+        }
+      },
+      [{ base, label: "the NEMAR_ZARR_BASE address" }],
+    );
   };
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();

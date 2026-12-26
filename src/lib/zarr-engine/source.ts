@@ -42,6 +42,7 @@ import {
 import { loadLevel0ArrayMetadata } from "../../../shared/zarr/array-metadata.js";
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { nInnerForShard } from "../../../shared/zarr/sharding.js";
+import { publicUrlOr } from "../public-url.js";
 import {
   type DiskCache,
   TieredJsonCache,
@@ -51,23 +52,22 @@ import {
 } from "./disk-cache.js";
 import {
   type BaseFetch,
+  DATA_PLANE_SETTING,
   DEFAULT_RANGE_CACHE_BYTES,
   type EngineBases,
   MemoryJsonCache,
   RangeCache,
   type SourceKind,
+  ZARR_BASE_ENV,
   checkHost,
   createPublicFetcher,
   fetchJsonDocument,
   isPlainHttpBase,
-  DATA_PLANE_SETTING,
-  ZARR_BASE_ENV,
   resolveBases,
   storeIdentity,
   withBodyCaps,
   withRangeCache,
 } from "./http.js";
-import { publicUrlOr } from "../public-url.js";
 
 /** The most `index.json` the engine parses: the MCP's bound (`MAX_INDEX_BYTES`). The recorded
  *  index sizes it is judged against are `INDEX_SIZE_SURVEY` in `backend/src/mcp/index-reader.ts`. */

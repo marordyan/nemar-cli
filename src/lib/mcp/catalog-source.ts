@@ -61,19 +61,22 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
       let response: Response;
       let answered = false;
       let unreachable = false;
-      const publicFetch = createPublicFetcher(async (url, init) => {
-        try {
-          const hop = await doFetch(url, {
-            ...init,
-            signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
-          });
-          answered = true;
-          return hop;
-        } catch (err) {
-          if (!answered) unreachable = true;
-          throw err;
-        }
-      }, [{ base, label: API_URL_SETTING }]);
+      const publicFetch = createPublicFetcher(
+        async (url, init) => {
+          try {
+            const hop = await doFetch(url, {
+              ...init,
+              signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+            });
+            answered = true;
+            return hop;
+          } catch (err) {
+            if (!answered) unreachable = true;
+            throw err;
+          }
+        },
+        [{ base, label: API_URL_SETTING }],
+      );
       try {
         response = await publicFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
           headers: { Accept: "application/json" },

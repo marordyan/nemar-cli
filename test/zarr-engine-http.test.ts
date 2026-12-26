@@ -224,8 +224,7 @@ describe("what a message may show of a URL", () => {
     );
   });
 
-  const looping = async () =>
-    new Response(null, { status: 302, headers: { location: "/again" } });
+  const looping = async () => new Response(null, { status: 302, headers: { location: "/again" } });
 
   test("a redirect loop names the setting it was read under, or keeps a built-in address", async () => {
     const custom = "https://zarr.nemar.org/SECRET-PATH";

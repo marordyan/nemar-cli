@@ -31,9 +31,9 @@ import ora, { type Ora } from "ora";
 import { errorDetail } from "./api/errors.js";
 import { getConfig, getConfigDir } from "./config.js";
 import { checkAllTools } from "./prerequisites.js";
+import { isBuiltInBase, isUnder, isUnderBuiltInBase, publicUrlOr } from "./public-url.js";
 import { mayPrintPrivateDiagnostics } from "./verbose.js";
 import { version } from "./version.js";
-import { isBuiltInBase, isUnder, isUnderBuiltInBase, publicUrlOr } from "./public-url.js";
 
 /** Keep only the N most recent debug logs (issue #1256). */
 export const MAX_DEBUG_LOGS = 10;

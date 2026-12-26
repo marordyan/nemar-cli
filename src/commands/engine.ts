@@ -13,6 +13,7 @@ import chalk from "chalk";
 import { Command } from "commander";
 import { failMessage } from "../lib/admin-command.js";
 import { writeJson } from "../lib/json-output.js";
+import { publicUrlOr } from "../lib/public-url.js";
 import { plain } from "../lib/terminal-text.js";
 import { EngineClient, EngineClientError } from "../lib/zarr-engine/client.js";
 import { DiskCacheRefusal, resolveDiskCache } from "../lib/zarr-engine/disk-cache.js";
@@ -25,7 +26,6 @@ import {
   type resolveBases,
   zarrBaseSource,
 } from "../lib/zarr-engine/http.js";
-import { publicUrlOr } from "../lib/public-url.js";
 import { failUnexpected } from "./zarr.js";
 
 /** `1.5 GiB`, `12.3 MiB`, `512 B`. */

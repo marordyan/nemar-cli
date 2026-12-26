@@ -159,7 +159,11 @@ describe("record details from a custom data plane", () => {
   test.each([
     ["no listing", listing, null],
     ["a listing of another shape", listing, "{}"],
-    ["a listing with no version", listing, JSON.stringify({ ...version, latest: "", versions: [] })],
+    [
+      "a listing with no version",
+      listing,
+      JSON.stringify({ ...version, latest: "", versions: [] }),
+    ],
     ["no records file", records, null],
     ["records that are not an array", records, "{}"],
   ])("%s: the address is not named", async (_name, path, body) => {

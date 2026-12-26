@@ -223,7 +223,8 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
       });
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
-        if (hop >= MAX_REDIRECTS) throw new Error(`too many redirects fetching ${publicUrlOr(url)}`);
+        if (hop >= MAX_REDIRECTS)
+          throw new Error(`too many redirects fetching ${publicUrlOr(url)}`);
         await response.arrayBuffer().catch(() => undefined);
         const next = new URL(location, target).toString();
         if (isHttpsDowngrade(target, next)) {

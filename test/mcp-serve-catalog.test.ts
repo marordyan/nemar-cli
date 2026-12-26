@@ -100,6 +100,33 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     }
   }, 60_000);
 
+  test.each(["NEMAR_ZARR_BASE", "NEMAR_ZARR_DATA_PLANE"])(
+    "a refused %s stops the server with its message and no hint",
+    async (name) => {
+      const run = await serve({ TEST_API_URL: "http://127.0.0.1:9", [name]: "http://localhost:9" });
+      expect(run.code, run.stderr).toBe(1);
+      expect(run.stderr).toContain(`[nemar mcp] ${name}: http://localhost:9 is not https`);
+      expect(run.stderr).not.toContain("attach the log");
+      expect(run.stdout).toBe("");
+    },
+    60_000,
+  );
+
+  test("a catalog URL that does not parse is never echoed", async () => {
+    const run = await serve({
+      TEST_API_URL: "http://user:secret@[bad",
+      NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
+    });
+    expect(run.code, run.stderr).toBe(1);
+    expect(run.stderr).toBe(
+      "[nemar mcp] Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL\n",
+    );
+    expect(run.stderr).not.toContain("secret");
+    expect(run.stderr).not.toContain("user:");
+    expect(run.stderr).not.toContain("attach the log");
+    expect(run.stdout).toBe("");
+  }, 60_000);
+
   test("loopback http starts the server", async () => {
     const run = await serve({ TEST_API_URL: "http://127.0.0.1:9" });
     expect(run.code, run.stderr).toBe(0);

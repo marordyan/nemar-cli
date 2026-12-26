@@ -24,7 +24,7 @@ import {
   resolveReadableDataRoot,
 } from "../zarr-data-root.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
-import { checkHost } from "../zarr-engine/http.js";
+import { checkHost, EngineConfigError } from "../zarr-engine/http.js";
 import { publicCatalogSource } from "./catalog-source.js";
 import { dataRootCopySource } from "./copy-source.js";
 import { publicIndexSource } from "./index-source.js";
@@ -121,19 +121,20 @@ const flushStdout = (): Promise<void> =>
 
 /**
  * Why the catalog at `apiUrl` can never be read (the public fetcher's host rule), or null when it
- * can. Checked once at startup: left to a call, a refused URL reads as "try again later". The
- * URL is shown without any credentials it carries.
+ * can. Checked once at startup: left to a call, a refused URL reads as "try again later". A URL
+ * that parses is shown as its origin and path only. A value that does not parse gets a fixed
+ * message with nothing from the input, which could carry credentials.
  */
 function catalogUrlProblem(apiUrl: string): string | null {
   const check = checkHost(apiUrl);
   if (check.ok) return null;
-  let shown = apiUrl;
+  let url: URL;
   try {
-    const url = new URL(apiUrl);
-    shown = `${url.origin}${url.pathname}`;
+    url = new URL(apiUrl);
   } catch {
-    // not a URL: shown as it is
+    return "Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL";
   }
+  const shown = `${url.origin}${url.pathname}`;
   return `The NEMAR catalog URL ${shown} cannot be used: ${check.reason}. Correct TEST_API_URL if it is set, or the API URL saved in ${getConfigPath()}.`;
 }
 
@@ -146,7 +147,8 @@ function catalogUrlProblem(apiUrl: string): string | null {
  * once. The SIGINT and SIGTERM handlers stay registered for the life of the process, so a second
  * signal does not kill it outright; exit is still bounded by the {@link FORCE_EXIT_MS} force-exit.
  * Exit codes: 0 after a clean drain, a signal, or no pending request. 1 when startup refuses a
- * configuration (a data root set but wrong, or a catalog URL the host rule refuses), marked as
+ * configuration (a data root set but wrong, a catalog URL the host rule refuses, or an engine
+ * setting such as NEMAR_ZARR_BASE or NEMAR_ZARR_DATA_PLANE that cannot be used), marked as
  * reported so no bug-report hint follows the message; and, keeping that hint, when the drain
  * timed out with a request unanswered, `close()` failed, or `close()` hung past
  * {@link FORCE_EXIT_MS}.
@@ -172,7 +174,15 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
     markReportedExit();
     return 1;
   }
-  const { deps } = buildLocalDeps(process.env, dataRoot);
+  let deps: RecordingToolDeps;
+  try {
+    ({ deps } = buildLocalDeps(process.env, dataRoot));
+  } catch (err) {
+    if (!(err instanceof EngineConfigError)) throw err;
+    console.error(`[nemar mcp] ${err.message}`);
+    markReportedExit();
+    return 1;
+  }
   // SDK 2.3 closes its stdio transport itself when stdin ends, aborting requests in flight.
   // This server drains them first, so the transport reads a stream that never ends; the end of
   // `process.stdin` is handled below.

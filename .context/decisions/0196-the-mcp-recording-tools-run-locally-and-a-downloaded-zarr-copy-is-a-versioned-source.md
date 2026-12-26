@@ -28,7 +28,7 @@ Processing must later be able to start before a download finishes, so nothing de
    `get_events` and `render_overview` read through the same Fetcher and cache, and the NZE0 protocol is unchanged.
    `index.json` stays uncached on disk (ADR 0120 decision 11); a long-running server re-checks it with a conditional GET (`If-None-Match`) when it opens a dataset again.
    With a data root (decision 4), the server also reads downloaded copies. A data root that is set but wrong (not absolute, missing, not a directory, not readable) stops it at startup rather than reading remotely; with none set, or none of a dataset under it, nothing changes.
-   A catalog URL the public fetcher's host rule refuses (anything but `https`, or `http` to exactly `127.0.0.1` or `[::1]`, so `localhost` is refused, and any URL carrying credentials) also stops it at startup, with a message naming the URL.
+   A catalog URL the public fetcher's host rule refuses (anything but `https`, or `http` to exactly `127.0.0.1` or `[::1]`, so `localhost` is refused, and any URL carrying credentials) also stops it at startup, with a message naming the URL without its credentials; a value that does not parse as a URL gets a generic message and is not echoed.
    Offline means a transport failure only, no answer at all, and then the newest usable copy is served and every response says which checks could not be made:
 
    | Case | Public status checked? | Live version checked? |

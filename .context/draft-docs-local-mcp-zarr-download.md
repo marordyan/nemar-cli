@@ -94,7 +94,7 @@ The data root is the folder that holds every downloaded copy. It is taken from, 
 2. the `NEMAR_ZARR_DATA_ROOT` environment variable;
 3. the root saved with `nemar zarr data-root <dir>`.
 
-With none set, a download is refused. The flag and the variable apply to one run and do not change the saved root. The exception is an offer: a download given `--data-root` in a terminal, with no root saved, asks once whether to save it. The saved root belongs to the machine, not to an account.
+With none set, a download is refused. The flag and the variable apply to one run and do not change the saved root. The exception is an offer: a download given `--data-root` in a terminal, without `--yes`, with no root saved, asks once whether to save it. The saved root belongs to the machine, not to an account.
 
 ### `-o`
 

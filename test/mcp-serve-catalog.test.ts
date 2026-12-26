@@ -231,7 +231,9 @@ describe("the catalog source: redirects", () => {
       apiUrl: "http://catalog.nemar.test",
       fetch: transport,
     });
-    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(/or http to 127\.0\.0\.1 or \[::1\], is allowed/);
+    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(
+      /or http to 127\.0\.0\.1 or \[::1\], is allowed/,
+    );
     expect(sent).toEqual([]);
   });
 });

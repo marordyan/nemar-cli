@@ -1578,7 +1578,10 @@ export function createDownloadCommand(): Command {
     .description("Download a dataset from NEMAR or OpenNeuro")
     .argument("<dataset-id>", "Dataset ID (e.g., nm000104 or OpenNeuro ds000248)")
     .argument("[paths...]", "With --zarr: BIDS paths of the recordings to download")
-    .option("-o, --output <path>", "Output directory (default: ./<dataset-id>; --zarr: <data root>/<dataset-id>, and -o is that folder)")
+    .option(
+      "-o, --output <path>",
+      "Output directory (default: ./<dataset-id>; --zarr: <data root>/<dataset-id>, and -o is that folder)",
+    )
     .option("-j, --jobs <number>", "Parallel download streams (default: 4)", "4")
     .option("--no-data", "Download metadata only (skip large data files)")
     .option("--resume", "Resume a partial download into an existing clone")

@@ -34,6 +34,8 @@ import {
   normalizeDataRoot,
   resolveDataRoot,
 } from "../zarr-data-root.js";
+import { CONFIG_HINT } from "../zarr-engine/engine-config.js";
+import { EngineConfigError } from "../zarr-engine/http.js";
 import type { DownloadFetcher } from "./fetch-object.js";
 import { ZarrLockError, breakLock, inspectLock } from "./lock.js";
 import { ZarrSelectionError } from "./plan.js";
@@ -714,7 +716,8 @@ function failure(
     err instanceof ZarrDownloadError ||
     err instanceof ZarrSelectionError ||
     err instanceof ZarrLockError ||
-    err instanceof ZarrManifestVersionError;
+    err instanceof ZarrManifestVersionError ||
+    err instanceof EngineConfigError;
   if (!answered) {
     out.error(
       `Unexpected error: ${plain(err instanceof Error ? err.message : String(err))}\nRun again with --debug and attach the log to an issue.`,
@@ -724,6 +727,7 @@ function failure(
   const message = plain((err as Error).message);
   out.error(`Error: ${message}`);
   if (err instanceof Refusal && err.hint) out.error(err.hint);
+  if (err instanceof EngineConfigError) out.error(CONFIG_HINT);
   return { code: 1, answered: true };
 }
 

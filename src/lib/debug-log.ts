@@ -31,7 +31,13 @@ import ora, { type Ora } from "ora";
 import { errorDetail } from "./api/errors.js";
 import { getConfig, getConfigDir } from "./config.js";
 import { checkAllTools } from "./prerequisites.js";
-import { isBuiltInBase, isUnder, isUnderBuiltInBase, publicUrlOr } from "./public-url.js";
+import {
+  API_URL_SETTING,
+  isBuiltInBase,
+  isUnder,
+  isUnderBuiltInBase,
+  publicUrlOr,
+} from "./public-url.js";
 import { mayPrintPrivateDiagnostics } from "./verbose.js";
 import { version } from "./version.js";
 
@@ -409,12 +415,22 @@ export type HttpLogEntry = Omit<HttpLogEntryInput, "apiBase">;
  */
 function loggedUrl(url: string, apiBase: string | undefined): string {
   if (apiBase !== undefined && !isBuiltInBase(apiBase) && isUnder(url, apiBase)) {
-    return `${CUSTOM_API_LABEL}${url.slice(apiBase.replace(/\/+$/, "").length)}`;
+    return `${API_URL_SETTING}${url.slice(apiBase.replace(/\/+$/, "").length)}`;
   }
   return isUnderBuiltInBase(url) ? url : "a custom address";
 }
 
-const CUSTOM_API_LABEL = "TEST_API_URL / the saved API URL";
+/** `text`, a transport's message, without a custom API base or its host name, in any case. */
+function withoutCustomApi(text: string, apiBase: string): string {
+  const host = URL.canParse(apiBase) ? new URL(apiBase).hostname : "";
+  return [apiBase.replace(/\/+$/, ""), host]
+    .filter((part) => part !== "")
+    .reduce(
+      (out, part) =>
+        out.replace(new RegExp(part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), API_URL_SETTING),
+      text,
+    );
+}
 
 /**
  * Record one HTTP exchange made through `lib/api/client.ts`'s `request()`.
@@ -434,8 +450,8 @@ export function recordHttpExchange(entry: HttpLogEntryInput): void {
   const url = redactUrl(loggedUrl(exchange.url, apiBase));
   // A transport's own message may quote the address.
   const error =
-    apiBase !== undefined && !isBuiltInBase(apiBase)
-      ? exchange.error?.replaceAll(apiBase, CUSTOM_API_LABEL)
+    exchange.error !== undefined && apiBase !== undefined && !isBuiltInBase(apiBase)
+      ? withoutCustomApi(exchange.error, apiBase)
       : exchange.error;
   try {
     const redacted: HttpLogEntry = {

@@ -34,6 +34,7 @@ import {
 import { getConfig } from "../config.js";
 import { isDebugEnabled, recordHttpExchange } from "../debug-log.js";
 import { printMaintenanceBanner } from "../maintenance-banner.js";
+import { API_URL_SETTING, publicUrlOr } from "../public-url.js";
 import { version } from "../version.js";
 import { ApiError, MaintenanceError, NotAuthenticatedError } from "./errors.js";
 
@@ -298,7 +299,7 @@ export async function request<T>(
           attempt,
         });
       }
-      throw new ApiError(0, `Network error: Could not connect to ${getApiUrl()}`, {
+      throw new ApiError(0, `Network error: Could not connect to ${publicUrlOr(apiBase, apiBase, API_URL_SETTING)}`, {
         originalError: fetchError instanceof Error ? fetchError.message : String(fetchError),
       });
     }

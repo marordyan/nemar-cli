@@ -204,7 +204,7 @@ describe("copyAnnexedToRemote: renewing through the real API client", () => {
       expect(outcome.status).toBe("copy_failed");
       if (outcome.status !== "copy_failed") throw new Error("unreachable");
       expect(outcome.error).toBe(
-        `Could not renew upload credentials (close to expiry) after ${RENEW_ATTEMPTS} tries: Network error: Could not connect to ${goneUrl}`,
+        `Could not renew upload credentials (close to expiry) after ${RENEW_ATTEMPTS} tries: Network error: Could not connect to TEST_API_URL / the saved API URL`,
       );
       expect(await listAnnexedPaths(dir, REMOTE)).toEqual(new Set());
     } finally {

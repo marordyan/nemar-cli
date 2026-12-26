@@ -18,6 +18,9 @@
  * the Open Science Assistant; no test and no non-production key belongs there.
  */
 
+/** The production Worker's own name. */
+export const PRODUCTION_WORKER_HOST = "nemar-api.sccn-org.workers.dev";
+
 export const PRODUCTION_HOSTS = [
   "api.nemar.org",
   "data.nemar.org",
@@ -25,7 +28,7 @@ export const PRODUCTION_HOSTS = [
   "mcp.nemar.org",
   "derivatives.nemar.org",
   "private.nemar.org",
-  "nemar-api.sccn-org.workers.dev",
+  PRODUCTION_WORKER_HOST,
   "api.osc.earth",
 ] as const;
 

@@ -71,7 +71,7 @@ function normalizeApiUrl(raw: string): string {
     parsed.host = parsed.host.toLowerCase();
     return parsed.toString().replace(/\/+$/, "");
   } catch {
-    console.error(`[nemar] could not parse stored apiUrl ${JSON.stringify(raw)}; leaving as-is`);
+    console.error("[nemar] the saved API URL could not be parsed; leaving as-is");
     return trimmed;
   }
 }

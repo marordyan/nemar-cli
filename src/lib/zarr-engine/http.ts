@@ -30,7 +30,14 @@
 
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { getApiUrl } from "../api/client.js";
-import { DEFAULT_ZARR_BASE, ZARR_BASE_BY_API_HOST, isUnder, publicUrlOr } from "../public-url.js";
+import {
+  API_URL_SETTING,
+  DEFAULT_ZARR_BASE,
+  ZARR_BASE_BY_API_HOST,
+  isBuiltInBase,
+  isUnder,
+  publicUrlOr,
+} from "../public-url.js";
 
 /** Which kind of source an entry or fetcher belongs to. Phase 4 has only `public`. */
 export type SourceKind = "public";
@@ -52,8 +59,7 @@ const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "[::1]"]);
 
 export type HostCheck = { ok: true; url: URL } | { ok: false; reason: string };
 
-/** How a message names the API URL, which the override or the saved account sets. */
-export const API_URL_SETTING = "TEST_API_URL / the saved API URL";
+export { API_URL_SETTING };
 /** How a message names the data plane, which follows the API URL unless it is set. */
 export const DATA_PLANE_SETTING = "the data plane (NEMAR_ZARR_DATA_PLANE or the API URL)";
 
@@ -192,6 +198,11 @@ export function createPublicFetcher(
     // A caller that bounds a transfer (the downloader's stall timeout) passes an abort signal.
     const signal = (init as { signal?: AbortSignal } | undefined)?.signal;
     let target = url;
+    // The setting this request was built from: the longest base that holds the URL, since one
+    // setting may lie under another.
+    const from = settings
+      .filter((s) => isUnder(url, s.base))
+      .sort((a, b) => b.base.length - a.base.length)[0];
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
       if (!check.ok) throw new Error(`refused: ${check.reason}`);
@@ -207,17 +218,22 @@ export function createPublicFetcher(
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
         if (hop >= MAX_REDIRECTS) {
-          // The longest base that holds the URL: one setting may lie under another.
-          const from = settings
-            .filter((s) => isUnder(url, s.base))
-            .sort((a, b) => b.base.length - a.base.length)[0];
           const shown = publicUrlOr(url, from?.base, from?.label);
           throw new Error(`too many redirects fetching ${shown}`);
         }
         await response.arrayBuffer().catch(() => undefined);
         const next = new URL(location, target).toString();
         if (isHttpsDowngrade(target, next)) {
-          throw new Error(`refused redirect from ${target} to ${next}: https to http`);
+          const shown = publicUrlOr(target, from?.base, from?.label);
+          // The server named the target. One that repeats a custom base, over http here, would
+          // repeat its secret.
+          const repeats =
+            from !== undefined &&
+            !isBuiltInBase(from.base) &&
+            isUnder(next.replace(/^http:/, "https:"), new URL(from.base).href);
+          throw new Error(
+            `refused redirect from ${shown} to ${repeats ? from.label : next}: https to http`,
+          );
         }
         target = next;
         continue;

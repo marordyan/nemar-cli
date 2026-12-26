@@ -1,7 +1,13 @@
 /**
  * The built-in NEMAR addresses, and what a message or a log may show of a URL setting.
- * No imports: the debug log uses this, and the API client uses the debug log.
+ * Imports only the list of host names, which imports nothing: the debug log and the API client
+ * both use this, and the API client uses the debug log.
  */
+
+import { PRODUCTION_WORKER_HOST } from "./production-hosts.js";
+
+/** How a message names the API URL, which the override or the saved account sets. */
+export const API_URL_SETTING = "TEST_API_URL / the saved API URL";
 
 export const DEFAULT_ZARR_BASE = "https://zarr.nemar.org";
 
@@ -17,7 +23,9 @@ export const ZARR_BASE_BY_API_HOST: Readonly<Record<string, string>> = {
 
 /** Every base setting this code derives: the Zarr hosts, the API hosts, and each API's data
  *  plane (`<api>/data`, as `resolveBases` builds it). */
-const API_BASES = Object.keys(ZARR_BASE_BY_API_HOST).map((host) => `https://${host}`);
+const API_BASES = [...Object.keys(ZARR_BASE_BY_API_HOST), PRODUCTION_WORKER_HOST].map(
+  (host) => `https://${host}`,
+);
 const BUILT_IN_BASES: readonly string[] = [
   DEFAULT_ZARR_BASE,
   ...Object.values(ZARR_BASE_BY_API_HOST),

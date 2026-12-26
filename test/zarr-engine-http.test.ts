@@ -143,6 +143,8 @@ describe("what a message may show of a URL", () => {
     "https://api.nemar.org",
     "https://api-test.nemar.org",
     "https://nemar-api-dev.sccn-org.workers.dev",
+    "https://nemar-api.sccn-org.workers.dev",
+    "https://nemar-api.sccn-org.workers.dev/data",
     "https://api.nemar.org/data",
     "https://api-test.nemar.org/data",
     "https://nemar-api-dev.sccn-org.workers.dev/data",
@@ -156,6 +158,7 @@ describe("what a message may show of a URL", () => {
   test.each([
     "https://zarr.nemar.org/SECRET-PATH",
     "https://api.nemar.org/data/SECRET-PATH",
+    "https://nemar-api.sccn-org.workers.dev/SECRET-PATH",
     "https://api.nemar.org/DATA",
     "https://api.nemar.org//data",
     "https://api.nemar.org/data/..",
@@ -238,6 +241,52 @@ describe("what a message may show of a URL", () => {
     );
     await expect(fetcher("https://zarr.nemar.org/x", {})).rejects.toThrow(
       /^too many redirects fetching https:\/\/zarr\.nemar\.org\/x$/,
+    );
+  });
+
+  const downgradeTo = (location: string) => async () =>
+    new Response(null, { status: 302, headers: { location } });
+
+  test.each([
+    [
+      "the same custom base over http",
+      "https://127.0.0.1:1/SECRETPATH",
+      "http://127.0.0.1:1/SECRETPATH/x",
+      "NEMAR_ZARR_BASE",
+    ],
+    [
+      "a custom base written another way",
+      "https://MIRROR.invalid:443/SECRETPATH",
+      "http://mirror.invalid/SECRETPATH/x",
+      "NEMAR_ZARR_BASE",
+    ],
+    [
+      "a target outside the base",
+      "https://127.0.0.1:1/SECRETPATH",
+      "http://other.invalid/y",
+      "http://other.invalid/y",
+    ],
+  ])("a refused downgrade does not print the base: %s", async (_name, base, location, shown) => {
+    const fetcher = createPublicFetcher(downgradeTo(location), [
+      { base, label: "NEMAR_ZARR_BASE" },
+    ]);
+    const err = await fetcher(`${base}/nm000104`, {}).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toBe(
+      `refused redirect from NEMAR_ZARR_BASE to ${shown}: https to http`,
+    );
+  });
+
+  test("a refused downgrade under a built-in base prints both addresses", async () => {
+    const from = "https://zarr.nemar.org/nm000104";
+    const to = "http://zarr.nemar.org/nm000104";
+    const fetcher = createPublicFetcher(downgradeTo(to), [
+      { base: "https://zarr.nemar.org", label: "NEMAR_ZARR_BASE" },
+    ]);
+    await expect(fetcher(from, {})).rejects.toThrow(
+      `refused redirect from ${from} to ${to}: https to http`,
     );
   });
 

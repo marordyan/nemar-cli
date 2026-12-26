@@ -14,9 +14,8 @@ import {
   checkHost,
   createPublicFetcher,
   fetchJsonDocument,
-  publicUrlOr,
-  fetchJsonDocument,
   isHttpsDowngrade,
+  publicUrlOr,
   readBodyCapped,
   resolveBases,
   storeIdentity,
@@ -176,8 +175,7 @@ describe("what a message may show of a URL", () => {
     ["a body that is not JSON", async () => new Response("{")],
     [
       "a body that fails part way",
-      async () =>
-        new Response(new ReadableStream({ start: (c) => c.error(new Error("broke")) })),
+      async () => new Response(new ReadableStream({ start: (c) => c.error(new Error("broke")) })),
     ],
   ])("a JSON document's error detail does not name a custom URL: %s", async (_name, answer) => {
     const r = await fetchJsonDocument(answer, CUSTOM, 10);

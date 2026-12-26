@@ -74,7 +74,7 @@ describe("nemar engine status", () => {
     expect(r.stdout).toMatch(/Max payload\s+256 MiB/);
     // A custom URL setting is named, never printed.
     expect(r.stdout).toMatch(/Zarr host\s+NEMAR_ZARR_BASE \(from NEMAR_ZARR_BASE\)/);
-    expect(r.stdout).toMatch(/Data plane\s+TEST_API_URL \/ the saved API URL/);
+    expect(r.stdout).toMatch(/Data plane\s+NEMAR_ZARR_DATA_PLANE/);
     expect(r.stdout).not.toContain(standin.url);
     expect(r.stdout).toContain(cacheDir());
     expect(r.stdout).toContain("0 B of 2.0 GiB, 0 entries");
@@ -87,7 +87,7 @@ describe("nemar engine status", () => {
     expect(doc.engine.max_payload_bytes).toBe(256 * 1024 * 1024);
     expect(doc.zarr_base).toBe("NEMAR_ZARR_BASE");
     expect(doc.zarr_base_source).toBe("env");
-    expect(doc.data_plane).toBe("TEST_API_URL / the saved API URL");
+    expect(doc.data_plane).toBe("NEMAR_ZARR_DATA_PLANE");
     expect(JSON.stringify(doc)).not.toContain(standin.url);
     expect(doc.cache).toEqual({
       dir: cacheDir(),

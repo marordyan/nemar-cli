@@ -15,6 +15,7 @@ import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
 import { getConfigPath, getZarrDataRoot } from "../config.js";
+import { markReportedExit } from "../debug-log.js";
 import { version } from "../version.js";
 import {
   DataRootError,
@@ -144,8 +145,10 @@ function catalogUrlProblem(apiUrl: string): string | null {
  * transport closes. A SIGINT or SIGTERM, before or during the drain, cuts it short and exits at
  * once. The SIGINT and SIGTERM handlers stay registered for the life of the process, so a second
  * signal does not kill it outright; exit is still bounded by the {@link FORCE_EXIT_MS} force-exit.
- * Exit codes: 0 after a clean drain, a signal, or no pending request; 1 only when the
- * drain timed out with a request unanswered, `close()` failed, or `close()` hung past
+ * Exit codes: 0 after a clean drain, a signal, or no pending request. 1 when startup refuses a
+ * configuration (a data root set but wrong, or a catalog URL the host rule refuses), marked as
+ * reported so no bug-report hint follows the message; and, keeping that hint, when the drain
+ * timed out with a request unanswered, `close()` failed, or `close()` hung past
  * {@link FORCE_EXIT_MS}.
  */
 export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promise<number> {
@@ -160,11 +163,13 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
   } catch (err) {
     if (!(err instanceof DataRootError)) throw err;
     console.error(`[nemar mcp] ${err.message}`);
+    markReportedExit();
     return 1;
   }
   const badCatalog = catalogUrlProblem(getApiUrl());
   if (badCatalog !== null) {
     console.error(`[nemar mcp] ${badCatalog}`);
+    markReportedExit();
     return 1;
   }
   const { deps } = buildLocalDeps(process.env, dataRoot);

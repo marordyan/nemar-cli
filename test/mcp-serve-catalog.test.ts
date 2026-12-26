@@ -27,8 +27,8 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
   });
 
   /** Run the real command with stdin closed: a server that starts anyway exits 0. */
-  async function serve(env: Record<string, string>) {
-    const child = Bun.spawn([process.execPath, ENTRY, "mcp", "serve"], {
+  async function serve(env: Record<string, string>, args: string[] = []) {
+    const child = Bun.spawn([process.execPath, ENTRY, "mcp", "serve", ...args], {
       env: {
         PATH: process.env.PATH ?? "",
         HOME: home,
@@ -77,6 +77,27 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     expect(run.stderr).toContain("carries credentials");
     expect(run.stderr).not.toContain("hunter2");
     expect(run.stderr).not.toContain("someone");
+  }, 60_000);
+
+  test("a startup refusal is its own answer: no hint to attach the log", async () => {
+    const refusals = [
+      {
+        run: await serve({ TEST_API_URL: "http://localhost:9/api" }),
+        message: "[nemar mcp] The NEMAR catalog URL http://localhost:9/api cannot be used",
+      },
+      {
+        run: await serve({ TEST_API_URL: "http://127.0.0.1:9" }, [
+          "--data-root",
+          join(home, "no-such-root"),
+        ]),
+        message: "no-such-root",
+      },
+    ];
+    for (const { run, message } of refusals) {
+      expect(run.code, run.stderr).toBe(1);
+      expect(run.stderr).toContain(message);
+      expect(run.stderr).not.toContain("attach the log");
+    }
   }, 60_000);
 
   test("loopback http starts the server", async () => {

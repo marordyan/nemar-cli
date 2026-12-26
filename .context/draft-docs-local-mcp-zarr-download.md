@@ -115,7 +115,7 @@ A download is of one version of the dataset. The dataset can be converted again 
 
 ### What a run keeps
 
-A download never narrows the kept selection. A new selection is added to the recorded one, and a level only widens: a full download beats `--level0-only`, which beats `--no-data`. With no filters, `--update` repeats the recorded selection. An `--update` with filters processes only the recordings it names in that run, so the new version stays `in_progress` until a later `--update` without filters brings over the rest. `--resume` continues the recorded selection only.
+A download never narrows the kept selection. A new selection is added to the recorded one, and a level only widens: a full download beats `--level0-only`, which beats `--no-data`. With no filters, `--update` repeats the recorded selection. An `--update` with filters processes only the recordings it names in that run, so the new version stays `in_progress` until a later run without filters brings over the rest: `--update` or `--resume` repeats the recorded selection, while a plain re-run with no filters asks for the whole dataset. `--resume` continues the recorded selection only.
 
 ### Verification
 
@@ -326,7 +326,7 @@ A client that takes JSON configuration:
 
 ### `--data-root`
 
-The server reads downloaded copies under the data root: `--data-root`, then `NEMAR_ZARR_DATA_ROOT`, then the saved root. With none set, or no copy of a dataset under it, everything is read remotely. A data root that is set but wrong (not absolute, missing, not a folder, not readable) stops the server at startup. So does a catalog URL it may not use (anything but `https`, or `http` to a loopback address).
+The server reads downloaded copies under the data root: `--data-root`, then `NEMAR_ZARR_DATA_ROOT`, then the saved root. With none set, or no copy of a dataset under it, everything is read remotely. A data root that is set but wrong (not absolute, missing, not a folder, not readable) stops the server at startup. So does a catalog URL it may not use: only `https`, or `http` to exactly `127.0.0.1` or `[::1]`, is accepted, so `localhost` is refused, and so is a URL carrying a user name or password.
 
 ### Local recipes and the copy line
 

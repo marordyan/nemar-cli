@@ -166,3 +166,30 @@ describe("publicIndexSource keeps one request per dataset in flight", () => {
     expect(told.get(ID)).toBe("A2");
   });
 });
+
+describe("the too-large hint", () => {
+  const huge = () =>
+    new Response("{}", { headers: { "content-length": String(64 * 1024 * 1024) } });
+
+  async function detailFrom(zarrBase: string): Promise<string> {
+    // The size is read from the header, so a transport that answers is all this needs: a
+    // server on this machine cannot stand at a built-in https address.
+    const transport = Object.assign(async () => huge(), { preconnect: fetch.preconnect });
+    const read = await publicIndexSource({ zarrBase, fetch: transport as typeof fetch }).read(ID);
+    if (read.status !== "too_large") throw new Error(read.status);
+    return read.detail;
+  }
+
+  test("keeps the public link on the default base", async () => {
+    expect(await detailFrom("https://zarr.nemar.org")).toContain(
+      `It is public at https://zarr.nemar.org/${ID}/zarr/index.json -- read it directly.`,
+    );
+  });
+
+  test("names the setting instead of a custom base", async () => {
+    const detail = await detailFrom("https://mirror.example/secret");
+    expect(detail).toContain("It is public at the NEMAR_ZARR_BASE address");
+    expect(detail).not.toContain("mirror.example");
+    expect(detail).not.toContain("secret");
+  });
+});

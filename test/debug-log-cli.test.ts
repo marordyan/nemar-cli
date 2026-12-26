@@ -412,6 +412,27 @@ describe("nemar doctor --report", () => {
     expect(result.stdout).not.toContain(fakeApiKey);
   });
 
+  test("a custom API URL is named, not written, in the report and the debug log", async () => {
+    const configDir = makeConfigDir();
+    writeConfig(configDir, {
+      apiKey: "fake-key",
+      apiUrl: "https://127.0.0.1:1/45@host/api",
+      username: "alice",
+    });
+    const report = await runCli(["doctor", "--report"], configDir, undefined);
+    await runCli(["--debug", "doctor"], configDir, undefined);
+    const logsDir = join(configDir, "logs");
+    const logs = readdirSync(logsDir).map((f) => readFileSync(join(logsDir, f), "utf8"));
+    rmSync(configDir, { recursive: true, force: true });
+
+    expect(logs.length).toBeGreaterThan(0);
+    for (const text of [report.stdout, ...logs]) {
+      expect(text).toContain("API URL: TEST_API_URL / the saved API URL");
+      expect(text).not.toContain("API URL: https://127.0.0.1:1/45@host");
+    }
+    expect(report.stdout).not.toContain("45@host");
+  });
+
   // Item 22: a config predating the `role` field (this phase's own addition)
   // must still load without crashing, and simply omit the Role line.
   test("a pre-existing config without `role` loads fine and omits the Role line", async () => {

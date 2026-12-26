@@ -18,7 +18,7 @@ import {
 } from "../../../shared/contract/zarr-index.js";
 import type { IndexSource } from "../../../shared/mcp/deps.js";
 import { type IndexReadResult, MAX_INDEX_BYTES } from "../../../shared/mcp/index-reader.js";
-import { createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
+import { createPublicFetcher, publicUrlOr, readBodyCapped } from "../zarr-engine/http.js";
 
 type OkIndex = Extract<IndexReadResult, { status: "ok" }>;
 
@@ -37,6 +37,8 @@ export interface PublicIndexOptions {
   onIndex?: (datasetId: string, version: IndexVersion) => void;
   /** Give up on an index request after this long (default 30 s). */
   timeoutMs?: number;
+  /** The transport, for a test that stands a server in for a built-in host. */
+  fetch?: typeof fetch;
 }
 
 /** Datasets whose parsed index is kept in memory at once; the least recently used goes first. */
@@ -111,7 +113,10 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
     let answered = false;
     return createPublicFetcher(async (url, init) => {
       try {
-        const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+        const response = await (options.fetch ?? fetch)(url, {
+          ...init,
+          signal: AbortSignal.timeout(timeoutMs),
+        });
         answered = true;
         return response;
       } catch (err) {
@@ -180,7 +185,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
     }
     const tooLarge = (size: number): IndexReadResult => ({
       status: "too_large",
-      detail: `dataset "${datasetId}"'s index.json is ${size} bytes, over this server's ${MAX_INDEX_BYTES}-byte inline-parse limit. It is public at ${url} -- read it directly.`,
+      detail: `dataset "${datasetId}"'s index.json is ${size} bytes, over this server's ${MAX_INDEX_BYTES}-byte inline-parse limit. It is public at ${publicUrlOr(url, "the NEMAR_ZARR_BASE address")} -- read it directly.`,
     });
     const declared = Number(response.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > MAX_INDEX_BYTES) {

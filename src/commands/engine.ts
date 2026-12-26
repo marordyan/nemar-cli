@@ -17,7 +17,15 @@ import { plain } from "../lib/terminal-text.js";
 import { EngineClient, EngineClientError } from "../lib/zarr-engine/client.js";
 import { DiskCacheRefusal, resolveDiskCache } from "../lib/zarr-engine/disk-cache.js";
 import { CONFIG_HINT, resolveEngineConfig } from "../lib/zarr-engine/engine-config.js";
-import { EngineConfigError, type resolveBases, zarrBaseSource } from "../lib/zarr-engine/http.js";
+import {
+  API_URL_SETTING,
+  EngineConfigError,
+  ZARR_BASE_ENV,
+  ZARR_DATA_PLANE_ENV,
+  publicUrlOr,
+  type resolveBases,
+  zarrBaseSource,
+} from "../lib/zarr-engine/http.js";
 import { failUnexpected } from "./zarr.js";
 
 /** `1.5 GiB`, `12.3 MiB`, `512 B`. */
@@ -66,6 +74,12 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
   try {
     const hello = await client.hello();
     const stats = cache.stats();
+    // A custom URL setting is named, never printed (`publicUrlOr`).
+    const zarrHost = publicUrlOr(bases.zarrBase, ZARR_BASE_ENV);
+    const dataPlane = publicUrlOr(
+      bases.dataPlaneBase,
+      process.env[ZARR_DATA_PLANE_ENV]?.trim() ? ZARR_DATA_PLANE_ENV : API_URL_SETTING,
+    );
     if (json) {
       await writeJson(
         {
@@ -74,9 +88,9 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
             protocol: hello.protocol,
             max_payload_bytes: hello.max_payload_bytes,
           },
-          zarr_base: bases.zarrBase,
+          zarr_base: zarrHost,
           zarr_base_source: baseSource,
-          data_plane: bases.dataPlaneBase,
+          data_plane: dataPlane,
           cache: {
             dir: stats.dir,
             enabled: stats.enabled,
@@ -95,8 +109,8 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
     console.log(chalk.bold("\nZarr engine\n"));
     line("Engine", `${plain(hello.engine)} (protocol ${hello.protocol})`);
     line("Max payload", formatBytes(hello.max_payload_bytes));
-    line("Zarr host", `${bases.zarrBase} (${BASE_SOURCE_TEXT[baseSource]})`);
-    line("Data plane", bases.dataPlaneBase);
+    line("Zarr host", `${zarrHost} (${BASE_SOURCE_TEXT[baseSource]})`);
+    line("Data plane", dataPlane);
     line(
       "Cache",
       stats.enabled && stats.refused !== null

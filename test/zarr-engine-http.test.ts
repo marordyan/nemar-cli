@@ -14,6 +14,8 @@ import {
   checkHost,
   createPublicFetcher,
   fetchJsonDocument,
+  publicUrlOr,
+  fetchJsonDocument,
   isHttpsDowngrade,
   readBodyCapped,
   resolveBases,
@@ -133,6 +135,66 @@ beforeEach(() => {
 });
 
 const rangeInit = (range: string) => ({ headers: { Range: range } });
+
+describe("what a message may show of a URL", () => {
+  test.each([
+    "https://zarr.nemar.org",
+    "https://zarr.nemar.org/nm000104/zarr/index.json",
+    "https://zarr-test.nemar.org",
+    "https://api.nemar.org",
+    "https://api.nemar.org/data",
+    "https://api-test.nemar.org/data",
+    "https://nemar-api-dev.sccn-org.workers.dev",
+  ])("a built-in NEMAR address is kept as written: %s", (value) => {
+    expect(publicUrlOr(value, "SETTING")).toBe(value);
+  });
+
+  test.each([
+    "https://mirror.example/secret",
+    "https://127.0.0.1:1/45@host",
+    "https://name:123/45@host/api",
+    "http://127.0.0.1:9/data",
+    "http://zarr.nemar.org",
+    "https://zarr.nemar.org.evil.test/x",
+    "https://evilzarr.nemar.org",
+    "https://zarr.nemar.org:8443",
+    "https://user:secret@zarr.nemar.org",
+    "https://zarr.nemar.org/?token=secret",
+    "https://zarr.nemar.org/#secret",
+    "user:secret@zarr.nemar.org",
+    "not a url secret",
+  ])("anything else is the label and nothing from the value: %s", (value) => {
+    expect(publicUrlOr(value, "SETTING")).toBe("SETTING");
+    expect(publicUrlOr(value)).toBe("a custom address");
+  });
+
+  const CUSTOM = "https://mirror.example/secret/index.json";
+  test.each([
+    ["a network error", () => Promise.reject(new Error("boom"))],
+    ["a bad status", async () => new Response("no", { status: 500 })],
+    ["a body over the cap", async () => new Response("x".repeat(100))],
+    ["a body that is not JSON", async () => new Response("{")],
+    [
+      "a body that fails part way",
+      async () =>
+        new Response(new ReadableStream({ start: (c) => c.error(new Error("broke")) })),
+    ],
+  ])("a JSON document's error detail does not name a custom URL: %s", async (_name, answer) => {
+    const r = await fetchJsonDocument(answer, CUSTOM, 10);
+    if (r.status !== "error") throw new Error(r.status);
+    expect(r.detail).toContain("a custom address");
+    expect(r.detail).not.toContain("secret");
+  });
+
+  test("a redirect loop on a custom URL does not name it", async () => {
+    const loop = createPublicFetcher(
+      async () => new Response(null, { status: 302, headers: { location: "/secret" } }),
+    );
+    await expect(loop(CUSTOM, {})).rejects.toThrow(
+      /^too many redirects fetching a custom address$/,
+    );
+  });
+});
 
 describe("host policy", () => {
   test.each([

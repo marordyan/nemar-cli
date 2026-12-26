@@ -484,7 +484,9 @@ async function buildEnvironmentLines(): Promise<string[]> {
     const cfg = getConfig();
     if (cfg.apiKey) {
       if (cfg.username) lines.push(`  Username: ${cfg.username}`);
-      lines.push(`  API URL: ${cfg.apiUrl}`);
+      // Imported here: a static import would be a cycle through the API client.
+      const { API_URL_SETTING, publicUrlOr } = await import("./zarr-engine/http.js");
+      lines.push(`  API URL: ${publicUrlOr(cfg.apiUrl, API_URL_SETTING)}`);
       if (cfg.role) lines.push(`  Role: ${cfg.role}`);
       lines.push(`  Sandbox completed: ${!!cfg.sandboxCompleted}`);
     } else {

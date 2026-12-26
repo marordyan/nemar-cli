@@ -12,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { publicCatalogSource } from "../src/lib/mcp/catalog-source";
 
 const ENTRY = join(import.meta.dir, "..", "src", "index.ts");
@@ -164,6 +166,43 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
   test("loopback http starts the server", async () => {
     const run = await serve({ TEST_API_URL: "http://127.0.0.1:9" });
     expect(run.code, run.stderr).toBe(0);
+  }, 60_000);
+});
+
+describe("nemar mcp serve: a custom catalog URL in a tool's error", () => {
+  test("an unreachable catalog is reported without its URL", async () => {
+    const home = mkdtempSync(join(tmpdir(), "mcp-catalog-"));
+    // Loopback with nothing listening; the path is what a mistyped password leaves there.
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [ENTRY, "mcp", "serve"],
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        NEMAR_CONFIG_DIR: home,
+        NEMAR_ZARR_DISK_CACHE_DIR: join(home, "cache"),
+        NEMAR_ZARR_BASE: "http://127.0.0.1:1",
+        NO_COLOR: "1",
+        TEST_API_URL: "https://127.0.0.1:1/45@host/api",
+      },
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "catalog-test", version: "0" });
+    try {
+      await client.connect(transport);
+      const result = await client.callTool({
+        name: "list_recordings",
+        arguments: { dataset_id: ID },
+      });
+      const text = JSON.stringify(result);
+      expect(result.isError).toBe(true);
+      expect(text).toContain("TEST_API_URL / the saved API URL");
+      expect(text).not.toContain("45@host");
+      expect(text).not.toContain("127.0.0.1:1/45");
+    } finally {
+      await client.close();
+      rmSync(home, { recursive: true, force: true });
+    }
   }, 60_000);
 });
 

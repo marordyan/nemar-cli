@@ -151,6 +151,28 @@ describe("the per-process caches are bounded", () => {
   });
 });
 
+describe("record details from a custom data plane", () => {
+  const listing = `/data/${ID}`;
+  const records = `/data/${ID}/1.0.0/records.json`;
+  const version = { dataset_id: ID, latest: "1.0.0", versions: [{ version: "1.0.0" }] };
+
+  test.each([
+    ["no listing", listing, null],
+    ["a listing of another shape", listing, "{}"],
+    ["a listing with no version", listing, JSON.stringify({ ...version, latest: "", versions: [] })],
+    ["no records file", records, null],
+    ["records that are not an array", records, "{}"],
+  ])("%s: the address is not named", async (_name, path, body) => {
+    if (body === null) files.delete(path);
+    else files.set(path, { body });
+    const r = await source().readRecords(ID);
+    if (r.status !== "unavailable") throw new Error(r.status);
+    expect(r.detail).toContain("a custom address");
+    expect(r.detail).not.toContain(base());
+    expect(r.detail).not.toContain("127.0.0.1");
+  });
+});
+
 describe("index paths and logged strings", () => {
   const withStore = (
     patch: (store: Record<string, unknown>, group: Record<string, unknown>) => void,

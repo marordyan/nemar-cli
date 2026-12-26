@@ -72,8 +72,10 @@ describe("nemar engine status", () => {
     expect(r.stderr).toBe("");
     expect(r.stdout).toMatch(/Engine\s+nemar-zarr-engine\/\S+ \(protocol 0\.1\)/);
     expect(r.stdout).toMatch(/Max payload\s+256 MiB/);
-    expect(r.stdout).toMatch(new RegExp(`Zarr host\\s+${standin.url} \\(from NEMAR_ZARR_BASE\\)`));
-    expect(r.stdout).toMatch(new RegExp(`Data plane\\s+${standin.url}/data`));
+    // A custom URL setting is named, never printed.
+    expect(r.stdout).toMatch(/Zarr host\s+NEMAR_ZARR_BASE \(from NEMAR_ZARR_BASE\)/);
+    expect(r.stdout).toMatch(/Data plane\s+TEST_API_URL \/ the saved API URL/);
+    expect(r.stdout).not.toContain(standin.url);
     expect(r.stdout).toContain(cacheDir());
     expect(r.stdout).toContain("0 B of 2.0 GiB, 0 entries");
   });
@@ -83,9 +85,10 @@ describe("nemar engine status", () => {
     expect(doc.engine.name).toStartWith("nemar-zarr-engine/");
     expect(doc.engine.protocol).toBe("0.1");
     expect(doc.engine.max_payload_bytes).toBe(256 * 1024 * 1024);
-    expect(doc.zarr_base).toBe(standin.url);
+    expect(doc.zarr_base).toBe("NEMAR_ZARR_BASE");
     expect(doc.zarr_base_source).toBe("env");
-    expect(doc.data_plane).toBe(`${standin.url}/data`);
+    expect(doc.data_plane).toBe("TEST_API_URL / the saved API URL");
+    expect(JSON.stringify(doc)).not.toContain(standin.url);
     expect(doc.cache).toEqual({
       dir: cacheDir(),
       enabled: true,

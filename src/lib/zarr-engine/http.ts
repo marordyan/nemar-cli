@@ -60,6 +60,29 @@ const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "[::1]"]);
 
 export type HostCheck = { ok: true; url: URL } | { ok: false; reason: string };
 
+/** How a message names the API URL, which the override or the saved account sets. */
+export const API_URL_SETTING = "TEST_API_URL / the saved API URL";
+
+/**
+ * `value` as a message or a log may show it. A URL setting can hold a secret in any part, so it
+ * is shown only when it is on a built-in NEMAR address: `https`, one of the API or Zarr hosts
+ * above (host and port exactly), no user name, password, query or fragment. Anything else is
+ * `label`, which names the setting where the caller knows it.
+ */
+export function publicUrlOr(value: string, label = "a custom address"): string {
+  const url = URL.canParse(value) ? new URL(value) : null;
+  if (url === null || url.protocol !== "https:") return label;
+  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
+    return label;
+  }
+  const builtIn = [
+    DEFAULT_ZARR_BASE,
+    ...Object.values(ZARR_BASE_BY_API_HOST),
+    ...Object.keys(ZARR_BASE_BY_API_HOST).map((host) => `https://${host}`),
+  ].some((base) => new URL(base).host === url.host);
+  return builtIn ? value : label;
+}
+
 /** Is `value` a plain-`http` base (which {@link checkHost} admits only on loopback)? */
 export function isPlainHttpBase(value: string): boolean {
   try {
@@ -200,7 +223,7 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
       });
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
-        if (hop >= MAX_REDIRECTS) throw new Error(`too many redirects fetching ${url}`);
+        if (hop >= MAX_REDIRECTS) throw new Error(`too many redirects fetching ${publicUrlOr(url)}`);
         await response.arrayBuffer().catch(() => undefined);
         const next = new URL(location, target).toString();
         if (isHttpsDowngrade(target, next)) {
@@ -569,28 +592,29 @@ export async function fetchJsonDocument(
   url: string,
   maxBytes: number,
 ): Promise<JsonFetchResult> {
+  const shown = publicUrlOr(url);
   let response: Response;
   try {
     response = await fetcher(url);
   } catch (err) {
     return {
       status: "error",
-      detail: `network error fetching ${url}: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `network error fetching ${shown}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   if (response.status === 404) return { status: "not_found" };
-  if (!response.ok) return { status: "error", detail: `HTTP ${response.status} fetching ${url}` };
+  if (!response.ok) return { status: "error", detail: `HTTP ${response.status} fetching ${shown}` };
   let text: string;
   try {
     const body = await readBodyCapped(response, maxBytes);
     if (body.exceeded) {
-      return { status: "error", detail: `${url} is larger than ${maxBytes} bytes` };
+      return { status: "error", detail: `${shown} is larger than ${maxBytes} bytes` };
     }
     text = new TextDecoder().decode(body.bytes);
   } catch (err) {
     return {
       status: "error",
-      detail: `${url} could not be read: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${shown} could not be read: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   try {
@@ -598,7 +622,7 @@ export async function fetchJsonDocument(
   } catch (err) {
     return {
       status: "error",
-      detail: `${url} did not parse as JSON: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${shown} did not parse as JSON: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }

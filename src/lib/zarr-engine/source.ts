@@ -59,6 +59,7 @@ import {
   checkHost,
   createPublicFetcher,
   fetchJsonDocument,
+  publicUrlOr,
   isPlainHttpBase,
   resolveBases,
   storeIdentity,
@@ -291,28 +292,29 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       if (cached) return { status: "ok", records: cached };
       const listingUrl = `${bases.dataPlaneBase}/${datasetId}`;
       const listing = await fetchJsonDocument(publicFetcher, listingUrl, MAX_LISTING_BYTES);
+      const shownListing = publicUrlOr(listingUrl);
       if (listing.status !== "ok") {
         return {
           status: "unavailable",
-          detail: listing.status === "error" ? listing.detail : `${listingUrl} not found`,
+          detail: listing.status === "error" ? listing.detail : `${shownListing} not found`,
         };
       }
       const parsed = dataPlaneVersionListingSchema.safeParse(listing.doc);
       if (!parsed.success) {
-        return { status: "unavailable", detail: `${listingUrl} is not a version listing` };
+        return { status: "unavailable", detail: `${shownListing} is not a version listing` };
       }
       const latest = parsed.data.latest || parsed.data.versions[0]?.version;
-      if (!latest) return { status: "unavailable", detail: `${listingUrl} lists no version` };
+      if (!latest) return { status: "unavailable", detail: `${shownListing} lists no version` };
       const url = `${listingUrl}/${encodeURIComponent(latest)}/records.json`;
       const doc = await fetchJsonDocument(publicFetcher, url, MAX_RECORDS_BYTES);
       if (doc.status !== "ok") {
         return {
           status: "unavailable",
-          detail: doc.status === "error" ? doc.detail : `${url} not found`,
+          detail: doc.status === "error" ? doc.detail : `${publicUrlOr(url)} not found`,
         };
       }
       if (!Array.isArray(doc.doc)) {
-        return { status: "unavailable", detail: `${url} is not an array of records` };
+        return { status: "unavailable", detail: `${publicUrlOr(url)} is not an array of records` };
       }
       records.set(datasetId, doc.doc);
       return { status: "ok", records: doc.doc };

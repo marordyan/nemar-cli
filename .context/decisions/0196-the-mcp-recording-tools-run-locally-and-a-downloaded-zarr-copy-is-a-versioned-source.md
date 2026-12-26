@@ -1,6 +1,6 @@
 # ADR 0196: The MCP recording tools run locally, and a downloaded Zarr copy is a versioned source of the shared reader
 
-**Status:** proposed
+**Status:** accepted
 **Date:** 2026-12-16
 **Owner:** Maria Mordyan
 
@@ -28,6 +28,7 @@ Processing must later be able to start before a download finishes, so nothing de
    `get_events` and `render_overview` read through the same Fetcher and cache, and the NZE0 protocol is unchanged.
    `index.json` stays uncached on disk (ADR 0120 decision 11); a long-running server re-checks it with a conditional GET (`If-None-Match`) when it opens a dataset again.
    With a data root (decision 4), the server also reads downloaded copies. A data root that is set but wrong (not absolute, missing, not a directory, not readable) stops it at startup rather than reading remotely; with none set, or none of a dataset under it, nothing changes.
+   A catalog URL the public fetcher's host rule refuses (not `https`, `http` to anything but a loopback address, or one carrying credentials) also stops it at startup, with a message naming the URL.
    Offline means a transport failure only, no answer at all, and then the newest usable copy is served and every response says which checks could not be made:
 
    | Case | Public status checked? | Live version checked? |
@@ -88,8 +89,10 @@ Processing must later be able to start before a download finishes, so nothing de
    A live `index.json` whose `updated_utc` cannot make a version id is malformed, not unknown: the copy is not used and the request is answered remotely.
    A local version that differs from the live one may be older or newer; the rule and the wording ("a different version") are the same.
    What is read from a copy is cached in memory only, per version folder, never in the disk or range cache of remote reads.
-   The server drops a version's cached reads when that version's manifest changes, so after a repair cached reads may persist briefly (on NFS up to the client's attribute-cache time).
+   The server drops a version's cached reads when it sees that version's manifest change. Dropping the cache is best effort, not a guarantee. A changed manifest usually shows a different inode, size or change time on the next request, but a change can go undetected: an invalidate-then-repair writes two manifests of the same size, the second can reuse the first's inode number, and the change time may not differ when both writes fall within the filesystem's timestamp resolution. On NFS, the client's attribute cache can also hide a change for a while. Restarting `nemar mcp serve` always drops the cache.
    Coverage comes from the manifest's store flags, and a request is covered whole or not at all: level-0 reads need the store's `level0_complete`, views need it `complete` in a selection that includes them (`--level0-only` and `--no-data` leave stores `complete` without views), events need `events.parquet` in the folder, and a `failed` or `inconsistent` store covers nothing.
+   A `--no-data` copy never sets `level0_complete`, so its `complete` stores serve no signal.
+   `nemar zarr read` (the ADR 0120 engine) does not read the copy.
    Readers take no lock, so after a local read the store's flag is read again, and if it was cleared the result is discarded.
    This is not snapshot consistency: atomic object writes and the flag check do not give one during a concurrent repair, and a flag cleared and set again while a read runs passes the re-check.
    Each file read is whole, either the old one or the repaired one; where strict integrity is needed, do not repair a store (`--verify-local`, `--resume`, `--update`) while it is being read.
@@ -107,6 +110,7 @@ Processing must later be able to start before a download finishes, so nothing de
    A download of them goes into `<root>/<id>/nemar-derivatives/{folder}/` under the same rules as decision 5, verified by `sha256` against the folder's `derivative.json`, and takes only what the host lists, never a file that is readable by address but not stored.
    `derivatives.nemar.org` and `s3://nemar/{id}/nemar-derivatives/` links join the link allowlist of decision 4, and `selection` gains a derivatives part.
    The download itself already exists upstream as `nemar derivatives get` (temporary file, size and SHA-256 checked against the listing, then rename); `--zarr --derivatives` reuses it with `<root>/<id>/nemar-derivatives/` as its destination rather than writing a second downloader.
+   It is not built: `derivatives.nemar.org` listed nothing while the rest of this decision was built, so the download is a follow-up (marordyan/nemar-cli#25). The flag is refused until then.
    Building it waits only for a listed derivative to test against; the layout, the manifest fields and the flag are fixed now so that it needs no change to them. Reading a `.bzx` through `read_window` or `nemar mcp serve` is not part of this decision.
 
 ## Consequences

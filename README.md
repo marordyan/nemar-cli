@@ -23,6 +23,8 @@ Command-line interface for [NEMAR](https://nemar.org) (Neuroelectromagnetic Data
 - **Collaborative**: Any NEMAR user can contribute to any dataset
 - **BIDS Validation**: Automatic validation before upload and on PRs
 - **Zarr Reading**: Read a time window of a public recording's Zarr data (`nemar zarr read`), cached on disk
+- **Zarr Download**: Copy a public dataset's Zarr serving copy to this machine, resumable and versioned (`nemar zarr download`)
+- **Local MCP Server**: Give an agent the recording tools over stdio, reading the downloaded copy where it can (`nemar mcp serve`)
 - **Derivatives**: List and download public derivatives from `derivatives.nemar.org` with `nemar derivatives list`, `files`, and `get`, with no sign-in and SHA-256 verification of every downloaded file
 - **DOI Integration**: Zenodo DOI creation for dataset versioning
 - **DataLad Backend**: Git-annex for large file management with S3 storage

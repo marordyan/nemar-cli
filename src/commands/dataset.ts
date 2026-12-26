@@ -1578,7 +1578,10 @@ export function createDownloadCommand(): Command {
     .description("Download a dataset from NEMAR or OpenNeuro")
     .argument("<dataset-id>", "Dataset ID (e.g., nm000104 or OpenNeuro ds000248)")
     .argument("[paths...]", "With --zarr: BIDS paths of the recordings to download")
-    .option("-o, --output <path>", "Output directory (default: ./<dataset-id>)")
+    .option(
+      "-o, --output <path>",
+      "Output directory (default: ./<dataset-id>; --zarr: <data root>/<dataset-id>, and -o is that folder)",
+    )
     .option("-j, --jobs <number>", "Parallel download streams (default: 4)", "4")
     .option("--no-data", "Download metadata only (skip large data files)")
     .option("--resume", "Resume a partial download into an existing clone")
@@ -1664,6 +1667,12 @@ Verification:
   dataset. It is a documented no-op on --http and OpenNeuro downloads, which
   already verify by size alone and have no checksum step to skip.
 
+Zarr copy (--zarr):
+  Downloads the Zarr serving copy instead of the BIDS files, into
+  <data root>/<id>/zarr/<version>/ (NEMAR datasets only). It is the same as
+  'nemar zarr download', whose --help has the rules. -o X is the dataset folder
+  itself (X/zarr/<version>/). A download never narrows the kept selection.
+
 Examples:
   $ ${invokedAs(command)} nm000104              # Download NEMAR dataset (skips stimuli/derivatives)
   $ ${invokedAs(command)} nm000104 -o ./data    # Custom output directory
@@ -1678,7 +1687,9 @@ Examples:
   $ ${invokedAs(command)} nm000104 --tasks rest --datatypes eeg  # Subset
   $ ${invokedAs(command)} nm000104 --stimuli                 # Also download stimuli/
   $ ${invokedAs(command)} nm000104 --stimuli --derivatives   # Download everything
-  $ ${invokedAs(command)} ds000248              # Download from OpenNeuro`,
+  $ ${invokedAs(command)} ds000248              # Download from OpenNeuro
+  $ ${invokedAs(command)} nm000104 --zarr              # The Zarr copy, into the data root
+  $ ${invokedAs(command)} nm000104 --zarr sub-01/eeg   # Only these recordings of it`,
     )
     .action(async (datasetId, paths: string[], options) => {
       // `--zarr` is the same backend as `nemar zarr download` (ADR 0196 decision 4); options of

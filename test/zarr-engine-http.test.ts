@@ -154,6 +154,32 @@ describe("host policy", () => {
     expect(checkHost(value).ok).toBe(ok);
   });
 
+  const NOT_A_URL = "the value is not a valid URL";
+  const CREDENTIALS = "the URL carries a user name or password";
+  const NOT_ALLOWED = "only https, or http to 127.0.0.1 or [::1], is allowed";
+
+  // Each reason is compared whole: nothing of a refused value may be in it.
+  test.each([
+    ["http://user:secret@[bad", NOT_A_URL],
+    ["//user:secret@[bad", NOT_A_URL],
+    ["user:secret@host.example/api", NOT_ALLOWED],
+    ["foo://user:secret@host.example/api", CREDENTIALS],
+    ["http://user:secret@host.example/api", CREDENTIALS],
+    ["https://user:secret@host.example/api", CREDENTIALS],
+    ["ftp://user:secret@host.example/x", CREDENTIALS],
+    // An unescaped `/` in a password: host `name`, port 123, and the rest is the path.
+    ["http://name:123/45@host/api", NOT_ALLOWED],
+    ["http://secret.example/secret?key=secret#secret", NOT_ALLOWED],
+  ])("the refusal of %s says nothing from it", async (value, reason) => {
+    expect(checkHost(value)).toEqual({ ok: false, reason });
+    // The fetcher's own message embeds the reason and must add nothing from the URL.
+    const err = await createPublicFetcher()(value, {}).then(
+      () => null,
+      (e: Error) => e,
+    );
+    expect(err?.message).toBe(`refused: ${reason}`);
+  });
+
   test("the bases default to production and refuse a non-loopback http base", () => {
     expect(resolveBases({}).zarrBase).toBe("https://zarr.nemar.org");
     expect(

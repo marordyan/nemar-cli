@@ -19,6 +19,10 @@ stdout carries only the MCP protocol; logs go to stderr.
 
 Downloaded copies (see \`nemar zarr download\`) are read from the data root: --data-root,
 then NEMAR_ZARR_DATA_ROOT, then the saved root. With none set, everything is read remotely.
+A data root that is set but wrong (not absolute, missing, not a folder, not readable) stops the
+server at startup; it never reads remotely instead. A copy downloaded with -o outside the data
+root is not read. After repairing a version in place, restart the server to be sure it reads
+the repaired files.
 
 Add it to Claude Code:
   $ claude mcp add nemar -- nemar mcp serve

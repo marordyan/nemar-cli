@@ -76,23 +76,23 @@ export function isHttpsDowngrade(from: string, to: string): boolean {
 }
 
 /** Does `value` name an origin the engine may request: `https`, or `http` to loopback, with
- *  no embedded credentials? */
+ *  no embedded credentials? A refusal's `reason` is printed, so it is a fixed string with
+ *  nothing from `value`: any part of a URL can hold a secret, a mistyped one in an unexpected
+ *  part (an unescaped `/` in a password moves the rest of it into the path). The caller names
+ *  the setting or field to fix. */
 export function checkHost(value: string): HostCheck {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    return { ok: false, reason: `${value} is not a URL` };
+    return { ok: false, reason: "the value is not a valid URL" };
   }
   if (url.username !== "" || url.password !== "") {
-    return { ok: false, reason: `${url.origin} carries credentials in the URL` };
+    return { ok: false, reason: "the URL carries a user name or password" };
   }
   if (url.protocol === "https:") return { ok: true, url };
   if (url.protocol === "http:" && LOOPBACK_ADDRESSES.has(url.hostname)) return { ok: true, url };
-  return {
-    ok: false,
-    reason: `${url.origin} is not https, and plain http is allowed only to 127.0.0.1 or [::1]`,
-  };
+  return { ok: false, reason: "only https, or http to 127.0.0.1 or [::1], is allowed" };
 }
 
 export class EngineConfigError extends Error {
@@ -188,7 +188,7 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
     let target = url;
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
-      if (!check.ok) throw new Error(`refused ${target}: ${check.reason}`);
+      if (!check.ok) throw new Error(`refused: ${check.reason}`);
       const response = await baseFetch(target, {
         // The read core sends only GETs; the MCP host's `events.parquet` reader also sends a
         // HEAD for the file size, so a method named on the request is kept.

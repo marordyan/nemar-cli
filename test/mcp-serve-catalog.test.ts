@@ -61,7 +61,7 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
         expect(run.code, run.stderr).toBe(1);
         expect(run.stderr).toContain("[nemar mcp] The NEMAR catalog URL cannot be used");
         expect(run.stderr).not.toContain(url);
-        expect(run.stderr).toContain("plain http is allowed only to 127.0.0.1 or [::1]");
+        expect(run.stderr).toContain("or http to 127.0.0.1 or [::1], is allowed");
         expect(run.stderr).toContain("TEST_API_URL");
         expect(run.stdout).toBe("");
       }

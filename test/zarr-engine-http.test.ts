@@ -274,9 +274,7 @@ describe("what a message may show of a URL", () => {
       () => null,
       (e: Error) => e,
     );
-    expect(err?.message).toBe(
-      `refused redirect from NEMAR_ZARR_BASE to ${shown}: https to http`,
-    );
+    expect(err?.message).toBe(`refused redirect from NEMAR_ZARR_BASE to ${shown}: https to http`);
   });
 
   test("a refused downgrade under a built-in base prints both addresses", async () => {

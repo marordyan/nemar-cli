@@ -299,9 +299,13 @@ export async function request<T>(
           attempt,
         });
       }
-      throw new ApiError(0, `Network error: Could not connect to ${publicUrlOr(apiBase, apiBase, API_URL_SETTING)}`, {
-        originalError: fetchError instanceof Error ? fetchError.message : String(fetchError),
-      });
+      throw new ApiError(
+        0,
+        `Network error: Could not connect to ${publicUrlOr(apiBase, apiBase, API_URL_SETTING)}`,
+        {
+          originalError: fetchError instanceof Error ? fetchError.message : String(fetchError),
+        },
+      );
     }
 
     // Read the body as text once (a Response body can only be consumed once)

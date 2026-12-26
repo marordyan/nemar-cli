@@ -76,9 +76,10 @@ export function isHttpsDowngrade(from: string, to: string): boolean {
 }
 
 /** Does `value` name an origin the engine may request: `https`, or `http` to loopback, with
- *  no embedded credentials? A refusal's `reason` may be printed, so it never echoes `value`,
- *  which can carry credentials: at most the URL's origin (scheme, host and port). A value with
- *  no origin (`user:secret@host` parses with the scheme `user:`) gets a fixed reason. */
+ *  no embedded credentials? A refusal's `reason` is printed, so it is a fixed string with
+ *  nothing from `value`: any part of a URL can hold a secret, a mistyped one in an unexpected
+ *  part (an unescaped `/` in a password moves the rest of it into the path). The caller names
+ *  the setting or field to fix. */
 export function checkHost(value: string): HostCheck {
   let url: URL;
   try {
@@ -86,18 +87,12 @@ export function checkHost(value: string): HostCheck {
   } catch {
     return { ok: false, reason: "the value is not a valid URL" };
   }
-  if (url.origin === "null") {
-    return { ok: false, reason: "only https, or http to 127.0.0.1 or [::1], is allowed" };
-  }
   if (url.username !== "" || url.password !== "") {
-    return { ok: false, reason: `${url.origin} carries credentials in the URL` };
+    return { ok: false, reason: "the URL carries a user name or password" };
   }
   if (url.protocol === "https:") return { ok: true, url };
   if (url.protocol === "http:" && LOOPBACK_ADDRESSES.has(url.hostname)) return { ok: true, url };
-  return {
-    ok: false,
-    reason: `${url.origin} is not https, and plain http is allowed only to 127.0.0.1 or [::1]`,
-  };
+  return { ok: false, reason: "only https, or http to 127.0.0.1 or [::1], is allowed" };
 }
 
 export class EngineConfigError extends Error {

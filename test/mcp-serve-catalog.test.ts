@@ -52,14 +52,15 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     ["plain http to an address the rule does not list", "http://127.0.0.2:9/api"],
     ["plain http to the name localhost", "http://localhost:9/api"],
   ])(
-    "%s stops the server with a message naming the URL",
+    "%s stops the server with a message naming the setting, not the URL",
     async (_name, url) => {
       // With the data plane set on its own, only the catalog URL is at fault; without it the
       // data plane is derived from the catalog URL, and the message must still be the catalog's.
       for (const extra of [{ NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data" }, {}]) {
         const run = await serve({ TEST_API_URL: url, ...extra });
         expect(run.code, run.stderr).toBe(1);
-        expect(run.stderr).toContain(`[nemar mcp] The NEMAR catalog URL ${url} cannot be used`);
+        expect(run.stderr).toContain("[nemar mcp] The NEMAR catalog URL cannot be used");
+        expect(run.stderr).not.toContain(url);
         expect(run.stderr).toContain("plain http is allowed only to 127.0.0.1 or [::1]");
         expect(run.stderr).toContain("TEST_API_URL");
         expect(run.stdout).toBe("");
@@ -74,7 +75,7 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
       NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
     });
     expect(run.code, run.stderr).toBe(1);
-    expect(run.stderr).toContain("carries credentials");
+    expect(run.stderr).toContain("carries a user name or password");
     expect(run.stderr).not.toContain("hunter2");
     expect(run.stderr).not.toContain("someone");
   }, 60_000);
@@ -83,7 +84,7 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     const refusals = [
       {
         run: await serve({ TEST_API_URL: "http://localhost:9/api" }),
-        message: "[nemar mcp] The NEMAR catalog URL http://localhost:9/api cannot be used",
+        message: "[nemar mcp] The NEMAR catalog URL cannot be used",
       },
       {
         run: await serve({ TEST_API_URL: "http://127.0.0.1:9" }, [
@@ -105,7 +106,10 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     async (name) => {
       const run = await serve({ TEST_API_URL: "http://127.0.0.1:9", [name]: "http://localhost:9" });
       expect(run.code, run.stderr).toBe(1);
-      expect(run.stderr).toContain(`[nemar mcp] ${name}: http://localhost:9 is not https`);
+      expect(run.stderr).toContain(
+        `[nemar mcp] ${name}: only https, or http to 127.0.0.1 or [::1], is allowed\n`,
+      );
+      expect(run.stderr).not.toContain("localhost");
       expect(run.stderr).not.toContain("attach the log");
       expect(run.stdout).toBe("");
     },
@@ -130,6 +134,22 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     },
     60_000,
   );
+
+  test("a password with an unescaped slash, read as the path, is not printed", async () => {
+    // Parses with host `localhost` and port 123; the rest of the "password" is the path. The
+    // name `localhost` stands for the user name: the spawn guard wants a loopback host, and
+    // the host rule refuses that one.
+    const run = await serve({
+      TEST_API_URL: "http://localhost:123/45@host/api",
+      NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
+    });
+    expect(run.code, run.stderr).toBe(1);
+    // The whole output: a substring check could be met by the temporary config path.
+    expect(run.stderr).toBe(
+      `[nemar mcp] The NEMAR catalog URL cannot be used: only https, or http to 127.0.0.1 or [::1], is allowed. Correct TEST_API_URL if it is set, or the API URL saved in ${join(home, "config.json")}.\n`,
+    );
+    expect(run.stdout).toBe("");
+  }, 60_000);
 
   test("an engine setting that does not parse is refused without its value", async () => {
     const run = await serve({
@@ -200,7 +220,7 @@ describe("the catalog source: redirects", () => {
     const { sent, transport } = recording();
     const source = publicCatalogSource({ apiUrl: `${base}/away`, fetch: transport });
     await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(
-      /could not be read for nm000104 \(refused: http:\/\/catalog\.nemar\.test is not https.*plain http is allowed only/,
+      /could not be read for nm000104 \(refused: only https, or http to 127\.0\.0\.1 or \[::1\], is allowed\)/,
     );
     expect(sent).toEqual([`${base}/away/datasets/${ID}`]);
   });
@@ -211,7 +231,7 @@ describe("the catalog source: redirects", () => {
       apiUrl: "http://catalog.nemar.test",
       fetch: transport,
     });
-    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(/plain http is allowed only/);
+    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(/or http to 127\.0\.0\.1 or \[::1\], is allowed/);
     expect(sent).toEqual([]);
   });
 });

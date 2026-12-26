@@ -121,10 +121,10 @@ const flushStdout = (): Promise<void> =>
 
 /**
  * Why the catalog at `apiUrl` can never be read (the public fetcher's host rule), or null when it
- * can. Checked once at startup: left to a call, a refused URL reads as "try again later". An
- * `http` or `https` URL is shown as its origin and path, which leave out the user name and
- * password. Anything else gets a fixed message with nothing from the input, which could carry
- * credentials: a value that does not parse, or another scheme (`user:secret@host` has `user:`).
+ * can. Checked once at startup: left to a call, a refused URL reads as "try again later". The
+ * URL is never printed, since any part of it may hold a secret: the message says which setting
+ * to correct. A value that does not parse, or has a scheme other than `http` or `https`
+ * (`user:secret@host` has `user:`), is called an invalid URL.
  */
 function catalogUrlProblem(apiUrl: string): string | null {
   const check = checkHost(apiUrl);
@@ -133,8 +133,7 @@ function catalogUrlProblem(apiUrl: string): string | null {
   if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
     return "Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL";
   }
-  const shown = `${url.origin}${url.pathname}`;
-  return `The NEMAR catalog URL ${shown} cannot be used: ${check.reason}. Correct TEST_API_URL if it is set, or the API URL saved in ${getConfigPath()}.`;
+  return `The NEMAR catalog URL cannot be used: ${check.reason}. Correct TEST_API_URL if it is set, or the API URL saved in ${getConfigPath()}.`;
 }
 
 /**

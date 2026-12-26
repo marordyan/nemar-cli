@@ -3,8 +3,9 @@
  * refuses stops the server at startup with a configuration message, and the catalog source follows
  * a redirect that the rule allows and refuses one it does not.
  *
- * NO MOCKS. Real subprocesses and a real local HTTP server; the refused hosts are refused before
- * anything is sent to them.
+ * NO MOCKS. Real subprocesses and a real local HTTP server. Every URL a subprocess is given stays
+ * on this machine (`spawn-config-loopback.unit.test.ts`): `localhost` and `127.0.0.2` are loopback
+ * names the host rule still refuses.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -48,7 +49,7 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
   }
 
   test.each([
-    ["plain http to another host", "http://catalog.nemar.test/api"],
+    ["plain http to an address the rule does not list", "http://127.0.0.2:9/api"],
     ["plain http to the name localhost", "http://localhost:9/api"],
   ])(
     "%s stops the server with a message naming the URL",
@@ -69,7 +70,7 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
 
   test("credentials in the URL are refused and never printed", async () => {
     const run = await serve({
-      TEST_API_URL: "https://someone:hunter2@catalog.nemar.test/api",
+      TEST_API_URL: "http://someone:hunter2@127.0.0.1:9/api",
       NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
     });
     expect(run.code, run.stderr).toBe(1);

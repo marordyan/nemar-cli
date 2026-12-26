@@ -192,4 +192,10 @@ describe("the too-large hint", () => {
     expect(detail).not.toContain("mirror.example");
     expect(detail).not.toContain("secret");
   });
+
+  test("a built-in host with a path of one's own is a custom base", async () => {
+    const detail = await detailFrom("https://zarr.nemar.org/SECRET-PATH");
+    expect(detail).toContain("It is public at the NEMAR_ZARR_BASE address");
+    expect(detail).not.toContain("SECRET-PATH");
+  });
 });

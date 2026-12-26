@@ -33,6 +33,7 @@ import { getConfig, getConfigDir } from "./config.js";
 import { checkAllTools } from "./prerequisites.js";
 import { mayPrintPrivateDiagnostics } from "./verbose.js";
 import { version } from "./version.js";
+import { isBuiltInBase, isUnder, isUnderBuiltInBase, publicUrlOr } from "./public-url.js";
 
 /** Keep only the N most recent debug logs (issue #1256). */
 export const MAX_DEBUG_LOGS = 10;
@@ -377,6 +378,8 @@ export function redactBody(raw: string | undefined, maxBytes = MAX_BODY_BYTES): 
 // ============================================================================
 
 export interface HttpLogEntryInput {
+  /** The API base `url` was built from, so that a custom one is not written. */
+  apiBase?: string;
   method: string;
   url: string;
   /** null when the request never got a response (network error). */
@@ -396,8 +399,22 @@ export interface HttpLogEntryInput {
   retryWaitSeconds?: number;
 }
 
-/** Same shape as the input; kept as a distinct alias for readability at call sites. */
-export type HttpLogEntry = HttpLogEntryInput;
+/** As recorded: the URL already made safe to show, without the API base it was judged by. */
+export type HttpLogEntry = Omit<HttpLogEntryInput, "apiBase">;
+
+/**
+ * A request's URL as the log may hold it. Under an API base that is not a built-in address, the
+ * base is named and only the endpoint path is kept; anywhere else, a URL that is not under a
+ * built-in address is not kept at all.
+ */
+function loggedUrl(url: string, apiBase: string | undefined): string {
+  if (apiBase !== undefined && !isBuiltInBase(apiBase) && isUnder(url, apiBase)) {
+    return `${CUSTOM_API_LABEL}${url.slice(apiBase.replace(/\/+$/, "").length)}`;
+  }
+  return isUnderBuiltInBase(url) ? url : "a custom address";
+}
+
+const CUSTOM_API_LABEL = "TEST_API_URL / the saved API URL";
 
 /**
  * Record one HTTP exchange made through `lib/api/client.ts`'s `request()`.
@@ -413,10 +430,17 @@ export type HttpLogEntry = HttpLogEntryInput;
  */
 export function recordHttpExchange(entry: HttpLogEntryInput): void {
   if (!debugEnabled) return;
-  const url = redactUrl(entry.url);
+  const { apiBase, ...exchange } = entry;
+  const url = redactUrl(loggedUrl(exchange.url, apiBase));
+  // A transport's own message may quote the address.
+  const error =
+    apiBase !== undefined && !isBuiltInBase(apiBase)
+      ? exchange.error?.replaceAll(apiBase, CUSTOM_API_LABEL)
+      : exchange.error;
   try {
     const redacted: HttpLogEntry = {
-      ...entry,
+      ...exchange,
+      error,
       url,
       requestHeaders: entry.requestHeaders ? redactHeaders(entry.requestHeaders) : undefined,
       requestBody: redactBody(entry.requestBody),
@@ -484,9 +508,7 @@ async function buildEnvironmentLines(): Promise<string[]> {
     const cfg = getConfig();
     if (cfg.apiKey) {
       if (cfg.username) lines.push(`  Username: ${cfg.username}`);
-      // Imported here: a static import would be a cycle through the API client.
-      const { API_URL_SETTING, publicUrlOr } = await import("./zarr-engine/http.js");
-      lines.push(`  API URL: ${publicUrlOr(cfg.apiUrl, API_URL_SETTING)}`);
+      lines.push(`  API URL: ${publicUrlOr(cfg.apiUrl, cfg.apiUrl, "the saved API URL")}`);
       if (cfg.role) lines.push(`  Role: ${cfg.role}`);
       lines.push(`  Sandbox completed: ${!!cfg.sandboxCompleted}`);
     } else {

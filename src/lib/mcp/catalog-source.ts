@@ -15,7 +15,8 @@
 
 import { z } from "zod";
 import { type CatalogSource, NetworkUnreachableError } from "../../../shared/mcp/deps.js";
-import { API_URL_SETTING, createPublicFetcher, publicUrlOr } from "../zarr-engine/http.js";
+import { publicUrlOr } from "../public-url.js";
+import { API_URL_SETTING, createPublicFetcher } from "../zarr-engine/http.js";
 
 /**
  * The fields the tools and the public-row filter read, as `catalogItemSchema` declares them
@@ -72,7 +73,7 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
           if (!answered) unreachable = true;
           throw err;
         }
-      });
+      }, [{ base, label: API_URL_SETTING }]);
       try {
         response = await publicFetch(`${base}/datasets/${encodeURIComponent(datasetId)}`, {
           headers: { Accept: "application/json" },
@@ -81,7 +82,7 @@ export function publicCatalogSource(options: PublicCatalogOptions): CatalogSourc
         const detail = err instanceof Error ? err.message : String(err);
         if (unreachable) {
           throw new NetworkUnreachableError(
-            `could not reach the NEMAR catalog at ${publicUrlOr(base, API_URL_SETTING)} for ${datasetId} (${detail}); check the network and try again`,
+            `could not reach the NEMAR catalog at ${publicUrlOr(base, base, API_URL_SETTING)} for ${datasetId} (${detail}); check the network and try again`,
           );
         }
         throw new Error(

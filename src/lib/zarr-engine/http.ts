@@ -30,20 +30,12 @@
 
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { getApiUrl } from "../api/client.js";
+import { DEFAULT_ZARR_BASE, ZARR_BASE_BY_API_HOST, isUnder, publicUrlOr } from "../public-url.js";
 
 /** Which kind of source an entry or fetcher belongs to. Phase 4 has only `public`. */
 export type SourceKind = "public";
 
-export const DEFAULT_ZARR_BASE = "https://zarr.nemar.org";
-/** The Zarr host that goes with each NEMAR API host. The staging Worker's own name maps like
- *  `api-test.nemar.org`, so a run aimed at it (CI, a dev build) reads staging Zarr and not
- *  production. Any other API host (a self-hosted backend) has no entry and falls back to
- *  {@link DEFAULT_ZARR_BASE}. */
-const ZARR_BASE_BY_API_HOST: Record<string, string> = {
-  "api.nemar.org": DEFAULT_ZARR_BASE,
-  "api-test.nemar.org": "https://zarr-test.nemar.org",
-  "nemar-api-dev.sccn-org.workers.dev": "https://zarr-test.nemar.org",
-};
+export { DEFAULT_ZARR_BASE };
 export const ZARR_BASE_ENV = "NEMAR_ZARR_BASE";
 export const ZARR_DATA_PLANE_ENV = "NEMAR_ZARR_DATA_PLANE";
 /** 256 MiB, the engine's default for both the range cache and `max_payload_bytes`. */
@@ -62,26 +54,8 @@ export type HostCheck = { ok: true; url: URL } | { ok: false; reason: string };
 
 /** How a message names the API URL, which the override or the saved account sets. */
 export const API_URL_SETTING = "TEST_API_URL / the saved API URL";
-
-/**
- * `value` as a message or a log may show it. A URL setting can hold a secret in any part, so it
- * is shown only when it is on a built-in NEMAR address: `https`, one of the API or Zarr hosts
- * above (host and port exactly), no user name, password, query or fragment. Anything else is
- * `label`, which names the setting where the caller knows it.
- */
-export function publicUrlOr(value: string, label = "a custom address"): string {
-  const url = URL.canParse(value) ? new URL(value) : null;
-  if (url === null || url.protocol !== "https:") return label;
-  if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
-    return label;
-  }
-  const builtIn = [
-    DEFAULT_ZARR_BASE,
-    ...Object.values(ZARR_BASE_BY_API_HOST),
-    ...Object.keys(ZARR_BASE_BY_API_HOST).map((host) => `https://${host}`),
-  ].some((base) => new URL(base).host === url.host);
-  return builtIn ? value : label;
-}
+/** How a message names the data plane, which follows the API URL unless it is set. */
+export const DATA_PLANE_SETTING = "the data plane (NEMAR_ZARR_DATA_PLANE or the API URL)";
 
 /** Is `value` a plain-`http` base (which {@link checkHost} admits only on loopback)? */
 export function isPlainHttpBase(value: string): boolean {
@@ -188,11 +162,20 @@ const FORBIDDEN_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 /** The underlying `fetch`, injectable for a test that needs a different transport. */
 export type BaseFetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** A URL setting a fetcher reads under, and how a message names it. */
+export interface NamedBase {
+  base: string;
+  label: string;
+}
+
 /**
  * A `Fetcher` for public data. Throws (which the read core reports as a fetch failure) when
  * the URL breaks the host policy or the request carries a credential header.
  */
-export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)): Fetcher {
+export function createPublicFetcher(
+  baseFetch: BaseFetch = (u, i) => fetch(u, i),
+  settings: readonly NamedBase[] = [],
+): Fetcher {
   return async (url, init) => {
     // Normalised through `Headers`, so a plain record, a `Headers` instance and an array of
     // pairs are all inspected, never skipped (`Object.entries` of a `Headers` is empty).
@@ -223,8 +206,14 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
       });
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
-        if (hop >= MAX_REDIRECTS)
-          throw new Error(`too many redirects fetching ${publicUrlOr(url)}`);
+        if (hop >= MAX_REDIRECTS) {
+          // The longest base that holds the URL: one setting may lie under another.
+          const from = settings
+            .filter((s) => isUnder(url, s.base))
+            .sort((a, b) => b.base.length - a.base.length)[0];
+          const shown = publicUrlOr(url, from?.base, from?.label);
+          throw new Error(`too many redirects fetching ${shown}`);
+        }
         await response.arrayBuffer().catch(() => undefined);
         const next = new URL(location, target).toString();
         if (isHttpsDowngrade(target, next)) {
@@ -592,8 +581,9 @@ export async function fetchJsonDocument(
   fetcher: Fetcher,
   url: string,
   maxBytes: number,
+  setting?: NamedBase,
 ): Promise<JsonFetchResult> {
-  const shown = publicUrlOr(url);
+  const shown = publicUrlOr(url, setting?.base, setting?.label);
   let response: Response;
   try {
     response = await fetcher(url);

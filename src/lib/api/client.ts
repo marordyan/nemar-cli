@@ -237,7 +237,8 @@ export async function request<T>(
   timeoutMs?: number,
 ): Promise<T> {
   const { retryTransient = true, ...options } = requestOptions;
-  const url = `${getApiUrl()}${path}`;
+  const apiBase = getApiUrl();
+  const url = `${apiBase}${path}`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-CLI-Version": version,
@@ -288,6 +289,7 @@ export async function request<T>(
         recordHttpExchange({
           method,
           url,
+          apiBase,
           status: null,
           durationMs: Date.now() - startedAt,
           requestHeaders: headers,
@@ -319,6 +321,7 @@ export async function request<T>(
         recordHttpExchange({
           method,
           url,
+          apiBase,
           status: response.status,
           durationMs: Date.now() - startedAt,
           requestHeaders: headers,
@@ -347,6 +350,7 @@ export async function request<T>(
       recordHttpExchange({
         method,
         url,
+        apiBase,
         status: response.status,
         durationMs: Date.now() - startedAt,
         requestHeaders: headers,

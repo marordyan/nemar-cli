@@ -22,10 +22,10 @@ import {
   EngineConfigError,
   ZARR_BASE_ENV,
   ZARR_DATA_PLANE_ENV,
-  publicUrlOr,
   type resolveBases,
   zarrBaseSource,
 } from "../lib/zarr-engine/http.js";
+import { publicUrlOr } from "../lib/public-url.js";
 import { failUnexpected } from "./zarr.js";
 
 /** `1.5 GiB`, `12.3 MiB`, `512 B`. */
@@ -75,8 +75,9 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
     const hello = await client.hello();
     const stats = cache.stats();
     // A custom URL setting is named, never printed (`publicUrlOr`).
-    const zarrHost = publicUrlOr(bases.zarrBase, ZARR_BASE_ENV);
+    const zarrHost = publicUrlOr(bases.zarrBase, bases.zarrBase, ZARR_BASE_ENV);
     const dataPlane = publicUrlOr(
+      bases.dataPlaneBase,
       bases.dataPlaneBase,
       process.env[ZARR_DATA_PLANE_ENV]?.trim() ? ZARR_DATA_PLANE_ENV : API_URL_SETTING,
     );
@@ -187,6 +188,7 @@ the disk cache (directory, size, entries, limit).
 
 The Zarr host follows your account's API host (zarr.nemar.org for api.nemar.org,
 zarr-test.nemar.org for api-test.nemar.org); NEMAR_ZARR_BASE overrides it.
+A custom address is shown as the name of its setting (also in --json's zarr_base and data_plane).
 
 Examples:
   $ nemar engine status

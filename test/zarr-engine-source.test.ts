@@ -171,9 +171,36 @@ describe("record details from a custom data plane", () => {
     else files.set(path, { body });
     const r = await source().readRecords(ID);
     if (r.status !== "unavailable") throw new Error(r.status);
-    expect(r.detail).toContain("a custom address");
+    expect(r.detail).toContain("the data plane (NEMAR_ZARR_DATA_PLANE or the API URL)");
     expect(r.detail).not.toContain(base());
     expect(r.detail).not.toContain("127.0.0.1");
+  });
+});
+
+describe("a built-in host under a path of one's own", () => {
+  const BASES = {
+    zarrBase: "https://zarr.nemar.org/SECRET-PATH",
+    dataPlaneBase: "https://api.nemar.org/data/SECRET-PATH",
+  };
+  // Nothing is sent: the transport fails each request.
+  const failing = () =>
+    publicSource({ bases: BASES, baseFetch: () => Promise.reject(new Error("offline")) });
+
+  test("the index error names NEMAR_ZARR_BASE, not the address", async () => {
+    const r = await failing().readIndex(ID);
+    expect(r).toEqual({
+      status: "error",
+      detail: "network error fetching NEMAR_ZARR_BASE: offline",
+    });
+  });
+
+  test("the records error names the data plane, not the address", async () => {
+    const r = await failing().readRecords(ID);
+    expect(r).toEqual({
+      status: "unavailable",
+      detail:
+        "network error fetching the data plane (NEMAR_ZARR_DATA_PLANE or the API URL): offline",
+    });
   });
 });
 

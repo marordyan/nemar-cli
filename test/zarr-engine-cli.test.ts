@@ -99,6 +99,17 @@ describe("nemar engine status", () => {
     });
   });
 
+  test("a built-in host with a path of one's own is named, not printed", async () => {
+    // Status starts the engine and requests nothing, so this stays off the network.
+    const extra = { NEMAR_ZARR_BASE: "https://zarr.nemar.org/SECRET-PATH" };
+    const text = await nemar(["engine", "status"], extra);
+    const json = await nemar(["engine", "status", "--json"], extra);
+    expect(text.exitCode).toBe(0);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).zarr_base).toBe("NEMAR_ZARR_BASE");
+    for (const r of [text, json]) expect(r.stdout + r.stderr).not.toContain("SECRET-PATH");
+  });
+
   test("after a read the cache numbers are what is on disk", async () => {
     expect((await readWindow()).exitCode).toBe(0);
     const files = entryFiles();

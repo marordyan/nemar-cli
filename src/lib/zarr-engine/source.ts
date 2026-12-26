@@ -60,12 +60,14 @@ import {
   createPublicFetcher,
   fetchJsonDocument,
   isPlainHttpBase,
-  publicUrlOr,
+  DATA_PLANE_SETTING,
+  ZARR_BASE_ENV,
   resolveBases,
   storeIdentity,
   withBodyCaps,
   withRangeCache,
 } from "./http.js";
+import { publicUrlOr } from "../public-url.js";
 
 /** The most `index.json` the engine parses: the MCP's bound (`MAX_INDEX_BYTES`). The recorded
  *  index sizes it is judged against are `INDEX_SIZE_SURVEY` in `backend/src/mcp/index-reader.ts`. */
@@ -241,7 +243,9 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
   const rangeCache = new RangeCache("public", options.rangeCacheBytes ?? DEFAULT_RANGE_CACHE_BYTES);
   // JSON documents read their own bodies with their own caps; the read core's fetcher
   // gets every body bounded here, under the range cache.
-  const publicFetcher = createPublicFetcher(options.baseFetch);
+  const zarrSetting = { base: bases.zarrBase, label: ZARR_BASE_ENV };
+  const planeSetting = { base: bases.dataPlaneBase, label: DATA_PLANE_SETTING };
+  const publicFetcher = createPublicFetcher(options.baseFetch, [zarrSetting, planeSetting]);
   const allowLoopbackHttp = isPlainHttpBase(bases.zarrBase);
   const capped = withBodyCaps(publicFetcher);
   const disk = options.diskCache?.enabled ? options.diskCache : undefined;
@@ -279,7 +283,7 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const cached = indexes.get(datasetId);
       if (cached) return { status: "ok", index: cached };
       const url = `${bases.zarrBase}/${datasetId}/zarr/index.json`;
-      const fetched = await fetchJsonDocument(publicFetcher, url, MAX_INDEX_BYTES);
+      const fetched = await fetchJsonDocument(publicFetcher, url, MAX_INDEX_BYTES, zarrSetting);
       if (fetched.status === "not_found") return { status: "not_found" };
       if (fetched.status === "error") return { status: "error", detail: fetched.detail };
       const outcome = parseIndexDocument(fetched.doc, datasetId, allowLoopbackHttp);
@@ -291,8 +295,14 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const cached = records.get(datasetId);
       if (cached) return { status: "ok", records: cached };
       const listingUrl = `${bases.dataPlaneBase}/${datasetId}`;
-      const listing = await fetchJsonDocument(publicFetcher, listingUrl, MAX_LISTING_BYTES);
-      const shownListing = publicUrlOr(listingUrl);
+      const listing = await fetchJsonDocument(
+        publicFetcher,
+        listingUrl,
+        MAX_LISTING_BYTES,
+        planeSetting,
+      );
+      const shown = (at: string) => publicUrlOr(at, planeSetting.base, planeSetting.label);
+      const shownListing = shown(listingUrl);
       if (listing.status !== "ok") {
         return {
           status: "unavailable",
@@ -306,15 +316,15 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const latest = parsed.data.latest || parsed.data.versions[0]?.version;
       if (!latest) return { status: "unavailable", detail: `${shownListing} lists no version` };
       const url = `${listingUrl}/${encodeURIComponent(latest)}/records.json`;
-      const doc = await fetchJsonDocument(publicFetcher, url, MAX_RECORDS_BYTES);
+      const doc = await fetchJsonDocument(publicFetcher, url, MAX_RECORDS_BYTES, planeSetting);
       if (doc.status !== "ok") {
         return {
           status: "unavailable",
-          detail: doc.status === "error" ? doc.detail : `${publicUrlOr(url)} not found`,
+          detail: doc.status === "error" ? doc.detail : `${shown(url)} not found`,
         };
       }
       if (!Array.isArray(doc.doc)) {
-        return { status: "unavailable", detail: `${publicUrlOr(url)} is not an array of records` };
+        return { status: "unavailable", detail: `${shown(url)} is not an array of records` };
       }
       records.set(datasetId, doc.doc);
       return { status: "ok", records: doc.doc };

@@ -7,6 +7,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { publicUrlOr } from "../src/lib/public-url.js";
 import {
   EngineConfigError,
   MemoryJsonCache,
@@ -15,7 +16,6 @@ import {
   createPublicFetcher,
   fetchJsonDocument,
   isHttpsDowngrade,
-  publicUrlOr,
   readBodyCapped,
   resolveBases,
   storeIdentity,
@@ -136,35 +136,66 @@ beforeEach(() => {
 const rangeInit = (range: string) => ({ headers: { Range: range } });
 
 describe("what a message may show of a URL", () => {
+  // Every base setting the code derives, written out so that a change to the list is seen here.
   test.each([
     "https://zarr.nemar.org",
-    "https://zarr.nemar.org/nm000104/zarr/index.json",
     "https://zarr-test.nemar.org",
     "https://api.nemar.org",
+    "https://api-test.nemar.org",
+    "https://nemar-api-dev.sccn-org.workers.dev",
     "https://api.nemar.org/data",
     "https://api-test.nemar.org/data",
-    "https://nemar-api-dev.sccn-org.workers.dev",
-  ])("a built-in NEMAR address is kept as written: %s", (value) => {
-    expect(publicUrlOr(value, "SETTING")).toBe(value);
+    "https://nemar-api-dev.sccn-org.workers.dev/data",
+  ])("a built-in base keeps the address built under it: %s", (base) => {
+    const url = `${base}/nm000104/zarr/index.json`;
+    expect(publicUrlOr(url, base, "SETTING")).toBe(url);
+    expect(publicUrlOr(url, `${base}/`, "SETTING")).toBe(url);
+    expect(publicUrlOr(base, base, "SETTING")).toBe(base);
   });
 
   test.each([
-    "https://mirror.example/secret",
-    "https://127.0.0.1:1/45@host",
-    "https://name:123/45@host/api",
-    "http://127.0.0.1:9/data",
-    "http://zarr.nemar.org",
-    "https://zarr.nemar.org.evil.test/x",
-    "https://evilzarr.nemar.org",
+    "https://zarr.nemar.org/SECRET-PATH",
+    "https://api.nemar.org/data/SECRET-PATH",
+    "https://api.nemar.org/DATA",
+    "https://api.nemar.org//data",
+    "https://api.nemar.org/data/..",
+    "https://ZARR.NEMAR.ORG",
+    "HTTPS://zarr.nemar.org",
+    "https://zarr.nemar.org:443",
     "https://zarr.nemar.org:8443",
+    "https:\\\\zarr.nemar.org",
+    " https://zarr.nemar.org",
+    "https://zarr.nemar.org ",
+    "https://zarr.nemar.org.evil.test",
+    "https://evilzarr.nemar.org",
     "https://user:secret@zarr.nemar.org",
-    "https://zarr.nemar.org/?token=secret",
-    "https://zarr.nemar.org/#secret",
+    "https://@zarr.nemar.org",
+    "https://name:123/45@host/api",
+    "http://zarr.nemar.org",
+    "http://127.0.0.1:9/data",
+    "https://zarr.nemar.org?token=secret",
+    "https://zarr.nemar.org#secret",
+    "https://zarr.nemar.org?",
+    "https://mirror.example/secret",
     "user:secret@zarr.nemar.org",
     "not a url secret",
-  ])("anything else is the label and nothing from the value: %s", (value) => {
-    expect(publicUrlOr(value, "SETTING")).toBe("SETTING");
-    expect(publicUrlOr(value)).toBe("a custom address");
+    "",
+  ])("any other base gives the label and nothing from the address: %j", (base) => {
+    const url = `${base}/nm000104/zarr/index.json`;
+    expect(publicUrlOr(url, base, "SETTING")).toBe("SETTING");
+    expect(publicUrlOr(url, base)).toBe("a custom address");
+  });
+
+  test("an address not under its base, or with no base, gives the label", () => {
+    const base = "https://zarr.nemar.org";
+    for (const url of [
+      "https://zarr.nemar.org.evil.test/x",
+      "https://elsewhere.example/secret",
+      "https://zarr.nemar.orgsecret",
+    ]) {
+      expect(publicUrlOr(url, base, "SETTING")).toBe("SETTING");
+    }
+    expect(publicUrlOr(base, undefined, "SETTING")).toBe("SETTING");
   });
 
   const CUSTOM = "https://mirror.example/secret/index.json";
@@ -191,6 +222,33 @@ describe("what a message may show of a URL", () => {
     await expect(loop(CUSTOM, {})).rejects.toThrow(
       /^too many redirects fetching a custom address$/,
     );
+  });
+
+  const looping = async () =>
+    new Response(null, { status: 302, headers: { location: "/again" } });
+
+  test("a redirect loop names the setting it was read under, or keeps a built-in address", async () => {
+    const custom = "https://zarr.nemar.org/SECRET-PATH";
+    const fetcher = createPublicFetcher(looping, [
+      { base: "https://zarr.nemar.org", label: "BUILT_IN" },
+      { base: custom, label: "NEMAR_ZARR_BASE" },
+    ]);
+    // Under both: the longer base is the setting it came from.
+    await expect(fetcher(`${custom}/x`, {})).rejects.toThrow(
+      /^too many redirects fetching NEMAR_ZARR_BASE$/,
+    );
+    await expect(fetcher("https://zarr.nemar.org/x", {})).rejects.toThrow(
+      /^too many redirects fetching https:\/\/zarr\.nemar\.org\/x$/,
+    );
+  });
+
+  test("a JSON document's error keeps the address under a built-in base", async () => {
+    const url = "https://zarr.nemar.org/nm000104/zarr/index.json";
+    const r = await fetchJsonDocument(async () => new Response("{"), url, 10, {
+      base: "https://zarr.nemar.org",
+      label: "NEMAR_ZARR_BASE",
+    });
+    expect(r.status === "error" ? r.detail : "").toStartWith(`${url} did not parse`);
   });
 });
 

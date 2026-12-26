@@ -412,25 +412,26 @@ describe("nemar doctor --report", () => {
     expect(result.stdout).not.toContain(fakeApiKey);
   });
 
-  test("a custom API URL is named, not written, in the report and the debug log", async () => {
+  test.each([
+    ["a mistyped password", "https://127.0.0.1:1/45@host/api", "45@host"],
+    ["a secret path", "https://127.0.0.1:1/SECRETPATH/api", "SECRETPATH"],
+  ])("a custom API URL with %s is in no output and no log", async (_name, apiUrl, secret) => {
     const configDir = makeConfigDir();
-    writeConfig(configDir, {
-      apiKey: "fake-key",
-      apiUrl: "https://127.0.0.1:1/45@host/api",
-      username: "alice",
-    });
+    writeConfig(configDir, { apiKey: "fake-key", apiUrl, username: "alice" });
     const report = await runCli(["doctor", "--report"], configDir, undefined);
-    await runCli(["--debug", "doctor"], configDir, undefined);
+    const debug = await runCli(["--debug", "doctor"], configDir, undefined);
     const logsDir = join(configDir, "logs");
     const logs = readdirSync(logsDir).map((f) => readFileSync(join(logsDir, f), "utf8"));
     rmSync(configDir, { recursive: true, force: true });
 
-    expect(logs.length).toBeGreaterThan(0);
-    for (const text of [report.stdout, ...logs]) {
-      expect(text).toContain("API URL: TEST_API_URL / the saved API URL");
-      expect(text).not.toContain("API URL: https://127.0.0.1:1/45@host");
+    expect(report.stdout).toContain("API URL: the saved API URL");
+    const log = logs.join("\n");
+    expect(log).toContain("API URL: the saved API URL");
+    // The notices request every command starts with, in the HTTP trace.
+    expect(log).toMatch(/GET TEST_API_URL \/ the saved API URL\/notices\S* -> ERROR/);
+    for (const text of [report.stdout, report.stderr, debug.stdout, debug.stderr, ...logs]) {
+      expect(text).not.toContain(secret);
     }
-    expect(report.stdout).not.toContain("45@host");
   });
 
   // Item 22: a config predating the `role` field (this phase's own addition)

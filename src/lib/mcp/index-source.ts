@@ -18,7 +18,8 @@ import {
 } from "../../../shared/contract/zarr-index.js";
 import type { IndexSource } from "../../../shared/mcp/deps.js";
 import { type IndexReadResult, MAX_INDEX_BYTES } from "../../../shared/mcp/index-reader.js";
-import { createPublicFetcher, publicUrlOr, readBodyCapped } from "../zarr-engine/http.js";
+import { publicUrlOr } from "../public-url.js";
+import { createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
 
 type OkIndex = Extract<IndexReadResult, { status: "ok" }>;
 
@@ -123,7 +124,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
         if (!answered) onUnreachable();
         throw err;
       }
-    });
+    }, [{ base, label: "the NEMAR_ZARR_BASE address" }]);
   };
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
@@ -185,7 +186,7 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
     }
     const tooLarge = (size: number): IndexReadResult => ({
       status: "too_large",
-      detail: `dataset "${datasetId}"'s index.json is ${size} bytes, over this server's ${MAX_INDEX_BYTES}-byte inline-parse limit. It is public at ${publicUrlOr(url, "the NEMAR_ZARR_BASE address")} -- read it directly.`,
+      detail: `dataset "${datasetId}"'s index.json is ${size} bytes, over this server's ${MAX_INDEX_BYTES}-byte inline-parse limit. It is public at ${publicUrlOr(url, base, "the NEMAR_ZARR_BASE address")} -- read it directly.`,
     });
     const declared = Number(response.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > MAX_INDEX_BYTES) {

@@ -409,7 +409,7 @@ Environment:
   See \`nemar engine status\` for what is in use and \`nemar engine cache clear\` to empty the cache.`;
 
 export const zarrCommand = new Command("zarr").description(
-  "Read recordings of public datasets from their Zarr stores",
+  "Read, download, and manage local copies of public Zarr datasets",
 );
 
 zarrCommand
@@ -568,8 +568,9 @@ What to download:
 Where it goes: <data root>/<id>/zarr/<version>/. With -o, X is the dataset folder itself
 (X/zarr/<version>/), so it cannot be given with --data-root, and \`nemar mcp serve\` sees the copy
 only if X is named after the dataset and its parent is the data root. -o asks first (--yes
-without a terminal). A --data-root or environment value applies to this run; it is saved only
-if you accept the offer made in a terminal when no root is saved yet.
+without a terminal). A --data-root or environment value applies to this run. Only a --data-root
+value can be saved, never the variable's: saving it is offered in a terminal, without --yes, when
+no root is saved yet.
 
 A download never narrows the kept selection: what was asked for before stays, and a new run
 adds to it. --require-complete exits 1 when selected recordings are missing.

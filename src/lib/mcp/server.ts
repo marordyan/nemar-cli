@@ -121,17 +121,16 @@ const flushStdout = (): Promise<void> =>
 
 /**
  * Why the catalog at `apiUrl` can never be read (the public fetcher's host rule), or null when it
- * can. Checked once at startup: left to a call, a refused URL reads as "try again later". A URL
- * that parses is shown as its origin and path only. A value that does not parse gets a fixed
- * message with nothing from the input, which could carry credentials.
+ * can. Checked once at startup: left to a call, a refused URL reads as "try again later". An
+ * `http` or `https` URL is shown as its origin and path, which leave out the user name and
+ * password. Anything else gets a fixed message with nothing from the input, which could carry
+ * credentials: a value that does not parse, or another scheme (`user:secret@host` has `user:`).
  */
 function catalogUrlProblem(apiUrl: string): string | null {
   const check = checkHost(apiUrl);
   if (check.ok) return null;
-  let url: URL;
-  try {
-    url = new URL(apiUrl);
-  } catch {
+  const url = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
     return "Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL";
   }
   const shown = `${url.origin}${url.pathname}`;

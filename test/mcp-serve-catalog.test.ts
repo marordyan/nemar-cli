@@ -112,18 +112,32 @@ describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
     60_000,
   );
 
-  test("a catalog URL that does not parse is never echoed", async () => {
+  test.each([
+    ["does not parse", "//user:secret@[bad"],
+    ["has no http scheme", "user:secret@127.0.0.1:9/api"],
+  ])(
+    "a catalog URL that %s is never echoed",
+    async (_name, url) => {
+      const run = await serve({
+        TEST_API_URL: url,
+        NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
+      });
+      expect(run.code, run.stderr).toBe(1);
+      expect(run.stderr).toBe(
+        "[nemar mcp] Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL\n",
+      );
+      expect(run.stdout).toBe("");
+    },
+    60_000,
+  );
+
+  test("an engine setting that does not parse is refused without its value", async () => {
     const run = await serve({
-      TEST_API_URL: "http://user:secret@[bad",
-      NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
+      TEST_API_URL: "http://127.0.0.1:9",
+      NEMAR_ZARR_BASE: "http://user:secret@[bad",
     });
     expect(run.code, run.stderr).toBe(1);
-    expect(run.stderr).toBe(
-      "[nemar mcp] Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL\n",
-    );
-    expect(run.stderr).not.toContain("secret");
-    expect(run.stderr).not.toContain("user:");
-    expect(run.stderr).not.toContain("attach the log");
+    expect(run.stderr).toBe("[nemar mcp] NEMAR_ZARR_BASE: the value is not a valid URL\n");
     expect(run.stdout).toBe("");
   }, 60_000);
 
@@ -186,7 +200,7 @@ describe("the catalog source: redirects", () => {
     const { sent, transport } = recording();
     const source = publicCatalogSource({ apiUrl: `${base}/away`, fetch: transport });
     await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(
-      /could not be read for nm000104 \(refused http:\/\/catalog\.nemar\.test.*plain http is allowed only/,
+      /could not be read for nm000104 \(refused: http:\/\/catalog\.nemar\.test is not https.*plain http is allowed only/,
     );
     expect(sent).toEqual([`${base}/away/datasets/${ID}`]);
   });

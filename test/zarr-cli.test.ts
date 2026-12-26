@@ -260,6 +260,13 @@ describe("errors are exit 1 with a hint", () => {
     expect(r.stdout + r.stderr).not.toContain("Run again with --debug");
   });
 
+  test("a Zarr base that does not parse is refused without its value", async () => {
+    const r = await read(window(0, 1), { NEMAR_ZARR_BASE: "http://user:secret@[bad" });
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout + r.stderr).toContain("NEMAR_ZARR_BASE: the value is not a valid URL");
+    expect(r.stdout + r.stderr).not.toContain("secret");
+  });
+
   test("not_found: an unknown recording", async () => {
     const r = await runNemar(
       ["zarr", "read", ID, "sub-x/eeg/none.edf", "--start", "0", "--duration", "1"],

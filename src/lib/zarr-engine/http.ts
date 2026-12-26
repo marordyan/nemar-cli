@@ -76,13 +76,18 @@ export function isHttpsDowngrade(from: string, to: string): boolean {
 }
 
 /** Does `value` name an origin the engine may request: `https`, or `http` to loopback, with
- *  no embedded credentials? */
+ *  no embedded credentials? A refusal's `reason` may be printed, so it never echoes `value`,
+ *  which can carry credentials: at most the URL's origin (scheme, host and port). A value with
+ *  no origin (`user:secret@host` parses with the scheme `user:`) gets a fixed reason. */
 export function checkHost(value: string): HostCheck {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    return { ok: false, reason: `${value} is not a URL` };
+    return { ok: false, reason: "the value is not a valid URL" };
+  }
+  if (url.origin === "null") {
+    return { ok: false, reason: "only https, or http to 127.0.0.1 or [::1], is allowed" };
   }
   if (url.username !== "" || url.password !== "") {
     return { ok: false, reason: `${url.origin} carries credentials in the URL` };
@@ -188,7 +193,7 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
     let target = url;
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
-      if (!check.ok) throw new Error(`refused ${target}: ${check.reason}`);
+      if (!check.ok) throw new Error(`refused: ${check.reason}`);
       const response = await baseFetch(target, {
         // The read core sends only GETs; the MCP host's `events.parquet` reader also sends a
         // HEAD for the file size, so a method named on the request is kept.

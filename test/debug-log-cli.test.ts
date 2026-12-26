@@ -412,6 +412,68 @@ describe("nemar doctor --report", () => {
     expect(result.stdout).not.toContain(fakeApiKey);
   });
 
+  test.each([
+    ["a mistyped password", "https://127.0.0.1:1/45@host/api", "45@host"],
+    ["a secret path", "https://127.0.0.1:1/SECRETPATH/api", "SECRETPATH"],
+  ])("a custom API URL with %s is in no output and no log", async (_name, apiUrl, secret) => {
+    const configDir = makeConfigDir();
+    writeConfig(configDir, { apiKey: "fake-key", apiUrl, username: "alice" });
+    const report = await runCli(["doctor", "--report"], configDir, undefined);
+    const debug = await runCli(["--debug", "doctor"], configDir, undefined);
+    const logsDir = join(configDir, "logs");
+    const logs = readdirSync(logsDir).map((f) => readFileSync(join(logsDir, f), "utf8"));
+    rmSync(configDir, { recursive: true, force: true });
+
+    expect(report.stdout).toContain("API URL: the saved API URL");
+    const log = logs.join("\n");
+    expect(log).toContain("API URL: the saved API URL");
+    // The notices request every command starts with, in the HTTP trace.
+    expect(log).toMatch(/GET TEST_API_URL \/ the saved API URL\/notices\S* -> ERROR/);
+    for (const text of [report.stdout, report.stderr, debug.stdout, debug.stderr, ...logs]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  const SECRET_API = "https://127.0.0.1:1/SECRETPATH/api";
+  test.each([
+    ["TEST_API_URL", UNREACHABLE, SECRET_API],
+    ["the saved config", SECRET_API, undefined],
+  ])(
+    "a command that cannot reach a custom API URL from %s never writes it",
+    async (_name, saved, override) => {
+      const configDir = makeConfigDir();
+      writeConfig(configDir, { apiKey: "fake-key", apiUrl: saved, username: "alice" });
+      const result = await runCli(["--debug", "auth", "status", "--refresh"], configDir, override);
+      const logsDir = join(configDir, "logs");
+      const logs = readdirSync(logsDir).map((f) => readFileSync(join(logsDir, f), "utf8"));
+      rmSync(configDir, { recursive: true, force: true });
+
+      // The failing request was made and reported, by the setting's name.
+      expect(result.stdout + result.stderr).toContain(
+        "Could not connect to TEST_API_URL / the saved API URL",
+      );
+      expect(logs.length).toBeGreaterThan(0);
+      for (const text of [result.stdout, result.stderr, ...logs]) {
+        expect(text).not.toContain("SECRETPATH");
+      }
+    },
+  );
+
+  test("a saved API URL that cannot be parsed is not echoed", async () => {
+    const configDir = makeConfigDir();
+    // No scheme, so it parses nowhere and can send nothing.
+    writeConfig(configDir, {
+      apiKey: "fake-key",
+      apiUrl: "//user:SECRETPATH@[bad",
+      username: "alice",
+    });
+    const result = await runCli(["doctor", "--report"], configDir, undefined);
+    rmSync(configDir, { recursive: true, force: true });
+
+    expect(result.stderr).toContain("the saved API URL could not be parsed; leaving as-is");
+    expect(result.stdout + result.stderr).not.toContain("SECRETPATH");
+  });
+
   // Item 22: a config predating the `role` field (this phase's own addition)
   // must still load without crashing, and simply omit the Role line.
   test("a pre-existing config without `role` loads fine and omits the Role line", async () => {

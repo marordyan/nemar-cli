@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import { API_URL_OVERRIDE_ENV } from "../src/lib/api/client";
 import { requestUploadCredentials } from "../src/lib/api/data";
 import { toS3Credentials } from "../src/lib/git-annex/s3-remote";
+import { API_URL_SETTING } from "../src/lib/public-url";
 import {
   type CredentialLease,
   RENEW_ATTEMPTS,
@@ -204,7 +205,7 @@ describe("copyAnnexedToRemote: renewing through the real API client", () => {
       expect(outcome.status).toBe("copy_failed");
       if (outcome.status !== "copy_failed") throw new Error("unreachable");
       expect(outcome.error).toBe(
-        `Could not renew upload credentials (close to expiry) after ${RENEW_ATTEMPTS} tries: Network error: Could not connect to ${goneUrl}`,
+        `Could not renew upload credentials (close to expiry) after ${RENEW_ATTEMPTS} tries: Network error: Could not connect to ${API_URL_SETTING}`,
       );
       expect(await listAnnexedPaths(dir, REMOTE)).toEqual(new Set());
     } finally {

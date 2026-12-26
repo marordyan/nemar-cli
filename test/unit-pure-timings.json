@@ -1314,6 +1314,7 @@
     "test/zarr-download-command.test.ts": 8255,
     "test/zarr-download-command-versions.test.ts": 9280,
     "test/zarr-download-crash.test.ts": 3726,
+    "test/zarr-download-docs-example.test.ts": 15000,
     "test/zarr-download-flags.test.ts": 2940,
     "test/zarr-download-fs-safe.test.ts": 975,
     "test/zarr-download-links.test.ts": 1050,

@@ -14,7 +14,8 @@ import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
-import { getZarrDataRoot } from "../config.js";
+import { getConfigPath, getZarrDataRoot } from "../config.js";
+import { markReportedExit } from "../debug-log.js";
 import { version } from "../version.js";
 import {
   DataRootError,
@@ -23,6 +24,7 @@ import {
   resolveReadableDataRoot,
 } from "../zarr-data-root.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
+import { EngineConfigError, checkHost } from "../zarr-engine/http.js";
 import { publicCatalogSource } from "./catalog-source.js";
 import { dataRootCopySource } from "./copy-source.js";
 import { publicIndexSource } from "./index-source.js";
@@ -118,6 +120,23 @@ const flushStdout = (): Promise<void> =>
   });
 
 /**
+ * Why the catalog at `apiUrl` can never be read (the public fetcher's host rule), or null when it
+ * can. Checked once at startup: left to a call, a refused URL reads as "try again later". The
+ * URL is never printed, since any part of it may hold a secret: the message says which setting
+ * to correct. A value that does not parse, or has a scheme other than `http` or `https`
+ * (`user:secret@host` has `user:`), is called an invalid URL.
+ */
+function catalogUrlProblem(apiUrl: string): string | null {
+  const check = checkHost(apiUrl);
+  if (check.ok) return null;
+  const url = URL.canParse(apiUrl) ? new URL(apiUrl) : null;
+  if (url === null || (url.protocol !== "http:" && url.protocol !== "https:")) {
+    return "Invalid catalog URL. Please provide a valid HTTPS URL or a permitted HTTP loopback URL";
+  }
+  return `The NEMAR catalog URL cannot be used: ${check.reason}. Correct TEST_API_URL if it is set, or the API URL saved in ${getConfigPath()}.`;
+}
+
+/**
  * Serve until stdin closes or the process is signalled; resolves with the exit code.
  * A tool that throws answers an error result to its caller and never stops the server.
  *
@@ -125,8 +144,11 @@ const flushStdout = (): Promise<void> =>
  * transport closes. A SIGINT or SIGTERM, before or during the drain, cuts it short and exits at
  * once. The SIGINT and SIGTERM handlers stay registered for the life of the process, so a second
  * signal does not kill it outright; exit is still bounded by the {@link FORCE_EXIT_MS} force-exit.
- * Exit codes: 0 after a clean drain, a signal, or no pending request; 1 only when the
- * drain timed out with a request unanswered, `close()` failed, or `close()` hung past
+ * Exit codes: 0 after a clean drain, a signal, or no pending request. 1 when startup refuses a
+ * configuration (a data root set but wrong, a catalog URL the host rule refuses, or an engine
+ * setting such as NEMAR_ZARR_BASE or NEMAR_ZARR_DATA_PLANE that cannot be used), marked as
+ * reported so no bug-report hint follows the message; and, keeping that hint, when the drain
+ * timed out with a request unanswered, `close()` failed, or `close()` hung past
  * {@link FORCE_EXIT_MS}.
  */
 export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promise<number> {
@@ -141,9 +163,24 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
   } catch (err) {
     if (!(err instanceof DataRootError)) throw err;
     console.error(`[nemar mcp] ${err.message}`);
+    markReportedExit();
     return 1;
   }
-  const { deps } = buildLocalDeps(process.env, dataRoot);
+  const badCatalog = catalogUrlProblem(getApiUrl());
+  if (badCatalog !== null) {
+    console.error(`[nemar mcp] ${badCatalog}`);
+    markReportedExit();
+    return 1;
+  }
+  let deps: RecordingToolDeps;
+  try {
+    ({ deps } = buildLocalDeps(process.env, dataRoot));
+  } catch (err) {
+    if (!(err instanceof EngineConfigError)) throw err;
+    console.error(`[nemar mcp] ${err.message}`);
+    markReportedExit();
+    return 1;
+  }
   // SDK 2.3 closes its stdio transport itself when stdin ends, aborting requests in flight.
   // This server drains them first, so the transport reads a stream that never ends; the end of
   // `process.stdin` is handled below.

@@ -409,7 +409,7 @@ Environment:
   See \`nemar engine status\` for what is in use and \`nemar engine cache clear\` to empty the cache.`;
 
 export const zarrCommand = new Command("zarr").description(
-  "Read recordings of public datasets from their Zarr stores",
+  "Read, download, and manage local copies of public Zarr datasets",
 );
 
 zarrCommand
@@ -435,7 +435,11 @@ Where downloaded Zarr copies are kept. In order of precedence:
   1. the --data-root flag (of a download command; here it shows what a flag would give)
   2. the ${NEMAR_ZARR_DATA_ROOT_ENV} environment variable
   3. the root saved in your config file (set with \`nemar zarr data-root <dir>\`)
-A flag or the variable never changes the saved root.
+The variable never changes the saved root; a download given --data-root in a terminal,
+without --yes, offers to save it when none is saved.
+
+Downloads write here, and \`nemar mcp serve\` reads the copies under it. A root that is set but
+wrong (not absolute, missing, not a folder, not readable) stops \`nemar mcp serve\` at startup.
 
 Examples:
   $ nemar zarr data-root
@@ -562,6 +566,16 @@ What to download:
   --level0-only leaves out the downsampled views; --no-data fetches metadata only
   (index.json, the zarr.json files, events.parquet).
 
+Where it goes: <data root>/<id>/zarr/<version>/. With -o, X is the dataset folder itself
+(X/zarr/<version>/), so it cannot be given with --data-root, and \`nemar mcp serve\` sees the copy
+only if X is named after the dataset and its parent is the data root. -o asks first (--yes
+without a terminal). A --data-root or environment value applies to this run. Only a --data-root
+value can be saved, never the variable's: saving it is offered in a terminal, without --yes, when
+no root is saved yet.
+
+A download never narrows the kept selection: what was asked for before stays, and a new run
+adds to it. --require-complete exits 1 when selected recordings are missing.
+
 Versions: the copy is re-converted in place, so a download is of one version and S3 never holds
 two. Running the same command again resumes the version in progress, and a different selection
 is added to the recorded one (a level choice only widens: full beats level 0 only). When the dataset has a
@@ -602,7 +616,9 @@ const UNLOCK_HELP = `
 Breaks the download lock of a dataset when it was not recovered automatically: a lock taken on
 another host, or by a process that cannot be shown to be dead. It prints who holds the lock and
 asks for confirmation in a terminal; with no terminal pass --yes. Breaking the lock of a download
-that is still running can corrupt it.`;
+that is still running can corrupt it. A lock whose owner is shown to be dead on this machine is
+recovered by the next download, so this command is for the other cases. For a download made with
+-o, name its folder with -o instead of the dataset id.`;
 
 zarrCommand
   .command("download")

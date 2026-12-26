@@ -31,6 +31,13 @@ import ora, { type Ora } from "ora";
 import { errorDetail } from "./api/errors.js";
 import { getConfig, getConfigDir } from "./config.js";
 import { checkAllTools } from "./prerequisites.js";
+import {
+  API_URL_SETTING,
+  isBuiltInBase,
+  isUnder,
+  isUnderBuiltInBase,
+  publicUrlOr,
+} from "./public-url.js";
 import { mayPrintPrivateDiagnostics } from "./verbose.js";
 import { version } from "./version.js";
 
@@ -377,6 +384,8 @@ export function redactBody(raw: string | undefined, maxBytes = MAX_BODY_BYTES): 
 // ============================================================================
 
 export interface HttpLogEntryInput {
+  /** The API base `url` was built from, so that a custom one is not written. */
+  apiBase?: string;
   method: string;
   url: string;
   /** null when the request never got a response (network error). */
@@ -396,8 +405,32 @@ export interface HttpLogEntryInput {
   retryWaitSeconds?: number;
 }
 
-/** Same shape as the input; kept as a distinct alias for readability at call sites. */
-export type HttpLogEntry = HttpLogEntryInput;
+/** As recorded: the URL already made safe to show, without the API base it was judged by. */
+export type HttpLogEntry = Omit<HttpLogEntryInput, "apiBase">;
+
+/**
+ * A request's URL as the log may hold it. Under an API base that is not a built-in address, the
+ * base is named and only the endpoint path is kept; anywhere else, a URL that is not under a
+ * built-in address is not kept at all.
+ */
+function loggedUrl(url: string, apiBase: string | undefined): string {
+  if (apiBase !== undefined && !isBuiltInBase(apiBase) && isUnder(url, apiBase)) {
+    return `${API_URL_SETTING}${url.slice(apiBase.replace(/\/+$/, "").length)}`;
+  }
+  return isUnderBuiltInBase(url) ? url : "a custom address";
+}
+
+/** `text`, a transport's message, without a custom API base or its host name, in any case. */
+function withoutCustomApi(text: string, apiBase: string): string {
+  const host = URL.canParse(apiBase) ? new URL(apiBase).hostname : "";
+  return [apiBase.replace(/\/+$/, ""), host]
+    .filter((part) => part !== "")
+    .reduce(
+      (out, part) =>
+        out.replace(new RegExp(part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), API_URL_SETTING),
+      text,
+    );
+}
 
 /**
  * Record one HTTP exchange made through `lib/api/client.ts`'s `request()`.
@@ -413,10 +446,17 @@ export type HttpLogEntry = HttpLogEntryInput;
  */
 export function recordHttpExchange(entry: HttpLogEntryInput): void {
   if (!debugEnabled) return;
-  const url = redactUrl(entry.url);
+  const { apiBase, ...exchange } = entry;
+  const url = redactUrl(loggedUrl(exchange.url, apiBase));
+  // A transport's own message may quote the address.
+  const error =
+    exchange.error !== undefined && apiBase !== undefined && !isBuiltInBase(apiBase)
+      ? withoutCustomApi(exchange.error, apiBase)
+      : exchange.error;
   try {
     const redacted: HttpLogEntry = {
-      ...entry,
+      ...exchange,
+      error,
       url,
       requestHeaders: entry.requestHeaders ? redactHeaders(entry.requestHeaders) : undefined,
       requestBody: redactBody(entry.requestBody),
@@ -484,7 +524,7 @@ async function buildEnvironmentLines(): Promise<string[]> {
     const cfg = getConfig();
     if (cfg.apiKey) {
       if (cfg.username) lines.push(`  Username: ${cfg.username}`);
-      lines.push(`  API URL: ${cfg.apiUrl}`);
+      lines.push(`  API URL: ${publicUrlOr(cfg.apiUrl, cfg.apiUrl, "the saved API URL")}`);
       if (cfg.role) lines.push(`  Role: ${cfg.role}`);
       lines.push(`  Sandbox completed: ${!!cfg.sandboxCompleted}`);
     } else {

@@ -260,6 +260,25 @@ describe("errors are exit 1 with a hint", () => {
     expect(r.stdout + r.stderr).not.toContain("Run again with --debug");
   });
 
+  test("a Zarr base that does not parse is refused without its value", async () => {
+    const r = await read(window(0, 1), { NEMAR_ZARR_BASE: "http://user:secret@[bad" });
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout + r.stderr).toContain("NEMAR_ZARR_BASE: the value is not a valid URL");
+    expect(r.stdout + r.stderr).not.toContain("secret");
+  });
+
+  test.each([[[]], [["--json"]]])(
+    "a custom Zarr base that cannot be reached is not printed %j",
+    async (more) => {
+      const r = await read(window(0, 1, more), {
+        NEMAR_ZARR_BASE: "https://127.0.0.1:1/45@host",
+      });
+      expect(r.exitCode).toBe(1);
+      expect(r.stdout + r.stderr).toContain("network error fetching NEMAR_ZARR_BASE:");
+      expect(r.stdout + r.stderr).not.toContain("45@host");
+    },
+  );
+
   test("not_found: an unknown recording", async () => {
     const r = await runNemar(
       ["zarr", "read", ID, "sub-x/eeg/none.edf", "--start", "0", "--duration", "1"],

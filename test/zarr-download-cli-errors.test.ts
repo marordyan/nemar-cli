@@ -1,5 +1,6 @@
 /**
- * What the CLI says when `nemar zarr download` cannot start because of a setting. Real subprocesses through the CLI
+ * What the CLI says when `nemar zarr download` cannot start because of a setting, and that the
+ * BIDS download has no `--zarr` flag (ADR 0196 decision 4). Real subprocesses through the CLI
  * entry with an isolated NEMAR_CONFIG_DIR. Nothing here needs a network: each command stops
  * before its first request, and the notices read every command starts goes to a dead loopback
  * address (#2935).
@@ -67,6 +68,20 @@ describe("nemar zarr download with a refused NEMAR_ZARR_BASE", () => {
       expect(r.stdout + r.stderr).not.toContain("attach the log");
       expect(r.stdout + r.stderr).not.toContain(SECRET);
       expect(r.stdout).toBe("");
+    },
+  );
+});
+
+describe("--zarr is not a flag of the BIDS download", () => {
+  test.each([[["dataset", "download"]], [["download"]]])(
+    "`nemar %j <id> --zarr` is an unknown option and writes nothing",
+    async (command) => {
+      const root = join(tmp, "data");
+      const r = await nemar([...command, "nm000104", "--zarr"], { NEMAR_ZARR_DATA_ROOT: root });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain("unknown option '--zarr'");
+      expect(readdirSync(work)).toEqual([]);
+      expect(readdirSync(tmp).sort()).not.toContain("data");
     },
   );
 });

@@ -1,8 +1,7 @@
 /**
  * Gate G3c at the command (epic #20, phase 3.3): `--resume`, `--update`, `--prune`,
- * `--verify-local` and `--verify-remote` on `nemar zarr download` and on both spellings of
- * `--zarr`, the confirmation of `--prune`, `-o` as the dataset folder, and one JSON document on
- * standard output.
+ * `--verify-local` and `--verify-remote` on `nemar zarr download`, the confirmation of `--prune`,
+ * `-o` as the dataset folder, and one JSON document on standard output.
  *
  * The CLI as a subprocess (no terminal), and the command function with a real stream standing in
  * for the terminal (`isTTY` set, answers written to it). No mocks; needs `uv`.
@@ -109,59 +108,31 @@ async function cmd(
 
 const versions = (root = h.root) => readdirSync(join(root, ID, "zarr")).sort();
 
-describe.skipIf(!ready)("the flags exist on every spelling", () => {
-  test("--help lists them on nemar zarr download and the --verify ones on dataset download", async () => {
+describe.skipIf(!ready)("the version flags on the command line", () => {
+  test("--help of nemar zarr download lists them", async () => {
     const zarr = await cliRun(["zarr", "download", "--help"]);
     for (const flag of ["--resume", "--update", "--prune", "--verify-local", "--verify-remote"]) {
       expect(zarr.stdout, flag).toContain(flag);
     }
-    for (const prefix of [["dataset", "download"], ["download"]]) {
-      const help = await cliRun([...prefix, "--help"]);
-      for (const flag of ["--resume", "--update", "--prune", "--verify-local", "--verify-remote"]) {
-        expect(help.stdout, `${prefix.join(" ")} ${flag}`).toContain(flag);
-      }
-    }
   });
 
-  test("the verify flags without --zarr are refused on the BIDS download", async () => {
-    const r = await cliRun(["dataset", "download", ID, "--verify-local"]);
-    expect(r.exitCode).toBe(1);
-    expect(r.stdout + r.stderr).toMatch(/--verify-local can only be used with --zarr/);
-  });
-
-  test("--update and --verify-* give byte-identical copies and the same --json report on all spellings", async () => {
-    const roots = ["a", "b", "c"].map((n) => join(h.root, n));
-    const first = [ID, "--subjects", "sub-01", "--data-root"];
-    await cliRun(["zarr", "download", ...first, roots[0] as string]);
-    await cliRun(["zarr", "download", ...first, roots[1] as string]);
-    await cliRun(["zarr", "download", ...first, roots[2] as string]);
+  test("--update with --verify-* prints one --json report and leaves a copy identical to the server", async () => {
+    await cliRun(["zarr", "download", ID, "--subjects", "sub-01", "--data-root", h.root]);
     reconvert(h.stand, h.src, { changed: [S2.zarr] });
     const flags = ["--update", "--verify-local", "--verify-remote", "--json", "--data-root"];
-    const runs = [
-      await cliRun(["zarr", "download", ID, ...flags, roots[0] as string]),
-      await cliRun(["dataset", "download", ID, "--zarr", ...flags, roots[1] as string]),
-      await cliRun(["download", ID, "--zarr", ...flags, roots[2] as string]),
-    ];
-    for (const r of runs) expect(r.exitCode, r.stderr).toBe(0);
-    const reports = runs.map((r, i) => {
-      // One JSON document on standard output, and only that.
-      const report = JSON.parse(r.stdout.replaceAll(roots[i] as string, "<root>"));
-      report.size.availableBytes = null;
-      return report;
-    });
-    expect(reports[0]).toMatchObject({
+    const r = await cliRun(["zarr", "download", ID, ...flags, h.root]);
+    expect(r.exitCode, r.stderr).toBe(0);
+    // One JSON document on standard output, and only that.
+    const report = JSON.parse(r.stdout);
+    expect(report).toMatchObject({
       outcome: "complete",
       mode: "update",
       reuse: { storesReused: 1, filesLinked: expect.any(Number) },
       verification: { local: { requested: true }, remote: { requested: true } },
     });
-    expect(reports[1]).toEqual(reports[0]);
-    expect(reports[2]).toEqual(reports[0]);
-    const [a, b, c] = roots.map((r) => join(r, ID, "zarr", reports[0].versionId));
-    const files = dataFiles(a as string);
-    expect(files.length).toBeGreaterThan(5);
-    for (const other of [b, c]) expect(dataFiles(other as string)).toEqual(files);
-    h.expectIdenticalToServer(a as string);
+    const dir = join(h.root, ID, "zarr", report.versionId);
+    expect(dataFiles(dir).length).toBeGreaterThan(5);
+    h.expectIdenticalToServer(dir);
   });
 });
 

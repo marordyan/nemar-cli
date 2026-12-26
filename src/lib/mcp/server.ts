@@ -14,7 +14,7 @@ import type { RecordingToolDeps } from "../../../shared/mcp/deps.js";
 import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
 import { identityWrap, registerRecordingTools } from "../../../shared/mcp/register.js";
 import { getApiUrl } from "../api/client.js";
-import { getZarrDataRoot } from "../config.js";
+import { getConfigPath, getZarrDataRoot } from "../config.js";
 import { version } from "../version.js";
 import {
   DataRootError,
@@ -23,6 +23,7 @@ import {
   resolveReadableDataRoot,
 } from "../zarr-data-root.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
+import { checkHost } from "../zarr-engine/http.js";
 import { publicCatalogSource } from "./catalog-source.js";
 import { dataRootCopySource } from "./copy-source.js";
 import { publicIndexSource } from "./index-source.js";
@@ -118,6 +119,24 @@ const flushStdout = (): Promise<void> =>
   });
 
 /**
+ * Why the catalog at `apiUrl` can never be read (the public fetcher's host rule), or null when it
+ * can. Checked once at startup: left to a call, a refused URL reads as "try again later". The
+ * URL is shown without any credentials it carries.
+ */
+function catalogUrlProblem(apiUrl: string): string | null {
+  const check = checkHost(apiUrl);
+  if (check.ok) return null;
+  let shown = apiUrl;
+  try {
+    const url = new URL(apiUrl);
+    shown = `${url.origin}${url.pathname}`;
+  } catch {
+    // not a URL: shown as it is
+  }
+  return `The NEMAR catalog URL ${shown} cannot be used: ${check.reason}. Correct TEST_API_URL if it is set, or the API URL saved in ${getConfigPath()}.`;
+}
+
+/**
  * Serve until stdin closes or the process is signalled; resolves with the exit code.
  * A tool that throws answers an error result to its caller and never stops the server.
  *
@@ -141,6 +160,11 @@ export async function serveLocalMcp(options: { dataRoot?: string } = {}): Promis
   } catch (err) {
     if (!(err instanceof DataRootError)) throw err;
     console.error(`[nemar mcp] ${err.message}`);
+    return 1;
+  }
+  const badCatalog = catalogUrlProblem(getApiUrl());
+  if (badCatalog !== null) {
+    console.error(`[nemar mcp] ${badCatalog}`);
     return 1;
   }
   const { deps } = buildLocalDeps(process.env, dataRoot);

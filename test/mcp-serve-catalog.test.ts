@@ -1,0 +1,154 @@
+/**
+ * The catalog URL of `nemar mcp serve` (ADR 0196 decision 2): a URL the public fetcher's host rule
+ * refuses stops the server at startup with a configuration message, and the catalog source follows
+ * a redirect that the rule allows and refuses one it does not.
+ *
+ * NO MOCKS. Real subprocesses and a real local HTTP server; the refused hosts are refused before
+ * anything is sent to them.
+ */
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { publicCatalogSource } from "../src/lib/mcp/catalog-source";
+
+const ENTRY = join(import.meta.dir, "..", "src", "index.ts");
+const ID = "nm000104";
+
+describe("nemar mcp serve: a catalog URL the host rule refuses", () => {
+  let home = "";
+  beforeAll(() => {
+    home = mkdtempSync(join(tmpdir(), "mcp-catalog-"));
+  });
+  afterAll(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  /** Run the real command with stdin closed: a server that starts anyway exits 0. */
+  async function serve(env: Record<string, string>) {
+    const child = Bun.spawn([process.execPath, ENTRY, "mcp", "serve"], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: home,
+        NEMAR_CONFIG_DIR: home,
+        NEMAR_ZARR_DISK_CACHE_DIR: join(home, "cache"),
+        NO_COLOR: "1",
+        ...env,
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    return { code: await child.exited, stdout, stderr };
+  }
+
+  test.each([
+    ["plain http to another host", "http://catalog.nemar.test/api"],
+    ["plain http to the name localhost", "http://localhost:9/api"],
+  ])(
+    "%s stops the server with a message naming the URL",
+    async (_name, url) => {
+      // With the data plane set on its own, only the catalog URL is at fault; without it the
+      // data plane is derived from the catalog URL, and the message must still be the catalog's.
+      for (const extra of [{ NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data" }, {}]) {
+        const run = await serve({ TEST_API_URL: url, ...extra });
+        expect(run.code, run.stderr).toBe(1);
+        expect(run.stderr).toContain(`[nemar mcp] The NEMAR catalog URL ${url} cannot be used`);
+        expect(run.stderr).toContain("plain http is allowed only to 127.0.0.1 or [::1]");
+        expect(run.stderr).toContain("TEST_API_URL");
+        expect(run.stdout).toBe("");
+      }
+    },
+    60_000,
+  );
+
+  test("credentials in the URL are refused and never printed", async () => {
+    const run = await serve({
+      TEST_API_URL: "https://someone:hunter2@catalog.nemar.test/api",
+      NEMAR_ZARR_DATA_PLANE: "http://127.0.0.1:9/data",
+    });
+    expect(run.code, run.stderr).toBe(1);
+    expect(run.stderr).toContain("carries credentials");
+    expect(run.stderr).not.toContain("hunter2");
+    expect(run.stderr).not.toContain("someone");
+  }, 60_000);
+
+  test("loopback http starts the server", async () => {
+    const run = await serve({ TEST_API_URL: "http://127.0.0.1:9" });
+    expect(run.code, run.stderr).toBe(0);
+  }, 60_000);
+});
+
+describe("the catalog source: redirects", () => {
+  const seen: string[] = [];
+  let server: ReturnType<typeof Bun.serve>;
+  let base = "";
+  const row = { dataset_id: ID, status: "active", visibility: "public", zarr_status: "ready" };
+
+  beforeAll(() => {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        const { pathname } = new URL(request.url);
+        seen.push(pathname);
+        const redirect = (location: string) =>
+          new Response(null, { status: 302, headers: { Location: location } });
+        if (pathname === `/v1/datasets/${ID}`) return redirect(`../moved/${ID}`);
+        if (pathname === `/v1/moved/${ID}`) return Response.json({ dataset: row });
+        if (pathname === `/away/datasets/${ID}`) {
+          return redirect(`http://catalog.nemar.test/datasets/${ID}`);
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+  afterAll(() => {
+    server.stop(true);
+  });
+
+  test("a 302 with a relative Location is followed to the row", async () => {
+    seen.length = 0;
+    const found = await publicCatalogSource({ apiUrl: `${base}/v1` }).loadPublicDatasetRow(ID);
+    expect(found).toMatchObject({ dataset_id: ID, zarr_status: "ready" });
+    expect(seen).toEqual([`/v1/datasets/${ID}`, `/v1/moved/${ID}`]);
+  });
+
+  /** A transport that records what it was asked to send. */
+  const recording = () => {
+    const sent: string[] = [];
+    const transport = Object.assign(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        sent.push(String(input));
+        return fetch(input, init);
+      },
+      { preconnect: fetch.preconnect },
+    ) as typeof fetch;
+    return { sent, transport };
+  };
+
+  test("a redirect to plain http on another host is refused and not requested", async () => {
+    const { sent, transport } = recording();
+    const source = publicCatalogSource({ apiUrl: `${base}/away`, fetch: transport });
+    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(
+      /could not be read for nm000104 \(refused http:\/\/catalog\.nemar\.test.*plain http is allowed only/,
+    );
+    expect(sent).toEqual([`${base}/away/datasets/${ID}`]);
+  });
+
+  test("a plain-http catalog on another host sends nothing", async () => {
+    const { sent, transport } = recording();
+    const source = publicCatalogSource({
+      apiUrl: "http://catalog.nemar.test",
+      fetch: transport,
+    });
+    await expect(source.loadPublicDatasetRow(ID)).rejects.toThrow(/plain http is allowed only/);
+    expect(sent).toEqual([]);
+  });
+});

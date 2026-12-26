@@ -24,7 +24,7 @@ import {
   resolveReadableDataRoot,
 } from "../zarr-data-root.js";
 import { resolveEngineConfig } from "../zarr-engine/engine-config.js";
-import { checkHost, EngineConfigError } from "../zarr-engine/http.js";
+import { EngineConfigError, checkHost } from "../zarr-engine/http.js";
 import { publicCatalogSource } from "./catalog-source.js";
 import { dataRootCopySource } from "./copy-source.js";
 import { publicIndexSource } from "./index-source.js";

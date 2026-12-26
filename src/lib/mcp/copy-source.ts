@@ -2,7 +2,8 @@
  * The CLI host's {@link CopySource} (ADR 0196 decision 7): the downloaded copy under one data
  * root. The version choice, coverage and the file-backed fetcher are `../zarr-copy/`; this adds
  * the per-version in-memory caches the tools read through, and nothing here is written to disk.
- * The caches are dropped when the version's manifest changes, as a repair changes it.
+ * The caches are dropped when the version's manifest is seen to change, as a repair changes it
+ * (best effort, see {@link manifestStamp}).
  */
 
 import { statSync } from "node:fs";
@@ -20,8 +21,16 @@ import { type MemoryProjectionStore, memoryProjectionStore } from "./projection-
 /** Versions whose caches are kept at once; the least recently used goes first. */
 const MAX_KEPT_VERSIONS = 4;
 
-/** Identifies the manifest file as it is now; null when it cannot be stat'ed. A repair replaces
- *  it by rename, so inode, size or ctime differ. */
+/**
+ * Identifies the manifest file as it is now; null when it cannot be stat'ed.
+ *
+ * Dropping the cache on it is best effort, not a guarantee. A changed manifest usually shows a
+ * different inode, size or change time on the next request, but a change can go undetected: an
+ * invalidate-then-repair writes two manifests of the same size, the second can reuse the first's
+ * inode number, and the change time may not differ when both writes fall within the filesystem's
+ * timestamp resolution. On NFS, the client's attribute cache can also hide a change for a while.
+ * Restarting `nemar mcp serve` always drops the cache.
+ */
 function manifestStamp(versionDir: string): string | null {
   try {
     const { ino, size, ctimeNs } = statSync(join(versionDir, ".nemar", "manifest.json"), {

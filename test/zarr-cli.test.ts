@@ -274,7 +274,7 @@ describe("errors are exit 1 with a hint", () => {
         NEMAR_ZARR_BASE: "https://127.0.0.1:1/45@host",
       });
       expect(r.exitCode).toBe(1);
-      expect(r.stdout + r.stderr).toContain("a custom address");
+      expect(r.stdout + r.stderr).toContain("network error fetching NEMAR_ZARR_BASE:");
       expect(r.stdout + r.stderr).not.toContain("45@host");
     },
   );

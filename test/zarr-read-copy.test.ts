@@ -714,6 +714,8 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
     const silent = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
+      // Bun would otherwise close a quiet connection itself after ten seconds.
+      idleTimeout: 0,
       fetch: () => new Promise<Response>(() => {}),
     });
     try {

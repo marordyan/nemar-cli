@@ -24,6 +24,7 @@ import { z } from "zod";
 import type { GapFieldsStayOptional } from "../../shared/contract/profile-gaps.js";
 import { accountKindSchema } from "../../shared/contract/user.js";
 import { dlog } from "./debug-log.js";
+import { publicUrlOr } from "./public-url.js";
 
 export const DEFAULT_API_URL = "https://api.nemar.org";
 
@@ -616,7 +617,8 @@ export function migrateApiUrl(): void {
     const { apiUrl: _legacy, ...next } = store;
     try {
       config.store = next as StoreSchema;
-      console.error(`[nemar] removed stale top-level apiUrl from config (was: ${topLevel})`);
+      const was = publicUrlOr(topLevel, topLevel, "the saved API URL");
+      console.error(`[nemar] removed stale top-level apiUrl from config (was: ${was})`);
       changed = false; // single-write path: account rewrites are already in `next`
     } catch (error) {
       // In-memory `accounts` was mutated above; the file write failed so the

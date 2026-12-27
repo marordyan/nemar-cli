@@ -200,7 +200,7 @@ import {
   writeLocalConfig,
 } from "../lib/dataset-config.js";
 import { markLocalOnly, runDatasetScreen } from "../lib/dataset-screen.js";
-import { markReportedExit, markUsageExit, unmarkReportedExit } from "../lib/debug-log.js";
+import { markReportedExit, markUsageExit } from "../lib/debug-log.js";
 import {
   FacetEnumCliError,
   RANGE_FORMS_HELP,
@@ -399,7 +399,6 @@ import {
 import { requireUserDatasetArgs } from "../lib/user-dataset-args.js";
 import { isMirror, refuseMirrorMajor } from "../lib/version-policy.js";
 import { version as cliVersion } from "../lib/version.js";
-import { runZarrDownloadCommand } from "../lib/zarr-download/command.js";
 
 /**
  * What to call a failed dataset lookup.
@@ -1577,19 +1576,12 @@ export function createDownloadCommand(): Command {
   return new Command("download")
     .description("Download a dataset from NEMAR or OpenNeuro")
     .argument("<dataset-id>", "Dataset ID (e.g., nm000104 or OpenNeuro ds000248)")
-    .argument("[paths...]", "With --zarr: BIDS paths of the recordings to download")
-    .option(
-      "-o, --output <path>",
-      "Output directory (default: ./<dataset-id>; --zarr: <data root>/<dataset-id>, and -o is that folder)",
-    )
+    .option("-o, --output <path>", "Output directory (default: ./<dataset-id>)")
     .option("-j, --jobs <number>", "Parallel download streams (default: 4)", "4")
     .option("--no-data", "Download metadata only (skip large data files)")
     .option("--resume", "Resume a partial download into an existing clone")
     .option("--update", "Pull only the version diff into an existing clone")
-    .option(
-      "--prune",
-      "With --update, drop annex objects that no longer exist upstream; with --zarr, delete older downloaded versions the new one covers (after asking)",
-    )
+    .option("--prune", "With --update, drop annex objects that no longer exist upstream")
     .option("--subjects <list>", "Comma-separated subjects (e.g. sub-01,02)")
     .option("--sessions <list>", "Comma-separated sessions (e.g. ses-pre,post)")
     .option("--tasks <list>", "Comma-separated tasks (e.g. rest,nback)")
@@ -1616,21 +1608,12 @@ export function createDownloadCommand(): Command {
       "Skip git-annex checksum verification for this run only (size is still checked); " +
         "a documented no-op on --http or OpenNeuro downloads, which already check size only",
     )
-    .option(
-      "--zarr",
-      "Download the dataset's Zarr serving copy into the data root (see 'nemar zarr download --help')",
-    )
-    .option("--data-root <dir>", "With --zarr: data root for this run")
-    .option("--level0-only", "With --zarr: leave out the downsampled views")
-    .option("--verify-local", "With --zarr: re-hash every file on disk against its record")
-    .option("--verify-remote", "With --zarr: compare every file's ETag with the server's")
-    .option("-y, --yes", "With --zarr: confirm prompts (large downloads, -o, --prune)")
-    .option("--json", "With --zarr: print the report as JSON")
     .addHelpText(
       "after",
       ({ command }) => `
 Description:
   Download a BIDS dataset from NEMAR or OpenNeuro.
+  For the Zarr serving copy, see 'nemar zarr download'.
 
   NEMAR datasets (nm/on prefix) use git-annex for efficient data transfer
   with parallel streams and version tracking.
@@ -1667,12 +1650,6 @@ Verification:
   dataset. It is a documented no-op on --http and OpenNeuro downloads, which
   already verify by size alone and have no checksum step to skip.
 
-Zarr copy (--zarr):
-  Downloads the Zarr serving copy instead of the BIDS files, into
-  <data root>/<id>/zarr/<version>/ (NEMAR datasets only). It is the same as
-  'nemar zarr download', whose --help has the rules. -o X is the dataset folder
-  itself (X/zarr/<version>/). A download never narrows the kept selection.
-
 Examples:
   $ ${invokedAs(command)} nm000104              # Download NEMAR dataset (skips stimuli/derivatives)
   $ ${invokedAs(command)} nm000104 -o ./data    # Custom output directory
@@ -1687,37 +1664,9 @@ Examples:
   $ ${invokedAs(command)} nm000104 --tasks rest --datatypes eeg  # Subset
   $ ${invokedAs(command)} nm000104 --stimuli                 # Also download stimuli/
   $ ${invokedAs(command)} nm000104 --stimuli --derivatives   # Download everything
-  $ ${invokedAs(command)} ds000248              # Download from OpenNeuro
-  $ ${invokedAs(command)} nm000104 --zarr              # The Zarr copy, into the data root
-  $ ${invokedAs(command)} nm000104 --zarr sub-01/eeg   # Only these recordings of it`,
+  $ ${invokedAs(command)} ds000248              # Download from OpenNeuro`,
     )
-    .action(async (datasetId, paths: string[], options) => {
-      // `--zarr` is the same backend as `nemar zarr download` (ADR 0196 decision 4); options of
-      // the BIDS download that it does not support are refused there, by name.
-      if (options.zarr) {
-        const result = await runZarrDownloadCommand([datasetId, ...paths], options);
-        if (result.code !== 0) {
-          process.exitCode = 1;
-          if (result.answered) markReportedExit();
-          else unmarkReportedExit();
-        }
-        return;
-      }
-      const zarrOnly = [
-        ["paths", paths.length > 0],
-        ["--data-root", options.dataRoot !== undefined],
-        ["--level0-only", options.level0Only === true],
-        ["--verify-local", options.verifyLocal === true],
-        ["--verify-remote", options.verifyRemote === true],
-        ["--yes", options.yes === true],
-        ["--json", options.json === true],
-      ].filter(([, used]) => used);
-      if (zarrOnly.length > 0) {
-        console.log(
-          chalk.red(`Error: ${zarrOnly.map(([n]) => n).join(", ")} can only be used with --zarr.`),
-        );
-        process.exit(1);
-      }
+    .action(async (datasetId, options) => {
       // OpenNeuro datasets (ds######) - check for NEMAR counterpart first
       const effectiveId = await resolveOpenNeuroId(datasetId);
       if (!effectiveId) {

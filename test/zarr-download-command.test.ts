@@ -1,6 +1,6 @@
 /**
- * Gate G3b (epic #20, phase 3.2): `nemar zarr download`, `nemar zarr unlock` and `--zarr` on the
- * dataset download, against the real S3 stand-in serving stores written by zarr-python.
+ * Gate G3b (epic #20, phase 3.2): `nemar zarr download` and `nemar zarr unlock`, against the real
+ * S3 stand-in serving stores written by zarr-python.
  *
  * Two ways in, both real: the CLI as a subprocess (no terminal: stdin is closed), and the command
  * function in this process with a real stream standing in for the terminal (`isTTY` set, the
@@ -241,15 +241,9 @@ describe.skipIf(!ready)("what a link, a BIDS path and a filter select", () => {
 // refusals
 // ---------------------------------------------------------------------------
 
-describe.skipIf(!ready)("what --zarr refuses", () => {
-  test("BIDS-only options, --derivatives, OpenNeuro ids and bad flag combinations are refused by name", async () => {
+describe.skipIf(!ready)("what the download refuses", () => {
+  test("OpenNeuro ids and bad flag combinations are refused by name", async () => {
     const cases: Array<[Partial<ZarrDownloadCommandOptions>, string[], RegExp]> = [
-      [{ include: "*.edf" }, [ID], /--include cannot be used with --zarr/],
-      [{ exclude: "x" }, [ID], /--exclude/],
-      [{ stimuli: true }, [ID], /--stimuli/],
-      [{ http: true }, [ID], /--http/],
-      [{ skipPortCheck: true }, [ID], /--skip-port-check/],
-      [{ derivatives: true }, [ID], /--derivatives with --zarr is not available yet/],
       [{}, ["ds000248"], /OpenNeuro/],
       [{ resume: true, update: true }, [ID], /--resume and --update are mutually exclusive/],
       [{ prune: true }, [ID], /--prune requires --update/],
@@ -265,35 +259,18 @@ describe.skipIf(!ready)("what --zarr refuses", () => {
       expect(r.result, JSON.stringify(options)).toMatchObject({ code: 1, answered: true });
       expect(r.err.join("\n"), JSON.stringify(options)).toMatch(message);
     }
+    // The OpenNeuro refusal points at the BIDS download, not at a flag that no longer exists.
+    const openNeuro = (await cmd(["ds000248"])).err.join("\n");
+    expect(openNeuro).toContain("Download it with `nemar dataset download`");
+    expect(openNeuro).not.toContain("--zarr");
     expect(rootIsEmpty()).toBe(true);
     expect(h.stand.requestLog).toEqual([]);
   });
 
-  test("the same refusals from `nemar dataset download --zarr` and `nemar download --zarr`", async () => {
-    for (const prefix of [["dataset", "download"], ["download"]]) {
-      const r = await cliRun([
-        ...prefix,
-        ID,
-        "--zarr",
-        "--include",
-        "*.edf",
-        "--data-root",
-        h.root,
-      ]);
-      expect(r.exitCode, prefix.join(" ")).toBe(1);
-      expect(r.stdout + r.stderr).toMatch(/--include cannot be used with --zarr/);
-      const both = await cliRun([
-        ...prefix,
-        ID,
-        "--zarr",
-        "--resume",
-        "--update",
-        "--data-root",
-        h.root,
-      ]);
-      expect(both.exitCode).toBe(1);
-      expect(both.stdout + both.stderr).toMatch(/--resume and --update are mutually exclusive/);
-    }
+  test("`nemar zarr download` refuses a bad flag combination and writes nothing", async () => {
+    const r = await cliRun(["zarr", "download", ID, "--resume", "--update", "--data-root", h.root]);
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout + r.stderr).toMatch(/--resume and --update are mutually exclusive/);
     expect(rootIsEmpty()).toBe(true);
   });
 
@@ -307,50 +284,6 @@ describe.skipIf(!ready)("what --zarr refuses", () => {
     const out = await cliRun(["zarr", "download", ID]);
     expect(out.exitCode).toBe(1);
     expect(out.stdout + out.stderr).toMatch(/No data root is set/);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// the two spellings
-// ---------------------------------------------------------------------------
-
-describe.skipIf(!ready)("`nemar dataset download --zarr` is `nemar zarr download`", () => {
-  test("byte-identical copies and the same --json report, from all three spellings", async () => {
-    const roots = ["a", "b", "c"].map((n) => join(h.root, n));
-    const args = [ID, "--subjects", "sub-01", "--data-root"];
-    const runs = [
-      await cliRun(["zarr", "download", ...args, roots[0] as string, "--json"]),
-      await cliRun(["dataset", "download", ...args, roots[1] as string, "--zarr", "--json"]),
-      await cliRun(["download", ...args, roots[2] as string, "--zarr", "--json"]),
-    ];
-    for (const r of runs) expect(r.exitCode, r.stderr).toBe(0);
-    // Free space is measured at each run, so it differs by a few blocks: everything else is equal.
-    const reports = runs.map((r, i) => {
-      const report = JSON.parse(r.stdout.replaceAll(roots[i] as string, "<root>"));
-      report.size.availableBytes = null;
-      return report;
-    });
-    expect(reports[0]).toMatchObject({ outcome: "complete", status: "complete" });
-    expect(reports[1]).toEqual(reports[0]);
-    expect(reports[2]).toEqual(reports[0]);
-    const [a, b, c] = roots.map((r) => join(r, ID, "zarr", reports[0].versionId));
-    const files = dataFiles(a as string);
-    expect(files.length).toBeGreaterThan(5);
-    for (const other of [b, c]) {
-      expect(dataFiles(other as string)).toEqual(files);
-      for (const f of files) {
-        expect(
-          readFileSync(join(other as string, f)).equals(readFileSync(join(a as string, f))),
-        ).toBe(true);
-      }
-    }
-    h.expectIdenticalToServer(a as string);
-  });
-
-  test("zarr-only options without --zarr are refused, and paths with a BIDS download too", async () => {
-    const r = await cliRun(["dataset", "download", ID, "--level0-only"]);
-    expect(r.exitCode).toBe(1);
-    expect(r.stdout + r.stderr).toMatch(/--level0-only can only be used with --zarr/);
   });
 });
 

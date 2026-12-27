@@ -1,7 +1,5 @@
 /**
- * The commands behind `nemar zarr download`, `nemar zarr unlock` and `--zarr` on
- * `nemar dataset download` / `nemar download` (ADR 0196 decision 4). Both spellings of the
- * download call {@link runZarrDownloadCommand}, so they cannot differ.
+ * The commands behind `nemar zarr download` and `nemar zarr unlock` (ADR 0196 decision 4).
  *
  * The command decides what the engine (`run.ts`) must not: which arguments are valid, where the
  * data root is, what the user is asked, and what each outcome means for the exit code. The
@@ -34,6 +32,8 @@ import {
   normalizeDataRoot,
   resolveDataRoot,
 } from "../zarr-data-root.js";
+import { CONFIG_HINT } from "../zarr-engine/engine-config.js";
+import { EngineConfigError } from "../zarr-engine/http.js";
 import type { DownloadFetcher } from "./fetch-object.js";
 import { ZarrLockError, breakLock, inspectLock } from "./lock.js";
 import { ZarrSelectionError } from "./plan.js";
@@ -53,7 +53,7 @@ import {
 } from "./size.js";
 import type { SizeReport } from "./size.js";
 
-/** What the user typed. Option names are Commander's, so both commands pass them as they are. */
+/** What the user typed. Option names are Commander's, so the command passes them as they are. */
 export interface ZarrDownloadCommandOptions {
   dataRoot?: string;
   output?: string;
@@ -72,13 +72,6 @@ export interface ZarrDownloadCommandOptions {
   datatypes?: string;
   yes?: boolean;
   json?: boolean;
-  // Options of the BIDS download that `--zarr` refuses (they exist on `dataset download`).
-  include?: string;
-  exclude?: string;
-  stimuli?: boolean;
-  http?: boolean;
-  skipPortCheck?: boolean;
-  derivatives?: boolean;
   /** Continue the version in progress (refused when the dataset was re-converted since). */
   resume?: boolean;
   /** Move to the current version, reusing unchanged stores of the newest older one. */
@@ -247,7 +240,7 @@ function parseTargets(args: string[], options: ZarrDownloadCommandOptions): Pars
   if (/^ds/.test(first)) {
     throw new Refusal(
       `${first} is an OpenNeuro dataset. The Zarr copy covers NEMAR datasets only.`,
-      "Download it without --zarr, or use a NEMAR id (nm or on prefix).",
+      "Download it with `nemar dataset download`, or use a NEMAR id (nm or on prefix).",
     );
   }
   if (!DATASET_ID_RE.test(first)) {
@@ -265,26 +258,8 @@ function parseTargets(args: string[], options: ZarrDownloadCommandOptions): Pars
   }
 }
 
-/** Refuse the combinations `--zarr` does not support. */
+/** Refuse the option combinations the download does not support. */
 function checkOptions(options: ZarrDownloadCommandOptions, hasPrefixes: boolean): void {
-  const bidsOnly: Array<[unknown, string]> = [
-    [options.include, "--include"],
-    [options.exclude, "--exclude"],
-    [options.stimuli, "--stimuli"],
-    [options.http, "--http"],
-    [options.skipPortCheck, "--skip-port-check"],
-  ];
-  const used = bidsOnly.filter(([v]) => v !== undefined && v !== false).map(([, n]) => n);
-  if (used.length > 0) {
-    throw new Refusal(
-      `${used.join(", ")} cannot be used with --zarr: the Zarr copy holds raw recordings of NEMAR datasets and is always fetched over HTTPS.`,
-    );
-  }
-  if (options.derivatives) {
-    throw new Refusal(
-      "--derivatives with --zarr is not available yet: downloading NEMAR's derivatives is not built.",
-    );
-  }
   if (options.resume === true && options.update === true) {
     throw new Refusal("--resume and --update are mutually exclusive.");
   }
@@ -714,7 +689,8 @@ function failure(
     err instanceof ZarrDownloadError ||
     err instanceof ZarrSelectionError ||
     err instanceof ZarrLockError ||
-    err instanceof ZarrManifestVersionError;
+    err instanceof ZarrManifestVersionError ||
+    err instanceof EngineConfigError;
   if (!answered) {
     out.error(
       `Unexpected error: ${plain(err instanceof Error ? err.message : String(err))}\nRun again with --debug and attach the log to an issue.`,
@@ -724,6 +700,7 @@ function failure(
   const message = plain((err as Error).message);
   out.error(`Error: ${message}`);
   if (err instanceof Refusal && err.hint) out.error(err.hint);
+  if (err instanceof EngineConfigError) out.error(CONFIG_HINT);
   return { code: 1, answered: true };
 }
 

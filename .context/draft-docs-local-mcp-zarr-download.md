@@ -65,23 +65,6 @@ nemar zarr data-root /data/nemar        # save it
 
 ---
 
-## `src/content/docs/cli/commands/dataset.mdx`: add `--zarr`
-
-`nemar dataset download <id> --zarr` (and `nemar download <id> --zarr`) is the same command as `nemar zarr download <id>`. BIDS paths can follow the id.
-
-```bash
-nemar dataset download nm000104 --zarr
-nemar dataset download nm000104 --zarr --tasks rest --level0-only
-```
-
-With `--zarr`:
-
-- These keep their meaning: `--subjects`, `--sessions`, `--tasks`, `--runs`, `--datatypes`, `-j`, `--no-data`, `--resume`, `--update`, `--prune`, `--require-complete`, `--no-verify`, `-o`.
-- These are added: `--data-root`, `--level0-only`, `--verify-local`, `--verify-remote`, `-y`, `--json`.
-- These are refused: `--include`, `--exclude`, `--stimuli`, `--derivatives` (downloading NEMAR's derivatives is not built), `--http`, `--skip-port-check`, and OpenNeuro `ds` identifiers. The Zarr copy covers raw recordings of NEMAR datasets and is always fetched over HTTPS.
-
----
-
 ## `src/content/docs/cli/guides/downloading.md`: add "Downloading the Zarr copy"
 
 The Zarr copy is the chunked, ready-to-read form of a dataset's raw recordings. Download it when you will read the same data repeatedly, or need it without a network. It is not the BIDS files.

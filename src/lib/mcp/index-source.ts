@@ -19,7 +19,7 @@ import {
 import type { IndexSource } from "../../../shared/mcp/deps.js";
 import { type IndexReadResult, MAX_INDEX_BYTES } from "../../../shared/mcp/index-reader.js";
 import { publicUrlOr } from "../public-url.js";
-import { createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
+import { type BaseFetch, createPublicFetcher, readBodyCapped } from "../zarr-engine/http.js";
 
 type OkIndex = Extract<IndexReadResult, { status: "ok" }>;
 
@@ -40,6 +40,30 @@ export interface PublicIndexOptions {
   timeoutMs?: number;
   /** The transport, for a test that stands a server in for a built-in host. */
   fetch?: typeof fetch;
+}
+
+/** How long an `index.json` request may take before it counts as unanswered. `nemar zarr read`
+ *  uses it too when it has a downloaded copy to fall back to. */
+export const INDEX_TIMEOUT_MS = 30_000;
+
+/** `transport` under a timeout over the whole exchange, telling a transport failure (no answer
+ *  at all) from a refusal or a failure that came after the host had answered. One per request. */
+export function watchedTransport(
+  transport: BaseFetch,
+  timeoutMs: number,
+  onUnreachable: () => void,
+): BaseFetch {
+  let answered = false;
+  return async (url, init) => {
+    try {
+      const response = await transport(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      answered = true;
+      return response;
+    } catch (err) {
+      if (!answered) onUnreachable();
+      throw err;
+    }
+  };
 }
 
 /** Datasets whose parsed index is kept in memory at once; the least recently used goes first. */
@@ -107,28 +131,16 @@ export function publicIndexSource(options: PublicIndexOptions): IndexSource {
   const base = options.zarrBase.replace(/\/+$/, "");
   // The same protections as the Zarr reads: https or loopback http only, redirects followed by
   // hand and each re-checked, no credentials; plus a timeout over the whole exchange.
-  const timeoutMs = options.timeoutMs ?? 30_000;
-  // One per request, so it can tell a transport failure (no answer at all) from a refusal or a
-  // failure that came after the host had answered.
-  const publicFetcher = (onUnreachable: () => void) => {
-    let answered = false;
-    return createPublicFetcher(
-      async (url, init) => {
-        try {
-          const response = await (options.fetch ?? fetch)(url, {
-            ...init,
-            signal: AbortSignal.timeout(timeoutMs),
-          });
-          answered = true;
-          return response;
-        } catch (err) {
-          if (!answered) onUnreachable();
-          throw err;
-        }
-      },
+  const timeoutMs = options.timeoutMs ?? INDEX_TIMEOUT_MS;
+  const publicFetcher = (onUnreachable: () => void) =>
+    createPublicFetcher(
+      watchedTransport(
+        (url, init) => (options.fetch ?? fetch)(url, init),
+        timeoutMs,
+        onUnreachable,
+      ),
       [{ base, label: "the NEMAR_ZARR_BASE address" }],
     );
-  };
   /** The last parsed copy of each dataset's index, with the ETag it came with (LRU). */
   const kept = new Map<string, OkIndex>();
   const keep = (id: string, value: OkIndex): void => {

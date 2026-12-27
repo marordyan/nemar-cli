@@ -118,7 +118,7 @@ Processing must later be able to start before a download finishes, so nothing de
 Added 2026-12-26.
 
 **Reservation.** `nemar dataset download --zarr` is reserved for the usage accepted upstream.
-ADR 0128 gives it to nemarOrg/nemar-cli#2216: it "writes a file snapshot of the BIDS tree with each data file swapped for a single-file `.bzx` package (OME-Zarr RFC-9 packing rules) and the rate-dependent sidecar fields rewritten mechanically".
+ADR 0128 gives it to nemarOrg/nemar-cli#2216: a BIDS file snapshot with each data file swapped for a `.bzx` package and the rate-dependent sidecars rewritten.
 ADR 0176 holds it to the same `.bzx` packing rule as nemar-process's writer: "nemar-process's writer and `nemar dataset download --zarr` (#2216) both use the rule".
 This ADR does not use the flag.
 

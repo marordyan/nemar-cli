@@ -698,13 +698,13 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
   });
 
   // In process: a host that accepts and never answers takes a timeout to see.
-  const opened = async (zarrBase: string) => {
+  const opened = async (zarrBase: string, dataRoot = full) => {
     const source = publicSource({
       bases: resolveEngineConfig({
         NEMAR_ZARR_BASE: zarrBase,
         NEMAR_ZARR_DATA_PLANE: `${zarrBase}/data`,
       }).bases,
-      copy: engineCopy({ path: full, source: "flag" }, () => {}),
+      copy: engineCopy({ path: dataRoot, source: "flag" }, () => {}),
       indexTimeoutMs: 300,
     });
     return openRecording(source, { datasetId: ID, recording: R1 }, () => {});
@@ -725,6 +725,26 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
       expect(result.value.record).toBeNull();
     } finally {
       silent.stop(true);
+    }
+  });
+
+  test("with no copy of the dataset, a slow index is waited for", async () => {
+    const slow = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname.endsWith("/index.json")) await Bun.sleep(900);
+        return fetch(`${stand.url}${pathname}`);
+      },
+    });
+    try {
+      const result = await opened(`http://127.0.0.1:${slow.port}`, temp("zarr-read-empty-"));
+      if (!result.ok) throw new Error(result.message);
+      expect(result.value.provenance).toBeUndefined();
+      expect(result.value.local).toBeUndefined();
+    } finally {
+      slow.stop(true);
     }
   });
 

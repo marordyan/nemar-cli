@@ -153,7 +153,8 @@ export type IndexOutcome =
   | { status: "ok"; index: EngineIndex }
   | { status: "legacy"; formatVersion: number }
   | { status: "not_found" }
-  /** `unreachable`: a transport failure, no answer at all. Only said by a source with a copy. */
+  /** `unreachable`: a transport failure, no answer at all. Only said of a dataset the copy
+   *  holds. */
   | { status: "error"; detail: string; unreachable?: true };
 
 export type RecordsOutcome =
@@ -262,7 +263,7 @@ export interface PublicSourceOptions {
   copy?: EngineCopy;
   /** See {@link DataSource.afterLocalRead}. */
   afterLocalRead?: () => void | Promise<void>;
-  /** With a copy, give up on `index.json` after this long (default {@link INDEX_TIMEOUT_MS}). */
+  /** With a copy of the dataset, give up on `index.json` after this long (default {@link INDEX_TIMEOUT_MS}). */
   indexTimeoutMs?: number;
 }
 
@@ -326,9 +327,9 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const cached = indexes.get(datasetId);
       if (cached) return { status: "ok", index: cached };
       const url = `${bases.zarrBase}/${datasetId}/zarr/index.json`;
-      // With a copy to fall back to, "no answer" must be told apart and must come in time.
+      // With a copy of this dataset to fall back to, "no answer" must be told apart and must come in time.
       let unreachable = false;
-      const indexFetcher = options.copy
+      const indexFetcher = options.copy?.holds(datasetId)
         ? timedFetcher(() => {
             unreachable = true;
           })

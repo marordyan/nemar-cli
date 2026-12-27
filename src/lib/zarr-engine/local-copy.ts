@@ -11,9 +11,10 @@
 import { ZarrDownloadContractError } from "../../../shared/contract/zarr-download.js";
 import type { ZarrIndex } from "../../../shared/contract/zarr-index.js";
 import type { Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
-import { chooseCopy } from "../zarr-copy/choose.js";
+import { chooseCopy, localVersionsOf } from "../zarr-copy/choose.js";
 import { covers, recheck } from "../zarr-copy/coverage.js";
 import { createCopyFetcher } from "../zarr-copy/fetcher.js";
+import { datasetDirOf } from "../zarr-copy/layout.js";
 import type { DataRootSource, ResolvedDataRoot } from "../zarr-data-root.js";
 import { MemoryJsonCache } from "./http.js";
 import type { EngineIndex } from "./source.js";
@@ -49,6 +50,8 @@ export type CopyLookup =
   | { kind: "usable"; held: HeldCopy };
 
 export interface EngineCopy {
+  /** Does the data root hold any version of this dataset? The same test as the MCP server's. */
+  holds(datasetId: string): boolean;
   choose(datasetId: string, live: EngineIndex | "offline"): CopyLookup;
 }
 
@@ -58,6 +61,9 @@ export function engineCopy(
 ): EngineCopy {
   const { path: root, source } = dataRoot;
   return {
+    holds(datasetId) {
+      return localVersionsOf(datasetDirOf(root, datasetId), warn).length > 0;
+    },
     choose(datasetId, live) {
       let choice: ReturnType<typeof chooseCopy>;
       try {

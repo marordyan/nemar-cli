@@ -8,6 +8,36 @@ Draft pages for `nemarOrg/docs` (the local MCP and Zarr download epic, phase 5.2
 
 ## `src/content/docs/cli/commands/zarr.mdx` (new)
 
+### `nemar zarr read`
+
+Reads a time window of one recording of a public dataset. With no downloaded copy it reads from the Zarr host, fetching only the chunks the window needs and caching them on disk.
+
+```bash
+nemar zarr read nm000104 sub-01/eeg/sub-01_task-rest_eeg.edf --start 10 --duration 2
+nemar zarr read nm000104 sub-01/eeg/sub-01_task-rest_eeg.edf --start 0 --duration 5 --channels 0,1 --out window.bin
+nemar zarr read nm000104 sub-01/eeg/sub-01_task-rest_eeg.edf --start 10 --duration 2 --data-root /data/nemar --json
+```
+
+#### Reading a downloaded copy
+
+With a data root set (`--data-root`, then `NEMAR_ZARR_DATA_ROOT`, then the saved root), `nemar zarr read` reads a copy made by `nemar zarr download`, by the same rules as `nemar mcp serve`. A data root that is set but wrong (not absolute, missing, not a folder, not readable) stops the command.
+
+| Case | What is read | What the output says |
+| --- | --- | --- |
+| The live version is downloaded and holds the recording's level 0 | The copy | "Read from the downloaded copy, version ..., data root ..." |
+| The live version is downloaded without this recording | The host | The store "isn't downloaded yet in version ..." |
+| Only other versions are downloaded | The host | The copy holds a different version; `nemar zarr download <id> --update` |
+| Offline, the newest usable version holds the recording | The copy | "Served offline from the downloaded copy ...", and which checks could not be made |
+| Offline, the newest usable version does not hold it | Nothing | It is not downloaded in that version. Older versions are not tried |
+| Offline, no usable version | Nothing | The network error |
+| No copy of the dataset, or no data root | The host | Nothing extra |
+
+Offline means `index.json` gets no answer at all. An error answer (404, 403, 5xx) is not offline, and the copy is not read for it.
+
+One window comes wholly from the copy or wholly from the host. After a read from the copy, the store's flag is checked again before anything is printed or written: if it was cleared (a repair ran), the window is read from the host, or, offline, the command fails and leaves any file at the `--out` path as it was. This is not snapshot consistency, so do not repair a store while it is being read where strict integrity is needed.
+
+The `--out` file is the same whichever source was read. `--json` adds `source` (`kind` is `local` or `remote`; a local one has `version_id`, `data_root`, `data_root_source`, and `offline` when offline) and `notes`. Both are absent when no copy of the dataset is involved. `nemar engine status` shows the data root in use.
+
 ### `nemar zarr download`
 
 Downloads the Zarr serving copy of a public NEMAR dataset into your data root, as `<data root>/<id>/zarr/<version>/`. No sign-in is needed. Running the same command again resumes it.
@@ -81,7 +111,7 @@ With none set, a download is refused. The flag and the variable apply to one run
 
 ### `-o`
 
-`-o X` makes X the dataset folder itself: the copy goes to `X/zarr/<version>/`. It cannot be combined with `--data-root`, and it asks first (`--yes` without a terminal). `nemar mcp serve` only reads copies inside the data root, so it sees an `-o` copy only if X is named after the dataset and X's parent is the data root.
+`-o X` makes X the dataset folder itself: the copy goes to `X/zarr/<version>/`. It cannot be combined with `--data-root`, and it asks first (`--yes` without a terminal). `nemar zarr read` and `nemar mcp serve` only read copies inside the data root, so they see an `-o` copy only if X is named after the dataset and X's parent is the data root.
 
 ### Size and space
 
@@ -272,7 +302,7 @@ Groups and channel counts come from the version's `index.json`; the script reads
 
 ### What a script like this does not get
 
-A Python script, or any tool other than `nemar mcp serve`, reads the files directly, so none of the server's protections apply:
+A Python script, or any tool other than `nemar zarr read` and `nemar mcp serve`, reads the files directly, so none of the protections those two have apply:
 
 - no coverage check: nothing refuses a store that is not complete, and a missing chunk reads silently as the fill value;
 - no re-check of the flags after a read, unless the script does it;

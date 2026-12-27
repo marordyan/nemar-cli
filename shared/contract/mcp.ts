@@ -181,7 +181,8 @@ export const ZARR_VERIFY_STATUS_VALUES = ["verified", "failed", "unverifiable"] 
 export const zarrVerifyStatusSchema = z.enum(ZARR_VERIFY_STATUS_VALUES).nullable();
 
 /** Where a response's data came from. Set only by a host with a downloaded copy
- *  (`nemar mcp serve`); the hosted server never sends it. */
+ *  (`nemar mcp serve`, and the engine's `window` reply to `nemar zarr read`); the hosted server
+ *  never sends it. */
 export const provenanceSourceSchema = z
   .object({
     kind: z.enum(["local", "remote"]),

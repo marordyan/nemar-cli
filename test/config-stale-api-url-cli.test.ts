@@ -30,7 +30,7 @@ async function cleanup(topLevel: string) {
     join(configDir, "config.json"),
     JSON.stringify({
       activeAccount: "alice",
-      accounts: { alice: { apiUrl: "https://api.nemar.org" } },
+      accounts: { alice: { apiUrl: "http://127.0.0.1:9" } },
       apiUrl: topLevel,
     }),
   );

@@ -1,8 +1,8 @@
 /**
- * Copies written by the CLI before the zod 4 sync still read under zod 4 (epic #20, phase 5.1).
+ * Copies written by the CLI before the move to zod 4 still read under zod 4.
  *
- * `test/fixtures/zarr-download-v1/` was written by the epic tip before the upstream merge
- * (8bc3007a, zod 3), by the real downloader against the S3 stand-in
+ * `test/fixtures/zarr-download-v1/` was written by the CLI while it was still on zod 3, by
+ * the real downloader against the S3 stand-in
  * (`test/helpers/capture-download-v1-fixtures.ts`): a complete manifest, an in-progress one whose
  * stores are `level0_complete`, a superseded one, store records with `etag` and `last_modified`,
  * and the `owner.json` of a lock taken by `acquireDownloadLock`. `expected.json` holds what the

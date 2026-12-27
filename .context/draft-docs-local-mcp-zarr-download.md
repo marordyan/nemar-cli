@@ -1,6 +1,6 @@
 # Draft: docs for the Zarr download and the local MCP server
 
-Draft pages for `nemarOrg/docs` (the local MCP and Zarr download epic, phase 5.2). Each section below is named by the source path of the page it creates or extends there. Nothing here has been published. The decisions behind it are in [ADR 0196](decisions/0196-the-mcp-recording-tools-run-locally-and-a-downloaded-zarr-copy-is-a-versioned-source.md).
+Draft pages for `nemarOrg/docs`. Each section below is named by the source path of the page it creates or extends there. Nothing here has been published. The decisions behind it are in [ADR 0198](decisions/0198-the-mcp-recording-tools-run-locally-and-a-downloaded-zarr-copy-is-a-versioned-source.md).
 
 `test/zarr-download-docs-example.test.ts` extracts the Python script in the `local-copy.md` section and runs it, so change the script and the test together.
 

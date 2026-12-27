@@ -40,6 +40,7 @@ import { authOidcRoutes } from "./routes/auth-oidc";
 import { authOrcidRoutes } from "./routes/auth-orcid";
 import { authPrivateRoutes } from "./routes/auth-private";
 import { authWebRoutes } from "./routes/auth-web";
+import { backendDescriptorRoutes } from "./routes/backend-descriptor";
 import { computeRoutes } from "./routes/compute";
 import { computeRunnerRoutes } from "./routes/compute-runners";
 import {
@@ -310,6 +311,10 @@ api.route("/neurobagel", neurobagelRoutes);
 // rate limiter, and both are 404 unless OIDC_SECRET is set and the request names the issuer's own
 // host with no /nemar prefix (routes/oidc-discovery.ts, `oidcSurface`).
 api.route("/", oidcDiscoveryRoutes);
+// How this backend describes itself to a client that reads several (ADR 0197): one document, static
+// and D1-free, at /.well-known/nemar-backend. Unlike the two above it is under the maintenance mode and
+// the rate limiter, and it answers under every name of the API host, but not under /nemar.
+api.route("/", backendDescriptorRoutes);
 // The token, userinfo, revocation and introspection endpoints (epic #2014 phase #2018, ADR 0119):
 // /oauth/token, /oauth/userinfo, /oauth/revoke and /oauth/introspect. 404 until OIDC_SECRET is set
 // AND HOST_PREFIXED_SESSION_COOKIE is "1", on the issuer's host with no /nemar prefix, as the

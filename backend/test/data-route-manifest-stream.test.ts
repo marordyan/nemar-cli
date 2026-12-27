@@ -981,6 +981,7 @@ describe("the trust window and answer memo at the route (#1494 amendment)", () =
       method: "HEAD",
     });
     expect(warm.headers.get("Server-Timing")).toMatch(/manifest;dur=[\d.]+;desc="fresh"/);
+    expect(warm.headers.get("Server-Timing")).toMatch(/build;desc="scheduled"/);
 
     // Same path again: now the per-isolate memo answers it, not just the
     // trust window.
@@ -989,14 +990,35 @@ describe("the trust window and answer memo at the route (#1494 amendment)", () =
     });
     expect(memoed.headers.get("Server-Timing")).toMatch(/manifest;dur=[\d.]+;desc="memo"/);
 
-    // A THIRD, never-before-queried file: past the window, so this still
-    // costs a conditional GET, but the review's fix means a 304 now checks
-    // the memo first too (see the "a 304 at a window boundary..." test in
-    // manifest-source.test.ts). A path with no memo entry yet is what
-    // actually exercises "revalidated" now -- `participants.tsv` itself
-    // would answer from its own now-confirmed-current memo entry instead.
-    const revalidated = await withClockAdvanced(MANIFEST_TRUST_WINDOW_MS + 1_000, () =>
+    // A third, never-before-queried file past the window: warm built the path
+    // index for nm000132 (>= 256 KiB), so after the 304 the index answers it.
+    const indexed = await withClockAdvanced(MANIFEST_TRUST_WINDOW_MS + 1_000, () =>
       get(`/${SMALL}/v1.1.1/dataset_description.json`, { method: "HEAD" }),
+    );
+    expect(indexed.headers.get("Server-Timing")).toMatch(
+      /manifest;dur=[\d.]+;desc="index", index;dur=[\d.]+;desc="hit reads=\d+"/,
+    );
+
+    // A manifest under the 256 KiB floor builds no index, so a never-queried
+    // file past the window still exercises "revalidated".
+    const tinyId = "nm000901";
+    seed(tinyId, "public", [["1.0.0", "2026-04-04 06:05:15"]]);
+    s3.put(
+      `/${tinyId}/version/v1.0.0.json`,
+      JSON.stringify({
+        ...CURRENT,
+        dataset_id: tinyId,
+        version: "1.0.0",
+        files: {
+          "dataset_description.json": CURRENT.files["dataset_description.json"],
+          "participants.tsv": CURRENT.files["participants.tsv"],
+        },
+      }),
+    );
+    const tinyCold = await get(`/${tinyId}/v1.0.0/participants.tsv`, { method: "HEAD" });
+    expect(tinyCold.headers.get("Server-Timing")).toMatch(/manifest;dur=[\d.]+;desc="rewrite"/);
+    const revalidated = await withClockAdvanced(MANIFEST_TRUST_WINDOW_MS + 1_000, () =>
+      get(`/${tinyId}/v1.0.0/dataset_description.json`, { method: "HEAD" }),
     );
     expect(revalidated.headers.get("Server-Timing")).toMatch(
       /manifest;dur=[\d.]+;desc="revalidated"/,

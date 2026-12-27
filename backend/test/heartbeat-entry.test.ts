@@ -124,6 +124,19 @@ describe("worker.scheduled as the dev Worker", () => {
     expect(row?.d1_statements).toBeGreaterThanOrEqual(3);
   });
 
+  test.each(["read-only", "full"] as const)(
+    "%s maintenance: auto-import does not run and its row is not written, and the tick still finishes (#3310)",
+    async (mode) => {
+      const lines = await logged(() =>
+        fire(HALF_HOUR, envOf(realD1(db), { MAINTENANCE_MODE: mode })),
+      );
+      expect(lines).toContain("[maintenance] skipped job=auto-import");
+      expect(heartbeat("auto-import")).toBeNull();
+      expect(heartbeat("tick-30m")).toMatchObject({ last_outcome: "ok" });
+      expect(ticks()[0]).toMatchObject({ jobs: 0, jobs_failed: 0 });
+    },
+  );
+
   test("(2) and (3) the brake query fails: auto-import is failed and its own line is logged; then the brake refuses: ok again", async () => {
     // D1's own text for a missing table, thrown ahead of the real gate statement, so the tick fails
     // before any request could leave loopback.

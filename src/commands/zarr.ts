@@ -9,7 +9,7 @@
  * path instead of the summary. Values are never printed as text beyond the summary's preview.
  *
  * With a data root set, the window is read from the downloaded copy where it covers the recording
- * (ADR 0196 decision 7). This command resolves the root and hands it to the engine; where the
+ * (ADR 0198 decision 7). This command resolves the root and hands it to the engine; where the
  * window came from is what the `window` reply says, printed as its `notes` (and `source` in
  * `--json`).
  *
@@ -516,7 +516,7 @@ zarrCommand
 
 const DATA_ROOT_HELP = `
 Where downloaded Zarr copies are kept. In order of precedence:
-  1. the --data-root flag (of a download command; here it shows what a flag would give)
+  1. the --data-root flag of the command being run (here it shows what a flag would give)
   2. the ${NEMAR_ZARR_DATA_ROOT_ENV} environment variable
   3. the root saved in your config file (set with \`nemar zarr data-root <dir>\`)
 The variable never changes the saved root; a download given --data-root in a terminal,

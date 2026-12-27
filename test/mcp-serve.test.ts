@@ -1,17 +1,18 @@
 /**
- * Gate G2 (ADR 0196, epic #20 phase 2): `nemar mcp serve` is a second host of the four recording
- * tools, and it answers exactly what the hosted Worker answers.
+ * Parity of the local MCP server (ADR 0198 decision 2):
+ * `nemar mcp serve` is a second host of the four recording tools,
+ * and it answers exactly what the hosted Worker answers.
  *
  * NO MOCKS. Everything is real and local:
  *  - the API is the real catalog route (`registerCatalogRoutes`, `GET /datasets/:id`) over a real
  *    bun:sqlite D1 with every migration applied, served by `Bun.serve()`;
- *  - `zarr.nemar.org` and the data host are the phase 1 fixture server, serving the same committed
+ *  - `zarr.nemar.org` and the data host are the MCP fixture server, serving the same committed
  *    fixtures the Worker suites read (`backend/test/fixtures/mcp/`);
  *  - `nemar mcp serve` is spawned as a real subprocess (`src/index.ts`) with an isolated config
  *    directory and disk cache, and driven by the official SDK client over its stdio transport
  *    (`@modelcontextprotocol/client`).
  *
- * Three "worlds" stand in for the three Worker suites that captured the phase 1 goldens
+ * Three "worlds" stand in for the three Worker suites that captured the recording tools' goldens
  * (`mcp-recording-tools`, `mcp-overview`, `mcp-read-window`): their fixtures differ (the overview
  * suite's nm000329 index carries an extra synthetic store; their catalog rows differ), so each
  * golden file is replayed against the world it was captured from. Every golden case runs on a

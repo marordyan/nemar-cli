@@ -23,6 +23,30 @@ export const PROD_SANDBOX_CLEANUP_QUERY =
   "SELECT dataset_id FROM datasets WHERE dataset_id LIKE 'xx%' AND is_exemplar = 0 AND created_at < datetime('now', '-14 days') AND status = 'active' LIMIT ?";
 
 /**
+ * The only scheduled jobs that run while MAINTENANCE_MODE is on (`read-only` or `full`), by heartbeat
+ * id; `beat` (services/heartbeat.ts) skips every other one, so a new job is paused by default (#3310).
+ * Three reasons put a job here: it follows compute work that is already running (ADR 0118, item 11), it
+ * finishes ending someone's access, or it guards the platform (`moved-datasets-look` puts back a lost
+ * bucket-policy entry, so private data stays private; `heartbeat-check` probes the credentials). None of
+ * them may mail about the publication queue.
+ */
+export const MAINTENANCE_JOBS: ReadonlySet<string> = new Set([
+  "access-report",
+  "compute-advance",
+  "compute-cancel",
+  "compute-reaper",
+  "compute-retention",
+  "compute-runner-queue",
+  "compute-tenant-live",
+  "compute-tenant-week",
+  "compute-uploads",
+  "github-removals-owed",
+  "heartbeat-check",
+  "moved-datasets-look",
+  "oidc-logout",
+]);
+
+/**
  * Daily-cron jobs INTENTIONALLY driven from OUTSIDE the `if (prodOnlyJobs)`
  * block in `scheduled()` in `index.ts`, i.e. also on the dev/staging worker's tick, not just
  * production's (PR #1201 review, item 6). This exists so that decision is a

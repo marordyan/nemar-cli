@@ -1,7 +1,7 @@
 /**
  * `runZarrDownload`: write a dataset's Zarr serving copy into `<root>/<id>/zarr/<version>/`.
  *
- * The guarantees (ADR 0196 decisions 5 and 6), each held by one mechanism:
+ * The guarantees (ADR 0198 decisions 5 and 6), each held by one mechanism:
  *  - a final path never holds a partial or unverified file: every object is fetched to
  *    `.nemar/tmp/`, checked, and renamed ({@link fetchObject}, `fs-safe.ts`);
  *  - nothing is written in place, and a verified file is read-only (`fs-safe.ts`);
@@ -514,7 +514,7 @@ const isoMtime = (st: { mtimeMs: number }): string => new Date(st.mtimeMs).toISO
 
 const md5File = md5OfFile;
 
-/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0196 decision 6). */
+/** Chunks HEADed to check a reused store whose arrays carry no digests (ADR 0198 decision 6). */
 const STORE_SAMPLE = 3;
 
 const SPACE_CODES = new Set(["ENOSPC", "EDQUOT", "EFBIG"]);
@@ -590,7 +590,7 @@ function updateCommand(
 }
 
 /**
- * Which version this run continues or builds, and with which selection: the rules of plan 3.3.
+ * Which version this run continues or builds, and with which selection (ADR 0198 decision 6).
  * Reads only. Throws {@link ZarrDownloadError} (nothing is written) when resuming is impossible:
  *  1. the live version is not the one in progress (the dataset was re-converted);
  *  4. a manifest is from a newer nemar;
@@ -747,7 +747,7 @@ function decideVersion(args: {
     return recorded(target) ?? asGiven();
   }
   if (mode === "run" && target.kind === "ok") {
-    // A plain re-run ADDS its selection to the recorded one (ADR 0196 decision 4): the union of
+    // A plain re-run ADDS its selection to the recorded one (ADR 0198 decision 4): the union of
     // the two, no filters meaning the whole dataset, and a level that widens and never narrows.
     const r = runSelectionOfManifest(target.manifest);
     const level = widenLevel(r, args);
@@ -845,7 +845,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   try {
     index = await fetchIndex(fetcher, indexUrl, datasetId, zarrBase, retry);
   } catch (err) {
-    // Cases 2 and 3 of plan 3.3: with a download already in the folder, say it was left alone.
+    // Cases 2 and 3 of `decideVersion`'s list: with a download
+    // already in the folder, say it was left alone.
     if (err instanceof ZarrDownloadError && localVersions().length > 0) {
       if (err.kind === "index-not-found") {
         throw new ZarrDownloadError(

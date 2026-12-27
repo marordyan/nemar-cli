@@ -1,0 +1,1012 @@
+{
+  "description": "nemar-floor 1.0.0-b7: annotation of one EEG recording read from NEMAR's Zarr serving copy (bad channels, bad windows, filters, QC), and its cleaned EEG as one packed biosig-zarr file.",
+  "extensions": {
+    "nemar": {
+      "dataset": {
+        "id": "nm000121",
+        "source_commit": "f49b129af16542412d7aee928f24ce2f3b93990c",
+        "version": "v1.0.4"
+      },
+      "engine": {
+        "commonLayer": "1.0.0-b4",
+        "environment": {
+          "PYTHONHASHSEED": null
+        },
+        "numpy": "2.5.4",
+        "onnxruntime": "1.32.0",
+        "package": "eegprep",
+        "pamica": "0.4.0",
+        "python": "3.12.16",
+        "scipy": "1.18.1",
+        "torch": "2.12.1",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "image": {
+        "digest": "sha256:2408996621f372201b54ebdc62cf7727b94d21e7ddeefedd908531de5a7f6915",
+        "tag": null
+      },
+      "input": {
+        "bytes_read": 501195,
+        "commit_check": "attested_by_caller",
+        "commit_delta_paths": [
+          ".github/workflows/bids-validation.yml",
+          ".github/workflows/version-check.yml",
+          ".nemar/availability-report.json",
+          ".nemar/metadata.json"
+        ],
+        "commit_equivalence": "metadata_only",
+        "content_sha256": "be5162959311879254e721e81b68b227762443ec9a4cc514e87403e1af6b29a8",
+        "dataset_id": "nm000121",
+        "group": "eeg_128hz",
+        "hosts_contacted": [
+          "nemar.s3.us-east-2.amazonaws.com",
+          "zarr.nemar.org"
+        ],
+        "index_sha256": "4cb3b7c25618133aebeac8b0c501fe38e906d1e520a696a4026484e9a3b88fb4",
+        "kind": "zarr",
+        "locations": "a527fbccddbaf9a6e24f6ff8b0b5c5f5af1bccf68b07564264c56667e8a31870",
+        "profile": "serving",
+        "source_commit": "f49b129af16542412d7aee928f24ce2f3b93990c",
+        "stores": [
+          "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_eeg.set"
+        ],
+        "tag_commit": "d468650e6d08b7f10b66efb3e8b536a8452b718f",
+        "version": "v1.0.4",
+        "zarr_base": "https://zarr.nemar.org",
+        "zarr_engine_version": "3",
+        "zarr_pair": "production"
+      },
+      "inputs": [
+        {
+          "path": "nm000121/zarr/index.json",
+          "role": "index",
+          "sha256": "4cb3b7c25618133aebeac8b0c501fe38e906d1e520a696a4026484e9a3b88fb4",
+          "size": 85578
+        },
+        {
+          "bytes_read": 501195,
+          "path": "nm000121/zarr/sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_eeg.zarr",
+          "role": "zarr_store"
+        }
+      ],
+      "mask_grid": {
+        "n_samples": 17664,
+        "profile": "serving",
+        "rate": 128.0
+      },
+      "metrics": {
+        "durationS": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "Duration of the samples the floor read.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "s",
+          "value": 138.0
+        },
+        "lineNoiseAfterDb": {
+          "description": "Line-noise excess at the dataset's mains frequency, after the line-noise step.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "dB",
+          "value": -3.181
+        },
+        "lineNoiseBeforeDb": {
+          "description": "Line-noise excess at the dataset's mains frequency, before the line-noise step.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "dB",
+          "value": -3.181
+        },
+        "lineNoiseResidualDb": {
+          "description": "The peak at the dataset's mains frequency over the spectrum 1 to 3 Hz to either side, after the line-noise step. Null unless the step kept a round.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "dB",
+          "value": null
+        },
+        "nChannelsInput": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "Channels in the recording, of every type.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "count",
+          "value": 14
+        },
+        "nGoodChannels": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "EEG channels the floor judged good.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "count",
+          "value": 12
+        },
+        "nNoiseOnlyChannels": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "EEG channels without coordinates, judged on the noise criterion only.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "count",
+          "value": 0
+        },
+        "nNotAssessedChannels": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "EEG channels no criterion could judge.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "count",
+          "value": 0
+        },
+        "nSignalChannels": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "Channels typed EEG, the ones the floor assesses.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "count",
+          "value": 14
+        },
+        "percentGoodChannels": {
+          "bounds": {
+            "max": 100,
+            "min": 0
+          },
+          "description": "Share of the EEG channels the floor judged good.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "%",
+          "value": 85.7143
+        },
+        "percentGoodSamples": {
+          "bounds": {
+            "max": 100,
+            "min": 0
+          },
+          "description": "Share of the samples outside the bad segments the floor found.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "%",
+          "value": 96.3485
+        },
+        "samplingRateHz": {
+          "bounds": {
+            "max": null,
+            "min": 0
+          },
+          "description": "Sampling rate of the samples the floor read.",
+          "recipe": {
+            "name": "nemar-floor",
+            "version": "1.0.0-b7"
+          },
+          "unit": "Hz",
+          "value": 128.0
+        }
+      },
+      "outputs": [
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_channels.tsv",
+          "role": "channels.tsv",
+          "sha256": "8326c61200310fbeda464de66da39f0359cd4cb83bbd9c9a12a622af5d6f97ae",
+          "size": 473
+        },
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_badsegments.tsv",
+          "role": "badsegments.tsv",
+          "sha256": "726791792318fa1fbf9b292f56401a4e91a17a219cc1d682518e908c5c8bcf2d",
+          "size": 165
+        },
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_samplemask.tsv",
+          "role": "samplemask.tsv",
+          "sha256": "e4dfb3189174f5e9cf3a3a2735fc040d157f2ef9d7c73a2f7fdd59ada270278f",
+          "size": 147
+        },
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_filters.json",
+          "role": "filters.json",
+          "sha256": "90505769ec973e1ac3f1b9e8f93d5bc86aa9aa27cf6dfbb68cb4b1a5c307d30b",
+          "size": 1027
+        },
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_qc.json",
+          "role": "qc.json",
+          "sha256": "d9800483f4f3553059a6113e3a9a6b878020247802d0fca2aedec981f8392773",
+          "size": 2894
+        },
+        {
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_eeg.bzx",
+          "role": "signal",
+          "sha256": "d8ad8d8ce35c30c11623b9e10cdc1fb8e16151fa7267f7dc5ce016e1678a2b53",
+          "size": 431205
+        }
+      ],
+      "plan_hash": "sha256:ca320783f56e589c3836ce082e61c02654ebead40887cd7c54a1073acbcd73e0",
+      "process": {
+        "build": "source",
+        "commit": null,
+        "version": "0.1.16"
+      },
+      "profile": "recording",
+      "reader": "eegprep-lean@0.5.0+2736f99265f278ea9b9184a8b639a2e384f7859b",
+      "reader_locations": {
+        "coordinate_system": "CapTrak",
+        "coordinate_units": "m",
+        "file": "sub-1/ses-0/eeg/sub-1_ses-0_space-CapTrak_electrodes.tsv",
+        "located": 14,
+        "source": "subject"
+      },
+      "recipe": {
+        "id": "nemar-floor",
+        "version": "1.0.0-b7"
+      },
+      "recording": {
+        "datatype": "eeg",
+        "format": "zarr",
+        "path": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_eeg.set"
+      },
+      "rules": [
+        "locations-usable"
+      ],
+      "run_id": "fc49d938-1e58-4d5c-991f-f28401c517a5",
+      "seeds": {
+        "clean_channels.ransac": 5489
+      },
+      "skipped_steps": [
+        {
+          "function": "eegprep.pop_select",
+          "reason": "all_channels_are_signal",
+          "step_id": "signal_channels"
+        }
+      ]
+    }
+  },
+  "pipelineInfo": {
+    "description": "NEMAR quality floor on the Zarr serving copy: load, flatline, drift, line noise, bad channels, bad windows, QC (eegprep).",
+    "executionDate": "2026-12-26T18:50:50Z",
+    "name": "nemar-floor",
+    "pipelineType": "quality-control",
+    "version": "1.0.0-b7"
+  },
+  "processingSteps": [
+    {
+      "description": "Load recording",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "entityLabels": {
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "ZARR",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_eeg.set",
+          "sourceType": "file"
+        }
+      ],
+      "name": "eegprep_lean.load_recording",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after load",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "group": null
+      },
+      "qualityMetrics": {
+        "dtype": "float64",
+        "durationS": 138.0,
+        "etcKeysDropped": [],
+        "etcNormalized": false,
+        "locationSource": "electrodes.tsv",
+        "nChannels": 14,
+        "nChannelsWithLocations": 14,
+        "nSamples": 17664,
+        "powerLineHzDeclared": 50.0,
+        "samplingRateHz": 128.0
+      },
+      "software": {
+        "functionCall": "eegprep_lean.load_recording",
+        "name": "eegprep-lean",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.5.0"
+      },
+      "stepId": "load"
+    },
+    {
+      "dependsOn": [
+        "load"
+      ],
+      "description": "Detect flat-line channels",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after load",
+          "sourceType": "previousStepOutput",
+          "stepId": "load"
+        }
+      ],
+      "name": "eegprep.clean_flatlines",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after flatline",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "max_allowed_jitter": 20.0,
+        "max_flatline_duration": 5.0,
+        "rules": {
+          "flat_all_min_s": 1.0
+        }
+      },
+      "qualityMetrics": {
+        "flatAllChannels": [],
+        "flatAllChannelsS": 0.0,
+        "nFlatAllChannels": 0,
+        "nRemoved": 0,
+        "removedChannels": []
+      },
+      "software": {
+        "functionCall": "eegprep.clean_flatlines",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "flatline"
+    },
+    {
+      "dependsOn": [
+        "flatline"
+      ],
+      "description": "Remove slow drifts",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after flatline",
+          "sourceType": "previousStepOutput",
+          "stepId": "flatline"
+        }
+      ],
+      "name": "eegprep.clean_drifts",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after drift",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "attenuation": 80.0,
+        "method": "fft",
+        "transition": [
+          0.25,
+          0.75
+        ]
+      },
+      "qualityMetrics": {
+        "kernelLength": 643,
+        "kernelSha256": "dccad3762121db09630d771a9caf24c62008d1370fedc4428059d9e4254a5fc2"
+      },
+      "software": {
+        "functionCall": "eegprep.clean_drifts",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "drift"
+    },
+    {
+      "dependsOn": [
+        "drift"
+      ],
+      "description": "Measure line noise",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after drift",
+          "sourceType": "previousStepOutput",
+          "stepId": "drift"
+        }
+      ],
+      "name": "eegprep.functions.sigprocfunc.spectopo.compute_spectra",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after line_noise_measure",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        },
+        {
+          "description": "Drift and line-noise filter record",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "JSON",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_filters.json",
+          "targetType": "file"
+        },
+        {
+          "data": "{\n  \"drift\": {\n    \"attenuationDb\": 80.0,\n    \"function\": \"eegprep.clean_drifts\",\n    \"kernelLength\": 643,\n    \"kernelSha256\": \"dccad3762121db09630d771a9caf24c62008d1370fedc4428059d9e4254a5fc2\",\n    \"method\": \"fft\",\n    \"transitionHz\": [\n      0.25,\n      0.75\n    ],\n    \"zeroPhase\": true\n  },\n  \"lineNoise\": {\n    \"afterDb\": {\n      \"50\": -3.181,\n      \"60\": null\n    },\n    \"beforeDb\": {\n      \"50\": -3.181,\n      \"60\": null\n    },\n    \"candidatesHz\": [\n      50,\n      60\n    ],\n    \"class\": \"no_line\",\n    \"collateral\": null,\n    \"detail\": null,\n    \"dipDbAfter\": -2.270664,\n    \"dipDbBefore\": -2.270664,\n    \"excessDbAfter\": -3.181,\n    \"excessDbBefore\": -3.181,\n    \"mainsBasis\": \"notch\",\n    \"mainsHz\": 50,\n    \"peakDbAfter\": -0.29156,\n    \"peakDbBefore\": -0.29156,\n    \"peakHz\": 49.84375,\n    \"powerLineHzDeclared\": 50.0,\n    \"remeasured\": false,\n    \"rounds\": [],\n    \"roundsFitted\": 0,\n    \"roundsKept\": 0,\n    \"status\": \"no_line\",\n    \"zapline\": null\n  },\n  \"recipe\": \"nemar-floor\",\n  \"recipeVersion\": \"1.0.0-b7\"\n}\n",
+          "description": "Filters applied, the text of _filters.json",
+          "encoding": "utf-8",
+          "formatDescription": "The exact UTF-8 text of the file at location: a JSON object with the recipe stamp, the drift filter with its kernel's SHA-256, and the line-noise measurement with the dataset's mains, the status of the line-noise step and the Zapline-plus stages it kept: per round, per chunk its sample range, smoothing period, whether a peak was detected, the components removed and the removal as its two low-rank float64 factors, unmixing and mixing (base64).",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_filters.json",
+          "targetType": "inlineData"
+        }
+      ],
+      "parameters": {
+        "frequencies_hz": [
+          50,
+          60
+        ],
+        "neighbor_bin_offsets": [
+          -6,
+          -5,
+          -4,
+          -3,
+          -2,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "nfft": null,
+        "overlap": 0,
+        "peak": "nearest_bin",
+        "percent": 100,
+        "statistic": "mean_over_channels_of_db",
+        "winsize": null,
+        "wintype": "hamming"
+      },
+      "qualityMetrics": {
+        "afterDb": {
+          "50": -3.181,
+          "60": null
+        },
+        "beforeDb": {
+          "50": -3.181,
+          "60": null
+        },
+        "remeasured": false,
+        "removedHz": []
+      },
+      "software": {
+        "functionCall": "eegprep.functions.sigprocfunc.spectopo.compute_spectra",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "line_noise_measure"
+    },
+    {
+      "dependsOn": [
+        "line_noise_measure"
+      ],
+      "description": "Remove line noise at the dataset's mains frequency with Zapline-plus, where a line stands there (spatial filters fitted per chunk, kept only in chunks with a detected peak)",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after line_noise_measure",
+          "sourceType": "previousStepOutput",
+          "stepId": "line_noise_measure"
+        }
+      ],
+      "name": "eegprep.zapline_plus",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after line_noise",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "adaptiveNremove": true,
+        "adaptiveSigma": false,
+        "apply": "eegprep.zapline_plus_apply",
+        "chunkLength": 0.0,
+        "coarseFreqDetectLowerPowerDiff": 1.76091259055681,
+        "coarseFreqDetectPowerDiff": 4.0,
+        "detailedFreqBoundsLower": [
+          -0.4,
+          0.1
+        ],
+        "detailedFreqBoundsUpper": [
+          -0.05,
+          0.05
+        ],
+        "detectionWinsize": 6.0,
+        "extra_pass_db": null,
+        "fixedNremove": 1,
+        "freqDetectMultFine": 2.0,
+        "maxProportionAboveUpper": 0.005,
+        "maxProportionBelowLower": 0.005,
+        "maxfreq": 99.0,
+        "maxsigma": 5.0,
+        "minChunkLength": 30.0,
+        "minfreq": 17.0,
+        "minsigma": 2.5,
+        "nkeep": 0,
+        "noiseCompDetectSigma": 3.0,
+        "noisefreqs": "peak_near_mains",
+        "projector_encoding": "lowrank_factors_float64le_base64",
+        "prominenceQuantile": 0.95,
+        "rules": {
+          "chunks": "detected_peak_only",
+          "collateral": {
+            "alpha_hz": [
+              8.0,
+              13.0
+            ],
+            "below_mains_hz": [
+              11.0,
+              1.0
+            ],
+            "beta_hz": [
+              20.0,
+              30.0
+            ],
+            "overlap_s": 2.0,
+            "reference": "channel_average",
+            "window_s": 4.0
+          },
+          "components_cap_divisor": 5,
+          "engine_peak_tolerance_hz": 0.05,
+          "line_present_db": 4.0,
+          "mains": {
+            "bases": [
+              "notch",
+              "line",
+              "line_with_harmonic",
+              "declared",
+              "undetermined"
+            ],
+            "harmonic_hz": 0.5,
+            "line_vote_db": 3.0,
+            "min_votes": 2,
+            "notch_share": 0.1,
+            "notch_vote_db": -3.0,
+            "stimulation_hz": [
+              3.0,
+              45.0
+            ],
+            "vote_ratio": 2
+          },
+          "max_rounds": 2,
+          "min_duration_s": 8.0,
+          "round_gain_db": 1.0,
+          "second_round_db": 3.0,
+          "source_notched_db": -6.0,
+          "statistics": {
+            "dip_baseline_hz": [
+              1.5,
+              3.0
+            ],
+            "dip_search_hz": 0.25,
+            "peak_baseline_hz": [
+              1.0,
+              3.0
+            ],
+            "peak_search_hz": 0.5,
+            "window_s": [
+              1.0,
+              300.0
+            ],
+            "window_share": 8.0
+          }
+        },
+        "searchIndividualNoise": true,
+        "segmentLength": 1.0,
+        "winSizeCompleteSpectrum": 300.0
+      },
+      "qualityMetrics": {
+        "class": "no_line",
+        "componentsRemoved": [],
+        "detail": null,
+        "dipDbAfter": -2.270664,
+        "dipDbBefore": -2.270664,
+        "excessDbAfter": -3.181,
+        "excessDbBefore": -3.181,
+        "mainsBasis": "notch",
+        "mainsHz": 50,
+        "nChunks": [],
+        "nChunksWithPeak": [],
+        "peakDbAfter": -0.29156,
+        "peakDbBefore": -0.29156,
+        "peakHz": 49.84375,
+        "rounds": [],
+        "roundsFitted": 0,
+        "roundsKept": 0,
+        "status": "no_line"
+      },
+      "software": {
+        "functionCall": "eegprep.zapline_plus",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "line_noise"
+    },
+    {
+      "dependsOn": [
+        "line_noise"
+      ],
+      "description": "Detect bad channels",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after line_noise",
+          "sourceType": "previousStepOutput",
+          "stepId": "line_noise"
+        }
+      ],
+      "name": "eegprep.clean_channels",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after bad_channels",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        },
+        {
+          "description": "BIDS channels table with status of every channel",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "TSV",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_channels.tsv",
+          "targetType": "file"
+        },
+        {
+          "data": "name\ttype\tstatus\tstatus_description\tnemar_reason\nAF3\tEEG\tgood\tn/a\tn/a\nF7\tEEG\tgood\tn/a\tn/a\nF3\tEEG\tgood\tn/a\tn/a\nFC5\tEEG\tgood\tn/a\tn/a\nT7\tEEG\tgood\tn/a\tn/a\nP7\tEEG\tgood\tn/a\tn/a\nO1\tEEG\tbad\tlow correlation with RANSAC estimate or high noise\transac_correlation_or_noise\nO2\tEEG\tgood\tn/a\tn/a\nP8\tEEG\tgood\tn/a\tn/a\nT8\tEEG\tbad\tlow correlation with RANSAC estimate or high noise\transac_correlation_or_noise\nFC6\tEEG\tgood\tn/a\tn/a\nF4\tEEG\tgood\tn/a\tn/a\nF8\tEEG\tgood\tn/a\tn/a\nAF4\tEEG\tgood\tn/a\tn/a\n",
+          "description": "Channel decisions, the text of _channels.tsv",
+          "encoding": "utf-8",
+          "formatDescription": "The exact UTF-8 text of the file at location: tab-separated, one header line (name, type, status, status_description, nemar_reason), one row per channel of the recording in file order, n/a for a missing value.",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_channels.tsv",
+          "targetType": "inlineData"
+        }
+      ],
+      "parameters": {
+        "corr_threshold": 0.8,
+        "max_broken_time": 0.4,
+        "noise_threshold": 4.0,
+        "num_samples": 50,
+        "rng_seed": 5489,
+        "rules": {
+          "few_channels": 4,
+          "min_located_channels": 4,
+          "min_nolocs_srate_hz": 110.0,
+          "short_recording_s": 60.0
+        },
+        "subset_size": 0.25,
+        "window_len": 5.0
+      },
+      "qualityMetrics": {
+        "branch": "ransac",
+        "nRemoved": 2,
+        "nUsableLocations": 14,
+        "noiseCriterionApplied": true,
+        "noiseOnlyChannels": [],
+        "notAssessedChannels": [],
+        "removedChannels": [
+          "O1",
+          "T8"
+        ]
+      },
+      "software": {
+        "functionCall": "eegprep.clean_channels",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "bad_channels"
+    },
+    {
+      "dependsOn": [
+        "bad_channels"
+      ],
+      "description": "Detect bad windows",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after bad_channels",
+          "sourceType": "previousStepOutput",
+          "stepId": "bad_channels"
+        }
+      ],
+      "name": "eegprep.clean_windows",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after bad_windows",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        },
+        {
+          "description": "Bad segments found by clean_windows",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "TSV",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_badsegments.tsv",
+          "targetType": "file"
+        },
+        {
+          "description": "Bad windows as sample indices of the samples read, stop exclusive",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "TSV",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_samplemask.tsv",
+          "targetType": "file"
+        },
+        {
+          "data": "start_sample\tstop_sample\tlabel\tnemar_reason\n261\t520\tbad_window\tclean_windows\n566\t824\tbad_window\tclean_windows\n17495\t17623\tbad_window\tclean_windows\n",
+          "description": "Bad segments as sample indices, the text of _samplemask.tsv",
+          "encoding": "utf-8",
+          "formatDescription": "The exact UTF-8 text of the file at location: tab-separated, one header line (start_sample, stop_sample, label, nemar_reason), one row per bad window and per stretch that is flat in every channel, [start_sample, stop_sample) in the samples the floor read (extensions.nemar.mask_grid).",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_samplemask.tsv",
+          "targetType": "inlineData"
+        }
+      ],
+      "parameters": {
+        "max_bad_channels": 0.25,
+        "max_dropout_fraction": 0.1,
+        "min_clean_fraction": 0.25,
+        "rules": {
+          "short_recording_s": 60.0
+        },
+        "shape_range": [
+          1.7,
+          1.8499999999999999,
+          1.9999999999999998,
+          2.1499999999999995,
+          2.3,
+          2.4499999999999993,
+          2.5999999999999996,
+          2.749999999999999,
+          2.8999999999999995,
+          3.049999999999999,
+          3.1999999999999993,
+          3.3499999999999988,
+          3.499999999999999
+        ],
+        "step_sizes": [
+          0.01,
+          0.01
+        ],
+        "truncate_quant": [
+          0.022,
+          0.6
+        ],
+        "window_len": 1.0,
+        "window_overlap": 0.66,
+        "zthresholds": [
+          null,
+          7.0
+        ]
+      },
+      "qualityMetrics": {
+        "nSamplesRemoved": 645,
+        "nSegments": 3,
+        "percentGoodSamples": 96.3485
+      },
+      "software": {
+        "functionCall": "eegprep.clean_windows",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "bad_windows"
+    },
+    {
+      "dependsOn": [
+        "bad_windows"
+      ],
+      "description": "Quality metrics",
+      "executionDateTime": "2026-12-26T18:50:49Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after bad_windows",
+          "sourceType": "previousStepOutput",
+          "stepId": "bad_windows"
+        }
+      ],
+      "name": "nemar_process.qc.floor_metrics",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after qc",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        },
+        {
+          "description": "Quality control metrics",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "JSON",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_qc.json",
+          "targetType": "file"
+        },
+        {
+          "data": "{\n  \"channels\": {\n    \"assessed\": [\n      \"flatline\",\n      \"bad_channels\"\n    ],\n    \"nBad\": 2,\n    \"nFlatline\": 0,\n    \"nGood\": 12,\n    \"nInput\": 14,\n    \"nNoiseOnly\": 0,\n    \"nNotAssessed\": 0,\n    \"nSignal\": 14,\n    \"percentGood\": 85.7143\n  },\n  \"durationS\": 138.0,\n  \"lineNoise\": {\n    \"afterDb\": {\n      \"50\": -3.181,\n      \"60\": null\n    },\n    \"beforeDb\": {\n      \"50\": -3.181,\n      \"60\": null\n    },\n    \"mainsBasis\": \"notch\",\n    \"mainsHz\": 50,\n    \"peakDbAfter\": -0.29156,\n    \"peakDbBefore\": -0.29156,\n    \"removedHz\": [],\n    \"roundsKept\": 0,\n    \"status\": \"no_line\"\n  },\n  \"recipe\": \"nemar-floor\",\n  \"recipeVersion\": \"1.0.0-b7\",\n  \"robustAmplitude\": {\n    \"names\": [\n      \"AF3\",\n      \"F7\",\n      \"F3\",\n      \"FC5\",\n      \"T7\",\n      \"P7\",\n      \"O1\",\n      \"O2\",\n      \"P8\",\n      \"T8\",\n      \"FC6\",\n      \"F4\",\n      \"F8\",\n      \"AF4\"\n    ],\n    \"unit\": \"µV\",\n    \"values\": [\n      8.7912,\n      7.5473,\n      7.7137,\n      6.9731,\n      5.6531,\n      7.3268,\n      12.6083,\n      11.0332,\n      9.735,\n      13.6058,\n      10.7987,\n      8.9181,\n      10.5103,\n      10.8553\n    ]\n  },\n  \"samples\": {\n    \"nBad\": 645,\n    \"nBadSegments\": 3,\n    \"nGood\": 17019,\n    \"nTotal\": 17664,\n    \"percentGood\": 96.3485\n  },\n  \"samplingRateHz\": 128.0,\n  \"spectrum\": {\n    \"frequenciesHz\": [\n      1,\n      2,\n      3,\n      4,\n      5,\n      6,\n      7,\n      8,\n      9,\n      10,\n      11,\n      12,\n      13,\n      14,\n      15,\n      16,\n      17,\n      18,\n      19,\n      20,\n      21,\n      22,\n      23,\n      24,\n      25,\n      26,\n      27,\n      28,\n      29,\n      30,\n      31,\n      32,\n      33,\n      34,\n      35,\n      36,\n      37,\n      38,\n      39,\n      40,\n      41,\n      42,\n      43,\n      44,\n      45,\n      46,\n      47,\n      48,\n      49,\n      50,\n      51,\n      52,\n      53,\n      54,\n      55,\n      56,\n      57,\n      58,\n      59,\n      60,\n      61,\n      62,\n      63,\n      64\n    ],\n    \"medianDb\": [\n      10.788,\n      9.264,\n      6.665,\n      5.172,\n      4.299,\n      3.611,\n      2.947,\n      2.743,\n      3.245,\n      3.942,\n      4.383,\n      4.287,\n      4.12,\n      2.719,\n      2.031,\n      1.48,\n      0.916,\n      0.611,\n      1.114,\n      1.056,\n      0.64,\n      0.51,\n      0.913,\n      0.596,\n      0.724,\n      0.571,\n      0.717,\n      0.984,\n      1.467,\n      1.52,\n      1.741,\n      1.062,\n      1.046,\n      0.633,\n      0.509,\n      0.075,\n      -0.085,\n      -0.887,\n      -1.892,\n      -2.555,\n      -3.343,\n      -4.551,\n      -6.285,\n      -7.629,\n      -9.593,\n      -11.722,\n      -13.613,\n      -15.446,\n      -17.307,\n      -18.259,\n      -18.793,\n      -18.645,\n      -18.785,\n      -19.029,\n      -19.318,\n      -20.035,\n      -20.748,\n      -21.256,\n      -21.672,\n      -21.922,\n      -22.255,\n      -21.959,\n      -22.109,\n      -25.043\n    ],\n    \"unit\": \"dB of power spectral density, µV^2/Hz\"\n  }\n}\n",
+          "description": "Quality-control metrics, the text of _qc.json",
+          "encoding": "utf-8",
+          "formatDescription": "The exact UTF-8 text of the file at location: a JSON object with the recipe stamp and the floor's metrics.",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_qc.json",
+          "targetType": "inlineData"
+        }
+      ],
+      "parameters": {
+        "robust_amplitude": "1.4826*MAD",
+        "spectrum_hz": [
+          1,
+          70
+        ]
+      },
+      "qualityMetrics": {
+        "percentGoodChannels": 85.7143,
+        "percentGoodSamples": 96.3485
+      },
+      "software": {
+        "functionCall": "nemar_process.qc.floor_metrics",
+        "name": "nemar_process",
+        "version": "1.0.0-b4"
+      },
+      "stepId": "qc"
+    },
+    {
+      "dependsOn": [
+        "bad_channels"
+      ],
+      "description": "Write the cleaned EEG after the bad-channel step, every sample, as one packed biosig-zarr file",
+      "executionDateTime": "2026-12-26T18:50:50Z",
+      "inputSources": [
+        {
+          "outputId": "EEG working copy after bad_channels",
+          "sourceType": "previousStepOutput",
+          "stepId": "bad_channels"
+        }
+      ],
+      "name": "nemar_process.common.signal.write_signal",
+      "outputTargets": [
+        {
+          "description": "EEG working copy after signal",
+          "format": "EEGLAB EEG dict (float64)",
+          "targetType": "in-memory"
+        },
+        {
+          "description": "Cleaned EEG after the bad-channel step, every sample, as one packed biosig-zarr store",
+          "entityLabels": {
+            "desc": "nemarfloor",
+            "run": "4",
+            "ses": "0",
+            "sub": "1",
+            "task": "ssvep"
+          },
+          "format": "BZX",
+          "location": "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_desc-nemarfloor_eeg.bzx",
+          "targetType": "file"
+        }
+      ],
+      "parameters": {
+        "chunking": {
+          "chunk_s": 4.0,
+          "shard_s": 300.0
+        },
+        "codec": {
+          "clevel": 5,
+          "cname": "zstd",
+          "name": "blosc",
+          "shuffle": "shuffle"
+        },
+        "dtype": "int16",
+        "packing": {
+          "rule": "nemar-cli ADR 0176 decision 6",
+          "vectors_sha256": "fb40d2b075fde0cdc195d4daaa984a4dc049c32d6bf3023290b41629b719d9f9"
+        },
+        "quantization": "per channel, from its own cleaned values: scale = (max - min) / 65535, offset = min + 32768 * scale (a constant channel: scale 1, offset its value)",
+        "rules": {
+          "max_size": 5000000000
+        },
+        "view_levels": 0,
+        "writer": "biosigio.exporters.zarr.ZarrExporter.export",
+        "writer_version": "1.2.14"
+      },
+      "qualityMetrics": {
+        "bytes": 431205,
+        "contentFormat": "nemar.store-content.v1",
+        "contentSha256": "37908193a4a9679ffa29a8da9ad03e252ff789746efd7de8a2b07a775a39f3b8",
+        "group": "eeg_128hz",
+        "nChannels": 12,
+        "nSamples": 17664
+      },
+      "software": {
+        "functionCall": "nemar_process.common.signal.write_signal",
+        "name": "nemar_process",
+        "version": "1.0.0-b4"
+      },
+      "stepId": "signal"
+    }
+  ],
+  "schema_version": "0.1.0",
+  "sj_version": "0.1.0",
+  "summaryMetrics": {
+    "durationS": 138.0,
+    "lineNoiseAfterDb": {
+      "50": -3.181,
+      "60": null
+    },
+    "lineNoiseBeforeDb": {
+      "50": -3.181,
+      "60": null
+    },
+    "nChannelsInput": 14,
+    "nGoodChannels": 12,
+    "nNoiseOnlyChannels": 0,
+    "nNotAssessedChannels": 0,
+    "nSignalChannels": 14,
+    "percentGoodChannels": 85.7143,
+    "percentGoodSamples": 96.3485,
+    "samplingRateHz": 128.0
+  }
+}

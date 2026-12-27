@@ -1,5 +1,5 @@
 /**
- * Gate G3b (epic #20, phase 3.2): `nemar zarr download` and `nemar zarr unlock`, against the real
+ * The Zarr download command: `nemar zarr download` and `nemar zarr unlock`, against the real
  * S3 stand-in serving stores written by zarr-python.
  *
  * Two ways in, both real: the CLI as a subprocess (no terminal: stdin is closed), and the command

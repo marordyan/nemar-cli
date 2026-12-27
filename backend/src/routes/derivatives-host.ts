@@ -50,6 +50,7 @@
 import type { Context } from "hono";
 import { Hono } from "hono";
 import {
+  BETA_CANARY_LABEL,
   BZX_PROXY_MAX_RANGE_BYTES,
   DERIVATIVE_FILE_CACHE_CONTROL,
   DERIVATIVE_FOLDER_MAX_AGE,
@@ -74,7 +75,6 @@ import {
   type DerivativeHostFolderAnswer,
   type DerivativeHostProvenance,
   type DerivativeHostWord,
-  UNREVIEWED_CANARY_LABEL,
   derivativeContentType,
   derivativeHostDatasetPath,
   derivativeHostFilePath,
@@ -106,6 +106,7 @@ import {
 } from "../services/compute-product-location.js";
 import { normalizeBidsPath } from "../services/data-router.js";
 import { isValidDatasetId } from "../services/datasetId.js";
+import { resolveDatasetLandingBase } from "../services/environment.js";
 import { QUALITY_DATASET_GATE_SQL } from "../services/quality-documents.js";
 import type { Bindings } from "../types/bindings.js";
 import {
@@ -294,12 +295,17 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function page(title: string, body: string): string {
+/**
+ * One HTML index. Every page says how far its results are checked and where to report one that looks wrong
+ * (`support`, the website's support page; ADR 0178 decision 5, amended 2026-12-26).
+ */
+function page(title: string, body: string, support: string): string {
   return `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head>
 <body>
 <h1>${escapeHtml(title)}</h1>
+<p>Results are checked automatically and spot-checked, but not every recording has been looked at by a person, so if you see something wrong, please ${link(support, "send a support ticket")}.</p>
 ${body}
 </body>
 </html>
@@ -322,7 +328,7 @@ ${rows.join("\n")}
 }
 
 function folderRowHtml(f: DerivativeHostFolder): string {
-  const label = f.reviewed ? "" : ` (${UNREVIEWED_CANARY_LABEL})`;
+  const label = f.reviewed ? "" : ` (${BETA_CANARY_LABEL})`;
   return `<tr><td>${link(f.href, f.folder)}${escapeHtml(label)}</td>${cell(f.recipe)}${cell(f.recipe_version)}${cell(
     f.version,
   )}${cell(f.input)}${cell(f.retention)}${cell(f.stored_at)}${cell(String(f.object_count))}${cell(
@@ -343,7 +349,7 @@ const FOLDER_HEADINGS = [
   "License",
 ] as const;
 
-function datasetsHtml(answer: DerivativeHostDatasetsAnswer): string {
+function datasetsHtml(answer: DerivativeHostDatasetsAnswer, support: string): string {
   return page(
     "NEMAR derivatives",
     table(
@@ -352,20 +358,22 @@ function datasetsHtml(answer: DerivativeHostDatasetsAnswer): string {
         (d) => `<tr><td>${link(d.href, d.dataset_id)}</td>${cell(String(d.folders))}</tr>`,
       ),
     ),
+    support,
   );
 }
 
-function datasetHtml(answer: DerivativeHostDatasetAnswer): string {
+function datasetHtml(answer: DerivativeHostDatasetAnswer, support: string): string {
   return page(
     `Derivatives of ${answer.dataset_id}`,
     table(FOLDER_HEADINGS, answer.folders.map(folderRowHtml)),
+    support,
   );
 }
 
-function folderHtml(answer: DerivativeHostFolderAnswer): string {
+function folderHtml(answer: DerivativeHostFolderAnswer, support: string): string {
   const f = answer.folder;
   const facts = [
-    f.reviewed ? null : `<p><strong>${escapeHtml(UNREVIEWED_CANARY_LABEL)}</strong></p>`,
+    f.reviewed ? null : `<p><strong>${escapeHtml(BETA_CANARY_LABEL)}</strong></p>`,
     "<dl>",
     `<dt>Key</dt><dd>${escapeHtml(f.key)}</dd>`,
     `<dt>Recipe</dt><dd>${escapeHtml(`${f.recipe} ${f.recipe_version}`)}</dd>`,
@@ -390,6 +398,7 @@ function folderHtml(answer: DerivativeHostFolderAnswer): string {
           `<tr><td>${link(file.href, file.path)}</td>${cell(String(file.size))}${cell(file.sha256)}</tr>`,
       ),
     )}`,
+    support,
   );
 }
 
@@ -808,7 +817,7 @@ function folderOf(
 function indexAnswer(
   c: HostContext,
   json: unknown,
-  html: () => string,
+  html: (support: string) => string,
   maxAge: number,
   tag: string | null,
 ): Response {
@@ -822,7 +831,7 @@ function indexAnswer(
     "Cache-Control": `public, max-age=${maxAge}`,
   };
   if (tag !== null) headers["Cache-Tag"] = tag;
-  const body = asHtml ? html() : JSON.stringify(json);
+  const body = asHtml ? html(`${resolveDatasetLandingBase(c.env)}/support`) : JSON.stringify(json);
   return new Response(c.req.method === "HEAD" ? null : body, { status: 200, headers });
 }
 
@@ -990,7 +999,13 @@ async function serve(c: HostContext, deps: DerivativesHostDeps): Promise<Respons
         href: `${base}${derivativeHostDatasetPath(d.dataset_id)}`,
       })),
     };
-    return indexAnswer(c, answer, () => datasetsHtml(answer), DERIVATIVE_ROOT_MAX_AGE, null);
+    return indexAnswer(
+      c,
+      answer,
+      (support) => datasetsHtml(answer, support),
+      DERIVATIVE_ROOT_MAX_AGE,
+      null,
+    );
   }
 
   if (asked.kind === "key") {
@@ -1020,7 +1035,7 @@ async function serve(c: HostContext, deps: DerivativesHostDeps): Promise<Respons
     return indexAnswer(
       c,
       answer,
-      () => datasetHtml(answer),
+      (support) => datasetHtml(answer, support),
       DERIVATIVE_FOLDER_MAX_AGE,
       qualityCacheTag(asked.dataset),
     );
@@ -1044,7 +1059,7 @@ async function serve(c: HostContext, deps: DerivativesHostDeps): Promise<Respons
   return indexAnswer(
     c,
     answer,
-    () => folderHtml(answer),
+    (support) => folderHtml(answer, support),
     DERIVATIVE_FOLDER_MAX_AGE,
     qualityCacheTag(asked.dataset),
   );

@@ -2,7 +2,7 @@
  * The vendored copy of the central validation workflow still matches the deployed one (#1866).
  *
  * validation-filter-copy.unit.test.ts holds scripts/validator/compare-gating.sh to
- * test/fixtures/validation-filter/run-bids-validation.yml. That only guards the script if the
+ * test/fixtures/validation-filter/validate-dataset.yml. That only guards the script if the
  * fixture is what nemarDatasets/.github really runs, so the live case reads the deployed workflow
  * from main and compares the gate in it (the validator flags, the pointer collection and the
  * classification, as test/helpers/validation-filter.ts defines them) with the fixture's.
@@ -34,7 +34,7 @@ import {
   surfaceDifferences,
 } from "./helpers/validation-filter";
 
-const VENDORED = join(import.meta.dir, "fixtures/validation-filter/run-bids-validation.yml");
+const VENDORED = join(import.meta.dir, "fixtures/validation-filter/validate-dataset.yml");
 const vendoredText = readFileSync(VENDORED, "utf-8");
 const vendored = extractFilterSurface(vendoredText);
 
@@ -75,7 +75,7 @@ describe("the deployed validation workflow", () => {
       const central = extractFilterSurface(await fetchWorkflow(CENTRAL_WORKFLOW_URL));
       expect(
         surfaceDifferences(central, vendored),
-        "nemarDatasets/.github changed the annex filter: copy its run-bids-validation.yml over test/fixtures/validation-filter/ and follow the change in scripts/validator/compare-gating.sh",
+        "nemarDatasets/.github changed the annex filter: copy its validate-dataset.yml over test/fixtures/validation-filter/ and follow the change in scripts/validator/compare-gating.sh",
       ).toEqual([]);
     },
     60_000,

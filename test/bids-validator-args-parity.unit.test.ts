@@ -6,7 +6,7 @@ import { VALIDATOR_ARGS, buildValidatorArgs } from "../src/lib/bids-validator";
 import { extractFilterSurface } from "./helpers/validation-filter";
 
 const vendoredText = readFileSync(
-  new URL("./fixtures/validation-filter/run-bids-validation.yml", import.meta.url),
+  new URL("./fixtures/validation-filter/validate-dataset.yml", import.meta.url),
   "utf8",
 );
 const vendoredFlags = extractFilterSurface(vendoredText).flags;

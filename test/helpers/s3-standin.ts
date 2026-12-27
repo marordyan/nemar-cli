@@ -2,7 +2,7 @@
  * A real HTTP stand-in for the NEMAR serving bucket on 127.0.0.1 (`node:http`, not
  * `Bun.serve`: Bun drops the `Content-Length` of a body it has to stream in pieces and sends it
  * chunked, which S3 never does, and the downloader enforces `Content-Length`), for the Zarr
- * downloader's tests (epic #20, phase 3). It behaves the way the bucket does where the
+ * downloader's tests. It behaves the way the bucket does where the
  * downloader depends on it:
  *
  *  - every object has a plain-MD5 `ETag` (quoted) and a `Last-Modified`; a test can give an

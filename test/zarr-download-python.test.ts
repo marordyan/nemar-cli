@@ -1,5 +1,5 @@
 /**
- * Gate G3c, values (epic #20, phase 3.3): what zarr-python reads from a downloaded store equals
+ * Values of a downloaded copy: what zarr-python reads from a downloaded store equals
  * what the engine's read core reads from the server, with zero difference. The downloaded store
  * is the one `--update` built, so a store taken over by hard link and one fetched fresh are both
  * read; the windows cross a shard boundary (3000) and reach the last sample.

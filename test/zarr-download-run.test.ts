@@ -1,5 +1,5 @@
 /**
- * Gate G3a, in-process part (epic #20, phase 3.1): `runZarrDownload` against the real S3
+ * The Zarr downloader run in process: `runZarrDownload` against the real S3
  * stand-in serving stores written by zarr-python. Kill tests, the lock with real processes and
  * processing during a download live in sibling files.
  *

@@ -1,0 +1,184 @@
+{
+  "level": "dataset",
+  "recipes": {
+    "nemar-floor": {
+      "counts": {
+        "failed": 0,
+        "passed": 2,
+        "skipped": 0,
+        "total": 2
+      },
+      "dataset_version": "v1.0.4",
+      "distributions": {
+        "lineNoiseAfterDb": {
+          "description": "Line-noise excess at the dataset's mains frequency, after the line-noise step.",
+          "histogram": {
+            "counts": [
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "edges": [
+              -10,
+              -5,
+              0,
+              5,
+              10,
+              15,
+              20,
+              30,
+              40
+            ],
+            "missing": 0,
+            "overflow": 0,
+            "underflow": 0
+          },
+          "max": -3.181,
+          "median": -3.339,
+          "min": -3.497,
+          "n": 2,
+          "unit": "dB"
+        },
+        "lineNoiseBeforeDb": {
+          "description": "Line-noise excess at the dataset's mains frequency, before the line-noise step.",
+          "histogram": {
+            "counts": [
+              0,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "edges": [
+              -10,
+              -5,
+              0,
+              5,
+              10,
+              15,
+              20,
+              30,
+              40
+            ],
+            "missing": 0,
+            "overflow": 0,
+            "underflow": 0
+          },
+          "max": -3.181,
+          "median": -3.339,
+          "min": -3.497,
+          "n": 2,
+          "unit": "dB"
+        },
+        "percentGoodChannels": {
+          "description": "Share of the EEG channels the floor judged good.",
+          "histogram": {
+            "counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              1
+            ],
+            "edges": [
+              0,
+              10,
+              20,
+              30,
+              40,
+              50,
+              60,
+              70,
+              80,
+              90,
+              100
+            ],
+            "missing": 0,
+            "overflow": 0,
+            "underflow": 0
+          },
+          "max": 92.8571,
+          "median": 89.2857,
+          "min": 85.7143,
+          "n": 2,
+          "unit": "%"
+        },
+        "percentGoodSamples": {
+          "description": "Share of the samples outside the bad segments the floor found.",
+          "histogram": {
+            "counts": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              2
+            ],
+            "edges": [
+              0,
+              10,
+              20,
+              30,
+              40,
+              50,
+              60,
+              70,
+              80,
+              90,
+              100
+            ],
+            "missing": 0,
+            "overflow": 0,
+            "underflow": 0
+          },
+          "max": 96.5919,
+          "median": 96.4702,
+          "min": 96.3485,
+          "n": 2,
+          "unit": "%"
+        }
+      },
+      "input_kind": "zarr",
+      "not_processed": [],
+      "not_processed_truncated": 0,
+      "observed_range": {
+        "lineNoiseAfterDb": {
+          "max": -3.181,
+          "min": -3.497
+        },
+        "lineNoiseBeforeDb": {
+          "max": -3.181,
+          "min": -3.497
+        },
+        "percentGoodChannels": {
+          "max": 92.8571,
+          "min": 85.7143
+        },
+        "percentGoodSamples": {
+          "max": 96.5919,
+          "min": 96.3485
+        }
+      },
+      "profile": "serving",
+      "recipe_version": "1.0.0-b7",
+      "record_sha256": "e1f4715da20cbe086d085153568b867eb47abb910e3b6e247d1575fa00d89d7f"
+    }
+  }
+}

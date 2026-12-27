@@ -27,7 +27,7 @@ The derivative store keeps everything produced in production: nothing is locked,
    The daily pass's expiry (`EXPIRE_DUE_SQL`), its cleanup of ended rows (`cleanRows`) and the cleanup of `failed` rows are unchanged, so they end what a deletion dated.
    An owner-only takedown of a single derivative ends one (amendment of 2026-12-10 below); no other path removes a stored derivative.
 3. **The classes stay, as labels with consequences.**
-   `canary` is unreviewed.
+   `canary` is beta: public, checked automatically and spot-checked, and not promoted by a person (label amended 2026-12-26, below).
    `catalog` is reviewed, and the public quality views read the newest one; a superseded `catalog` row is marked `superseded_at`, is no longer what the public views read, and is kept.
    `published` is the owner's, and the only class a Digital Object Identifier (DOI) may ever follow; no code path mints one, as ADR 0123 decision 5 says.
    A promotion still needs a row that is not due: a row with no date, or with a date still ahead.
@@ -76,3 +76,12 @@ Decision 2's takedown is `POST /admin/compute/derivatives/:key/takedown` (`nemar
 - ADR 0123 decision 5 and its amendment of 2026-12-10 (nemar-cli #3036).
 - ADR 0148 decision 10 (a `failed` or `expired` canary key may start again), unchanged.
 - `backend/test/compute-derivatives-keep.test.ts`: a production canary kept past 31 days, a superseded `catalog` row kept, a child's promotion that raises its parent and supersedes the parent's older `catalog` row without a date, a deleted dataset's rows ended, staging's dates, and the migration.
+
+## Amendment 2026-12-26: a public pipeline result is labeled beta, never unreviewed
+
+The owner decided on 2026-12-26 that a public `canary` derivative is labeled "Beta" and that nothing NEMAR shows calls it unreviewed.
+A run covers more than 1,000 datasets, so no person can look at every recording: the pipeline's checks carry the weight, the owner spot-checks results, and a reader who sees something wrong sends a support ticket.
+The word "unreviewed" said only what had not happened; the beta label and the sentence beside it on the public host ([ADR 0178](0178-the-public-derivative-host-is-the-zarr-hosts-twin-and-lists-only-stored-derivatives.md) decision 5) say what is checked and where to report a fault.
+Because nobody can look at every recording, the checks have to be sound before a result is public.
+
+The retention word `canary`, the classes and their consequences, and the machine field `reviewed` (`false` for a `canary`) keep their names and values, so no contract changes.

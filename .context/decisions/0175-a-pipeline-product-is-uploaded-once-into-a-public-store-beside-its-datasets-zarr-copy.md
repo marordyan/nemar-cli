@@ -40,6 +40,7 @@ A public bucket brings two constraints: some product files carry facts about the
    The store is two prefixes: `{dataset}/nemar-derivatives/` in S3 and `derivative-records/` in the records bucket.
    The only addresses signed into them are presigned PUTs of a job's own product files, at its own folder under either prefix, each valid one hour and issued until that job's `complete`, by signer functions that accept no other key.
    For a runner whose version is at or above `CHECKSUM_RUNNER_VERSION`, every such address also signs `x-amz-checksum-sha256`, the base64 of the Secure Hash Algorithm 256 (SHA-256) digest the job declared for the file, so S3 refuses a body with another digest; the constant stays null, and no runner is offered a signed checksum, until a runner release whose launcher sends the header (plan card NP3).
+   (Amended 2026-12-26, below: it is launcher `0.2.0`.)
    Before any address of an outputs request is signed, the stamp's `product_signed_until` is raised to that address's expiry when it is later, so it always covers the last address issued.
    No read address into either prefix is signed; the Worker's own reads are requests it signs and sends itself, and the records bucket's other prefixes keep the signed addresses that ADR 0118 and ADR 0148 give them.
    This supersedes, for direct products, ADR 0123 decision 1's location (`d/` and the key) and the amendment of 2026-11-17's "no address into the derivatives bucket is ever signed", both of which still hold for the R2 derivative bucket.
@@ -54,6 +55,7 @@ A public bucket brings two constraints: some product files carry facts about the
    A job that uploaded to the results bucket is copied, as today, into the R2 derivative bucket at `d/{key}/`.
    An administrator's relocation moves a stored `d/` row into S3: each object is copied as it is and checked, and the old objects are deleted.
    It refuses a row whose recipe version the public-view contract does not list, and a row of a checked version whose files hold a runner fact; a nemar-floor `1.0.0-b5` row is copied unchecked.
+   The listing and these checks are all that gates a relocation: it never reads `COMPUTE_PRODUCT_DIRECT`, so listing a version lets an administrator move its stored rows into the public bucket while that switch is off.
    Every call of a relocation re-checks that the dataset is still pipeline-eligible, and refuses with `not_eligible` when it is not; for a `noderiv` or `unknown` dataset it also requires the license carve-out (decision 8), and refuses with `license_carveout_missing` only when that carve-out is absent.
    Such a dataset's row is relocated like any other and stays private.
    A row whose objects are still under `d/` is never promoted and never public; a relocation is the only way it reaches S3.
@@ -72,7 +74,7 @@ A public bucket brings two constraints: some product files carry facts about the
    A direct job's files that are not yet stored, half verified or orphaned, are publicly readable by anyone who has their address, unless a carve-out covers them, and nothing lists or advertises them.
    A decided orphan's files stay readable until the first daily sweep after its 7 days; a product that no sync has examined is never deleted (decision 6), so its files stay readable by address indefinitely.
    The public host, decided in its own ADR ([ADR 0178](0178-the-public-derivative-host-is-the-zarr-hosts-twin-and-lists-only-stored-derivatives.md), plan card D5), redirects plain reads to S3 as the Zarr host does and lists stored rows only, never a row of a `noderiv` or `unknown` dataset.
-   A `canary` derivative is public, labeled unreviewed.
+   A `canary` derivative is public, labeled beta (the owner's decision of 2026-12-26, [ADR 0174](0174-in-production-a-stored-derivative-is-kept.md)'s amendment; until then, unreviewed).
    In production nothing expires a stored derivative (ADR 0174).
 8. **A derivative of a dataset that is not public is never public.**
    Nor is a derivative of a dataset whose license tier is `noderiv` or `unknown`: for each such public dataset the bucket policy carves out `{bucket}/{id}/nemar-derivatives/*`, an entry kept current at every policy write and every change of the tier (an amendment of ADR 0145, plan card POL1), so its derivatives are stored in S3 like any other and are not publicly readable.
@@ -172,3 +174,21 @@ The rest of `{id}/` (`objects/`, `zarr/`, `qa/` and `version/`) is outside this 
 
 A newly stored derivative made by a verified, policy-bound pipeline release names its provider, release label and manifest SHA-256 under `GeneratedBy.release` in both descriptions.
 Older derivatives name their image digest alone, and relocation carries forward the provenance originally recorded.
+
+## Amendment 2026-12-26: launcher 0.2.0 is offered signed checksums, and no checked version is listed yet
+
+**The checksum.**
+`CHECKSUM_RUNNER_VERSION` is `0.2.0`, the launcher that nemar-process has released since `v0.1.11` and the first that sends the header, which is the release decision 3 waited for.
+Without it no Zarr job of a recipe that writes signals could go direct, because a signal does so only with a signed checksum (the amendment of 2026-12-10).
+Only an address into the store (the two prefixes of decision 3) names the checksum.
+An address into the results bucket names none, so a job whose product is copied uploads as it did before, and nothing changes while the owner's `COMPUTE_PRODUCT_DIRECT` is not exactly "1".
+
+**The versions.**
+The contract's list of checked versions (`SEPARATED_RECIPES`) stays empty.
+A real nemar-floor `1.0.0-b7` product, a Zarr run of two public recordings with its signals, passed the check on every public `.json` and `.tsv` file; its text files are the fixture `test/fixtures/derivative-public-view/nemar-floor-b7/`, which a test holds to the check.
+`1.0.0-b7` is still not listed, because both recipes move to `1.0.0-b8` before any product goes direct, and a listing is not inert: a relocation is gated by the listing and its checks and never by `COMPUTE_PRODUCT_DIRECT` (decision 5), so it would let a stored `1.0.0-b7` row become public at once.
+A version is listed in a change of its own, on the evidence of a real product of that version.
+
+**Not measured.**
+That Cloudflare R2 accepts the signed checksum on the private runner file's address into the records bucket (its release notes say its S3 interface takes a SHA-256 checksum on a `PUT`), and that S3 answers a real launcher's signed `PUT` as the test stand-in does.
+One direct job on staging shows both before the owner sets the switch in production.

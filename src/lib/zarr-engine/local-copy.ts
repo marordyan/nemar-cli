@@ -1,5 +1,5 @@
 /**
- * The downloaded copy as the engine reads it (ADR 0196 decision 7), for `nemar zarr read`. The
+ * The downloaded copy as the engine reads it (ADR 0198 decision 7), for `nemar zarr read`. The
  * version choice, coverage, the re-check and the file-backed fetcher are `../zarr-copy/`, the same
  * code `nemar mcp serve` reads a copy through; this only joins them to the engine's source.
  *

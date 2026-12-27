@@ -320,7 +320,7 @@ describe("nemar derivatives list", () => {
     expect(JSON.parse(json.stdout).store).toBe(store);
   });
 
-  test("prints each public folder and labels the canary unreviewed", async () => {
+  test("prints each public folder and labels the canary beta", async () => {
     const run = await nemar(["derivatives", "list", DATASET]);
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain(`${DATASET}: 2 public derivatives at ${store}`);
@@ -328,7 +328,7 @@ describe("nemar derivatives list", () => {
     expect(run.stdout).toContain(CANARY);
     expect(run.stdout).toContain("nemar-ica 0.3.1+build.7");
     expect(run.stdout).toContain("v1.0.0+meta, bids input");
-    expect(run.stdout).toContain("canary (Unreviewed canary)");
+    expect(run.stdout).toContain("canary (Beta)");
     expect(run.stdout).toMatch(/class\s+catalog\n/);
     expect(run.stdout).toContain("stored    2026-12-09");
     expect(run.stdout).toContain("files     5,");

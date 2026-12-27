@@ -2,7 +2,7 @@
  * The Zarr downloader's file-system rules (src/lib/zarr-download/fs-safe.ts), on a real
  * filesystem: nothing is written outside the version directory or in place, a verified file is
  * read-only and a replacement gets a new inode, and Windows' rename and delete retries run
- * (with `platform: "win32"` injected, the one seam the plan names) against a folder that really
+ * (with `platform: "win32"` injected, the module's one injected seam) against a folder that really
  * refuses the operation until it is released.
  */
 

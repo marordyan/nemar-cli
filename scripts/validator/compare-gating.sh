@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compare two @bids/validator releases on reference datasets, with the gate that the central
-# validation workflow (run-bids-validation.yml) applies: the errors it classifies as skipped, because
+# validation workflow (validate-dataset.yml) applies: the errors it classifies as skipped, because
 # they come from a git-annex pointer whose content the validator could not read, do not count. The
 # filter is the central workflow's own text, copied into collect_annex_pointers and
 # classify_annex_errors below and guarded against drift by two tests (see the comment above them).
@@ -414,7 +414,7 @@ not_compared_count=$((total - compared))
 {
   echo "## Reference datasets"
   echo
-  echo "Gating errors are the errors that survive the annex-pointer filter of \`run-bids-validation.yml\`, counted for the current pin ($OLD) and the candidate ($NEW). Both releases ran with the same flags. \"Changed\" means the set of gating errors differs."
+  echo "Gating errors are the errors that survive the annex-pointer filter of \`validate-dataset.yml\`, counted for the current pin ($OLD) and the candidate ($NEW). Both releases ran with the same flags. \"Changed\" means the set of gating errors differs."
   echo
   echo "| Dataset | Gating errors, $OLD | Gating errors, $NEW | Changed |"
   echo "|---|---|---|---|"

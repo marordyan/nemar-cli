@@ -1,7 +1,7 @@
 /**
- * Capture the "written by the pre-sync CLI" fixtures of the zod 4 compatibility test
- * (phase 5.1), with the real downloader against the S3 stand-in. Run ONCE, against the epic
- * tip before the upstream merge (8bc3007a), where zod 3 parses the contracts.
+ * Capture the "written by the pre-sync CLI" fixtures of the zod 4 compatibility test,
+ * with the real downloader against the S3 stand-in. Run ONCE, while zod 3 still parsed the
+ * contracts.
  *
  * After the capture this script was moved here from `scripts/zarr/capture_download_v1_fixtures.ts`
  * and changed (the lock placeholders below were added). It is kept as a record of how the
@@ -63,11 +63,18 @@ const gen = (zarr: string, seed: number) => ({
   kind: "noise" as const,
   seed,
 });
+const storeAt = (i: number) => {
+  const store = stores[i];
+  if (!store) throw new Error(`the fixture has no store at index ${i}`);
+  return store;
+};
+const sub02 = storeAt(1);
+const sub03 = storeAt(2);
 generateStores(
   src,
   stores.map((s, i) => gen(s.zarr, i + 1)),
 );
-generateStores(alt, [gen(stores[1]!.zarr, 101)]);
+generateStores(alt, [gen(sub02.zarr, 101)]);
 const stand = await startS3Standin();
 
 function publishV1() {
@@ -78,7 +85,7 @@ function publishV1() {
 }
 /** Re-convert as the converter does: sub-02 changes, the index is new. */
 function reconvert() {
-  const z = stores[1]!.zarr;
+  const z = sub02.zarr;
   for (const k of [...stand.files.keys()]) if (k.startsWith(`${ID}/zarr/${z}/`)) stand.remove(k);
   const commit = "b".repeat(40);
   const kept = stores.filter((s) => s.zarr !== z).map((s) => ({ ...s, updated_utc: V1 }));
@@ -94,13 +101,13 @@ function reconvert() {
   publishDataset(stand, {
     id: ID,
     dir: alt,
-    stores: [{ ...stores[1]!, updated_utc: V2 }],
+    stores: [{ ...sub02, updated_utc: V2 }],
     updated_utc: V2,
     source_commit: commit,
     events: true,
     at: at2,
   });
-  const all = [...kept, { ...stores[1]!, updated_utc: V2 }];
+  const all = [...kept, { ...sub02, updated_utc: V2 }];
   const doc = {
     ...index,
     store_count: 3,
@@ -162,7 +169,7 @@ keep("complete-and-level0", rootA);
 publishV1();
 const rootB = newRoot();
 for (const k of [...stand.files.keys()].filter(
-  (k) => k.includes(`/${stores[2]!.zarr}/`) && k.includes("/c/"),
+  (k) => k.includes(`/${sub03.zarr}/`) && k.includes("/c/"),
 )) {
   stand.fault(k, { kind: "status", status: 503 });
 }

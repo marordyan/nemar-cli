@@ -1,6 +1,6 @@
 /**
  * Input limits both MCP servers (the Worker's and the CLI's `nemar mcp serve`) pass to the
- * SDK, so one value governs both (ADR 0196 decision 1).
+ * SDK, so one value governs both (ADR 0198 decision 1).
  */
 
 import { RECIPE_SANITY_MAX_CHANNELS } from "../contract/mcp.js";

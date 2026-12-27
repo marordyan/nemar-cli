@@ -57,6 +57,10 @@
  *    whole tick are counted beside the bounds), so a large product is stored in hours (card C2).
  *    The progress is in D1: `copied` is the copy cursor of a row, a decided stamp leaves the candidate set,
  *    and the rows take turns (`last_attempt_at`).
+ *  - THE CURRENT RELEASE FIRST (ADR 0123, amendment of 2026-12-26). The scan and the copying take the work of the
+ *    policy's current release, of its bound canary candidate and every direct product before any other version's
+ *    (`SERVED_FIRST_SQL`), so a backlog of a superseded version delays none of them; it is stored with what a pass
+ *    has left, and not at all once its results have expired.
  *  - ISOLATION. The bucket is reached by this binding and by a server-side copy only; no address is ever
  *    signed for it. `description` (`derivative.json`) is read back by an administrator through the admin
  *    route, and ONE route returns an object's bytes: the public quality route (`routes/quality.ts`, ADR
@@ -150,6 +154,12 @@ import {
   RECORD_READ_MAX_BYTES,
   TABLE_READ_MAX_BYTES,
 } from "./compute-derivative-constants.js";
+import {
+  directGroupEnd,
+  directReadBytes,
+  findDirectFacts,
+  verifyDirectGroup,
+} from "./compute-direct-verify.js";
 import { readInputStores } from "./compute-input-stores.js";
 import { OPEN_LICENSE_TIERS, directRuleOf } from "./compute-outputs.js";
 import {
@@ -296,14 +306,15 @@ export const DERIVATIVE_TICK_SUBREQUEST_CEILING = 300;
  *     version 1, the put 1), the store 1 and a late object dropped (2): 10 (a failure is 4: the statement, and a
  *     listing, a delete and a count of its own key). A row stored direct (card D2 decision 19) costs no more: its
  *     turn, its declaration and its manifest (4), and at its end the description (the record 1, the version 1,
- *     the two puts 2) and the store 1: 9; a runner-fact failure instead ends the row and deletes one batch
+ *     the two puts 2) and the store 1: 9 (a turn that ends at an unread file instead asks the store for another
+ *     file and counts itself: 2); a runner-fact failure instead ends the row and deletes one batch
  *     of its public versions (the statement, a version listing, a delete and the count: 4), the rest left to the
  *     daily cleanup; its two listings (two calls per 1,000 objects) are charged to the object budget
  *     (`directListingUnits`), and so is each file it verifies;
  *   an object: the source's head, the copy, the target's head and the count, 4 (a direct row's file: a checked
- *     rule's public `.json` or `.tsv` file is one read, hashed and checked from the same bytes, and the count, 2;
- *     another public file its checksum HEAD, its read and the count, 3; a records file, the runner file, its
- *     head, one ranged read and the count, 3);
+ *     rule's public `.json` or `.tsv` file is one read, hashed and checked from the same bytes; another public file
+ *     its checksum HEAD and its read, 2; a records file, the runner file, its head and one ranged read, 2; the count,
+ *     one for each group, so at most 1 a file; and the pass's retries, `Budgets.retries`, 1 a file: 4);
  *   a run's stored checkpoint resolved, up to the stamps and rows of the pass, 5 each;
  *   with `orphans`, the orphan sweep of a pass with retention over that many stamps (`orphanWorstCase`, card D4);
  *   with `purges`, the purge of a pass with retention over that many deleted datasets (`purgeWorstCase`, card D8).
@@ -1091,6 +1102,33 @@ const ADDRESSES_EXPIRED_SQL = (alias: string): string =>
 const DATASET_FILTER_SQL = (alias: string, param: string): string =>
   `(${param} IS NULL OR ${alias}.dataset_id IN (SELECT value FROM json_each(${param})))`;
 
+/** That the dataset of a derivative row is there and passes the eligibility predicate. */
+const ROW_DATASET_SQL = (eligible: string): string =>
+  `EXISTS (SELECT 1 FROM datasets d WHERE d.dataset_id = compute_derivatives.dataset_id AND ${eligible})`;
+
+/**
+ * What a pass serves first (ADR 0123, amendment of 2026-12-26): 0 for work of the policy's current release, for work
+ * of the canary candidate the policy binds and for a product that went direct (`direct`), 1 for any other, a
+ * superseded recipe version's. The scan and the copying order by it before their own order, so work of a superseded
+ * version is reached only with what a pass has left.
+ *
+ * `alias` is of a release when a run of that release's image names the same recipe, version and engine:
+ * matched by that tuple and not by the row's own image, because a rebuilt image leaves a tuple as it is and its
+ * earlier runs are then as current as its later ones. The dispatcher runs a release's `cuda` image for every job, and
+ * the newest policy is the one in force. With no release in the policy, or until some run was made from its image,
+ * nothing is current and only direct work (and a candidate's) is first. It is read inside the statement that orders
+ * by it, so it adds no D1 query and no subrequest to a pass.
+ */
+const SERVED_FIRST_SQL = (alias: string, direct: string): string =>
+  `CASE WHEN ${direct} OR (${alias}.recipe, ${alias}.recipe_version, ${alias}.engine) IN (
+     SELECT c.recipe, c.recipe_version, c.engine
+       FROM compute_jobs cj JOIN compute_pipeline_stamps c ON c.job_id = cj.id
+      WHERE cj.image_digest IN (SELECT value FROM json_each((
+        SELECT json_extract(p.policy_json, '$.pipelines.release.images.cuda.digest',
+                            '$.pipelines.canary.candidate.digest')
+          FROM compute_policy p ORDER BY p.version DESC LIMIT 1))))
+   THEN 0 ELSE 1 END`;
+
 /**
  * The stamps to decide: succeeded, with a finished job, no derivative of their own and no skip decided on the
  * stamp, not waiting on the cleanup of a failed or expired canary row of their tuple and input digest (whose
@@ -1099,8 +1137,8 @@ const DATASET_FILTER_SQL = (alias: string, param: string): string =>
  * the profile follows from the input, and the serving index of a recipe that keys it is in the specification,
  * not the stamp, so a stamp of the same tuple and digest with another serving index also waits, for the same
  * bound, which is accepted rather than a read of every candidate's specification. And whose dataset STILL passes the pipeline eligibility predicate (one that was unpublished, withdrawn,
- * made anonymous or tombstoned after its job finished is neither keyed nor copied), oldest first. `?1` the most
- * to read.
+ * made anonymous or tombstoned after its job finished is neither keyed nor copied), the current release and direct
+ * products first ({@link SERVED_FIRST_SQL}), then oldest first. `?1` the most to read, `?2` the dataset filter.
  */
 const candidateStampsSql = (
   eligible: string,
@@ -1117,7 +1155,7 @@ const candidateStampsSql = (
        AND w.recipe_version = s.recipe_version AND w.engine = s.engine AND w.input_digest = s.input_digest
        AND w.retention = 'canary' AND w.copied > 0 AND w.taken_down_at IS NULL)
    AND EXISTS (SELECT 1 FROM datasets d WHERE d.dataset_id = s.dataset_id AND ${eligible})
- ORDER BY s.id ASC LIMIT ?1`;
+ ORDER BY ${SERVED_FIRST_SQL("s", "s.product_signed_until IS NOT NULL")}, s.id ASC LIMIT ?1`;
 
 /** The production text of the scan; an environment gets its own through {@link derivativeSql}. */
 export const CANDIDATE_STAMPS_SQL = candidateStampsSql(PIPELINE_ELIGIBLE_SQL);
@@ -1282,21 +1320,42 @@ export const CLEAN_ROWS_SQL = `SELECT key, copied, dataset_id, version, recipe, 
  WHERE ${CLEANED_BY_ROWS_SQL("compute_derivatives")} ORDER BY created_at ASC, key ASC LIMIT ?1`;
 
 /**
- * Rows still copying that nothing has dated (a dated row is expiring, not copying), the row that was worked
- * on longest ago first (a row never worked on first), so rows take turns. `?1` the most, `?2` the sync's dataset
+ * Rows still copying that nothing has dated (a dated row is expiring, not copying): the current release's and those
+ * stored direct first ({@link SERVED_FIRST_SQL}), and among equals the row that was worked on longest ago first (a
+ * row never worked on first), so rows take turns. `?1` the most, `?2` the sync's dataset
  * filter (NULL for every dataset, else a JSON array of ids).
+ * A row stored direct is taken until its every file is checked, whatever became of its dataset: the files are public by
+ * their address, a dataset can be public and still not `eligible` (the rule keying uses), and while the row is copying
+ * the orphan sweep leaves its folder alone, so a runner fact in it would otherwise stay public with no end. Only the
+ * storing waits: once every file is checked, the row is not taken again until its dataset qualifies.
  */
-export const COPYING_ROWS_SQL = `SELECT ${DERIVATIVE_COLUMNS} FROM compute_derivatives
+const copyingRowsSql = (
+  eligible: string,
+): string => `SELECT ${DERIVATIVE_COLUMNS} FROM compute_derivatives
  WHERE state = 'copying' AND expires_at IS NULL AND ${DATASET_FILTER_SQL("compute_derivatives", "?2")}
- ORDER BY last_attempt_at IS NOT NULL, last_attempt_at ASC, created_at ASC, key ASC LIMIT ?1`;
+   AND (location IS NOT NULL OR copied < object_count OR ${ROW_DATASET_SQL(eligible)})
+ ORDER BY ${SERVED_FIRST_SQL("compute_derivatives", "location IS NULL")},
+          last_attempt_at IS NOT NULL, last_attempt_at ASC, created_at ASC, key ASC LIMIT ?1`;
 
-/** A row's turn: when the sync last worked on it. `?1` key. */
+/** The production text of the scan; an environment gets its own through {@link derivativeSql}. */
+export const COPYING_ROWS_SQL = copyingRowsSql(PIPELINE_ELIGIBLE_SQL);
+
+/**
+ * The statements below that end, count or note a copying row name the JOB the caller read with it (`job_id`): a row
+ * can fail, be cleaned and be started again by a later run of its key (`RESTORE_KEY_SQL`) while a slow pass still
+ * works on the old run's files, and what that pass found says nothing of the new one's.
+ */
+
+/** A row's turn: when the sync last worked on it. `?1` key, `?2` its job. */
 export const TOUCH_ROW_SQL = `UPDATE compute_derivatives SET last_attempt_at = datetime('now')
- WHERE key = ?1 AND state = 'copying'`;
+ WHERE key = ?1 AND state = 'copying' AND job_id = ?2`;
 
-/** A turn that made no progress for a reason that may pass (a read or a copy that could not be done). `?1` key. */
+/**
+ * A turn that made no progress for a reason that may pass (a read or a copy that could not be done). `?1` key, `?2`
+ * its job.
+ */
 export const NOTE_FAILED_TURN_SQL = `UPDATE compute_derivatives SET attempts = attempts + 1
- WHERE key = ?1 AND state = 'copying'`;
+ WHERE key = ?1 AND state = 'copying' AND job_id = ?2`;
 
 /**
  * Count one more file copied: only the caller that holds the count, so two syncs cannot both advance it, and
@@ -1307,18 +1366,27 @@ export const ADVANCE_COPIED_SQL = `UPDATE compute_derivatives SET copied = copie
  WHERE key = ?1 AND state = 'copying' AND copied = ?2 AND expires_at IS NULL`;
 
 /**
+ * Count the files of a direct row's group, all verified: only the caller that holds the count, as above, and only
+ * while the row is still that job's, because a later run can start the same key again from 0. `?1` key, `?2` the
+ * count it holds, `?3` the files verified, `?4` the job.
+ */
+export const ADVANCE_VERIFIED_SQL = `UPDATE compute_derivatives SET copied = copied + ?3, attempts = 0
+ WHERE key = ?1 AND state = 'copying' AND copied = ?2 AND job_id = ?4 AND expires_at IS NULL
+   AND location IS NULL`;
+
+/**
  * End a row stored direct `failed` with a word (card D2 decision 7), its count set to 0: `CLEAN_ROWS_SQL` never
  * selects it (its objects are left to the orphan sweep, card D4) and its key may be stored again by a later run.
- * `?1` key, `?2` word.
+ * `?1` key, `?2` word, `?3` its job.
  */
 export const FAIL_DIRECT_ROW_SQL = `UPDATE compute_derivatives
    SET state = 'failed', failure = ?2, copied = 0, ended_at = datetime('now')
- WHERE key = ?1 AND state = 'copying' AND location IS NULL`;
+ WHERE key = ?1 AND state = 'copying' AND job_id = ?3 AND location IS NULL`;
 
-/** End a copying row `failed` with a word; its objects are cleaned afterwards. `?1` key, `?2` word. */
+/** End a copying row `failed` with a word; its objects are cleaned afterwards. `?1` key, `?2` word, `?3` its job. */
 export const FAIL_ROW_SQL = `UPDATE compute_derivatives
    SET state = 'failed', failure = ?2, copied = object_count, ended_at = datetime('now')
- WHERE key = ?1 AND state = 'copying'`;
+ WHERE key = ?1 AND state = 'copying' AND job_id = ?3`;
 
 /**
  * Store a row whose files are all copied and whose description is written. `dated` (every environment but
@@ -1336,6 +1404,18 @@ const storeRowSql = (dated: boolean): string => `UPDATE compute_derivatives
 export const STORE_ROW_DATED_SQL = storeRowSql(true);
 
 /**
+ * Store a row whose product went direct: the same, only while the row is still the job's whose files were verified,
+ * and only while its dataset is eligible, by the rule that let the row be made (`eligible`, `insertDerivativeSql`).
+ * The files are public by their address, so a dataset made private, withdrawn or deleted while they were verified
+ * must not have them named as a stored derivative. `?1` key, `?2` its job.
+ */
+const storeDirectRowSql = (
+  dated: boolean,
+  eligible: string,
+): string => `${storeRowSql(dated)} AND job_id = ?2 AND location IS NULL
+   AND ${ROW_DATASET_SQL(eligible)}`;
+
+/**
  * A promotion needs a derivative that is still LIVE: a row whose date has passed (outside production, a canary
  * past its 30 days that the sync has not swept yet; or one a dataset's deletion dated to now) is already going
  * and is never kept by a promotion, and neither is a row whose dataset is gone or no longer passes the pipeline
@@ -1343,8 +1423,7 @@ export const STORE_ROW_DATED_SQL = storeRowSql(true);
  * row, ADR 0174; a row whose date migration 0195 cleared; a `catalog` row not superseded), and a dated row is
  * not due while its date is ahead.
  */
-const liveSql = (eligible: string): string =>
-  `AND EXISTS (SELECT 1 FROM datasets d WHERE d.dataset_id = compute_derivatives.dataset_id AND ${eligible})`;
+const liveSql = (eligible: string): string => `AND ${ROW_DATASET_SQL(eligible)}`;
 
 /**
  * A row whose files are still under d/{key}/ in the R2 derivative bucket (its `location` is set) is never
@@ -1441,11 +1520,13 @@ export function derivativeSql(env: PipelineEnv) {
   const dated = !isExactProduction(env);
   return {
     candidates: candidateStampsSql(eligible),
+    copying: copyingRowsSql(eligible),
     insert: insertDerivativeSql(eligible),
     restore: restoreKeySql(eligible),
     promoteCatalog: promoteCatalogSql(eligible),
     promotePublished: promotePublishedSql(eligible),
     store: storeRowSql(dated),
+    storeDirect: storeDirectRowSql(dated, eligible),
     supersedeCatalog: supersedeCatalogSql(dated),
     supersedeAncestor: supersedeAncestorSql(dated),
   };
@@ -1546,6 +1627,12 @@ interface Budgets {
   copies: Budget;
   /** What the copy budget was at the start of the pass. */
   copiesFull: number;
+  /**
+   * The requests for a direct row's files the pass may send again after a failure. As many as the objects: a file
+   * takes at most two requests and its share of a group's count, so with one more each stays inside the four
+   * subrequests an object is counted at (`derivativeTickWorstCase`).
+   */
+  retries: Budget;
   /** The bytes a pass reads to hash a direct row's files (`DIRECT_HASH_BYTES_PER_PASS` unless a caller says). */
   hashBytes: number;
   deletes: Budget;
@@ -1707,16 +1794,16 @@ async function cleanRow(
     if (!done) {
       await db
         .prepare(
-          "UPDATE compute_derivatives SET copied = MAX(copied - ?2, 1) WHERE key = ?1 AND state IN ('failed', 'expired')",
+          "UPDATE compute_derivatives SET copied = MAX(copied - ?2, 1) WHERE key = ?1 AND state IN ('failed', 'expired') AND job_id = ?3",
         )
-        .bind(row.key, deleted)
+        .bind(row.key, deleted, row.job_id)
         .run();
     } else if (row.settled === 1) {
       await db
         .prepare(
-          "UPDATE compute_derivatives SET copied = 0 WHERE key = ?1 AND state IN ('failed', 'expired')",
+          "UPDATE compute_derivatives SET copied = 0 WHERE key = ?1 AND state IN ('failed', 'expired') AND job_id = ?2",
         )
-        .bind(row.key)
+        .bind(row.key, row.job_id)
         .run();
     }
   } catch (err) {
@@ -1921,7 +2008,7 @@ async function failRow(
   budgets: Budgets,
   counts: DerivativeSyncCounts,
 ): Promise<void> {
-  const ended = await db.prepare(FAIL_ROW_SQL).bind(row.key, word).run();
+  const ended = await db.prepare(FAIL_ROW_SQL).bind(row.key, word, row.job_id).run();
   if ((ended.meta?.changes ?? 0) > 0) {
     counts.failed++;
     console.warn(
@@ -1958,7 +2045,7 @@ async function failedTurn(
     await failRow(stores, db, row, "copy_failed", budgets, counts);
     return;
   }
-  await db.prepare(NOTE_FAILED_TURN_SQL).bind(row.key).run();
+  await db.prepare(NOTE_FAILED_TURN_SQL).bind(row.key, row.job_id).run();
 }
 
 /**
@@ -2112,7 +2199,7 @@ async function copyRow(
   storeSql: string,
 ): Promise<void> {
   // The row's turn: rows are worked on by the longest wait, so ten that cannot be copied starve nothing.
-  await db.prepare(TOUCH_ROW_SQL).bind(row.key).run();
+  await db.prepare(TOUCH_ROW_SQL).bind(row.key, row.job_id).run();
   const product = await readProductFiles(stores.results, row.job_id);
   if (product.kind !== "ok") return failRow(stores, db, row, "source_missing", budgets, counts);
   const files = product.files;
@@ -2195,9 +2282,6 @@ async function copyRow(
 /** The bytes one pass hashes at most (card D2 decision 7); a larger file is hashed alone, in a pass of its own. */
 export const DIRECT_HASH_BYTES_PER_PASS = 256 * 1024 * 1024;
 
-/** The most a checked row's public `.json` and `.tsv` files are read for the runner-fact check, each and all. */
-export const DIRECT_CHECK_MAX_BYTES = 64 * 1024 * 1024;
-
 /**
  * The copy budget's units a direct row's first turn takes for its two listings: two list calls per 1,000
  * objects (card D2 decision 19), counted as object units of four subrequests each, so the listing of even the
@@ -2209,6 +2293,14 @@ export function directListingUnits(objects: number): number {
 
 const isCheckedText = (path: string): boolean => path.endsWith(".json") || path.endsWith(".tsv");
 
+/**
+ * The turns in a row that end a direct row for a file that cannot be read while the store answers for the others, and
+ * the minutes that must lie between two turns for the later one to count: at least 15 hours in all, so a fault of the
+ * store that spares some of its objects does not end a good row, and passes started by hand add nothing.
+ */
+export const DIRECT_UNREAD_TURNS = 96;
+export const DIRECT_UNREAD_SPACING_MINUTES = 10;
+
 /** End a row stored direct `failed` (its objects left to the orphan sweep), and say so. */
 async function failDirectRow(
   db: D1Database,
@@ -2216,7 +2308,7 @@ async function failDirectRow(
   word: DerivativeFailure,
   counts: DerivativeSyncCounts,
 ): Promise<void> {
-  const ended = await db.prepare(FAIL_DIRECT_ROW_SQL).bind(row.key, word).run();
+  const ended = await db.prepare(FAIL_DIRECT_ROW_SQL).bind(row.key, word, row.job_id).run();
   if ((ended.meta?.changes ?? 0) > 0) {
     counts.failed++;
     console.warn(
@@ -2226,21 +2318,55 @@ async function failDirectRow(
 }
 
 /**
+ * A direct row's turn that ended at a file it could not read (`verifyDirectGroup`), after what was verified before it
+ * was counted: `errored`, and the row waits for its next turn. The turn counts toward the row's end only when it
+ * verified nothing, the store answered for another file, and it is `DIRECT_UNREAD_SPACING_MINUTES` after the turn
+ * before it. True once there are `DIRECT_UNREAD_TURNS` of those in a row: the caller then ends the row, so that a file
+ * nobody can read does not keep its product public and unchecked for ever.
+ */
+async function unreadTurn(
+  db: D1Database,
+  row: DerivativeRow,
+  unread: { error: unknown; reached: boolean },
+  progressed: boolean,
+  counts: DerivativeSyncCounts,
+): Promise<boolean> {
+  counts.errored++;
+  const last =
+    row.last_attempt_at === null ? 0 : Date.parse(`${row.last_attempt_at.replace(" ", "T")}Z`);
+  const spaced = Date.now() - last >= DIRECT_UNREAD_SPACING_MINUTES * 60_000;
+  const counted = unread.reached && !progressed && spaced;
+  const turns = progressed ? 0 : row.attempts + (counted ? 1 : 0);
+  console.error(
+    `[compute-derivatives] direct_unread key=${row.key.slice(0, 12)} error=${errorName(unread.error)} store_answers=${unread.reached} turns=${turns}`,
+  );
+  if (!counted) return false;
+  if (turns >= DIRECT_UNREAD_TURNS) return true;
+  await db.prepare(NOTE_FAILED_TURN_SQL).bind(row.key, row.job_id).run();
+  return false;
+}
+
+/**
  * Verify and publish a row whose product went direct (card D2 decision 7), within the budget: no byte is copied.
  * At its first turn (`copied = 0`) its public folder and records prefix together must list exactly the manifest's
- * product files at their sizes; then each file, in manifest order from `copied`, has its size and SHA-256 checked,
- * one object unit of the budget each and at most `Budgets.hashBytes` a pass: a public file uploaded with a signed
- * checksum by a HEAD in checksum mode, any other file read and hashed (streamed from S3, read in ranges from R2).
- * A derivative signal (`.bzx`) is verified by that HEAD alone, whatever its size, and never read: a HEAD that names
- * no digest fails the row, and its bytes never count against `Budgets.hashBytes` (ADR 0176 decision 8).
- * For a `checked` rule each public `.json` and `.tsv` file is read once, in that same step: its bytes are hashed
- * and checked for a runner fact (`runnerFactProblems`), so the check is bounded by the same budget. When every file
- * holds, the full `derivative.json` goes to the records prefix and the public one to the folder, and the row is
- * stored. A difference fails the row `upload_mismatch` with `copied = 0` (the cleanup never selects it; its objects
+ * product files at their sizes; then the files, in manifest order from `copied`, are verified in groups
+ * (`verifyDirectGroup` in `compute-direct-verify.ts`, which says how each kind of file is checked), one object unit of
+ * the budget a file and at most `Budgets.hashBytes` a turn, and each group's verified files are counted in one
+ * statement. When every file holds, the full `derivative.json` goes to the records prefix and the public one to the
+ * folder, and the row is stored. A difference fails the row `upload_mismatch` with `copied = 0` (the cleanup never selects it; its objects
  * are the orphan sweep's, card D4). A runner fact fails it `runner_facts_public` with its count of objects left
  * (`FAIL_ROW_SQL`), so the cleanup selects it until its public folder holds no version and its public objects go
  * in this pass as far as the delete budget reaches, durably after it (`cleanRow` keeps its records prefix). A store
- * that cannot be reached is `later`.
+ * that is not configured is `later`; a file that cannot be read is `unreadTurn`'s, and a row with such turns behind it
+ * begins with that one file alone, so it costs a pass next to nothing until the file is read. The files are checked
+ * whether or not the dataset is eligible, but the row is stored only while it is (`storeDirectRowSql`); otherwise it
+ * stays `copying`, every file checked, and is not taken again until the dataset qualifies (`copyingRowsSql`).
+ *
+ * KNOWN LIMIT: `attempts` counts only the turns `unreadTurn` says, unlike a refused copy's (`failedTurn`), so an
+ * outage of S3 never ends a direct row, and the row takes its turn again on every pass.
+ * Direct rows are served first (`SERVED_FIRST_SQL`), so as many of them as a pass has row slots (three on the tick)
+ * can hold every slot while the outage lasts: rows of superseded versions then get none, and the current release's
+ * copying rows only their share of the turns, though the results bucket they copy from can be reached.
  */
 async function storeDirectRow(
   stores: Stores,
@@ -2250,7 +2376,7 @@ async function storeDirectRow(
   counts: DerivativeSyncCounts,
   storeSql: string,
 ): Promise<void> {
-  await db.prepare(TOUCH_ROW_SQL).bind(row.key).run();
+  await db.prepare(TOUCH_ROW_SQL).bind(row.key, row.job_id).run();
   const options = publicStoreOptions(stores.env);
   if (options === null) {
     counts.later++;
@@ -2299,74 +2425,39 @@ async function storeDirectRow(
     }
   }
 
-  let hashed = 0;
+  let read = 0;
+  let progressed = false;
+  const verifying = { env: stores.env, row, files, checked, retries: budgets.retries };
   while (copied < files.length && budgets.copies.left > 0) {
-    const file = files[copied] as ProductFile;
-    // A derivative signal is verified by one HEAD and never read (ADR 0176 decision 8): no byte of it counts against
-    // the pass's read budget, whatever its size.
-    const signal = isSignalFile(file.path);
-    // A file over the pass's read budget is hashed alone, in a pass of its own.
-    if (!signal && hashed > 0 && hashed + file.size > budgets.hashBytes) break;
-    const ref = derivativeFileRef(row, file.path, isPrivate);
-    let found: { size: number; sha256: string } | null = null;
-    let problems = 0;
-    if (signal) {
-      // Uploaded only with a signed checksum (the outputs route sends no other `.bzx` direct): S3 answers the digest
-      // it verified. A signal it answers none for, or one outside the public store, is never read back to make up
-      // for it: the row fails.
-      if (ref.store !== "public") return failDirectRow(db, row, "upload_mismatch", counts);
-      const head = await headPublicChecksum(stores.env, ref.key);
-      if (head.kind === "later") {
-        counts.later++;
-        return;
-      }
-      if (head.kind === "absent" || head.sha256 === null) {
-        return failDirectRow(db, row, "upload_mismatch", counts);
-      }
-      found = { size: head.size, sha256: head.sha256 };
-    } else if (ref.store === "public" && checked && isCheckedText(file.path)) {
-      // Read once: these bytes are hashed and checked for a runner fact (decision 21 bounds them at 64 MiB).
-      const read = await readStoreObject(stores.env, ref, DIRECT_CHECK_MAX_BYTES);
-      if (read.kind === "later") {
-        counts.later++;
-        return;
-      }
-      if (read.kind !== "ok") return failDirectRow(db, row, "upload_mismatch", counts);
-      found = {
-        size: read.bytes.byteLength,
-        sha256: createHash("sha256").update(read.bytes).digest("hex"),
-      };
-      problems = runnerFactProblems(file.path, read.bytes).length;
-    } else if (ref.store === "public") {
-      const head = await headPublicChecksum(stores.env, ref.key);
-      if (head.kind === "later") {
-        counts.later++;
-        return;
-      }
-      if (head.kind === "absent") return failDirectRow(db, row, "upload_mismatch", counts);
-      // S3 verified this digest when the object was uploaded with a signed checksum: it is not read back.
-      if (head.sha256 !== null) found = { size: head.size, sha256: head.sha256 };
+    // A file over the pass's read budget is read alone, in a pass of its own.
+    const most = row.attempts > 0 && !progressed ? 1 : budgets.copies.left;
+    const end = directGroupEnd(files, copied, most, read, budgets.hashBytes);
+    if (end === copied) break;
+    budgets.copies.left -= end - copied;
+    read += directReadBytes(files.slice(copied, end));
+    const verdict = await verifyDirectGroup(verifying, copied, end);
+    if (verdict.kind === "facts") {
+      return failRunnerFacts(stores, db, row, verdict.count, budgets, counts);
     }
-    if (found === null) {
-      const read = await hashStoreObject(stores.env, ref);
-      if (read.kind === "later") {
-        counts.later++;
-        return;
-      }
-      if (read.kind === "absent") return failDirectRow(db, row, "upload_mismatch", counts);
-      found = read;
+    if (verdict.kind === "mismatch") return failDirectRow(db, row, "upload_mismatch", counts);
+    if (verdict.files > 0) {
+      const advanced = await db
+        .prepare(ADVANCE_VERIFIED_SQL)
+        .bind(row.key, copied, verdict.files, row.job_id)
+        .run();
+      // Another call, an expiry, a dataset's deletion or a later run took the row: this call stops on it.
+      if ((advanced.meta?.changes ?? 0) === 0) return;
+      copied += verdict.files;
+      counts.verified += verdict.files;
+      progressed = true;
     }
-    budgets.copies.left--;
-    if (!signal) hashed += file.size;
-    if (found.size !== file.size || found.sha256 !== file.sha256) {
+    if (verdict.unread !== null) {
+      if (!(await unreadTurn(db, row, verdict.unread, progressed, counts))) return;
+      // The row ends. A fact in a file nobody looked at must still delete the product now, not in the sweep's time.
+      const facts = await findDirectFacts(verifying, copied + 1, budgets.copies, budgets.hashBytes);
+      if (facts > 0) return failRunnerFacts(stores, db, row, facts, budgets, counts);
       return failDirectRow(db, row, "upload_mismatch", counts);
     }
-    if (problems > 0) return failRunnerFacts(stores, db, row, problems, budgets, counts);
-    const advanced = await db.prepare(ADVANCE_COPIED_SQL).bind(row.key, copied).run();
-    // Another call, an expiry or a dataset's deletion took the row: this call stops on it.
-    if ((advanced.meta?.changes ?? 0) === 0) return;
-    copied++;
-    counts.verified++;
   }
   if (copied < files.length) return;
 
@@ -2383,8 +2474,14 @@ async function storeDirectRow(
     new TextEncoder().encode(publicText),
     "application/json",
   );
-  const stored = await db.prepare(storeSql).bind(row.key).run();
+  const stored = await db.prepare(storeSql).bind(row.key, row.job_id).run();
   if ((stored.meta?.changes ?? 0) > 0) counts.stored++;
+  else {
+    counts.later++;
+    console.warn(
+      `[compute-derivatives] direct_not_stored key=${row.key.slice(0, 12)} dataset=${row.dataset_id}`,
+    );
+  }
 }
 
 /**
@@ -2402,7 +2499,10 @@ async function failRunnerFacts(
   budgets: Budgets,
   counts: DerivativeSyncCounts,
 ): Promise<void> {
-  const ended = await db.prepare(FAIL_ROW_SQL).bind(row.key, "runner_facts_public").run();
+  const ended = await db
+    .prepare(FAIL_ROW_SQL)
+    .bind(row.key, "runner_facts_public", row.job_id)
+    .run();
   if ((ended.meta?.changes ?? 0) === 0) return;
   counts.failed++;
   const before = counts.deleted;
@@ -2501,6 +2601,7 @@ export async function syncDerivatives(
   const budgets: Budgets = {
     copies: { left: copies },
     copiesFull: copies,
+    retries: { left: copies },
     hashBytes: bounded(
       options.maxHashBytes,
       DIRECT_HASH_BYTES_PER_PASS,
@@ -2576,30 +2677,33 @@ export async function syncDerivatives(
     }
   }
 
-  // 3. Rows copy, the row that waited longest first, with what is left of the copy budget.
+  // 3. Rows copy, the current release's and the direct ones first and then the row that waited longest, with what is
+  //    left of the copy budget.
   if (keying) {
     try {
-      const rows = (await db.prepare(COPYING_ROWS_SQL).bind(maxRows, datasets).all<DerivativeRow>())
+      const text = derivativeSql(env);
+      const rows = (await db.prepare(text.copying).bind(maxRows, datasets).all<DerivativeRow>())
         .results;
-      const storeSql = derivativeSql(env).store;
       for (const row of rows) {
         if (budgets.copies.left < 1) break;
         try {
           // A row whose product went direct is verified where it is; any other is copied (card D2).
           if (row.location === null) {
-            await storeDirectRow(stores, db, row, budgets, counts, storeSql);
+            await storeDirectRow(stores, db, row, budgets, counts, text.storeDirect);
           } else {
-            await copyRow(stores, db, row, budgets, counts, storeSql);
+            await copyRow(stores, db, row, budgets, counts, text.store);
           }
         } catch (err) {
           console.error(
             `[compute-derivatives] row_failed key=${row.key.slice(0, 12)} error=${errorName(err)}`,
           );
           counts.errored++;
-          // A turn that threw is a turn without progress: it counts toward the row's tries.
+          // A turn that threw is a turn without progress: it counts toward a copied row's tries. A direct row's count
+          // only what `unreadTurn` says, because an outage throws here too.
+          if (row.location === null) continue;
           await db
             .prepare(NOTE_FAILED_TURN_SQL)
-            .bind(row.key)
+            .bind(row.key, row.job_id)
             .run()
             .catch(() => undefined);
         }

@@ -3,7 +3,7 @@
  * downloader is refused at once and names the holder, a killed holder is recovered, and every
  * ambiguous lock is refused with the manual-recovery message and nothing written. The owner
  * fields a test cannot produce honestly (another host, another boot) are written into
- * `owner.json` directly, the one seam the plan names for the lock.
+ * `owner.json` directly, the lock's one seam.
  *
  * CI TIER: process. It spawns child processes; offline.
  */
@@ -344,7 +344,7 @@ describe("breaking a lock on purpose", () => {
     expect(breakLock(root, ID)).toEqual({ existed: true, owner: null });
   });
 
-  test("the lock holds owner.json with every field the plan names", async () => {
+  test("the lock holds owner.json with every owner field", async () => {
     const lock = await acquire();
     const owner = JSON.parse(readFileSync(join(lock.path, "owner.json"), "utf8"));
     expect(owner).toMatchObject({

@@ -1,5 +1,5 @@
 /**
- * Gate G4b (ADR 0196, epic #20 phase 4.2): the recording tools over a downloaded copy.
+ * The recording tools over a downloaded copy, under `nemar mcp serve` (ADR 0198).
  *
  * NO MOCKS. The dataset is real zarr-python stores under three names of nm000329, with that
  * dataset's real `events.parquet` and a real view chunk, published on the S3 stand-in, which is

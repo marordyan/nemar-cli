@@ -7,6 +7,7 @@ type ServerResponse = {
   body: Record<string, unknown>;
 };
 
+let overrideHeader: string | null = null;
 let nextResponse: ServerResponse = { status: 200, body: { status: "ok", version: "0" } };
 let server: ReturnType<typeof Bun.serve> | undefined;
 let previousTestApiUrl: string | undefined;
@@ -15,7 +16,8 @@ beforeAll(() => {
   previousTestApiUrl = process.env.TEST_API_URL;
   server = Bun.serve({
     port: 0,
-    fetch() {
+    fetch(request) {
+      overrideHeader = request.headers.get("X-Nemar-Maintenance-Override");
       return new Response(JSON.stringify(nextResponse.body), {
         status: nextResponse.status,
         headers: { "Content-Type": "application/json" },
@@ -128,6 +130,24 @@ describe("MaintenanceError detection", () => {
         "NEMAR is in maintenance mode. Please retry shortly.",
       );
     }
+  });
+
+  test("the override header is sent only when NEMAR_MAINTENANCE_OVERRIDE is 1 (#3310)", async () => {
+    setResponse(200, { status: "ok", version: "0.0.0" });
+    try {
+      for (const [value, sent] of [
+        ["1", "1"],
+        ["true", null],
+      ] as const) {
+        process.env.NEMAR_MAINTENANCE_OVERRIDE = value;
+        await checkHealth();
+        expect(overrideHeader).toBe(sent);
+      }
+    } finally {
+      Reflect.deleteProperty(process.env, "NEMAR_MAINTENANCE_OVERRIDE");
+    }
+    await checkHealth();
+    expect(overrideHeader).toBeNull();
   });
 
   test("200 response passes through", async () => {

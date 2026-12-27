@@ -244,3 +244,33 @@ The store's copy step is to be replaced by a design in which the runner uploads 
 
 **Why an amendment and not a new ADR.**
 The verdict of this ADR, what the store holds and how a key is made, is unchanged; the amendment changes only what starts a pass, which the amendment of 2026-11-17 had stated, and points from that sentence here.
+
+## Amendment 2026-12-26 (nemar-cli #3379): a pass serves the current release, its canary candidate and direct products first
+
+Every pass that keys and copies (the storing tick, the daily pass and an administrator's sync) takes its work in two groups.
+First comes the work of the policy's current release and of the canary candidate it binds ([ADR 0190](0190-a-pipeline-release-is-a-manifest-stored-under-its-image-digest.md)), and every product that went direct ([ADR 0175](0175-a-pipeline-product-is-uploaded-once-into-a-public-store-beside-its-datasets-zarr-copy.md)); then comes everything else, the runs of superseded recipe versions.
+Within a group nothing changes: stamps are keyed oldest first, and copying rows take turns.
+
+A candidate is in the first group because its verdict should not wait for a backlog: its few runs are keyed after the release's older ones and then take turns with them.
+
+A run is of a release when some run made from that release's image has its recipe, recipe version and engine.
+The comparison is by that tuple and not by the run's own image, because a rebuilt image keeps the tuple, and its earlier runs are then as current as its later ones.
+The match needs one such run: until the release's image has run a recipe, no run of that recipe is current, not even one of the same version and engine from an earlier image, and stamps and rows keep their earlier order (direct products first, then by age and by turns).
+It takes hold when the first run is dispatched from the image, whatever becomes of that run.
+With no release in the policy no run is ever current.
+
+Superseded work is served last, with what a pass has left once the first group has nothing to key or copy, and only while its results last.
+A job's results expire after the policy's `resultsDays`, 30 days by default (ADR 0118 decision 7), and work whose turn comes later than that is not stored:
+
+- a copying row whose files are gone ends `failed` with `source_missing`, and what it had copied is deleted;
+- a stamp not yet keyed is skipped for good (`table_unreadable`, the first file of the product the keying reads), so no later pass looks at it again.
+
+Either product comes back only by running the dataset again.
+
+**Why.**
+Measured read-only in production on 2026-12-26: 239 finished floor runs were not stored, 202 of them (about 42,000 recordings) at the superseded `1.0.0-b6` and 37 (about 4,400 recordings) at the current `1.0.0-b7`.
+At about 7 files a recording and 50 objects a tick, the older backlog alone is about 120 days of ticks, and oldest first it would have been keyed before any current run and then have shared every tick's copies with it.
+
+**What stays.**
+The bounds of a pass are unchanged, and so is what they allow, 50 files a tick: the order is read inside the two statements that already select the work, so a pass makes no further D1 query or subrequest.
+No key, row, class or migration changes.

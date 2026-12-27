@@ -1,5 +1,5 @@
 /**
- * Gate G3c, versions (epic #20, phase 3.3): `runZarrDownload` with a newer `index.json` on the
+ * Versions of a Zarr download: `runZarrDownload` with a newer `index.json` on the
  * real S3 stand-in: stores reused by hard link after a check, `--update` and the selection it
  * keeps, the cases where resuming is impossible, and a version that can never be completed.
  * The stand-in is re-converted the way the converter does it (`reconvert` in the helpers).
@@ -110,7 +110,7 @@ describe.skipIf(!ready)("a new version", () => {
     });
     expect(w.reuse.filesLinked).toBe(chunkFiles(w.versionDir, S1.zarr).length * 2);
     expect(w.reuse.filesCopied).toBe(0);
-    // Without digests, 3 chunks per STORE are HEADed (ADR 0196 decision 6), nothing more.
+    // Without digests, 3 chunks per STORE are HEADed (ADR 0198 decision 6), nothing more.
     expect(chunkHeads().length).toBe(2 * 3);
     expect(w.reuse.headRequests).toBe(2 * 3);
     for (const z of [S1.zarr, S3.zarr]) {

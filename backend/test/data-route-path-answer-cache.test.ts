@@ -193,6 +193,9 @@ function env(): Bindings {
     // The git-file miss budget is a Cache API counter in the same cache;
     // bypassing it keeps this suite's cache holding only what it measures.
     TEST_BYPASS_TOKEN: BYPASS,
+    // Keep this suite testing the per-path answer cache in isolation; index
+    // fallback is covered by data-route-path-index.test.ts.
+    MANIFEST_PATH_INDEX_DISABLED: "1",
   } as Bindings;
 }
 

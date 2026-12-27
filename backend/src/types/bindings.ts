@@ -410,6 +410,10 @@ export interface Bindings {
   // per-environment for staged rollout.
   MANIFEST_VIA_CENTRAL_WORKFLOW?: string; // "true" enables central workflow path
   MANIFEST_CALLBACK_SECRET?: string; // Workers secret; HMAC key for callback token
+  /** Emergency kill switch for the ETag-keyed manifest path index (ADR 0150, #1509).
+   *  Exactly "1" disables index lookups and background builds; unset or any other value
+   *  keeps the index on. Set as a Worker secret when needed, never in wrangler-sccn.toml. */
+  MANIFEST_PATH_INDEX_DISABLED?: string;
 
   // Owner switch (ADR 0194). Only "1" stores a new deposit under `prepublish/<id>/`; any other value,
   // unset included, keeps it at `<id>/` with a bucket-policy entry of its own. It decides only where a
@@ -418,7 +422,7 @@ export interface Bindings {
   PREPUBLISH_DEPOSITS_ENABLED?: string;
   // Owner switch (ADR 0194). Only "1" lets the daily job delete the staged copy of a dataset that was
   // promoted 14 days ago (services/staged-cleanup.ts); with any other value, unset included, it counts what
-  // it would delete. In no table of wrangler-sccn.toml (backend/test/prepublish-switch-flag.test.ts).
+  // it would delete. On in production's [vars] since 0.10.82 (backend/test/prepublish-switch-flag.test.ts).
   PREPUBLISH_CLEANUP_ENABLED?: string;
   // TEST-ONLY: smaller limits for a promotion's copies, as JSON (`CopyLimits`, and `LaneLimits` as its
   // `lanes`). Read only beside a test's own S3_ENDPOINT_URL, so no deployment has a use for it

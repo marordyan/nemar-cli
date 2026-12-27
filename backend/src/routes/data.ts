@@ -87,6 +87,7 @@ import {
   matchManifestJsonCache,
   scheduleManifestJsonCacheWrite,
 } from "../services/manifest-json-cache";
+import type { PathIndexTiming } from "../services/manifest-path-index";
 import {
   ContainsPathQuery,
   DigestQuery,
@@ -212,6 +213,9 @@ interface FileTiming {
    * logging first, the same reason `Server-Timing` exists here at all.
    */
   manifestDesc?: ManifestReadSource;
+  index?: number;
+  indexDesc?: string;
+  buildScheduled?: boolean;
   cache?: number;
   upstream?: number;
 }
@@ -219,12 +223,18 @@ interface FileTiming {
 /** `null` when nothing was timed, so a caller can skip the header entirely. */
 function serverTimingHeader(t: FileTiming): string | null {
   const parts: string[] = [];
-  for (const key of ["gate", "manifest", "cache", "upstream"] as const) {
+  for (const key of ["gate", "manifest", "index", "cache", "upstream"] as const) {
     const value = t[key];
     if (value === undefined) continue;
-    const desc = key === "manifest" && t.manifestDesc ? `;desc="${t.manifestDesc}"` : "";
+    const desc =
+      key === "manifest" && t.manifestDesc
+        ? `;desc="${t.manifestDesc}"`
+        : key === "index" && t.indexDesc
+          ? `;desc="${t.indexDesc}"`
+          : "";
     parts.push(`${key};dur=${value.toFixed(1)}${desc}`);
   }
+  if (t.buildScheduled) parts.push('build;desc="scheduled"');
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
@@ -284,6 +294,7 @@ async function queryManifest<T>(
     cache: edgeCache(),
     cacheOrigin: new URL(request.url).origin,
     waitUntil: defer,
+    disablePathIndex: env.MANIFEST_PATH_INDEX_DISABLED === "1",
   };
   let read: ManifestRead<T>;
   try {
@@ -334,7 +345,15 @@ async function queryManifest<T>(
   if (read.pathAnswerKey !== null && lookup) {
     await rememberPathAnswer(source, read.pathAnswerKey, read.header, lookup, answer);
   }
-  return { kind: "ok", header: read.header, answer, etag: read.etag, source: read.source };
+  return {
+    kind: "ok",
+    header: read.header,
+    answer,
+    etag: read.etag,
+    source: read.source,
+    ...(read.indexTiming ? { indexTiming: read.indexTiming } : {}),
+    ...(read.buildScheduled ? { buildScheduled: true } : {}),
+  };
 }
 
 /**
@@ -360,6 +379,8 @@ export type ManifestQueryResult<T> =
       answer: T;
       etag: string | null;
       source: ManifestReadSource;
+      indexTiming?: PathIndexTiming;
+      buildScheduled?: boolean;
     }
   | { kind: "absent" }
   | ManifestUnavailable
@@ -1496,10 +1517,10 @@ async function fileOrIndexHandler(
   if (!resolved.ok) return notFound("Version not found");
 
   // One scan answers the file-or-directory question; it keeps the entry, or
-  // this directory's immediate children, and nothing else (#1502). A file it
-  // answered before, in this data center and under the same manifest ETag,
-  // can come from the per-path answer cache instead (ADR 0150, item 5),
-  // keyed on the path this query normalized.
+  // this directory's immediate children, and nothing else (#1502). Before a
+  // scan, under the same manifest ETag, a file is looked for in the isolate's
+  // memo, then the path index, then the per-path answer cache (ADR 0150),
+  // the last keyed on the path this query normalized.
   const manifestStart = performance.now();
   const resolveRead = resolvePathRead(rawPath);
   const read = await queryManifest(
@@ -1516,6 +1537,11 @@ async function fileOrIndexHandler(
   if (read.kind === "unavailable") return manifestUnavailable();
   if (read.kind === "absent") return notFound("Version not published");
   timing.manifestDesc = read.source;
+  if (read.indexTiming) {
+    timing.index = read.indexTiming.durationMs;
+    timing.indexDesc = `${read.indexTiming.outcome} reads=${read.indexTiming.reads}`;
+  }
+  if (read.buildScheduled) timing.buildScheduled = true;
 
   const result = read.answer;
   const createdIso = read.header.created;

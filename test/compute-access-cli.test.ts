@@ -320,7 +320,7 @@ describe("nemar compute request-access", () => {
     workerEnv = { ...workerEnv, ENVIRONMENT: "production" };
     const r = await request("person", GOOD);
     expect(r.exitCode).toBe(1);
-    expect((r.stdout + r.stderr).toLowerCase()).toContain("terms are not published");
+    expect((r.stdout + r.stderr).toLowerCase()).toContain("compute access is not open yet");
     expect(row().compute_access).toBe("none");
   });
 

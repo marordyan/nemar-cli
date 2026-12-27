@@ -1,12 +1,12 @@
 /**
- * The commands behind `nemar zarr download` and `nemar zarr unlock` (ADR 0196 decision 4).
+ * The commands behind `nemar zarr download` and `nemar zarr unlock` (ADR 0198 decision 4).
  *
  * The command decides what the engine (`run.ts`) must not: which arguments are valid, where the
  * data root is, what the user is asked, and what each outcome means for the exit code. The
  * terminal is `io.input` (`isTTY` decides whether anything may be asked, as in the rest of the
  * CLI); `io.freeBytes` and `io.zarrBase` are the same injection points the engine has.
  *
- * Size and space, from the engine's {@link SizeReport} (plan 3.2):
+ * Size and space, from the engine's {@link SizeReport}:
  *  - the bound alone settles a run under 50 GB that fits: no report, no question;
  *  - otherwise the report is printed; an estimate plus 10% that does not fit is REFUSED, and
  *    `--yes` does not override it; a maximum that does not fit while the estimate does only
@@ -409,7 +409,7 @@ async function chooseRoot(
     if (options.dataRoot !== undefined) {
       throw new Refusal("Give -o or --data-root, not both.");
     }
-    // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0196 decision 4):
+    // -o names the dataset folder itself, as `nemar dataset download -o` does (ADR 0198 decision 4):
     // the copy goes to <path>/zarr/<version>/, and the data root that would find it is the parent.
     const path = outputFolder(options.output);
     const parent = dirname(path);

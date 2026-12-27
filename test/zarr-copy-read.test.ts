@@ -1,5 +1,5 @@
 /**
- * The shared read core over a downloaded copy (epic #20, phase 4.1, gate G4a). The store is the
+ * The shared read core over a downloaded copy (ADR 0198 decision 7). The store is the
  * committed nm099500 fixture (level-0 `zarr.json` and both shards, the ground truth of
  * `backend/test/mcp-read-window.test.ts`) inside a store whose other documents, view pyramid and
  * events arrays zarr-python wrote; it is published on the S3 stand-in, downloaded by the real

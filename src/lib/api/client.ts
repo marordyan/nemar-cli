@@ -243,6 +243,10 @@ export async function request<T>(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-CLI-Version": version,
+    // An administrator's explicit choice to work the publication queue during maintenance (#3310).
+    ...(process.env.NEMAR_MAINTENANCE_OVERRIDE === "1"
+      ? { "X-Nemar-Maintenance-Override": "1" }
+      : {}),
     ...(options.headers as Record<string, string>),
   };
 

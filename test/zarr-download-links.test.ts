@@ -1,5 +1,5 @@
 /**
- * Gate G3c, links that fail after the probe passed (epic #20, phase 3.3). The downloader plans
+ * Hard links that fail after the probe passed. The downloader plans
  * with a probe of hard links, but a link can still fail: a store directory on another
  * filesystem (EXDEV), a link-count limit (EMLINK), a rule on one file (EPERM). Before any copy
  * the free-space check is re-run with the copy bytes added; if the copies fit they are made

@@ -1,11 +1,10 @@
 /**
- * Where the owner's two `prepublish/` switches are set: nowhere (ADR 0194, #3321, #3323).
+ * Where the owner's two `prepublish/` switches are set (ADR 0194, #3321, #3323).
  *
- * `PREPUBLISH_DEPOSITS_ENABLED` stores new deposits there, and `PREPUBLISH_CLEANUP_ENABLED` lets the daily job
- * delete the staged copy of a dataset that was published. Neither is in any table of
- * `backend/wrangler-sccn.toml`. A deposit stored there cannot be published until promotion is released and
- * has passed its test on Amazon, and what the cleanup deletes is gone after 30 days more, so only the owner
- * adds either line, in a reviewed change that edits this test.
+ * `PREPUBLISH_CLEANUP_ENABLED` lets the daily job delete the staged copy of a dataset that was published
+ * 14 days ago. The owner turned it on on 2026-12-25: it is "1" in production's `[vars]` and nowhere else.
+ * `PREPUBLISH_DEPOSITS_ENABLED` stores new deposits under `prepublish/` and is in no table of
+ * `backend/wrangler-sccn.toml`. Only the owner changes either, in a reviewed change that edits this test.
  *
  * The test reads the real file and walks every table of the parsed document. It covers the file and
  * nothing else: a Worker secret of the same name also takes effect and does not show in it.
@@ -44,8 +43,15 @@ describe("backend/wrangler-sccn.toml and the prepublish switches", () => {
     }
   });
 
-  test.each(SWITCHES)("%s is set in no table of the file", (name) => {
-    expect(pathsOfName(name, config)).toEqual([]);
+  test("the deposits switch is set in no table of the file", () => {
+    expect(pathsOfName("PREPUBLISH_DEPOSITS_ENABLED", config)).toEqual([]);
+  });
+
+  test('the cleanup switch is exactly "1" in production, and set nowhere else', () => {
+    expect(pathsOfName("PREPUBLISH_CLEANUP_ENABLED", config)).toEqual([
+      "vars.PREPUBLISH_CLEANUP_ENABLED",
+    ]);
+    expect(config.vars?.PREPUBLISH_CLEANUP_ENABLED).toBe("1");
   });
 });
 

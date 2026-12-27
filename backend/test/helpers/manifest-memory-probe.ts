@@ -20,6 +20,10 @@
 
 import { heapStats } from "bun:jsc";
 import {
+  INDEX_SHARD_MAX_ENTRIES,
+  buildManifestPathIndex,
+} from "../../src/services/manifest-path-index";
+import {
   DigestQuery,
   EntriesQuery,
   EntryCountQuery,
@@ -27,13 +31,15 @@ import {
   ResolvePathQuery,
 } from "../../src/services/manifest-queries";
 import { scanManifestStream } from "../../src/services/manifest-scan";
+import { DrainingCache } from "./cache";
 import { type LargeManifestOptions, largeManifestStream } from "./large-manifest";
 
 export type ProbeQuery =
   | { kind: "resolve"; path: string }
   | { kind: "digest" }
   | { kind: "count" }
-  | { kind: "entries"; limit: number };
+  | { kind: "entries"; limit: number }
+  | { kind: "index-build" };
 
 export interface ProbeRequest {
   manifest: LargeManifestOptions;
@@ -56,7 +62,7 @@ function liveBytes(): number {
   return h.heapSize + h.extraMemorySize;
 }
 
-function buildQuery(query: ProbeQuery): ManifestQuery<unknown> {
+function buildQuery(query: Exclude<ProbeQuery, { kind: "index-build" }>): ManifestQuery<unknown> {
   switch (query.kind) {
     case "resolve":
       return new ResolvePathQuery(query.path);
@@ -70,6 +76,35 @@ function buildQuery(query: ProbeQuery): ManifestQuery<unknown> {
 }
 
 async function runProbe(request: ProbeRequest): Promise<ProbeResult> {
+  if (request.query.kind === "index-build") {
+    const cache = new DrainingCache({ keepBodies: false });
+    const baseline = liveBytes();
+    const samples: number[] = [];
+    const sampleEveryShards = Math.max(1, Math.round(request.every / INDEX_SHARD_MAX_ENTRIES));
+    let shards = 0;
+    const origPut = cache.put.bind(cache);
+    cache.put = async (req, res) => {
+      const url = req instanceof Request ? req.url : String(req);
+      if (url.includes("/shard-") && ++shards % sampleEveryShards === 0) {
+        samples.push(liveBytes() - baseline);
+      }
+      return origPut(req, res);
+    };
+    const outcome = await buildManifestPathIndex({
+      cache,
+      origin: "https://data.nemar.org",
+      datasetId: request.manifest.datasetId ?? "nm000281",
+      version: `v${request.manifest.version ?? "1.0.3"}`,
+      etag: '"mem-probe"',
+      readEdgeCopy: async () => ({
+        etag: '"mem-probe"',
+        body: largeManifestStream(request.manifest),
+      }),
+    });
+    samples.push(liveBytes() - baseline);
+    return { answer: { outcome, shards }, samples };
+  }
+
   const inner = buildQuery(request.query);
   const baseline = liveBytes();
   const samples: number[] = [];

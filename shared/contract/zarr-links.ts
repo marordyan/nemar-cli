@@ -1,5 +1,5 @@
 /**
- * Links to a dataset's Zarr copy, and how a link or a BIDS path selects stores (ADR 0196
+ * Links to a dataset's Zarr copy, and how a link or a BIDS path selects stores (ADR 0198
  * decision 4). A link only CHOOSES what to download: `parseZarrLink` accepts a fixed set of
  * hosts and never produces a URL to fetch, so the CLI cannot be pointed at an arbitrary host.
  *
@@ -9,7 +9,7 @@
  *  - `https://s3.us-east-2.amazonaws.com/nemar/<id>/zarr/<rest>` and `s3.amazonaws.com`
  *  - `https://zarr.nemar.org/<id>/zarr/<rest>`
  *
- * NEMAR's derivatives host and prefix are reserved here and refused until phase 3b builds them.
+ * NEMAR's derivatives host and prefix are reserved here and refused until their download is built.
  */
 
 import { DERIVATIVE_HOST } from "./derivative-host.js";
@@ -24,7 +24,7 @@ const VIRTUAL_HOSTED_HOSTS = new Set([
 ]);
 /** Hosts whose path starts at the bucket name. */
 const PATH_STYLE_HOSTS = new Set(["s3.us-east-2.amazonaws.com", "s3.amazonaws.com"]);
-/** The reserved prefix of NEMAR's derivatives (ADR 0196 decision 9). */
+/** The reserved prefix of NEMAR's derivatives (ADR 0198 decision 9). */
 export const DERIVATIVES_PREFIX = "nemar-derivatives";
 
 export type ZarrLinkErrorKind =

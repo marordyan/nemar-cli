@@ -1,7 +1,7 @@
 /**
  * Preloaded into the `nemar mcp serve` child of `test/mcp-serve.test.ts` (`bun --preload`).
  *
- * The converted indexes the phase 1 goldens were captured from name the data host as
+ * The converted indexes the recording tools' goldens were captured from name the data host as
  * `https://fixture.nemar.test` (the shared index schema requires https), and the events.tsv
  * fallback reads `https://raw.githubusercontent.com`. Neither host exists on this machine, so the
  * child's `fetch` sends a request for either to the real local fixture server instead

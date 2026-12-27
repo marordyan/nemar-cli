@@ -1,5 +1,5 @@
 /**
- * `nemar zarr read` over a downloaded copy (ADR 0196 decision 7).
+ * `nemar zarr read` over a downloaded copy (ADR 0198 decision 7).
  *
  * NO MOCKS. The CLI is a real subprocess that starts the real engine as a second one. The dataset
  * is real zarr-python stores published on the S3 stand-in, which is also the Zarr host; the copy is
@@ -441,7 +441,10 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
     expect(read.doc.notes[0]).toContain(
       `The downloaded copy under ${where(root)} holds a different version (local ${versionIn(root)}, live 2026-11-01T000000Z-`,
     );
-    expect(read.doc.notes[0]).toContain(`\`nemar zarr download ${ID} --update\``);
+    expect(read.doc.notes[0]).toEndWith(
+      `Run \`nemar zarr download ${ID} --update\` to read locally.`,
+    );
+    expect(read.doc.notes[0]).not.toContain("read_window");
   });
 
   /** A root with an older version holding every store and a newer one holding only S1. */

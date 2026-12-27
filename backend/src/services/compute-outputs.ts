@@ -54,8 +54,9 @@
  * decision is written into `declared.json` (`product_location`, `product_records`, `product_rule`), which a replay
  * and every reader then follow, and the stamp's `product_signed_until` is raised to the addresses' expiry BEFORE
  * any address is signed, so the store's keying waits out every address it handed (decision 3). Every key is
- * checked before the claim (decision 2). Each upload carries `headers`, what its address signs: for a request
- * that states a `launcher_version` at or above `CHECKSUM_RUNNER_VERSION`, `x-amz-checksum-sha256` (decision 15).
+ * checked before the claim (decision 2). Each upload carries `headers`, what its address signs: for an address into
+ * the store of a request that states a `launcher_version` at or above `CHECKSUM_RUNNER_VERSION`,
+ * `x-amz-checksum-sha256` (decision 15); an address into the results bucket signs none.
  *
  * `complete` lists the declared objects (not one head each: a job may declare thousands, and a Worker
  * invocation makes a bounded number of subrequests) and answers 409 `results_incomplete`, retryable, for
@@ -226,10 +227,11 @@ export interface Upload {
 // --- The direct product (card D2) ----------------------------------------------------------------
 
 /**
- * The first runner release whose launcher sends `x-amz-checksum-sha256` (card NP3). NULL until that release:
- * no request is offered a signed checksum before it (ADR 0175 decision 3).
+ * The first launcher that sends `x-amz-checksum-sha256` (card NP3; ADR 0175 decision 3): launcher 0.2.0, which
+ * nemar-process has released since v0.1.11. An older launcher, or one that states no version, is offered no signed
+ * checksum. Null would offer none to any launcher.
  */
-export const CHECKSUM_RUNNER_VERSION: string | null = null;
+export const CHECKSUM_RUNNER_VERSION: string | null = "0.2.0";
 
 /**
  * The version that is offered a signed checksum: `CHECKSUM_RUNNER_VERSION`, or in a test the global
@@ -251,8 +253,8 @@ export function checksumOffered(launcherVersion: string | undefined): boolean {
 
 /**
  * D6's `directRule` over its own lists, and in a test also the checked versions of the global
- * `NEMAR_SEPARATED_RECIPES` (a deployed Worker cannot set a global): no version is `checked` in the contract
- * until the signals release lists one, and a test must still drive that path.
+ * `NEMAR_SEPARATED_RECIPES` (a deployed Worker cannot set a global): a test drives the `checked` path with versions
+ * of its own, whatever the contract lists.
  */
 export function directRuleOf(recipe: string, recipeVersion: string): DirectRule | null {
   const extra = (globalThis as { NEMAR_SEPARATED_RECIPES?: unknown }).NEMAR_SEPARATED_RECIPES;
@@ -596,10 +598,12 @@ export async function handleOutputs(
     // A product address also signs the declared length, so a body of another length is refused by the store.
     const sign = { expiresIn: COMPUTE_UPLOAD_SECONDS, now: signedAt };
     const length = { contentLength: o.size };
+    // The signed checksum is the store's (ADR 0175 decision 3): an address into the results bucket never names one,
+    // so a job whose product is copied uploads exactly as it did before launchers could send it.
     const digest = checksums ? { sha256Hex: o.sha256 } : {};
     let signed: Presigned;
     if (ref.store === "results") {
-      signed = await presignPut(s3, "results", resultsKeyOf(ref), { ...sign, ...digest });
+      signed = await presignPut(s3, "results", resultsKeyOf(ref), sign);
     } else if (ref.store === "records") {
       signed = await presignRecordsPut(s3, ref.key, { ...sign, ...digest, ...length });
     } else if (ref.store === "public" && publicOptions !== null) {

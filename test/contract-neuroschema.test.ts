@@ -364,8 +364,7 @@ describe("data_papers field (v0.4.1, ADR 0077)", () => {
 // The live checks (test/contract-live.test.ts, test/data-route.test.ts) accept a
 // deployed backend on the same MAJOR.MINOR (any PATCH), and, while a MINOR
 // release is being deployed, the previous MINOR named in
-// NEUROSCHEMA_TRANSITION_LINES (0.4, the deployed line, for the 0.6.0 release:
-// ADR 0137; the epic's 0.5.0 step was never deployed).
+// NEUROSCHEMA_TRANSITION_LINES (none: production serves the current line).
 describe("the live schema_version pin (NEUROSCHEMA_LINE_RE)", () => {
   const [major, minor, patch] = NEUROSCHEMA_VERSION.split(".").map(Number);
 
@@ -375,10 +374,9 @@ describe("the live schema_version pin (NEUROSCHEMA_LINE_RE)", () => {
     }
   });
 
-  test("accepts the transition line 0.4.x while 0.6.0 deploys, and not the undeployed 0.5.x", () => {
-    expect(NEUROSCHEMA_TRANSITION_LINES).toEqual(["0.4"]);
-    for (const v of ["0.4.0", "0.4.1", "0.4.9"]) expect(NEUROSCHEMA_LINE_RE.test(v)).toBe(true);
-    for (const v of ["0.3.9", "0.5.0", "0.5.9", "0.40.1", "0.4", "0.4.1-rc1"])
+  test("no transition line is open, so an earlier line is refused", () => {
+    expect(NEUROSCHEMA_TRANSITION_LINES).toEqual([]);
+    for (const v of ["0.3.9", "0.4.0", "0.4.1", "0.5.0", "0.5.9", "0.40.1", "0.4", "0.4.1-rc1"])
       expect(NEUROSCHEMA_LINE_RE.test(v)).toBe(false);
   });
 

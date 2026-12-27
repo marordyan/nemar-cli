@@ -140,7 +140,7 @@ The scrub procedure is not part of this amendment.
   restore back to the noted bookmark;
   and lift maintenance mode.
   Its cost is an outage of minutes, two deploys and two in-place restores, each of which cancels queries in flight;
-  the mode covers HTTP requests, not the Worker's scheduled jobs, so a scheduled write in that window would be undone by the restore back.
+  the mode covers HTTP requests and, since 2026-12-26 (#3310), every scheduled job outside `MAINTENANCE_JOBS`; the listed ones still write, so a scheduled write in that window would be undone by the restore back.
   Whether to accept this trade, or to export more often, is owner question [Q2](https://github.com/nemarOrg/nemar-cli/issues/2757#issuecomment-7396565975), pending.
 - A point-in-time restore in the last 30 days is one `wrangler` command on `nemar-db` itself; restoring a dump stays the path for anything older, and for a copy beside production (`scripts/restore-remote.sh`, which now prints the Time Travel alternative).
 - A Time Travel restore is in place and cancels queries in flight, so it is an outage-time action, not an inspection tool; inspecting an old state still means loading a dump into a scratch database or a local SQLite file.

@@ -1,5 +1,5 @@
 /**
- * The catalog URL of `nemar mcp serve` (ADR 0196 decision 2): a URL the public fetcher's host rule
+ * The catalog URL of `nemar mcp serve` (ADR 0198 decision 2): a URL the public fetcher's host rule
  * refuses stops the server at startup with a configuration message, and the catalog source follows
  * a redirect that the rule allows and refuses one it does not.
  *

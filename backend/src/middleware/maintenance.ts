@@ -35,6 +35,14 @@ const PUBLIC_DOCUMENT_READS = new Set(["GET", "HEAD"]);
 // admin can re-authenticate (auth/login). Every other /auth mutation stays
 // blocked.
 const READ_ONLY_MUTATION_ALLOWLIST = ["/admin/", "/webhooks/"];
+/**
+ * The publication queue, closed in read-only although `/admin/` is open (#3310): every write under it
+ * starts work or mail. An administrator who means it sends the override header; the CLI does when
+ * NEMAR_MAINTENANCE_OVERRIDE is "1". `full` refuses with or without it.
+ */
+const PUBLICATION_QUEUE_PREFIX = "/admin/publish/";
+export const MAINTENANCE_OVERRIDE_HEADER = "X-Nemar-Maintenance-Override";
+
 const READ_ONLY_EXACT_MUTATIONS = new Set(["/auth/login"]);
 
 /**
@@ -105,7 +113,11 @@ function parseMode(raw: string | undefined): MaintenanceMode {
   return "off";
 }
 
-function respond503(c: MaintenanceContext, mode: ActiveMaintenanceMode) {
+function respond503(
+  c: MaintenanceContext,
+  mode: ActiveMaintenanceMode,
+  message = "NEMAR is in maintenance mode. Please retry shortly.",
+) {
   console.warn(
     `[maintenance] blocked ${c.req.method} ${redactSecretPaths(c.req.path)} (mode=${mode})`,
   );
@@ -115,7 +127,7 @@ function respond503(c: MaintenanceContext, mode: ActiveMaintenanceMode) {
   return c.json(
     {
       error: "Service Unavailable",
-      message: "NEMAR is in maintenance mode. Please retry shortly.",
+      message,
       mode,
       eta: null,
     },
@@ -175,6 +187,17 @@ export async function maintenanceMode(c: MaintenanceContext, next: Next) {
   ) {
     await next();
     return;
+  }
+
+  if (
+    path.startsWith(PUBLICATION_QUEUE_PREFIX) &&
+    c.req.header(MAINTENANCE_OVERRIDE_HEADER) !== "1"
+  ) {
+    return respond503(
+      c,
+      mode,
+      "NEMAR is in maintenance mode, so the publication queue is paused. An administrator who needs to act on it now can set NEMAR_MAINTENANCE_OVERRIDE=1.",
+    );
   }
 
   if (READ_ONLY_MUTATION_ALLOWLIST.some((prefix) => path.startsWith(prefix))) {

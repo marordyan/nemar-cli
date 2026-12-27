@@ -765,7 +765,7 @@ describe("render_overview (route)", () => {
     });
   });
   // ---------------------------------------------------------------------
-  // Golden (G1): the whole tools/call result and the fixture-server request
+  // Golden: the whole tools/call result and the fixture-server request
   // log for render_overview, pinned before the read path moves into shared/. Written
   // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
   // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
@@ -773,7 +773,7 @@ describe("render_overview (route)", () => {
   // does not depend on test order.
   // ---------------------------------------------------------------------
 
-  describe("render_overview golden (G1)", () => {
+  describe("render_overview golden", () => {
     const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/render-overview.json");
 
     // Capture only when asked AND the file is absent: never an overwrite. A

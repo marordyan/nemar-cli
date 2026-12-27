@@ -1,6 +1,6 @@
 # Environments, Shared Orgs and Names That Look Like Bugs
 
-The detail behind the "Dev D1 shares production users and the GitHub org" and "Two names that look like bugs" hard rules in `AGENTS.md`.
+The detail behind the "Dev D1 shares production users and the GitHub org" and "Three names that look like bugs" hard rules in `AGENTS.md`.
 The decisions are ADR 0009 (non-production D1 is not a production mirror), ADR 0048 (account kinds), ADR 0110 and ADR 0112 (mail), and ADR 0007 (EZID).
 Where this file and an ADR disagree, the ADR wins.
 
@@ -50,7 +50,12 @@ Set an isolated `NEMAR_CONFIG_DIR` so the real `~/.config/nemar` is untouched.
 Wrangler runs through cfman, which holds the SCCN account token: `bunx cfman wrangler --account sccn <arguments>`.
 There is no plain `wrangler login` on these machines, so a command reporting "Not logged in" was run without cfman (`.memory/wrangler-via-cfman.md`).
 
-## Two names that look like bugs and are not
+## Three names that look like bugs and are not
+
+**`private`, said of a dataset, means pre-published** (ADR 0196): uploaded, meant to be published, not public yet.
+Unpublished, withdrawn and sandbox (`xx`) datasets have the value too.
+The value stays; prose says "pre-published".
+NEMAR Private (private.nemar.org) is a separate product for data that stays private.
 
 **`ORG_NAME = "nemarDatasets"`** in `backend/src/services/github.ts`, and the publishing scripts targeting `nemarDatasets`, are correct.
 Two GitHub orgs is deliberate: `nemarOrg` holds tooling and infrastructure, `nemarDatasets` holds dataset repositories only.

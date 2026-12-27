@@ -1,7 +1,7 @@
 /**
- * Gate G3a, completion flags (epic #20, phase 3.1): the manifest is the signal a reader waits
- * for, because a missing chunk or shard of a Zarr v3 store reads as `fill_value` and not as an
- * error. A flag never claims more than is on disk, and is cleared and written BEFORE a repair
+ * Completion flags of a Zarr download (ADR 0198 decision 5):
+ * the manifest is the signal a reader waits for, because a missing chunk or shard of a
+ * Zarr v3 store reads as `fill_value` and not as an error. A flag never claims more than is on disk, and is cleared and written BEFORE a repair
  * starts. The stand-in holds responses so the manifest can be read while a repair is under way.
  */
 

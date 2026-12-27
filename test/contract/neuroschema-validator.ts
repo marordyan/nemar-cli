@@ -77,13 +77,13 @@ export function formatAjvErrors(validate: ValidateFunction): string {
  * turns every such release red until the deploy lands, for a difference that is harmless by
  * definition. A PATCH is always accepted. A MINOR (a breaking change or a new extension namespace)
  * is accepted only for the previous line named in `NEUROSCHEMA_TRANSITION_LINES`, which exists only
- * until the backend that serves the new MINOR is deployed: the deployed backend serves 0.4.1, and
- * epic #2324 moves it to 0.6.0 (ADR 0137; its 0.5.0 step was never deployed), so "0.4" stays there
- * until that deploy and the follow-up empties it. The exact version is pinned by the pure tests
+ * until the backend that serves the new MINOR is deployed. It is empty since production serves 0.6.x
+ * (read 2026-12-26). The pull request that bumps the MINOR adds the deployed line, and a follow-up
+ * empties it after the deploy (#2535 is that follow-up for 0.7.0). The exact version is pinned by the pure tests
  * (`test/contract-schemas.test.ts` and the bundle stamp check in
  * `test/contract-neuroschema.test.ts`).
  */
-export const NEUROSCHEMA_TRANSITION_LINES: readonly string[] = ["0.4"];
+export const NEUROSCHEMA_TRANSITION_LINES: readonly string[] = [];
 
 const lineAlternatives = [
   NEUROSCHEMA_VERSION.split(".").slice(0, 2).join("."),

@@ -33,6 +33,7 @@ import chalk from "chalk";
 import { Command } from "commander";
 import { formatBytesCli } from "../../shared/bytes.js";
 import {
+  BETA_CANARY_LABEL,
   DERIVATIVE_HOST_DATASETS_FORMAT,
   DERIVATIVE_HOST_DATASET_FORMAT,
   DERIVATIVE_HOST_FOLDER_FORMAT,
@@ -41,7 +42,6 @@ import {
   type DerivativeHostFile,
   type DerivativeHostFolder,
   type DerivativeHostFolderAnswer,
-  UNREVIEWED_CANARY_LABEL,
   derivativeHostDatasetPath,
   derivativeHostFilePath,
   derivativeHostFolderPath,
@@ -377,14 +377,12 @@ async function readFolder(
   return answer;
 }
 
-/** `canary (Unreviewed canary)`, or the class alone for a reviewed derivative. */
+/** `canary (Beta)`, or the class alone for a reviewed derivative. */
 export function classLabel(folder: Pick<DerivativeHostFolder, "retention" | "reviewed">): string {
   const known = (RETENTION_CLASSES as readonly string[]).includes(folder.retention);
-  const unreviewed =
+  const beta =
     !folder.reviewed || (known && !isReviewedRetention(folder.retention as RetentionClass));
-  return unreviewed
-    ? `${plain(folder.retention)} (${UNREVIEWED_CANARY_LABEL})`
-    : plain(folder.retention);
+  return beta ? `${plain(folder.retention)} (${BETA_CANARY_LABEL})` : plain(folder.retention);
 }
 
 const day = (iso: string): string => plain(iso).slice(0, 10);

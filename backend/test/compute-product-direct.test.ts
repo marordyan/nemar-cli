@@ -14,7 +14,7 @@
  * the table accepts, as `compute-derivatives.test.ts` does); NEMAR's own logic is never stood in for.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { Miniflare } from "miniflare";
@@ -27,11 +27,26 @@ import { DEFAULT_COMPUTE_POLICY } from "../../shared/contract/compute";
 import { COMPUTE_JOB_TOKEN_HEADER } from "../../shared/contract/compute-launch";
 import { RUNNER_LEASE_HEADER } from "../../shared/contract/compute-runner";
 import { inputDigestV2, inputDigestV3 } from "../../shared/contract/derivatives";
+import { RUNNER_FACT_WHOLE_MAX_BYTES } from "../src/lib/runner-fact-scan";
 import {
   buildPublicAccessPolicy,
   withExactDerivativeCarveOuts,
 } from "../src/services/bucket-policy";
-import { DIRECT_KEYING_MARGIN_MINUTES, syncDerivatives } from "../src/services/compute-derivatives";
+import {
+  ADVANCE_VERIFIED_SQL,
+  DERIVATIVE_TICK_MAX_OBJECTS,
+  DERIVATIVE_TICK_ROWS,
+  DERIVATIVE_TICK_STAMPS,
+  DIRECT_KEYING_MARGIN_MINUTES,
+  DIRECT_UNREAD_SPACING_MINUTES,
+  DIRECT_UNREAD_TURNS,
+  ORPHAN_DAYS,
+  TOUCH_ROW_SQL,
+  derivativeTickWorstCase,
+  derivativeTickWorstCaseD1,
+  syncDerivatives,
+} from "../src/services/compute-derivatives";
+import { directGroupEnd } from "../src/services/compute-direct-verify";
 import { readInputStores } from "../src/services/compute-input-stores";
 import { CHECKSUM_RUNNER_VERSION } from "../src/services/compute-outputs";
 import { dispatchPipelineJob, syncPipelineStamps } from "../src/services/compute-pipeline";
@@ -265,6 +280,8 @@ async function dispatchJob(
     rerun?: boolean;
     recipeVersion?: string;
     signals?: boolean;
+    /** Keep the version the dispatcher claimed, the registry's, with its signal bytes. */
+    atRegistryVersion?: boolean;
   } = {},
 ): Promise<Job> {
   await seedPipelinesAccount(env, { reuse: true });
@@ -289,12 +306,17 @@ async function dispatchJob(
   const token = await signComputeToken("job", { jobId: r.jobId, nonce }, CALLBACK_SECRET);
   // The world's stamps name the grandfathered floor version, or a case's own (a separated one through the
   // `NEMAR_SEPARATED_RECIPES` seam), never the registry's current version (card B6).
-  const recipeVersion = o.recipeVersion ?? GRANDFATHERED_FLOOR_VERSION;
-  await pinGrandfatheredFloor(env.DB, r.stampId, {
-    version: recipeVersion,
-    rerun: o.rerun === true,
-    signals: o.signals === true,
-  });
+  const recipeVersion =
+    o.atRegistryVersion === true
+      ? FLOOR_TUPLE.version
+      : (o.recipeVersion ?? GRANDFATHERED_FLOOR_VERSION);
+  if (o.atRegistryVersion !== true) {
+    await pinGrandfatheredFloor(env.DB, r.stampId, {
+      version: recipeVersion,
+      rerun: o.rerun === true,
+      signals: o.signals === true,
+    });
+  }
   return { env, id, jobId: r.jobId, stampId: r.stampId, version: r.version, recipeVersion, token };
 }
 
@@ -1141,14 +1163,104 @@ describe("a pipeline product goes straight into the public store (card D2)", () 
     ).rejects.toThrow("a kept prefix is not one of the dataset's derivative folders");
   });
 
-  test("(n') CHECKSUM_RUNNER_VERSION is null until NP3's release: a launcher of any version is offered no checksum", async () => {
-    expect(CHECKSUM_RUNNER_VERSION).toBeNull();
+  test("a direct product is keyed and stored before older products that are copied (MUTATION: drop the direct term from either order)", async () => {
     const env = envOf();
-    const job = await dispatchJob(env);
-    const reply = await outputs(job, await productOf(job), { launcherVersion: "99.0.0" });
+    const oldest = await runJob(envOf(OFF), { wait: true });
+    const older = await runJob(envOf(OFF), { wait: true });
+    const tick = async () => {
+      const r = await syncDerivatives(env, {
+        maxStamps: 1,
+        maxRows: 1,
+        maxObjects: 1,
+        retention: false,
+      });
+      if (!r.available) throw new Error("the store is dark");
+      expect(r.errored).toBe(0);
+      return r;
+    };
+    // One copying row, older than all that follows and never yet given a turn.
+    expect((await tick()).created).toBe(1);
+    await sql(
+      env,
+      "UPDATE compute_derivatives SET created_at = datetime('now', '-3 hours'), last_attempt_at = NULL",
+    );
+    const copiedBefore = (await rowOf(env, oldest.job.stampId))?.copied;
+    const direct = await runJob(env);
+    let passes = 0;
+    let state: string | undefined;
+    while (state !== "stored" && passes < 20) {
+      passes++;
+      await tick();
+      state = (await rowOf(env, direct.job.stampId))?.state;
+      // The one stamp a pass keys is the direct one, though an older stamp waits.
+      if (passes === 1)
+        expect([state, await rowOf(env, older.job.stampId)]).toEqual(["copying", null]);
+    }
+    expect(state).toBe("stored");
+    expect((await rowOf(env, oldest.job.stampId))?.copied).toBe(copiedBefore as number);
+  });
+
+  test("(n') CHECKSUM_RUNNER_VERSION is launcher 0.2.0: an older one, or one that names no version, is offered no checksum, and an address into the results bucket never names one (MUTATION: null; an older version; sign the results bucket's)", async () => {
+    expect(CHECKSUM_RUNNER_VERSION).toBe("0.2.0");
+    const env = envOf();
+    const headersOf = async (launcherVersion: string | undefined, at: Bindings = env) => {
+      const job = await dispatchJob(at);
+      const reply = await outputs(job, await productOf(job), { launcherVersion });
+      expect(reply.status).toBe(200);
+      const uploads = reply.body.uploads as Upload[];
+      return new Set(
+        uploads.map((u) => `${bucketOfUrl(u.url)} ${Object.keys(u.headers ?? {}).join()}`),
+      );
+    };
+    const plain = new Set([`${PUBLIC_BUCKET} `, `${HARNESS_BUCKETS.results} `]);
+    expect(await headersOf(undefined)).toEqual(plain);
+    expect(await headersOf("0.1.9")).toEqual(plain);
+    expect(await headersOf("0.2.0")).toEqual(
+      new Set([`${PUBLIC_BUCKET} x-amz-checksum-sha256`, `${HARNESS_BUCKETS.results} `]),
+    );
+    // With the owner's switch off nothing goes direct, and a new launcher uploads as it always did.
+    expect(await headersOf("0.2.0", envOf(OFF))).toEqual(new Set([`${HARNESS_BUCKETS.results} `]));
+  });
+
+  test("a checked version's job, signals and all, goes direct from launcher 0.2.0 and is stored; one with a runner fact in a public file is not (MUTATION: a null CHECKSUM_RUNNER_VERSION)", async () => {
+    // The version is the case's own; the launcher floor is the code's.
+    checkedLists();
+    const env = envOf();
+    const product = {
+      recipeVersion: CHECKED_VERSION,
+      launcherVersion: "0.2.0",
+      runnerFile: JSON.stringify({ recipe: { id: "nemar-floor" }, threads: 1 }),
+      v3: true,
+    };
+    const bzx = "sub-01/eeg/sub-01_task-rest_desc-nemarfloor_eeg.bzx";
+    const good = await runJob(env, { ...product, extra: [[bzx, new Uint8Array(96).fill(7)]] });
+    const buckets = new Map(
+      (good.reply.body.uploads as Upload[]).map((u) => [u.path, bucketOfUrl(u.url)]),
+    );
+    expect(buckets.get(`outputs/product/${bzx}`)).toBe(PUBLIC_BUCKET);
+    expect(buckets.get(`outputs/${RUNNER_FILE}`)).toBe(HARNESS_BUCKETS.records);
+    expect(await sync(env)).toMatchObject({ created: 1, stored: 1, copied: 0, errored: 0 });
+    expect(await rowOf(env, good.job.stampId)).toMatchObject({ state: "stored", location: null });
+
+    const leaky = await runJob(env, {
+      ...product,
+      extra: [["sub-01_extra.json", enc(JSON.stringify({ threads: 4 }))]],
+    });
+    await sync(env);
+    expect(await rowOf(env, leaky.job.stampId)).toMatchObject({
+      state: "failed",
+      failure: "runner_facts_public",
+    });
+  });
+
+  test("the registry's floor version is not listed: with the switch on, launcher 0.2.0 and no seam, its product goes to the results bucket (MUTATION: list 1.0.0-b7)", async () => {
+    const env = envOf();
+    const job = await dispatchJob(env, { atRegistryVersion: true });
+    expect(job.recipeVersion).toBe("1.0.0-b7");
+    const reply = await outputs(job, await productOf(job), { launcherVersion: "0.2.0" });
     expect(reply.status).toBe(200);
     expect(
-      (reply.body.uploads as Upload[]).every((u) => Object.keys(u.headers ?? {}).length === 0),
+      (reply.body.uploads as Upload[]).every((u) => bucketOfUrl(u.url) === HARNESS_BUCKETS.results),
     ).toBe(true);
   });
 
@@ -1771,6 +1883,842 @@ describe("derivative signals in the store and the outputs route (card SIG1c; ADR
       [...smallFiles.values()].reduce((n, b) => n + b.length, 0) +
       [...launcherOf(small, smallFiles).values()].reduce((n, b) => n + b.length, 0);
     expect(await resultsBytes(off, small.jobId)).toBe(all);
+  });
+});
+
+describe("a direct product is verified in groups (ADR 0175 decision 4)", () => {
+  const LARGE = RUNNER_FACT_WHOLE_MAX_BYTES + 1;
+  const limits = globalThis as { NEMAR_DERIVATIVE_REQUEST_TIMEOUT_MS?: unknown };
+  const ORIGINAL_FETCH = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = ORIGINAL_FETCH;
+    limits.NEMAR_DERIVATIVE_REQUEST_TIMEOUT_MS = undefined;
+  });
+
+  /** A JSON document of at least `size` bytes, holding `member` at its end. */
+  const document = (size: number, member = "a") => enc(`{"s":"${"x".repeat(size)}","${member}":1}`);
+
+  /** `n` small text files, `t000.json` on, in manifest order after the product's own. */
+  const texts = (n: number, over: Record<number, Uint8Array> = {}): Array<[string, Uint8Array]> =>
+    Array.from({ length: n }, (_, i) => [
+      `t${String(i).padStart(3, "0")}.json`,
+      over[i] ?? enc(JSON.stringify({ i })),
+    ]);
+
+  /** A job of a checked version from a launcher that signs checksums, uploaded and ready to be keyed. */
+  async function checkedJob(
+    env: Bindings,
+    extra: Array<[string, Uint8Array]>,
+    body?: (path: string, bytes: Uint8Array) => Uint8Array,
+  ) {
+    checkedLists();
+    const { job, files } = await runJob(env, {
+      recipeVersion: CHECKED_VERSION,
+      runnerFile: JSON.stringify({ threads: 8 }),
+      extra,
+      body,
+    });
+    standin.log.length = 0;
+    return { job, paths: [...files.keys()].map((p) => p.slice("product/".length)).sort(), files };
+  }
+
+  /** The requests for one public file, or for every one. */
+  const asked = (path = "") =>
+    standin.log.filter(
+      (e) =>
+        (e.op === "GetObject" || e.op === "HeadObject") &&
+        e.bucket === PUBLIC_BUCKET &&
+        e.key?.endsWith(path) === true,
+    );
+
+  const stateOf = async (env: Bindings, job: Job) => {
+    const row = (await rowOf(env, job.stampId)) as Row;
+    const { attempts } = (await env.DB.prepare(
+      "SELECT attempts FROM compute_derivatives WHERE key = ?1",
+    )
+      .bind(row.key)
+      .first<{ attempts: number }>()) as { attempts: number };
+    return { state: row.state, failure: row.failure, copied: row.copied, attempts };
+  };
+
+  /** Every statement that counts verified files, as the pass prepares it. */
+  function countingAdvances(env: Bindings, before: (n: number) => void = () => undefined) {
+    const real = env.DB;
+    const seen = { advances: 0 };
+    const DB = {
+      prepare: (text: string) => {
+        if (text === ADVANCE_VERIFIED_SQL) before(++seen.advances);
+        return real.prepare(text);
+      },
+      batch: (statements: D1PreparedStatement[]) => real.batch(statements),
+    } as unknown as D1Database;
+    return { env: { ...env, DB }, seen };
+  }
+
+  /** Watch every request for a public file: `during` runs before it is sent, and its answer is held `hold` ms. */
+  function watchingRequests(
+    hold: number,
+    during: (key: string) => Promise<void> | void = () => {},
+  ) {
+    const flight = { now: 0, most: 0, large: 0, mostLarge: 0 };
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const key = decodeURIComponent(new URL(request.url).pathname);
+      const file = key.startsWith(`/${PUBLIC_BUCKET}/`) && !key.endsWith("/");
+      if (!file || (request.method !== "GET" && request.method !== "HEAD")) {
+        return ORIGINAL_FETCH(request);
+      }
+      const large = key.includes("/large") ? 1 : 0;
+      flight.most = Math.max(flight.most, ++flight.now);
+      flight.large += large;
+      flight.mostLarge = Math.max(flight.mostLarge, flight.large);
+      try {
+        await during(key);
+        const response = await ORIGINAL_FETCH(request);
+        await Bun.sleep(hold);
+        return response;
+      } finally {
+        flight.now--;
+        flight.large -= large;
+      }
+    }) as typeof fetch;
+    return flight;
+  }
+
+  test("a group is one D1 write, whatever its files, and 16 MiB of text ends one (MUTATION: count each file; drop the byte bound)", async () => {
+    const env = envOf();
+    const nine = 9 * 1024 * 1024;
+    const { job, files } = await checkedJob(env, [
+      ...texts(30),
+      ["u1.json", document(nine)],
+      ["u2.json", document(nine)],
+      ["v.json", enc("{}")],
+    ]);
+    const counted = countingAdvances(env);
+    const r = await sync(counted.env);
+    expect([r.stored, r.verified, r.errored]).toEqual([1, files.size, 0]);
+    // the first group ends before u2.json, which with u1.json would pass 16 MiB
+    expect(counted.seen.advances).toBe(2);
+    expect((await stateOf(env, job)).state).toBe("stored");
+  }, 30_000);
+
+  test("five requests are in flight at most, and one of them at most is a text over 64 KiB (MUTATION: a sixth lane; let every lane take a large text)", async () => {
+    const env = envOf();
+    const { files } = await checkedJob(env, [
+      ...texts(20),
+      ...["large1", "large2", "large3", "large4"].map(
+        (name) => [`${name}.json`, document(LARGE)] as [string, Uint8Array],
+      ),
+    ]);
+    const flight = watchingRequests(15);
+    const r = await sync(env);
+    expect([r.stored, r.verified]).toEqual([1, files.size]);
+    expect([flight.most, flight.mostLarge]).toEqual([5, 1]);
+  }, 30_000);
+
+  test("a runner fact fails the row though a file before it is wrong and another cannot be read (MUTATION: decide the mismatch first; stop at the unread file)", async () => {
+    const env = envOf();
+    const wrong = (path: string, bytes: Uint8Array) =>
+      path.endsWith("t002.json") ? enc(new TextDecoder().decode(bytes).replace("2", "3")) : bytes;
+    // An old launcher signs no checksum, so S3 takes the wrong bytes.
+    const { job } = await checkedJob(env, texts(20, { 19: enc('{"threads":2}') }), wrong);
+    standin.failWith({ op: "GetObject", keyIncludes: "t004.json", status: 403, times: 1000 });
+    const r = await sync(env);
+    expect([r.failed, r.stored]).toEqual([1, 0]);
+    expect(await stateOf(env, job)).toMatchObject({
+      state: "failed",
+      failure: "runner_facts_public",
+    });
+    expect(await keysOf(pub(), publicPrefix(job))).toEqual([]);
+  });
+
+  test("a wrong file in mid-group fails the row upload_mismatch, a fact in that same file unsaid, and counts nothing (MUTATION: count the files before it; look for facts in other bytes)", async () => {
+    const env = envOf();
+    const wrong = (path: string, bytes: Uint8Array) =>
+      path.endsWith("t005.json") ? enc('{"threads":1}') : bytes;
+    const { job } = await checkedJob(env, texts(12, { 5: enc('{"threadx":1}') }), wrong);
+    const counted = countingAdvances(env);
+    const r = await sync(counted.env);
+    expect([r.failed, r.stored, r.verified, counted.seen.advances]).toEqual([1, 0, 0, 0]);
+    expect(await stateOf(env, job)).toMatchObject({
+      state: "failed",
+      failure: "upload_mismatch",
+      copied: 0,
+    });
+  });
+
+  test("a pass that dies between two groups loses only the second: the next pass goes on after the first (MUTATION: count a group before it is verified)", async () => {
+    const env = envOf();
+    const nine = 9 * 1024 * 1024;
+    const { job, paths, files } = await checkedJob(env, [
+      ["u1.json", document(nine)],
+      ["u2.json", document(nine)],
+    ]);
+    const dying = countingAdvances(env, (n) => {
+      if (n === 2) throw new Error("the invocation was ended");
+    });
+    expect((await sync(dying.env)).errored).toBe(1);
+    const first = paths.indexOf("u2.json");
+    expect(await stateOf(env, job)).toMatchObject({ state: "copying", copied: first });
+    standin.log.length = 0;
+    expect((await sync(env)).stored).toBe(1);
+    // only what was not counted is read again (and the record, which the description is made from)
+    const read = asked().map((e) => e.key?.slice(publicPrefix(job).length));
+    expect(read.filter((path) => `product/${path}` !== WANTED.record)).toEqual(paths.slice(first));
+    expect((await stateOf(env, job)).copied).toBe(files.size);
+  }, 30_000);
+
+  test("two passes on one row: the files count once, and the one that lost stops (MUTATION: drop the count from the guard)", async () => {
+    const env = envOf();
+    const { job, paths, files } = await checkedJob(env, texts(12));
+    const first = paths.indexOf("t000.json");
+    // the listing takes one unit: the row now waits just before the first small text
+    expect((await sync(env, { max_objects: first + 1 })).verified).toBe(first);
+    let other: Counts | null = null;
+    let begun = false;
+    watchingRequests(0, async (key) => {
+      if (begun || !key.endsWith("t000.json")) return;
+      begun = true;
+      other = await sync(env, { max_objects: 3 });
+    });
+    // Both groups fit in what is left of the row, so only the guard keeps the slower one from adding its own.
+    const r = await sync(env, { max_objects: 5 });
+    expect((other as Counts | null)?.verified).toBe(3);
+    expect([r.verified, r.stored, r.errored]).toEqual([0, 0, 0]);
+    expect(await stateOf(env, job)).toMatchObject({ state: "copying", copied: first + 3 });
+    globalThis.fetch = ORIGINAL_FETCH;
+    expect((await sync(env)).stored).toBe(1);
+    expect((await stateOf(env, job)).copied).toBe(files.size);
+  });
+
+  test("files verified for one run are never counted for a later run of the key (MUTATION: drop the job from the guard)", async () => {
+    const env = envOf();
+    const { job } = await checkedJob(env, texts(6));
+    const later = `job_${"c".repeat(24)}`;
+    let begun = false;
+    watchingRequests(0, async (key) => {
+      if (begun || !key.endsWith("t000.json")) return;
+      begun = true;
+      // The row was ended and a later stamp started it again from 0, while this pass was reading.
+      await sql(
+        env,
+        "UPDATE compute_derivatives SET job_id = ?1 WHERE stamp_id = ?2",
+        later,
+        job.stampId,
+      );
+    });
+    expect((await sync(env)).verified).toBe(0);
+    expect(await rowOf(env, job.stampId)).toMatchObject({
+      state: "copying",
+      copied: 0,
+      job_id: later,
+    });
+  });
+
+  test("a 503 that passes is tried again in the same turn (MUTATION: one try), and one that stays is tried three times, the files before it kept (MUTATION: count past it)", async () => {
+    const env = envOf();
+    const { job, paths, files } = await checkedJob(env, texts(6));
+    standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 503, times: 2 });
+    standin.failWith({ op: "GetObject", keyIncludes: "t003.json", status: 503, times: 3 });
+    const r = await sync(env);
+    const at = paths.indexOf("t003.json");
+    expect([r.errored, r.verified, r.stored]).toEqual([1, at, 0]);
+    expect([asked("t001.json").length, asked("t003.json").length]).toEqual([3, 3]);
+    expect(await stateOf(env, job)).toMatchObject({ state: "copying", copied: at, attempts: 0 });
+    expect((await sync(env)).stored).toBe(1);
+    expect((await stateOf(env, job)).copied).toBe(files.size);
+  });
+
+  test("a refusal that a second request cannot change is not tried again (MUTATION: try every failure again)", async () => {
+    const env = envOf();
+    await checkedJob(env, texts(3));
+    standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 403, times: 1000 });
+    expect((await sync(env)).errored).toBe(1);
+    expect(asked("t001.json")).toHaveLength(1);
+  });
+
+  test("a read that hangs is given up at the limit and not tried again; the group's other files are still checked (MUTATION: try a time limit again)", async () => {
+    const env = envOf();
+    const { job, paths } = await checkedJob(env, texts(6, { 5: enc('{"threads":1}') }));
+    limits.NEMAR_DERIVATIVE_REQUEST_TIMEOUT_MS = 250;
+    standin.failWith({
+      op: "GetObject",
+      keyIncludes: "t000.json",
+      status: 500,
+      times: 1000,
+      beforeAnswer: () => Bun.sleep(1_500),
+    });
+    const r = await sync(env, { max_objects: paths.indexOf("t000.json") + 3 });
+    expect([r.errored, r.failed]).toEqual([1, 0]);
+    expect(asked("t000.json")).toHaveLength(1);
+    expect(await stateOf(env, job)).toMatchObject({ copied: paths.indexOf("t000.json") });
+    // with the last file in the group too, its fact decides
+    expect((await sync(env)).failed).toBe(1);
+    expect((await stateOf(env, job)).failure).toBe("runner_facts_public");
+  }, 20_000);
+
+  test("an outage of S3 costs a bounded number of requests and never ends a row, however long (MUTATION: count every turn; keep starting files)", async () => {
+    const env = envOf();
+    const { job, files } = await checkedJob(env, texts(60));
+    // past the runner file, which is not in S3 (the listing takes one unit)
+    expect((await sync(env, { max_objects: 4 })).verified).toBe(3);
+    const withTurns = (attempts: number) =>
+      sql(
+        env,
+        "UPDATE compute_derivatives SET attempts = ?1, last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?2",
+        attempts,
+        job.stampId,
+      );
+    for (const op of ["GetObject", "HeadObject"] as const) {
+      standin.failWith({ op, bucket: PUBLIC_BUCKET, status: 503, times: 10_000 });
+    }
+    // a row with no such turn behind it, which starts a whole group, and one a turn from its end
+    for (const attempts of [0, DIRECT_UNREAD_TURNS - 1, DIRECT_UNREAD_TURNS - 1]) {
+      await withTurns(attempts);
+      standin.log.length = 0;
+      const r = await sync(env);
+      expect([r.errored, r.failed, r.verified]).toEqual([1, 0, 0]);
+      // at most nine files are started (five failed, four beside the fifth), three tries each, and one more HEAD
+      expect(asked().length).toBeLessThanOrEqual(9 * 3 + 1);
+      expect(await stateOf(env, job)).toMatchObject({
+        state: "copying",
+        copied: 3,
+        attempts,
+      });
+    }
+    standin.clearFailures();
+    expect((await sync(env)).stored).toBe(1);
+    expect(await stateOf(env, job)).toMatchObject({ copied: files.size, attempts: 0 });
+  }, 30_000);
+
+  test("a listing that fails is an outage too: it counts toward no row's end (MUTATION: count a turn that threw)", async () => {
+    const env = envOf();
+    const { job } = await checkedJob(env, texts(2));
+    standin.failWith({ op: "ListObjectsV2", bucket: PUBLIC_BUCKET, status: 503 });
+    expect((await sync(env)).errored).toBe(1);
+    expect(await stateOf(env, job)).toMatchObject({ state: "copying", copied: 0, attempts: 0 });
+  });
+
+  test("a file that can never be read ends its row, after enough spaced turns, and its folder is swept (MUTATION: never count; ignore the spacing)", async () => {
+    const env = envOf();
+    const { job, paths } = await checkedJob(env, texts(3));
+    const at = paths.indexOf("t001.json");
+    standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 403, times: 100_000 });
+    const turn = async (minutes: number) => {
+      await sql(
+        env,
+        `UPDATE compute_derivatives SET last_attempt_at = datetime('now', '-${minutes} minutes') WHERE stamp_id = ?1`,
+        job.stampId,
+      );
+      await sync(env);
+      return (await stateOf(env, job)).attempts;
+    };
+    // the turn that verifies the files before it does not count, nor does one too soon after the last
+    await sync(env);
+    expect(await stateOf(env, job)).toMatchObject({ copied: at, attempts: 0 });
+    expect(await turn(DIRECT_UNREAD_SPACING_MINUTES - 1)).toBe(0);
+    expect(await turn(DIRECT_UNREAD_SPACING_MINUTES + 1)).toBe(1);
+    expect(await turn(DIRECT_UNREAD_SPACING_MINUTES + 1)).toBe(2);
+    await sql(
+      env,
+      "UPDATE compute_derivatives SET attempts = ?1 WHERE stamp_id = ?2",
+      DIRECT_UNREAD_TURNS - 2,
+      job.stampId,
+    );
+    expect(await turn(DIRECT_UNREAD_SPACING_MINUTES + 1)).toBe(DIRECT_UNREAD_TURNS - 1);
+    expect((await stateOf(env, job)).state).toBe("copying");
+    await turn(DIRECT_UNREAD_SPACING_MINUTES + 1);
+    expect(await stateOf(env, job)).toMatchObject({ state: "failed", failure: "upload_mismatch" });
+    expect((await keysOf(pub(), publicPrefix(job))).length).toBeGreaterThan(0);
+    await sql(
+      env,
+      `UPDATE compute_jobs SET ended_at = datetime('now', '-${ORPHAN_DAYS + 1} days') WHERE id = ?1`,
+      job.jobId,
+    );
+    expect((await sync(env)).orphans_deleted).toBe(1);
+    expect(await keysOf(pub(), publicPrefix(job))).toEqual([]);
+  }, 30_000);
+
+  test("whether the store answers is read from the group's other files, or asked with one request of the same method for a file outside it (MUTATION: always ask; ask for the unread file)", async () => {
+    const env = envOf();
+    const { job, paths } = await checkedJob(env, texts(3));
+    const name = (e: { key: string | null }) => e.key?.slice(publicPrefix(job).length);
+    const spaced = () =>
+      sql(
+        env,
+        "UPDATE compute_derivatives SET last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?1",
+        job.stampId,
+      );
+    // Keyed, with nothing verified yet: the first file of the product is the one that cannot be read.
+    standin.failWith({ op: "ListObjectsV2", bucket: PUBLIC_BUCKET, status: 503 });
+    await sync(env);
+    const [first, , second] = paths as [string, string, string];
+    standin.failWith({ op: "GetObject", keyIncludes: first, status: 403 });
+    await spaced();
+    standin.log.length = 0;
+    await sync(env, { max_objects: 2 });
+    expect(asked().map((e) => [e.op, name(e)])).toEqual([
+      ["GetObject", first],
+      ["GetObject", second],
+    ]);
+    expect((await stateOf(env, job)).attempts).toBe(1);
+    // Now one in the middle: the file after it was read in the same group, so nothing else is asked.
+    standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 403, times: 2 });
+    await sync(env);
+    await spaced();
+    standin.log.length = 0;
+    await sync(env);
+    // sent together, so they arrive in either order
+    expect(
+      asked()
+        .map((e) => `${e.op} ${name(e)}`)
+        .sort(),
+    ).toEqual(["GetObject t001.json", "GetObject t002.json"]);
+    expect((await stateOf(env, job)).attempts).toBe(1);
+  });
+
+  test("a signal served under a content encoding is upload_mismatch, though S3 verified its digest (MUTATION: ignore the encoding of a HEAD)", async () => {
+    seams.NEMAR_CHECKSUM_RUNNER_VERSION = "2.0.0";
+    const env = envOf();
+    const path = "sub-01/eeg/sub-01_task-rest_desc-nemarfloor_eeg.bzx";
+    const bytes = new Uint8Array(Array.from({ length: 96 }, (_, i) => i));
+    const outcomes: unknown[] = [];
+    for (const encoding of ["identity", "GZIP", "aws-chunked, gzip"]) {
+      const { job } = await runJob(env, { launcherVersion: "2.0.0", extra: [[path, bytes]] });
+      const again = await presignDerivativePut(
+        s3OptionsFromEnv(env),
+        `${publicPrefix(job)}${path}`,
+        { expiresIn: 60, sha256Hex: sha(bytes) },
+      );
+      const put = await fetch(again.url, {
+        method: "PUT",
+        headers: { ...again.headers, "Content-Encoding": encoding },
+        body: bytes,
+      });
+      await put.text();
+      expect(put.status).toBe(200);
+      await sync(env);
+      outcomes.push([encoding, (await rowOf(env, job.stampId))?.failure ?? "stored"]);
+    }
+    expect(outcomes).toEqual([
+      ["identity", "stored"],
+      ["GZIP", "upload_mismatch"],
+      ["aws-chunked, gzip", "upload_mismatch"],
+    ]);
+  });
+
+  /** One pass at the storing tick's bounds, and what it cost: every subrequest, and the D1 queries of them. */
+  async function measuredTick(env: Bindings) {
+    const counts = { all: 0, d1: 0 };
+    const counting = <T extends object>(real: T, names: string[], d1 = false): T =>
+      new Proxy(real, {
+        get(target, name) {
+          const value = Reflect.get(target, name, target);
+          if (typeof value !== "function") return value;
+          return (...args: unknown[]) => {
+            if (names.includes(String(name))) {
+              counts.all++;
+              if (d1) counts.d1++;
+            }
+            return value.apply(target, args);
+          };
+        },
+      });
+    const buckets = ["head", "get", "put", "list", "delete"];
+    const before = standin.log.length;
+    // a statement is prepared once for each time it runs here, so preparing one counts it
+    const r = await syncDerivatives(
+      {
+        ...env,
+        DB: counting(env.DB, ["prepare"], true),
+        COMPUTE_RESULTS: counting(env.COMPUTE_RESULTS as R2Bucket, buckets),
+        COMPUTE_RECORDS: counting(env.COMPUTE_RECORDS as R2Bucket, buckets),
+        COMPUTE_DERIVATIVES: counting(env.COMPUTE_DERIVATIVES as R2Bucket, buckets),
+      },
+      {
+        maxObjects: DERIVATIVE_TICK_MAX_OBJECTS,
+        maxStamps: DERIVATIVE_TICK_STAMPS,
+        maxRows: DERIVATIVE_TICK_ROWS,
+        retention: false,
+      },
+    );
+    if (!r.available) throw new Error("the store is dark");
+    const all = counts.all + standin.log.length - before;
+    expect(all).toBeLessThanOrEqual(derivativeTickWorstCase());
+    expect(counts.d1).toBeLessThanOrEqual(derivativeTickWorstCaseD1());
+    return { ...r, all, d1: counts.d1 };
+  }
+
+  test("a pass at the storing tick's bounds stays inside its counts on direct rows, with every request it may repeat repeated (MUTATION: retries without a budget)", async () => {
+    const env = envOf();
+    // No checksum is signed, so the .bin files take two requests each: the dearest a public file can be.
+    const extra = Array.from(
+      { length: 60 },
+      (_, i) => [`b${String(i).padStart(3, "0")}.bin`, enc(`${i}`)] as [string, Uint8Array],
+    );
+    const { job } = await runJob(env, { extra });
+    standin.log.length = 0;
+    // Every request for one of them fails once, its HEAD and its GET.
+    for (let i = 0; i < 60; i++) {
+      const name = `b${String(i).padStart(3, "0")}.bin`;
+      standin.failWith({ op: "GetObject", keyIncludes: name, status: 503 });
+      standin.failWith({ op: "HeadObject", keyIncludes: name, status: 503 });
+    }
+    const r = await measuredTick(env);
+    expect(r.verified).toBeGreaterThan(0);
+    expect(r.verified).toBeLessThan(DERIVATIVE_TICK_MAX_OBJECTS);
+    // two requests a file at most, and one more for each object of the budget
+    expect(asked().length).toBeGreaterThan(DERIVATIVE_TICK_MAX_OBJECTS * 2);
+    expect(asked().length).toBeLessThanOrEqual(DERIVATIVE_TICK_MAX_OBJECTS * 3 + 1);
+    expect((await rowOf(env, job.stampId))?.state).toBe("copying");
+  }, 30_000);
+
+  test("so does a checked product with a file that cannot be read, on every turn to its end, and one with a runner fact (MUTATION: look for facts outside the budget)", async () => {
+    const env = envOf();
+    const unread = await checkedJob(env, texts(120));
+    const fact = await checkedJob(env, texts(60, { 30: enc('{"threads":1}') }));
+    // Both rows made, and the first one brought to its unread file.
+    standin.failWith({
+      op: "GetObject",
+      keyIncludes: `${folderOf(unread.job)}/t001.json`,
+      status: 503,
+      times: 100_000,
+    });
+    let turns = 0;
+    let failed = 0;
+    const spaced = "UPDATE compute_derivatives SET last_attempt_at = datetime('now', '-1 days')";
+    for (; turns < 8 && failed < 2; turns++) {
+      const r = await measuredTick(env);
+      failed += r.failed;
+      await sql(env, `${spaced} WHERE state = 'copying'`);
+      if (turns === 4) {
+        await sql(
+          env,
+          "UPDATE compute_derivatives SET attempts = ?1 WHERE stamp_id = ?2 AND attempts > 0",
+          DIRECT_UNREAD_TURNS - 1,
+          unread.job.stampId,
+        );
+        standin.log.length = 0;
+      }
+    }
+    // the last turn: the unread file three times, another file once, and the rest of the budget looked over
+    expect(turns).toBe(6);
+    const last = asked().filter((e) => e.key?.includes(folderOf(unread.job)) === true);
+    expect(last).toHaveLength(3 + 1 + DERIVATIVE_TICK_MAX_OBJECTS - 1);
+    expect((await stateOf(env, unread.job)).failure).toBe("upload_mismatch");
+    expect((await stateOf(env, fact.job)).failure).toBe("runner_facts_public");
+  }, 60_000);
+
+  /** Put another job on the row, from 0, as a restore of its key by a later run does. */
+  const LATER = `job_${"d".repeat(24)}`;
+  const swap = (env: Bindings, job: Job) =>
+    sql(
+      env,
+      "UPDATE compute_derivatives SET job_id = ?1, copied = 0, attempts = 0, last_attempt_at = NULL WHERE stamp_id = ?2",
+      LATER,
+      job.stampId,
+    );
+
+  test("what a slow pass found of one run never ends, notes or touches a later run's row (MUTATION: drop the job from any of these writes)", async () => {
+    for (const kind of ["mismatch", "fact", "unread", "turn"] as const) {
+      const env = envOf();
+      const wrong = (path: string, bytes: Uint8Array) =>
+        kind === "mismatch" && path.endsWith("t002.json") ? enc('{"i":3}') : bytes;
+      const over = kind === "fact" ? { 2: enc('{"threads":1}') } : {};
+      const { job } = await checkedJob(env, texts(6, over), wrong);
+      expect((await sync(env, { max_objects: 7 })).verified).toBe(6);
+      if (kind === "unread") {
+        standin.failWith({ op: "GetObject", keyIncludes: "t000.json", status: 403 });
+      }
+      await sql(
+        env,
+        "UPDATE compute_derivatives SET last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?1",
+        job.stampId,
+      );
+      let begun = false;
+      if (kind !== "turn") {
+        watchingRequests(0, async (key) => {
+          if (begun || !key.endsWith("t000.json")) return;
+          begun = true;
+          await swap(env, job);
+        });
+      }
+      const real = env.DB;
+      const DB = {
+        prepare: (text: string) => {
+          const statement = real.prepare(text);
+          if (kind !== "turn" || text !== TOUCH_ROW_SQL) return statement;
+          return {
+            bind: (...binds: unknown[]) => ({
+              run: async () => {
+                await swap(env, job);
+                return statement.bind(...binds).run();
+              },
+            }),
+          };
+        },
+        batch: (statements: D1PreparedStatement[]) => real.batch(statements),
+      } as unknown as D1Database;
+      const r = await sync({ ...env, DB });
+      globalThis.fetch = ORIGINAL_FETCH;
+      standin.clearFailures();
+      const row = await env.DB.prepare(
+        "SELECT job_id, state, copied, attempts, last_attempt_at FROM compute_derivatives WHERE stamp_id = ?1",
+      )
+        .bind(job.stampId)
+        .first();
+      expect([kind, r.failed, row]).toEqual([
+        kind,
+        0,
+        { job_id: LATER, state: "copying", copied: 0, attempts: 0, last_attempt_at: null },
+      ]);
+      await sql(
+        env,
+        "UPDATE compute_derivatives SET expires_at = datetime('now') WHERE stamp_id = ?1",
+        job.stampId,
+      );
+    }
+  }, 30_000);
+
+  test("nor does it store the later run's row, or count down its cleanup (MUTATION: drop the job from the store; from either count of the cleanup)", async () => {
+    const env = envOf();
+    const { job } = await checkedJob(env, texts(4));
+    let begun = false;
+    const records = new Proxy(env.COMPUTE_RECORDS as R2Bucket, {
+      get(target, name) {
+        const value = Reflect.get(target, name, target);
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          // The description is written: the later run is as far as this one was.
+          if (name === "put" && !begun) {
+            begun = true;
+            await sql(
+              env,
+              "UPDATE compute_derivatives SET job_id = ?1 WHERE stamp_id = ?2",
+              LATER,
+              job.stampId,
+            );
+          }
+          return value.apply(target, args);
+        };
+      },
+    });
+    const r = await sync({ ...env, COMPUTE_RECORDS: records });
+    expect([begun, r.stored, r.later]).toEqual([true, 0, 1]);
+    expect(await rowOf(env, job.stampId)).toMatchObject({ state: "copying", job_id: LATER });
+
+    // A failed row's folder is emptied in two passes: one deletes the versions, one finds none.
+    for (const [op, ended] of [
+      ["DeleteObjects", "-1 hours"],
+      ["ListObjectVersions", "-3 days"],
+    ] as const) {
+      await sql(
+        env,
+        `UPDATE compute_derivatives SET job_id = ?1, state = 'failed', failure = 'runner_facts_public', copied = 9,
+                ended_at = datetime('now', '${ended}') WHERE stamp_id = ?2`,
+        job.jobId,
+        job.stampId,
+      );
+      let swapped = false;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = input instanceof Request ? input : new Request(input, init);
+        const query = new URL(request.url).searchParams;
+        if (!swapped && query.has(op === "DeleteObjects" ? "delete" : "versions")) {
+          swapped = true;
+          await sql(
+            env,
+            "UPDATE compute_derivatives SET job_id = ?1 WHERE stamp_id = ?2",
+            LATER,
+            job.stampId,
+          );
+        }
+        return ORIGINAL_FETCH(request);
+      }) as typeof fetch;
+      await sync(env);
+      globalThis.fetch = ORIGINAL_FETCH;
+      expect([op, swapped, (await rowOf(env, job.stampId))?.copied]).toEqual([op, true, 9]);
+    }
+  }, 30_000);
+
+  test("a fault of GETs alone ends no row, though HEADs are answered (MUTATION: take a HEAD as proof)", async () => {
+    const env = envOf();
+    const { job } = await checkedJob(env, texts(20));
+    expect((await sync(env, { max_objects: 4 })).verified).toBe(3);
+    standin.failWith({ op: "GetObject", bucket: PUBLIC_BUCKET, status: 503, times: 100_000 });
+    for (const attempts of [0, DIRECT_UNREAD_TURNS - 1]) {
+      await sql(
+        env,
+        "UPDATE compute_derivatives SET attempts = ?1, last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?2",
+        attempts,
+        job.stampId,
+      );
+      standin.log.length = 0;
+      expect((await sync(env)).errored).toBe(1);
+      expect(await stateOf(env, job)).toMatchObject({ state: "copying", attempts });
+    }
+    standin.clearFailures();
+    expect((await sync(env)).stored).toBe(1);
+  }, 30_000);
+
+  test("a stuck row asks for its unread file and one other, leaving the pass to other rows, and goes on in the turn that reads it (MUTATION: a whole group each turn)", async () => {
+    const env = envOf();
+    const { job, paths, files } = await checkedJob(env, texts(40));
+    const name = (e: { key: string | null }) => e.key?.slice(publicPrefix(job).length);
+    const later = () =>
+      sql(
+        env,
+        "UPDATE compute_derivatives SET last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?1",
+        job.stampId,
+      );
+    standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 403, times: 4 });
+    await sync(env);
+    for (const attempts of [1, 2, 3]) {
+      await later();
+      standin.log.length = 0;
+      await sync(env);
+      expect((await stateOf(env, job)).attempts).toBe(attempts);
+    }
+    expect(asked().map(name)).toEqual(["t001.json", paths[0] as string]);
+    await later();
+    // read at last: it is counted alone, and the rest of the row in one group
+    const counted = countingAdvances(env);
+    expect((await sync(counted.env)).stored).toBe(1);
+    expect(counted.seen.advances).toBe(2);
+    expect(await stateOf(env, job)).toMatchObject({ copied: files.size, attempts: 0 });
+  }, 30_000);
+
+  test("a row that ends for an unread file is looked over once for a runner fact in the files after it, as far as the budget goes (MUTATION: end it unlooked)", async () => {
+    for (const [budget, failure, left] of [
+      [100, "runner_facts_public", 0],
+      [10, "upload_mismatch", 1],
+    ] as const) {
+      const env = envOf();
+      const { job, paths } = await checkedJob(env, texts(30, { 25: enc('{"gpu_name":"x"}') }));
+      const at = paths.indexOf("t001.json");
+      standin.failWith({ op: "GetObject", keyIncludes: "t001.json", status: 403, times: 100 });
+      expect((await sync(env, { max_objects: at + 3 })).verified).toBe(at);
+      await sql(
+        env,
+        "UPDATE compute_derivatives SET attempts = ?1, last_attempt_at = datetime('now', '-1 days') WHERE stamp_id = ?2",
+        DIRECT_UNREAD_TURNS - 1,
+        job.stampId,
+      );
+      await sync(env, { max_objects: budget });
+      expect((await stateOf(env, job)).failure).toBe(failure);
+      expect(Math.min((await keysOf(pub(), publicPrefix(job))).length, 1)).toBe(left);
+      standin.clearFailures();
+    }
+  }, 30_000);
+
+  test("a dataset made private, or withdrawn, while its files are verified is not stored, waits untouched, and is stored once it qualifies again (MUTATION: drop the rule from the store; from the scan)", async () => {
+    for (const [out, back] of [
+      ["visibility = 'private'", "visibility = 'public'"],
+      ["withdrawn_at = datetime('now')", "withdrawn_at = NULL"],
+    ]) {
+      const env = envOf();
+      const { job, files } = await checkedJob(env, texts(4));
+      const set = (text: string) =>
+        sql(env, `UPDATE datasets SET ${text} WHERE dataset_id = ?1`, job.id);
+      let begun = false;
+      watchingRequests(0, async (key) => {
+        if (begun || !key.endsWith("t001.json")) return;
+        begun = true;
+        await set(out);
+      });
+      const r = await sync(env);
+      globalThis.fetch = ORIGINAL_FETCH;
+      expect([out, begun, r.verified, r.stored, r.later]).toEqual([out, true, files.size, 0, 1]);
+      expect(await stateOf(env, job)).toMatchObject({ state: "copying", copied: files.size });
+      // Nothing is read, described or written for it while it waits.
+      standin.log.length = 0;
+      expect((await sync(env)).stored).toBe(0);
+      expect(standin.log.filter((e) => e.key?.startsWith(`${job.id}/`) === true)).toEqual([]);
+      await set(back);
+      expect((await sync(env)).stored).toBe(1);
+    }
+  }, 30_000);
+
+  /** Two ways a dataset stays public and stops being eligible, and back. */
+  const INELIGIBLE = [
+    ["modalities = 'ieeg'", "modalities = 'eeg'"],
+    ["ezid_status = 'unavailable'", "ezid_status = NULL"],
+  ] as const;
+
+  test("a half-checked product of a public dataset that is no longer eligible is checked to its end: its runner fact is found and deleted (MUTATION: take only rows of eligible datasets)", async () => {
+    for (const [out] of INELIGIBLE) {
+      const env = envOf();
+      const { job } = await checkedJob(env, texts(8, { 6: enc('{"threads":1}') }));
+      expect((await sync(env, { max_objects: 4 })).verified).toBe(3);
+      await sql(env, `UPDATE datasets SET ${out} WHERE dataset_id = ?1`, job.id);
+      const fact = `${publicPrefix(job)}t006.json`;
+      expect(await keysOf(pub(), publicPrefix(job))).toContain(fact);
+      expect((await sync(env)).failed).toBe(1);
+      expect([out, (await stateOf(env, job)).failure]).toEqual([out, "runner_facts_public"]);
+      expect(await keysOf(pub(), publicPrefix(job))).toEqual([]);
+      expect(standin.versionsOf(PUBLIC_BUCKET, fact)).toEqual([]);
+    }
+  }, 30_000);
+
+  test("a clean one is checked to its end, not stored, left alone by later passes, and stored once its dataset qualifies (MUTATION: take it again when all is checked; drop the rule from the store)", async () => {
+    for (const [out, back] of INELIGIBLE) {
+      const env = envOf();
+      const { job, files } = await checkedJob(env, texts(8));
+      expect((await sync(env, { max_objects: 4 })).verified).toBe(3);
+      const set = (text: string) =>
+        sql(env, `UPDATE datasets SET ${text} WHERE dataset_id = ?1`, job.id);
+      await set(out);
+      const r = await sync(env);
+      expect([out, r.verified, r.stored]).toEqual([out, files.size - 3, 0]);
+      const checked = { state: "copying", copied: files.size };
+      expect(await stateOf(env, job)).toMatchObject(checked);
+      standin.log.length = 0;
+      for (let pass = 0; pass < 3; pass++) expect((await sync(env)).later).toBe(0);
+      expect(standin.log.filter((e) => e.key?.startsWith(`${job.id}/`) === true)).toEqual([]);
+      expect(await stateOf(env, job)).toMatchObject(checked);
+      await set(back);
+      expect((await sync(env)).stored).toBe(1);
+    }
+  }, 30_000);
+
+  test("a dataset deleted while its files are verified is never stored (MUTATION: drop the rule and the date from the store)", async () => {
+    const env = envOf();
+    const { job } = await checkedJob(env, texts(4));
+    let begun = false;
+    watchingRequests(0, async (key) => {
+      if (begun || !key.endsWith("t001.json")) return;
+      begun = true;
+      await sql(env, "DELETE FROM dataset_versions WHERE dataset_id = ?1", job.id);
+      await deleteDatasetCascade(env.DB, env, job.id, { skipS3: true });
+    });
+    const r = await sync(env);
+    globalThis.fetch = ORIGINAL_FETCH;
+    expect([begun, r.stored]).toEqual([true, 0]);
+    expect((await sync(env)).stored).toBe(0);
+    const row = await env.DB.prepare("SELECT state FROM compute_derivatives WHERE dataset_id = ?1")
+      .bind(job.id)
+      .first<{ state: string }>();
+    expect(row?.state).not.toBe("stored");
+  }, 30_000);
+
+  test("where a group ends: 250 files, 16 MiB to read, a larger file alone, signals free (MUTATION: any bound)", () => {
+    const mib = 1024 * 1024;
+    const file = (size: number, path = "a.json") => ({ path, size, sha256: "" });
+    const small = Array.from({ length: 600 }, () => file(1));
+    const all = 1000 * mib;
+    expect(directGroupEnd(small, 0, 1000, 0, all)).toBe(250);
+    expect(directGroupEnd(small, 550, 1000, 0, all)).toBe(600);
+    expect(directGroupEnd(small, 0, 40, 0, all)).toBe(40);
+    const mixed = [file(9 * mib), file(7 * mib), file(1), file(20 * mib), file(0), file(1)];
+    expect(directGroupEnd(mixed, 0, 250, 0, all)).toBe(2);
+    expect(directGroupEnd(mixed, 2, 250, 0, all)).toBe(3);
+    expect(directGroupEnd(mixed, 3, 250, 0, all)).toBe(4);
+    const signals = [file(all, "a.bzx"), file(16 * mib), file(all, "b.bzx"), file(1)];
+    expect(directGroupEnd(signals, 0, 250, 0, all)).toBe(3);
+    // the turn's own limit: a file that would pass it waits, unless nothing was read yet
+    expect(directGroupEnd(mixed, 0, 250, 0, 8 * mib)).toBe(1);
+    expect(directGroupEnd(mixed, 0, 250, 1, 8 * mib)).toBe(0);
+    expect(directGroupEnd(signals, 0, 250, 1, 8 * mib)).toBe(1);
   });
 });
 

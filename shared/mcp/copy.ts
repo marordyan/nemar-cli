@@ -1,5 +1,5 @@
 /**
- * The downloaded Zarr copy as a source of the recording tools (ADR 0196 decisions 2, 3 and 7).
+ * The downloaded Zarr copy as a source of the recording tools (ADR 0198 decisions 2, 3 and 7).
  * Only a local host sets {@link RecordingToolDeps.copy}; with none (the Worker), or with no copy
  * of the dataset, a tool behaves exactly as it did before and a response is byte for byte the same.
  *
@@ -102,7 +102,7 @@ export const ROOT_SOURCE_NAMES: Record<CopyDataRootSource, string> = {
 };
 
 // The sentences and the `source` below are shared with `nemar zarr read`, which reads a copy by
-// the same rules (ADR 0196 decision 7): change one here, never at a caller.
+// the same rules (ADR 0198 decision 7): change one here, never at a caller.
 
 /** The part of a version a sentence or a `source` names. */
 type VersionAt = Pick<LocalVersion, "versionId" | "dataRoot" | "dataRootSource">;
@@ -121,11 +121,13 @@ export function offlineNote(version: VersionAt, offline: Offline): string {
 export const readFromCopyNote = (version: VersionAt): string =>
   `Read from the downloaded copy, version ${version.versionId}, ${where(version)}.`;
 
+/** `alternative` is what the caller offers besides the update; the sentence ends after it. */
 export const differentVersionNote = (
   datasetId: string,
   stale: Omit<Extract<CopyAnswer, { kind: "stale" }>, "kind">,
+  alternative = "",
 ): string =>
-  `The downloaded copy under ${where(stale)} holds a different version (local ${stale.localVersions.join(", ")}, live ${stale.liveVersion}), so nothing was read from it and this answer uses the remote copy. Run \`nemar zarr download ${datasetId} --update\` to read locally, or use the remote recipe (read_window).`;
+  `The downloaded copy under ${where(stale)} holds a different version (local ${stale.localVersions.join(", ")}, live ${stale.liveVersion}), so nothing was read from it and this answer uses the remote copy. Run \`nemar zarr download ${datasetId} --update\` to read locally${alternative}.`;
 
 /** `what` is the subject and its verb, such as `Store x.zarr isn't`. */
 export const notDownloadedYetNote = (what: string, version: VersionAt): string =>
@@ -299,7 +301,9 @@ export async function withDataset(
     lookup: local ?? remote,
     async read(need, zarr, recording, run) {
       if (stale) {
-        fromRemote(differentVersionNote(datasetId, stale));
+        fromRemote(
+          differentVersionNote(datasetId, stale, ", or use the remote recipe (read_window)"),
+        );
         return run(remote, null);
       }
       // Not stale and not offline without a version: `version` is set from here on.

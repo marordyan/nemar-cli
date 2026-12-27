@@ -1,6 +1,6 @@
 /**
  * What the CLI says when `nemar zarr download` cannot start because of a setting, and that the
- * BIDS download has no `--zarr` flag (ADR 0196 decision 4). Real subprocesses through the CLI
+ * BIDS download has no `--zarr` flag (ADR 0198 decision 4). Real subprocesses through the CLI
  * entry with an isolated NEMAR_CONFIG_DIR. Nothing here needs a network: each command stops
  * before its first request, and the notices read every command starts goes to a dead loopback
  * address (#2935).

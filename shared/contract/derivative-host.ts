@@ -59,8 +59,11 @@ export const DERIVATIVE_HOST_DATASET_FORMAT = "nemar.derivative-host-dataset.v1"
 /** The format of the `/<dataset id>/<folder>/` answer. */
 export const DERIVATIVE_HOST_FOLDER_FORMAT = "nemar.derivative-host-folder.v1";
 
-/** The label a `canary` derivative carries in every listing: it is public and has not been reviewed. */
-export const UNREVIEWED_CANARY_LABEL = "Unreviewed canary";
+/**
+ * The label a `canary` derivative carries in every listing: it is public, checked automatically and spot-checked,
+ * and no person has looked at every recording of it (ADR 0174, amendment of 2026-12-26).
+ */
+export const BETA_CANARY_LABEL = "Beta";
 
 /** Whether a derivative of this class has been reviewed: every class but `canary` (ADR 0174). */
 export function isReviewedRetention(retention: RetentionClass): boolean {
@@ -237,7 +240,7 @@ export interface DerivativeHostFolder {
   /** The derivative key (ADR 0123). */
   key: string;
   retention: RetentionClass;
-  /** False for a `canary`, which is public and labeled unreviewed. */
+  /** False for a `canary`, which is public and labeled beta. */
   reviewed: boolean;
   stored_at: string;
   superseded_at: string | null;

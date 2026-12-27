@@ -1,0 +1,27 @@
+{
+  "format": "nemar.runner-facts.v1",
+  "jobs": [
+    {
+      "extensions": {
+        "nemar": {
+          "engine": {
+            "environment": {
+              "MKL_NUM_THREADS": "1",
+              "NUMEXPR_NUM_THREADS": "1",
+              "OMP_NUM_THREADS": "1",
+              "OPENBLAS_NUM_THREADS": "1"
+            },
+            "threadpools": [],
+            "threads": 1
+          }
+        }
+      },
+      "run_id": "fc49d938-1e58-4d5c-991f-f28401c517a5"
+    }
+  ],
+  "recipe": {
+    "id": "nemar-floor",
+    "version": "1.0.0-b7"
+  },
+  "recordings": {}
+}

@@ -1,7 +1,7 @@
 /**
  * The annex filter of the central validation workflow, as text a test can compare.
  *
- * `nemarDatasets/.github`'s run-bids-validation.yml decides which validator errors count: it lists
+ * `nemarDatasets/.github`'s validate-dataset.yml decides which validator errors count: it lists
  * the git-annex pointers, then classifies each error by whether the validator could read the
  * annexed file it came from. scripts/validator/compare-gating.sh applies the same gate to two
  * validator releases, so it carries a copy of that text. These helpers pull the three parts that
@@ -18,7 +18,7 @@ import { parse } from "yaml";
 
 /** The deployed workflow on main. The repository is public, so no token is needed. */
 export const CENTRAL_WORKFLOW_URL =
-  "https://raw.githubusercontent.com/nemarDatasets/.github/main/.github/workflows/run-bids-validation.yml";
+  "https://raw.githubusercontent.com/nemarDatasets/.github/main/.github/workflows/validate-dataset.yml";
 
 const STEP_VALIDATOR = "Run BIDS validator";
 const STEP_COLLECT = "Collect git-annex pointer files";
@@ -58,17 +58,17 @@ function stepRun(workflow: unknown, name: string): string {
   return run;
 }
 
-/** The three parts of the gate, from the text of run-bids-validation.yml. Throws when one is not found. */
+/** The three parts of the gate, from the text of validate-dataset.yml. Throws when one is not found. */
 export function extractFilterSurface(workflowText: string): FilterSurface {
   const workflow = parse(workflowText);
 
   const validatorRun = stepRun(workflow, STEP_VALIDATOR);
   const invocation = validatorRun.match(
-    /^\s*deno run -A "jsr:@bids\/validator@\$\{VALIDATOR_VERSION\}" \. (.+?) >/m,
+    /^\s*"jsr:@bids\/validator@\$\{VALIDATOR_VERSION\}" \. (.+?) >/m,
   );
   if (!invocation) {
     throw new Error(
-      `step "${STEP_VALIDATOR}" no longer has the form 'deno run -A "jsr:@bids/validator@\${VALIDATOR_VERSION}" . <flags> > ...'`,
+      `step "${STEP_VALIDATOR}" no longer has the line '"jsr:@bids/validator@\${VALIDATOR_VERSION}" . <flags> > ...'`,
     );
   }
 

@@ -15,7 +15,7 @@ The public `nemarDatasets/.github` repository can run the central workflows with
 
 The NEMAR App webhook sends the checks below to `nemarDatasets/.github` as `repository_dispatch` events.
 It verifies the delivery and applies the Worker ownership fences first.
-The owner's `CENTRAL_CHECK_DISPATCH` switch ships as `"0"` in production and enables central dispatch only for the exact string `"1"`.
+The owner's `CENTRAL_CHECK_DISPATCH` switch shipped as `"0"` in production, was turned on (`"1"`) by the owner on 2026-12-26, and enables central dispatch only for the exact string `"1"`.
 Every production-owned repository is under the central policy: `nm`, `on`, and the production sandbox band `xx000001`-`xx089999`, which production allocates and serves like `nm`.
 For all of them the webhook dispatches the checks and reconciliation disables Actions.
 Only dev-owned repositories (the dev sandbox band `xx090001`-`xx099999` and the declared dev-owned fixtures), whose deliveries production never answers, and the shared `nm099999` fixture keep their shims.

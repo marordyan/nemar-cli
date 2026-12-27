@@ -1,5 +1,5 @@
 /**
- * How big a run is, before it starts (ADR 0196 decision 4), as two figures kept apart:
+ * How big a run is, before it starts (ADR 0198 decision 4), as two figures kept apart:
  *  - **fetch bytes**: what this run will download (the 50 GB confirmation reads this);
  *  - **disk bytes**: what it will add to the disk (the free-space check reads this): fetch bytes,
  *    plus reused files that must be COPIED because hard links do not work, plus working space
@@ -16,8 +16,8 @@
  * chunks, scaled to the stratum's bound; it is never above the bound.
  *
  * The hard-link probe is a hint for planning only: a link can still fail after it passed
- * (link-count limits, quotas, a store directory on another filesystem), which PR 3.3 handles
- * link by link.
+ * (link-count limits, quotas, a store directory on another filesystem), which the downloader
+ * handles link by link.
  */
 
 import { randomUUID } from "node:crypto";

@@ -1,5 +1,5 @@
 /**
- * Gate G3c at the command (epic #20, phase 3.3): `--resume`, `--update`, `--prune`,
+ * Versions and verification at the command: `--resume`, `--update`, `--prune`,
  * `--verify-local` and `--verify-remote` on `nemar zarr download`, the confirmation of `--prune`,
  * `-o` as the dataset folder, and one JSON document on standard output.
  *

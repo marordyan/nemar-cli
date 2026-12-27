@@ -16,6 +16,9 @@ import { DEV_OWNED_FIXTURE_IDS } from "../../../shared/dev-owned-fixtures.js";
 // First allocatable number for each prefix
 const START_NUMBER: Record<string, number> = { nm: 108, xx: 1, on: 1 };
 
+/** Every prefix a dataset id of this backend may have: the allocator's table above, read, not copied. */
+export const DATASET_ID_PREFIXES: readonly string[] = Object.keys(START_NUMBER);
+
 // Highest valid number (6-digit zero-padded IDs: 000001-099999).
 // IDs above this (e.g. nm100000) break the expected nm000XXX convention.
 // This is the validity cap, not the allocation cap: see RESERVED_FIXTURE_FLOOR.

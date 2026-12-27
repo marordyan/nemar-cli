@@ -1,0 +1,938 @@
+{
+  "description": "nemar-floor 1.0.0-b7: dataset-level quality record of the Zarr serving copy (aggregates and per-recording summary table).",
+  "extensions": {
+    "nemar": {
+      "counts": {
+        "discovered": 2,
+        "failed": 0,
+        "skipped": 0,
+        "succeeded": 2
+      },
+      "dataset": {
+        "id": "nm000121",
+        "source_commit": "f49b129af16542412d7aee928f24ce2f3b93990c",
+        "version": "v1.0.4"
+      },
+      "dataset_files": [
+        {
+          "location": "desc-nemarfloor_decisions.json",
+          "role": "decisions.json",
+          "sha256": "32593c7720eeb098d6df1500945d6d3ef13ea1aa2b64597fab0202f027bb7889",
+          "size": 23401
+        }
+      ],
+      "engine": {
+        "commonLayer": "1.0.0-b4",
+        "environment": {
+          "PYTHONHASHSEED": null
+        },
+        "numpy": "2.5.4",
+        "onnxruntime": "1.32.0",
+        "package": "eegprep",
+        "pamica": "0.4.0",
+        "python": "3.12.16",
+        "scipy": "1.18.1",
+        "torch": "2.12.1",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "ignored_datatypes": {},
+      "image": {
+        "digest": "sha256:2408996621f372201b54ebdc62cf7727b94d21e7ddeefedd908531de5a7f6915",
+        "tag": null
+      },
+      "input": {
+        "bytes_read": 56414725,
+        "commit_check": "attested_by_caller",
+        "commit_delta_paths": [
+          ".github/workflows/bids-validation.yml",
+          ".github/workflows/version-check.yml",
+          ".nemar/availability-report.json",
+          ".nemar/metadata.json"
+        ],
+        "commit_equivalence": "metadata_only",
+        "dataset_id": "nm000121",
+        "hosts_contacted": [
+          "nemar.s3.us-east-2.amazonaws.com",
+          "zarr.nemar.org"
+        ],
+        "index_sha256": "4cb3b7c25618133aebeac8b0c501fe38e906d1e520a696a4026484e9a3b88fb4",
+        "input_digest": "sha256:8e3c85db37b15930c377fedb961b8ccf36dc6a118eea1dcfa2f6096f42cf86ec",
+        "input_digest_scheme": "nemar.input-digest.v3",
+        "kind": "zarr",
+        "profile": "serving",
+        "source_commit": "f49b129af16542412d7aee928f24ce2f3b93990c",
+        "stores_file": {
+          "bytes": 1115,
+          "sha256": "296d8f2933e9b9c9d1f4574f27a6935ec92db9e24754dbd7f0e21f734dc1492f"
+        },
+        "tag_commit": "d468650e6d08b7f10b66efb3e8b536a8452b718f",
+        "version": "v1.0.4",
+        "zarr_base": "https://zarr.nemar.org",
+        "zarr_engine_version": "3",
+        "zarr_pair": "production"
+      },
+      "line_steps": {
+        "cleaned": 0,
+        "frequency_not_measurable": 0,
+        "mains_undetermined": 0,
+        "no_line": 2,
+        "not_reduced": 0,
+        "reduced": 0,
+        "source_notched": 0,
+        "too_few_channels": 0,
+        "too_short": 0
+      },
+      "mains": {
+        "basis": "notch",
+        "declared_differs": false,
+        "declared_hz": 50,
+        "mains_hz": 50,
+        "stimulation_harmonic_at_mains": true,
+        "surveyed": 110,
+        "unopened": {},
+        "votes": {
+          "line": {
+            "50": 0,
+            "60": 0
+          },
+          "line_with_harmonic": {
+            "50": 15,
+            "60": 0
+          },
+          "notch": {
+            "50": 31,
+            "60": 0
+          }
+        }
+      },
+      "plan_hashes": {
+        "sha256:ca320783f56e589c3836ce082e61c02654ebead40887cd7c54a1073acbcd73e0": 2
+      },
+      "plan_hashes_truncated": 0,
+      "process": {
+        "build": "source",
+        "commit": null,
+        "version": "0.1.16"
+      },
+      "profile": "dataset",
+      "reader": "eegprep-lean@0.5.0+2736f99265f278ea9b9184a8b639a2e384f7859b",
+      "recipe": {
+        "id": "nemar-floor",
+        "version": "1.0.0-b7"
+      },
+      "recordings": [
+        [
+          "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-4_eeg.set",
+          "eeg",
+          "succeeded",
+          "n/a",
+          "n/a",
+          "n/a",
+          14,
+          14,
+          138.0,
+          128.0,
+          "sha256:ca320783f56e589c3836ce082e61c02654ebead40887cd7c54a1073acbcd73e0",
+          85.7143,
+          96.3485,
+          50,
+          "notch",
+          -3.181,
+          -3.181,
+          "no_line",
+          2,
+          0,
+          3,
+          "signal_channels:all_channels_are_signal",
+          "f7833db3f6bacbc9db68452aa5c7b71948cea7da7395d73ba73be8bf1e654e0b",
+          431205
+        ],
+        [
+          "sub-1/ses-0/eeg/sub-1_ses-0_task-ssvep_run-8_eeg.set",
+          "eeg",
+          "succeeded",
+          "n/a",
+          "n/a",
+          "n/a",
+          14,
+          14,
+          138.0,
+          128.0,
+          "sha256:ca320783f56e589c3836ce082e61c02654ebead40887cd7c54a1073acbcd73e0",
+          92.8571,
+          96.5919,
+          50,
+          "notch",
+          -3.497,
+          -3.497,
+          "no_line",
+          1,
+          0,
+          3,
+          "signal_channels:all_channels_are_signal",
+          "8d322559340ce3374701ecafce8def6f7467d51e62f1d51c5c939bd7ce613afc",
+          465004
+        ]
+      ],
+      "recordings_table": {
+        "columns": [
+          "path",
+          "datatype",
+          "status",
+          "code",
+          "step",
+          "detail",
+          "n_channels",
+          "n_signal_channels",
+          "duration_s",
+          "srate_hz",
+          "plan_hash",
+          "pct_good_channels",
+          "pct_good_samples",
+          "line_hz",
+          "line_basis",
+          "line_db_before",
+          "line_db_after",
+          "line_step",
+          "n_bad_channels",
+          "n_not_assessed",
+          "n_bad_segments",
+          "skipped_steps",
+          "record_content_sha256",
+          "signal_size"
+        ],
+        "location": "desc-nemarfloor_recordings.tsv",
+        "rows_in_record": 2,
+        "rows_truncated": 0,
+        "sha256": "cd465a8db0577f13b754a4ecd751f1596d0817621d73b37331500b81eac0f496",
+        "size": 971
+      },
+      "report": {
+        "discovered_count": 2,
+        "engine_version": "nemar-floor@1.0.0-b7/eegprep==0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51/sha256:2408996621f372201b54ebdc62cf7727b94d21e7ddeefedd908531de5a7f6915",
+        "failed_count": 0,
+        "finished_utc": "2026-12-26T18:50:58Z",
+        "pending_count": 0,
+        "process": "nemar-floor",
+        "records": [],
+        "records_truncated": 0,
+        "source_commit": "f49b129af16542412d7aee928f24ce2f3b93990c",
+        "started_utc": "2026-12-26T18:43:52Z",
+        "succeeded_count": 2
+      },
+      "run_id": "fc49d938-1e58-4d5c-991f-f28401c517a5",
+      "seeds": {
+        "clean_channels.ransac": 5489
+      }
+    }
+  },
+  "pipelineInfo": {
+    "description": "NEMAR quality floor on the Zarr serving copy, dataset level.",
+    "executionDate": "2026-12-26T18:50:58Z",
+    "name": "nemar-floor",
+    "pipelineType": "quality-control",
+    "version": "1.0.0-b7"
+  },
+  "processingSteps": [
+    {
+      "description": "Load recording",
+      "inputSources": [
+        {
+          "description": "Dataset version as staged for the job",
+          "location": "nemar:dataset/nm000121@v1.0.4",
+          "sourceType": "resource"
+        }
+      ],
+      "name": "eegprep_lean.load_recording",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "group": null
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep_lean.load_recording",
+        "name": "eegprep-lean",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.5.0"
+      },
+      "stepId": "load"
+    },
+    {
+      "dependsOn": [
+        "load"
+      ],
+      "description": "Select the channels typed EEG",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "load"
+        }
+      ],
+      "name": "eegprep.pop_select",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "channel_types": [
+          "EEG",
+          "untyped"
+        ]
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {
+          "all_channels_are_signal": 2
+        }
+      },
+      "software": {
+        "functionCall": "eegprep.pop_select",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "signal_channels"
+    },
+    {
+      "dependsOn": [
+        "signal_channels"
+      ],
+      "description": "Detect flat-line channels",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "signal_channels"
+        }
+      ],
+      "name": "eegprep.clean_flatlines",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "max_allowed_jitter": 20.0,
+        "max_flatline_duration": 5.0,
+        "rules": {
+          "flat_all_min_s": 1.0
+        }
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.clean_flatlines",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "flatline"
+    },
+    {
+      "dependsOn": [
+        "flatline"
+      ],
+      "description": "Remove slow drifts",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "flatline"
+        }
+      ],
+      "name": "eegprep.clean_drifts",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "attenuation": 80.0,
+        "method": "fft",
+        "transition": [
+          0.25,
+          0.75
+        ]
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.clean_drifts",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "drift"
+    },
+    {
+      "dependsOn": [
+        "drift"
+      ],
+      "description": "Measure line noise",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "drift"
+        }
+      ],
+      "name": "eegprep.functions.sigprocfunc.spectopo.compute_spectra",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "frequencies_hz": [
+          50,
+          60
+        ],
+        "neighbor_bin_offsets": [
+          -6,
+          -5,
+          -4,
+          -3,
+          -2,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "nfft": null,
+        "overlap": 0,
+        "peak": "nearest_bin",
+        "percent": 100,
+        "statistic": "mean_over_channels_of_db",
+        "winsize": null,
+        "wintype": "hamming"
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.functions.sigprocfunc.spectopo.compute_spectra",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "line_noise_measure"
+    },
+    {
+      "dependsOn": [
+        "line_noise_measure"
+      ],
+      "description": "Remove line noise at the dataset's mains frequency with Zapline-plus, where a line stands there (spatial filters fitted per chunk, kept only in chunks with a detected peak)",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "line_noise_measure"
+        }
+      ],
+      "name": "eegprep.zapline_plus",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "adaptiveNremove": true,
+        "adaptiveSigma": false,
+        "apply": "eegprep.zapline_plus_apply",
+        "chunkLength": 0.0,
+        "coarseFreqDetectLowerPowerDiff": 1.76091259055681,
+        "coarseFreqDetectPowerDiff": 4.0,
+        "detailedFreqBoundsLower": [
+          -0.4,
+          0.1
+        ],
+        "detailedFreqBoundsUpper": [
+          -0.05,
+          0.05
+        ],
+        "detectionWinsize": 6.0,
+        "extra_pass_db": null,
+        "fixedNremove": 1,
+        "freqDetectMultFine": 2.0,
+        "maxProportionAboveUpper": 0.005,
+        "maxProportionBelowLower": 0.005,
+        "maxfreq": 99.0,
+        "maxsigma": 5.0,
+        "minChunkLength": 30.0,
+        "minfreq": 17.0,
+        "minsigma": 2.5,
+        "nkeep": 0,
+        "noiseCompDetectSigma": 3.0,
+        "noisefreqs": "peak_near_mains",
+        "projector_encoding": "lowrank_factors_float64le_base64",
+        "prominenceQuantile": 0.95,
+        "rules": {
+          "chunks": "detected_peak_only",
+          "collateral": {
+            "alpha_hz": [
+              8.0,
+              13.0
+            ],
+            "below_mains_hz": [
+              11.0,
+              1.0
+            ],
+            "beta_hz": [
+              20.0,
+              30.0
+            ],
+            "overlap_s": 2.0,
+            "reference": "channel_average",
+            "window_s": 4.0
+          },
+          "components_cap_divisor": 5,
+          "engine_peak_tolerance_hz": 0.05,
+          "line_present_db": 4.0,
+          "mains": {
+            "bases": [
+              "notch",
+              "line",
+              "line_with_harmonic",
+              "declared",
+              "undetermined"
+            ],
+            "harmonic_hz": 0.5,
+            "line_vote_db": 3.0,
+            "min_votes": 2,
+            "notch_share": 0.1,
+            "notch_vote_db": -3.0,
+            "stimulation_hz": [
+              3.0,
+              45.0
+            ],
+            "vote_ratio": 2
+          },
+          "max_rounds": 2,
+          "min_duration_s": 8.0,
+          "round_gain_db": 1.0,
+          "second_round_db": 3.0,
+          "source_notched_db": -6.0,
+          "statistics": {
+            "dip_baseline_hz": [
+              1.5,
+              3.0
+            ],
+            "dip_search_hz": 0.25,
+            "peak_baseline_hz": [
+              1.0,
+              3.0
+            ],
+            "peak_search_hz": 0.5,
+            "window_s": [
+              1.0,
+              300.0
+            ],
+            "window_share": 8.0
+          }
+        },
+        "searchIndividualNoise": true,
+        "segmentLength": 1.0,
+        "winSizeCompleteSpectrum": 300.0
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.zapline_plus",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "line_noise"
+    },
+    {
+      "dependsOn": [
+        "line_noise"
+      ],
+      "description": "Detect bad channels",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "line_noise"
+        }
+      ],
+      "name": "eegprep.clean_channels",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "corr_threshold": 0.8,
+        "max_broken_time": 0.4,
+        "noise_threshold": 4.0,
+        "num_samples": 50,
+        "rng_seed": 5489,
+        "rules": {
+          "few_channels": 4,
+          "min_located_channels": 4,
+          "min_nolocs_srate_hz": 110.0,
+          "short_recording_s": 60.0
+        },
+        "subset_size": 0.25,
+        "window_len": 5.0
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.clean_channels",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "bad_channels"
+    },
+    {
+      "dependsOn": [
+        "bad_channels"
+      ],
+      "description": "Detect bad windows",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "bad_channels"
+        }
+      ],
+      "name": "eegprep.clean_windows",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "max_bad_channels": 0.25,
+        "max_dropout_fraction": 0.1,
+        "min_clean_fraction": 0.25,
+        "rules": {
+          "short_recording_s": 60.0
+        },
+        "shape_range": [
+          1.7,
+          1.8499999999999999,
+          1.9999999999999998,
+          2.1499999999999995,
+          2.3,
+          2.4499999999999993,
+          2.5999999999999996,
+          2.749999999999999,
+          2.8999999999999995,
+          3.049999999999999,
+          3.1999999999999993,
+          3.3499999999999988,
+          3.499999999999999
+        ],
+        "step_sizes": [
+          0.01,
+          0.01
+        ],
+        "truncate_quant": [
+          0.022,
+          0.6
+        ],
+        "window_len": 1.0,
+        "window_overlap": 0.66,
+        "zthresholds": [
+          null,
+          7.0
+        ]
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "eegprep.clean_windows",
+        "name": "eegprep",
+        "url": "https://github.com/sccn/eegprep",
+        "version": "0.6.0+67ee52f33b7566f96b15b3549a1a0949cf9f1e51"
+      },
+      "stepId": "bad_windows"
+    },
+    {
+      "dependsOn": [
+        "bad_windows"
+      ],
+      "description": "Quality metrics",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "bad_windows"
+        }
+      ],
+      "name": "nemar_process.qc.floor_metrics",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "robust_amplitude": "1.4826*MAD",
+        "spectrum_hz": [
+          1,
+          70
+        ]
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "nemar_process.qc.floor_metrics",
+        "name": "nemar_process",
+        "version": "1.0.0-b4"
+      },
+      "stepId": "qc"
+    },
+    {
+      "dependsOn": [
+        "qc"
+      ],
+      "description": "Write the cleaned EEG after the bad-channel step, every sample, as one packed biosig-zarr file",
+      "inputSources": [
+        {
+          "outputId": "Annotations of every recording (see the recordings table)",
+          "sourceType": "previousStepOutput",
+          "stepId": "qc"
+        }
+      ],
+      "name": "nemar_process.common.signal.write_signal",
+      "outputTargets": [
+        {
+          "description": "Annotations of every recording (see the recordings table)",
+          "format": "per-recording state",
+          "targetType": "in-memory"
+        }
+      ],
+      "parameters": {
+        "chunking": {
+          "chunk_s": 4.0,
+          "shard_s": 300.0
+        },
+        "codec": {
+          "clevel": 5,
+          "cname": "zstd",
+          "name": "blosc",
+          "shuffle": "shuffle"
+        },
+        "dtype": "int16",
+        "packing": {
+          "rule": "nemar-cli ADR 0176 decision 6",
+          "vectors_sha256": "fb40d2b075fde0cdc195d4daaa984a4dc049c32d6bf3023290b41629b719d9f9"
+        },
+        "quantization": "per channel, from its own cleaned values: scale = (max - min) / 65535, offset = min + 32768 * scale (a constant channel: scale 1, offset its value)",
+        "rules": {
+          "max_size": 5000000000
+        },
+        "view_levels": 0,
+        "writer": "biosigio.exporters.zarr.ZarrExporter.export",
+        "writer_version": "1.2.14"
+      },
+      "qualityMetrics": {
+        "recordingsSucceeded": 2,
+        "recordingsWithStepSkipped": {}
+      },
+      "software": {
+        "functionCall": "nemar_process.common.signal.write_signal",
+        "name": "nemar_process",
+        "version": "1.0.0-b4"
+      },
+      "stepId": "signal"
+    }
+  ],
+  "schema_version": "0.1.0",
+  "sj_version": "0.1.0",
+  "summaryMetrics": {
+    "lineNoiseAfterDb": {
+      "description": "Line-noise excess at the dataset's mains frequency, after the line-noise step.",
+      "histogram": {
+        "counts": [
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "edges": [
+          -10,
+          -5,
+          0,
+          5,
+          10,
+          15,
+          20,
+          30,
+          40
+        ],
+        "missing": 0,
+        "overflow": 0,
+        "underflow": 0
+      },
+      "max": -3.181,
+      "median": -3.339,
+      "min": -3.497,
+      "n": 2,
+      "unit": "dB"
+    },
+    "lineNoiseBeforeDb": {
+      "description": "Line-noise excess at the dataset's mains frequency, before the line-noise step.",
+      "histogram": {
+        "counts": [
+          0,
+          2,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "edges": [
+          -10,
+          -5,
+          0,
+          5,
+          10,
+          15,
+          20,
+          30,
+          40
+        ],
+        "missing": 0,
+        "overflow": 0,
+        "underflow": 0
+      },
+      "max": -3.181,
+      "median": -3.339,
+      "min": -3.497,
+      "n": 2,
+      "unit": "dB"
+    },
+    "percentGoodChannels": {
+      "description": "Share of the EEG channels the floor judged good.",
+      "histogram": {
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          1
+        ],
+        "edges": [
+          0,
+          10,
+          20,
+          30,
+          40,
+          50,
+          60,
+          70,
+          80,
+          90,
+          100
+        ],
+        "missing": 0,
+        "overflow": 0,
+        "underflow": 0
+      },
+      "max": 92.8571,
+      "median": 89.2857,
+      "min": 85.7143,
+      "n": 2,
+      "unit": "%"
+    },
+    "percentGoodSamples": {
+      "description": "Share of the samples outside the bad segments the floor found.",
+      "histogram": {
+        "counts": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          2
+        ],
+        "edges": [
+          0,
+          10,
+          20,
+          30,
+          40,
+          50,
+          60,
+          70,
+          80,
+          90,
+          100
+        ],
+        "missing": 0,
+        "overflow": 0,
+        "underflow": 0
+      },
+      "max": 96.5919,
+      "median": 96.4702,
+      "min": 96.3485,
+      "n": 2,
+      "unit": "%"
+    },
+    "recordingsDiscovered": 2,
+    "recordingsFailed": 0,
+    "recordingsSkipped": 0,
+    "recordingsSucceeded": 2
+  }
+}

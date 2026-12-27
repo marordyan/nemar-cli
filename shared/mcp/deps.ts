@@ -1,10 +1,10 @@
 /**
  * The seams the recording tools (`list_recordings`, `get_events`,
- * `render_overview`, `read_window`) talk through (ADR 0196 decision 1), so the
+ * `render_overview`, `read_window`) talk through (ADR 0198 decision 1), so the
  * same tool code runs in the Worker and in the CLI's local MCP server without
  * either host's APIs (D1, the Cache API, `waitUntil`, the MCP hostname) leaking
- * in. The Worker implements these in the Worker's `mcp/` directory; the CLI will in
- * phase 2.
+ * in. The Worker implements these in the Worker's `mcp/` directory; the CLI implements them in
+ * `src/lib/mcp/`.
  *
  * `search_datasets` and `describe_dataset` stay in the Worker; when they move,
  * their reads are added to {@link CatalogSource}.
@@ -108,7 +108,7 @@ export interface RecordingToolDeps {
   datasetOrg: string;
   /** One line a host appends to every `read_window` RECIPE response (as a
    *  second text block; `structuredContent` is untouched). The CLI points the
-   *  agent at `nemar zarr download` for repeated or offline reads (ADR 0196
+   *  agent at `nemar zarr download` for repeated or offline reads (ADR 0198
    *  decision 3); the Worker leaves it unset, so its output is unchanged. */
   recipeHint?: string;
   /** Called by `read_window` when the bytes it read from `fetch` or the projections' JSON cache

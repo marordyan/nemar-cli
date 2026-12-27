@@ -18,7 +18,7 @@
  * through float64, and on a little-endian host the payload is that array's bytes, uncopied.
  *
  * A window read from the downloaded copy is checked against the copy's manifest again before it
- * leaves (ADR 0196 decision 7): if the flag was cleared, what was read is dropped and the window
+ * leaves (ADR 0198 decision 7): if the flag was cleared, what was read is dropped and the window
  * is read from the host instead, or, offline, the request fails. The reply's `source` and `notes`
  * describe the bytes it actually carries.
  *

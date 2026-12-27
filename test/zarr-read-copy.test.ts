@@ -1,5 +1,5 @@
 /**
- * `nemar zarr read` over a downloaded copy (ADR 0196 decision 7).
+ * `nemar zarr read` over a downloaded copy (ADR 0198 decision 7).
  *
  * NO MOCKS. The CLI is a real subprocess that starts the real engine as a second one. The dataset
  * is real zarr-python stores published on the S3 stand-in, which is also the Zarr host; the copy is

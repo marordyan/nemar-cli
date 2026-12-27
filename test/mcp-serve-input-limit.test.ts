@@ -1,5 +1,5 @@
 /**
- * The input size limit of `nemar mcp serve` (ADR 0196 decision 1, phase 5.1): the local server passes
+ * The input size limit of `nemar mcp serve` (ADR 0198 decision 1, phase 5.1): the local server passes
  * the SDK the same `maxToolInputElements` as the hosted Worker, from one constant
  * (`shared/mcp/limits.ts`), so a call the Worker refuses for its size is refused here too, and a
  * call at the largest legitimate size (`read_window` with 4,096 channel indices) is not.

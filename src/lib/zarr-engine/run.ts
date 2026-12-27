@@ -11,7 +11,7 @@
  * `nemar __zarr-engine`, a hidden subcommand, through `client.ts`.
  *
  * `nemar zarr read` may also hand it a data root, whose downloaded copy is then read where it
- * covers a recording (ADR 0196). Only that parent sets the two `NEMAR_ZARR_COPY_*` variables, from
+ * covers a recording (ADR 0198). Only that parent sets the two `NEMAR_ZARR_COPY_*` variables, from
  * the data root it resolved and checked; the engine never reads `NEMAR_ZARR_DATA_ROOT` or the
  * config itself.
  *

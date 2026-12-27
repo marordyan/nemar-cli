@@ -1,4 +1,4 @@
-# ADR 0196: The MCP recording tools run locally, and a downloaded Zarr copy is a versioned source of the shared reader
+# ADR 0198: The MCP recording tools run locally, and a downloaded Zarr copy is a versioned source of the shared reader
 
 **Status:** accepted
 **Date:** 2026-12-16

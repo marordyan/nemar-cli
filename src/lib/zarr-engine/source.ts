@@ -5,7 +5,7 @@
  * bytes, a cache for the read core's JSON, and the dataset's records. There is one
  * implementation, {@link publicSource}, which serves public Zarr from `NEMAR_ZARR_BASE`
  * and never sends a credential. It may also be given the downloaded copy
- * (`local-copy.ts`, ADR 0196 decision 7), which {@link openRecording} then reads instead where
+ * (`local-copy.ts`, ADR 0198 decision 7), which {@link openRecording} then reads instead where
  * it covers the recording. `server.ts` and `window.ts` see only the interface, so a
  * private source can be added without rewriting them. The rule for credentials when one is
  * added is in ADR 0120: per request, only to an origin `src/lib/data-hosts.ts` admits, never

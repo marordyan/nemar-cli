@@ -1,5 +1,5 @@
 /**
- * Where a downloaded Zarr copy lives: `<root>/<dataset id>/zarr/<version>/` (ADR 0196
+ * Where a downloaded Zarr copy lives: `<root>/<dataset id>/zarr/<version>/` (ADR 0198
  * decision 4). The downloader, `--update`/`--prune` and the readers (`nemar mcp serve`,
  * `nemar zarr read`) all build these paths here and nowhere else, so the layout is one fact in
  * one file. They are paths in the user's data root, not storage keys

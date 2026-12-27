@@ -9,7 +9,7 @@
  * path instead of the summary. Values are never printed as text beyond the summary's preview.
  *
  * With a data root set, the window is read from the downloaded copy where it covers the recording
- * (ADR 0196 decision 7). This command resolves the root and hands it to the engine; where the
+ * (ADR 0198 decision 7). This command resolves the root and hands it to the engine; where the
  * window came from is what the `window` reply says, printed as its `notes` (and `source` in
  * `--json`).
  *

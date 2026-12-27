@@ -151,6 +151,59 @@ describe("the per-process caches are bounded", () => {
   });
 });
 
+describe("record details from a custom data plane", () => {
+  const listing = `/data/${ID}`;
+  const records = `/data/${ID}/1.0.0/records.json`;
+  const version = { dataset_id: ID, latest: "1.0.0", versions: [{ version: "1.0.0" }] };
+
+  test.each([
+    ["no listing", listing, null],
+    ["a listing of another shape", listing, "{}"],
+    [
+      "a listing with no version",
+      listing,
+      JSON.stringify({ ...version, latest: "", versions: [] }),
+    ],
+    ["no records file", records, null],
+    ["records that are not an array", records, "{}"],
+  ])("%s: the address is not named", async (_name, path, body) => {
+    if (body === null) files.delete(path);
+    else files.set(path, { body });
+    const r = await source().readRecords(ID);
+    if (r.status !== "unavailable") throw new Error(r.status);
+    expect(r.detail).toContain("the data plane (NEMAR_ZARR_DATA_PLANE or the API URL)");
+    expect(r.detail).not.toContain(base());
+    expect(r.detail).not.toContain("127.0.0.1");
+  });
+});
+
+describe("a built-in host under a path of one's own", () => {
+  const BASES = {
+    zarrBase: "https://zarr.nemar.org/SECRET-PATH",
+    dataPlaneBase: "https://api.nemar.org/data/SECRET-PATH",
+  };
+  // Nothing is sent: the transport fails each request.
+  const failing = () =>
+    publicSource({ bases: BASES, baseFetch: () => Promise.reject(new Error("offline")) });
+
+  test("the index error names NEMAR_ZARR_BASE, not the address", async () => {
+    const r = await failing().readIndex(ID);
+    expect(r).toEqual({
+      status: "error",
+      detail: "network error fetching NEMAR_ZARR_BASE: offline",
+    });
+  });
+
+  test("the records error names the data plane, not the address", async () => {
+    const r = await failing().readRecords(ID);
+    expect(r).toEqual({
+      status: "unavailable",
+      detail:
+        "network error fetching the data plane (NEMAR_ZARR_DATA_PLANE or the API URL): offline",
+    });
+  });
+});
+
 describe("index paths and logged strings", () => {
   const withStore = (
     patch: (store: Record<string, unknown>, group: Record<string, unknown>) => void,

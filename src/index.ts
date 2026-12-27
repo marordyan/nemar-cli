@@ -33,6 +33,7 @@ import { createDownloadCommand, createUploadCommand, datasetCommand } from "./co
 import { derivativesCommand } from "./commands/derivatives.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { engineCommand } from "./commands/engine.js";
+import { mcpCommand } from "./commands/mcp.js";
 import { sandboxCommand } from "./commands/sandbox.js";
 import { zarrCommand } from "./commands/zarr.js";
 import { IS_DEV_BUILD } from "./lib/api/client.js";
@@ -61,6 +62,7 @@ import {
 } from "./lib/debug-log.js";
 import { isGitCredentialInvocation } from "./lib/git-credential.js";
 import { printMaintenanceBanner } from "./lib/maintenance-banner.js";
+import { isMcpServeInvocation } from "./lib/mcp/invocation.js";
 import { exitIfMovedCommand, isMovedCommandStub } from "./lib/moved-commands.js";
 import { fetchAndDisplayNotices } from "./lib/notices.js";
 import { installAutomaticQuiet, isAutomaticInvocation } from "./lib/repull/execute/automatic.js";
@@ -183,6 +185,10 @@ process.on("exit", (code) => {
 // with no notices, no update banner and no dev-build banner (ADR 0114).
 const isCredentialHelper = isGitCredentialInvocation(rawArgs);
 
+// `nemar mcp serve` speaks JSON-RPC on stdout, so like the credential helper it runs with no
+// notices, no update banner and no dev-build banner (nothing else may reach stdout).
+const isMcpServe = isMcpServeInvocation(rawArgs);
+
 const program = new Command();
 
 program
@@ -233,6 +239,7 @@ program.addCommand(completionCommand);
 program.addCommand(zarrCommand);
 program.addCommand(derivativesCommand);
 program.addCommand(engineCommand);
+program.addCommand(mcpCommand);
 
 // ============================================================================
 // Root-level shortcuts (convenience aliases)
@@ -385,12 +392,12 @@ program.hook("preAction", async (_root, actionCommand) => {
   // An automatic re-pull run asks for no notice: the request carries the NEMAR key, and the run
   // checks where its API is before it sends anything there (lib/repull/execute/automatic.ts).
   if (isAutomaticInvocation(rawArgs)) return;
-  if (isCredentialHelper) return;
+  if (isCredentialHelper || isMcpServe) return;
   await fetchAndDisplayNotices();
 });
 
 // Warn if running a dev build (injected URL via CI)
-if (IS_DEV_BUILD && !isCredentialHelper && !isEngineRun) {
+if (IS_DEV_BUILD && !isCredentialHelper && !isEngineRun && !isMcpServe) {
   console.warn(
     chalk.yellow.bold("[DEV BUILD]") +
       chalk.yellow(" Connected to development backend. Not for production use."),
@@ -447,7 +454,10 @@ async function main() {
   // Nor does a run whose config file cannot be used: the update cache lives beside that file, and
   // the run is about to stop on it (the root hook above).
   const pendingUpdate =
-    isCredentialHelper || isLocalOnlyInvocation(program, rawArgs) || !isConfigFileUsable()
+    isCredentialHelper ||
+    isMcpServe ||
+    isLocalOnlyInvocation(program, rawArgs) ||
+    !isConfigFileUsable()
       ? null
       : await initUpdateCheck();
 

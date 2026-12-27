@@ -2,9 +2,11 @@
  * Where the engine's data comes from, and how a dataset becomes a bound recording.
  *
  * {@link DataSource} is the seam: it resolves a dataset to its Zarr index, a fetcher for the
- * bytes, a cache for the read core's JSON, and the dataset's records. Phase 4 has one
+ * bytes, a cache for the read core's JSON, and the dataset's records. There is one
  * implementation, {@link publicSource}, which serves public Zarr from `NEMAR_ZARR_BASE`
- * and never sends a credential. `server.ts` and `window.ts` see only the interface, so a
+ * and never sends a credential. It may also be given the downloaded copy
+ * (`local-copy.ts`, ADR 0198 decision 7), which {@link openRecording} then reads instead where
+ * it covers the recording. `server.ts` and `window.ts` see only the interface, so a
  * private source can be added without rewriting them. The rule for credentials when one is
  * added is in ADR 0120: per request, only to an origin `src/lib/data-hosts.ts` admits, never
  * because "this dataset is private", never across a redirect, and never from the index's
@@ -20,12 +22,18 @@
  *   index 5xx, network failure, unparseable index, a group the
  *   index does not describe well enough, bad array metadata        -> upstream_error
  *
+ * With a copy, a recording's bytes come wholly from the copy or wholly from the host: from the
+ * copy's version of the live version when its store is covered, and, when `index.json` cannot be
+ * reached at all, from the newest usable version and its own index (never an older one that
+ * happens to hold the recording).
+ *
  * The record is best effort (ADR 0005, ADR 0077): a missing, unreadable or malformed
  * `records.json` gives `record: null` and one warning line, never a failed open.
  */
 
 import { z } from "zod";
 import { dataPlaneVersionListingSchema } from "../../../shared/contract/data-plane.js";
+import type { ProvenanceSource } from "../../../shared/contract/mcp.js";
 import type {
   BoundZarrRepresentation,
   EngineErrorCode,
@@ -39,9 +47,19 @@ import {
   zarrIndexLegacySchema,
   zarrIndexSchema,
 } from "../../../shared/contract/zarr-index.js";
+import {
+  differentVersionNote,
+  notDownloadedOfflineMessage,
+  notDownloadedYetNote,
+  offlineNote,
+  readFromCopyNote,
+  sourceOf,
+} from "../../../shared/mcp/copy.js";
 import { loadLevel0ArrayMetadata } from "../../../shared/zarr/array-metadata.js";
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { nInnerForShard } from "../../../shared/zarr/sharding.js";
+import { INDEX_TIMEOUT_MS, watchedTransport } from "../mcp/index-source.js";
+import { publicUrlOr } from "../public-url.js";
 import {
   type DiskCache,
   TieredJsonCache,
@@ -51,11 +69,13 @@ import {
 } from "./disk-cache.js";
 import {
   type BaseFetch,
+  DATA_PLANE_SETTING,
   DEFAULT_RANGE_CACHE_BYTES,
   type EngineBases,
   MemoryJsonCache,
   RangeCache,
   type SourceKind,
+  ZARR_BASE_ENV,
   checkHost,
   createPublicFetcher,
   fetchJsonDocument,
@@ -65,6 +85,7 @@ import {
   withBodyCaps,
   withRangeCache,
 } from "./http.js";
+import type { EngineCopy, HeldCopy } from "./local-copy.js";
 
 /** The most `index.json` the engine parses: the MCP's bound (`MAX_INDEX_BYTES`). The recorded
  *  index sizes it is judged against are `INDEX_SIZE_SURVEY` in `backend/src/mcp/index-reader.ts`. */
@@ -132,7 +153,9 @@ export type IndexOutcome =
   | { status: "ok"; index: EngineIndex }
   | { status: "legacy"; formatVersion: number }
   | { status: "not_found" }
-  | { status: "error"; detail: string };
+  /** `unreachable`: a transport failure, no answer at all. Only said of a dataset the copy
+   *  holds. */
+  | { status: "error"; detail: string; unreachable?: true };
 
 export type RecordsOutcome =
   | { status: "ok"; records: unknown[] }
@@ -157,6 +180,10 @@ export interface WindowReads {
 /** Everything the engine needs from a place that holds datasets. */
 export interface DataSource {
   readonly kind: SourceKind;
+  /** The downloaded copy, when the host has a data root. */
+  readonly copy?: EngineCopy;
+  /** Test hook: runs after a window was read from a copy and before the copy is checked again. */
+  afterLocalRead?(): void | Promise<void>;
   /** Fetches the data bytes and `zarr.json` for one store. Range caching is keyed by the
    *  store's identity (see `storeIdentity`), so a re-converted store never reads old bytes. */
   fetcherFor(store: StoreRef): Fetcher;
@@ -232,6 +259,12 @@ export interface PublicSourceOptions {
   diskCache?: DiskCache;
   /** The transport under the public fetcher; `fetch` unless a test needs another one. */
   baseFetch?: BaseFetch;
+  /** The downloaded copy to read where it covers a recording; none unless given. */
+  copy?: EngineCopy;
+  /** See {@link DataSource.afterLocalRead}. */
+  afterLocalRead?: () => void | Promise<void>;
+  /** With a copy of the dataset, give up on `index.json` after this long (default {@link INDEX_TIMEOUT_MS}). */
+  indexTimeoutMs?: number;
 }
 
 /** The public source: Zarr from `NEMAR_ZARR_BASE`, records from the data plane, no credentials. */
@@ -240,16 +273,32 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
   const rangeCache = new RangeCache("public", options.rangeCacheBytes ?? DEFAULT_RANGE_CACHE_BYTES);
   // JSON documents read their own bodies with their own caps; the read core's fetcher
   // gets every body bounded here, under the range cache.
-  const publicFetcher = createPublicFetcher(options.baseFetch);
+  const zarrSetting = { base: bases.zarrBase, label: ZARR_BASE_ENV };
+  const planeSetting = { base: bases.dataPlaneBase, label: DATA_PLANE_SETTING };
+  const publicFetcher = createPublicFetcher(options.baseFetch, [zarrSetting, planeSetting]);
   const allowLoopbackHttp = isPlainHttpBase(bases.zarrBase);
   const capped = withBodyCaps(publicFetcher);
   const disk = options.diskCache?.enabled ? options.diskCache : undefined;
   const jsonCache = new MemoryJsonCache("public");
   const indexes = new LruCache<EngineIndex>(MAX_CACHED_DATASETS);
   const records = new LruCache<unknown[]>(MAX_CACHED_DATASETS);
+  // Datasets whose index could not be reached: their records requests get the same timeout, so
+  // that an offline read of a copy cannot hang on them.
+  const unreachableDatasets = new Set<string>();
+  const timedFetcher = (onUnreachable: () => void = () => {}) =>
+    createPublicFetcher(
+      watchedTransport(
+        options.baseFetch ?? ((url, init) => fetch(url, init)),
+        options.indexTimeoutMs ?? INDEX_TIMEOUT_MS,
+        onUnreachable,
+      ),
+      [zarrSetting, planeSetting],
+    );
 
   return {
     kind: "public",
+    ...(options.copy ? { copy: options.copy } : {}),
+    ...(options.afterLocalRead ? { afterLocalRead: options.afterLocalRead } : {}),
     fetcherFor(store) {
       const scope = storeIdentity("public", store);
       const underneath = disk ? withDiskRangeCache(capped, disk, scope) : capped;
@@ -278,9 +327,20 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const cached = indexes.get(datasetId);
       if (cached) return { status: "ok", index: cached };
       const url = `${bases.zarrBase}/${datasetId}/zarr/index.json`;
-      const fetched = await fetchJsonDocument(publicFetcher, url, MAX_INDEX_BYTES);
+      // With a copy of this dataset to fall back to, "no answer" must be told apart and must come in time.
+      let unreachable = false;
+      const indexFetcher = options.copy?.holds(datasetId)
+        ? timedFetcher(() => {
+            unreachable = true;
+          })
+        : publicFetcher;
+      const fetched = await fetchJsonDocument(indexFetcher, url, MAX_INDEX_BYTES, zarrSetting);
       if (fetched.status === "not_found") return { status: "not_found" };
-      if (fetched.status === "error") return { status: "error", detail: fetched.detail };
+      if (fetched.status === "error") {
+        if (!unreachable) return { status: "error", detail: fetched.detail };
+        unreachableDatasets.add(datasetId);
+        return { status: "error", detail: fetched.detail, unreachable: true };
+      }
       const outcome = parseIndexDocument(fetched.doc, datasetId, allowLoopbackHttp);
       if (outcome.status === "ok") indexes.set(datasetId, outcome.index);
       return outcome;
@@ -290,29 +350,32 @@ export function publicSource(options: PublicSourceOptions = {}): DataSource {
       const cached = records.get(datasetId);
       if (cached) return { status: "ok", records: cached };
       const listingUrl = `${bases.dataPlaneBase}/${datasetId}`;
-      const listing = await fetchJsonDocument(publicFetcher, listingUrl, MAX_LISTING_BYTES);
+      const fetcher = unreachableDatasets.has(datasetId) ? timedFetcher() : publicFetcher;
+      const listing = await fetchJsonDocument(fetcher, listingUrl, MAX_LISTING_BYTES, planeSetting);
+      const shown = (at: string) => publicUrlOr(at, planeSetting.base, planeSetting.label);
+      const shownListing = shown(listingUrl);
       if (listing.status !== "ok") {
         return {
           status: "unavailable",
-          detail: listing.status === "error" ? listing.detail : `${listingUrl} not found`,
+          detail: listing.status === "error" ? listing.detail : `${shownListing} not found`,
         };
       }
       const parsed = dataPlaneVersionListingSchema.safeParse(listing.doc);
       if (!parsed.success) {
-        return { status: "unavailable", detail: `${listingUrl} is not a version listing` };
+        return { status: "unavailable", detail: `${shownListing} is not a version listing` };
       }
       const latest = parsed.data.latest || parsed.data.versions[0]?.version;
-      if (!latest) return { status: "unavailable", detail: `${listingUrl} lists no version` };
+      if (!latest) return { status: "unavailable", detail: `${shownListing} lists no version` };
       const url = `${listingUrl}/${encodeURIComponent(latest)}/records.json`;
-      const doc = await fetchJsonDocument(publicFetcher, url, MAX_RECORDS_BYTES);
+      const doc = await fetchJsonDocument(fetcher, url, MAX_RECORDS_BYTES, planeSetting);
       if (doc.status !== "ok") {
         return {
           status: "unavailable",
-          detail: doc.status === "error" ? doc.detail : `${url} not found`,
+          detail: doc.status === "error" ? doc.detail : `${shown(url)} not found`,
         };
       }
       if (!Array.isArray(doc.doc)) {
-        return { status: "unavailable", detail: `${url} is not an array of records` };
+        return { status: "unavailable", detail: `${shown(url)} is not an array of records` };
       }
       records.set(datasetId, doc.doc);
       return { status: "ok", records: doc.doc };
@@ -353,6 +416,21 @@ export interface Binding {
   fetcher: Fetcher;
   /** This store's footer and array-metadata cache. */
   jsonCache: JsonCache;
+  /** Where the bytes come from and what to say about it; absent when no copy was involved. */
+  provenance?: Provenance;
+  /** Set exactly when `fetcher` reads the downloaded copy. */
+  local?: {
+    /** Does the manifest on disk still cover the store? */
+    stillCovers(): boolean;
+    /** The same recording read from the host instead; null offline. */
+    remote: (() => Promise<SourceResult<Binding>>) | null;
+  };
+}
+
+/** The `source` and `notes` of a `window` reply. */
+export interface Provenance {
+  source: ProvenanceSource;
+  notes: string[];
 }
 
 const positive = (n: number | null | undefined): number | null =>
@@ -409,28 +487,44 @@ export async function openRecording(
   source: DataSource,
   request: { datasetId: string; recording: string; representation?: string },
   warn: (line: string) => void = (line) => console.error(line),
+  /** `remoteOnly`: never read the copy. */
+  opts: { remoteOnly?: boolean } = {},
 ): Promise<SourceResult<Binding>> {
   const { datasetId, recording } = request;
   if (!DATASET_ID_RE.test(datasetId)) return fail("not_found", `no dataset ${datasetId}`);
 
+  const copy = opts.remoteOnly ? undefined : source.copy;
   const outcome = await source.readIndex(datasetId);
+  // Offline, the newest usable version, whatever it holds: its coverage is checked below.
+  let offline: HeldCopy | null = null;
+  if (outcome.status === "error" && outcome.unreachable) {
+    const choice = copy?.choose(datasetId, "offline");
+    if (choice?.kind === "usable") offline = choice.held;
+  }
   if (outcome.status === "not_found") {
     return fail(
       "not_found",
       `dataset ${datasetId} has no Zarr index (unknown, private or unpublished)`,
     );
   }
-  if (outcome.status === "error") return fail("upstream_error", outcome.detail);
+  if (outcome.status === "error" && !offline) return fail("upstream_error", outcome.detail);
   if (outcome.status === "legacy") {
     return fail(
       "not_ready",
       `dataset ${datasetId} still publishes index format ${outcome.formatVersion}; it is waiting for re-conversion`,
     );
   }
-  const index = outcome.index;
+  const index = offline ? offline.index : (outcome as { index: EngineIndex }).index;
 
   const store = index.stores.find((s) => s.path === recording || s.zarr === recording);
-  if (!store) return fail("not_found", `recording ${recording} is not in dataset ${datasetId}`);
+  if (!store) {
+    return fail(
+      "not_found",
+      offline
+        ? notDownloadedOfflineMessage(`Recording "${recording}"`, datasetId, offline.versionId)
+        : `recording ${recording} is not in dataset ${datasetId}`,
+    );
+  }
 
   const representations = representationsFor(store);
   if (representations.length === 0) {
@@ -486,6 +580,34 @@ export async function openRecording(
     return fail("upstream_error", err instanceof Error ? err.message : String(err));
   }
 
+  // Where the bytes come from: wholly the copy or wholly the host, decided here.
+  let held: HeldCopy | null = null;
+  let provenance: Provenance | undefined;
+  const fromRemote = (note: string): void => {
+    provenance = { source: { kind: "remote" }, notes: [note] };
+  };
+  if (offline) {
+    if (!offline.covers(store.zarr)) {
+      return fail(
+        "not_found",
+        notDownloadedOfflineMessage(`Recording "${store.path}"`, datasetId, offline.versionId),
+      );
+    }
+    held = offline;
+    provenance = { source: sourceOf(held, true), notes: [offlineNote(held, "catalog")] };
+  } else {
+    const choice = copy?.choose(datasetId, index);
+    if (choice?.kind === "stale") fromRemote(differentVersionNote(datasetId, choice));
+    if (choice?.kind === "usable") {
+      if (choice.held.covers(store.zarr)) {
+        held = choice.held;
+        provenance = { source: sourceOf(held, false), notes: [readFromCopyNote(held)] };
+      } else {
+        fromRemote(notDownloadedYetNote(`Store ${store.zarr} isn't`, choice.held));
+      }
+    }
+  }
+
   const dataBase = index.data_base.endsWith("/") ? index.data_base : `${index.data_base}/`;
   const cacheKey = {
     datasetId,
@@ -494,8 +616,9 @@ export async function openRecording(
     // `zarr_converted_at`, which keeps cached byte offsets from outliving the object they index.
     convertedAt: index.updated_utc,
   };
-  const fetcher = source.fetcherFor({ ...cacheKey, dataBase });
-  const jsonCache = source.jsonCacheFor({ ...cacheKey, dataBase });
+  // A copy read has its own fetcher and cache: nothing of it enters the caches of remote reads.
+  const fetcher = held ? held.fetcher : source.fetcherFor({ ...cacheKey, dataBase });
+  const jsonCache = held ? held.jsonCache : source.jsonCacheFor({ ...cacheKey, dataBase });
   const meta = await loadLevel0ArrayMetadata({
     fetcher,
     cache: jsonCache,
@@ -574,6 +697,17 @@ export async function openRecording(
       cacheKey,
       fetcher,
       jsonCache,
+      ...(provenance ? { provenance } : {}),
+      ...(held
+        ? {
+            local: {
+              stillCovers: () => held.stillCovers(store.zarr),
+              remote: offline
+                ? null
+                : () => openRecording(source, request, warn, { remoteOnly: true }),
+            },
+          }
+        : {}),
     },
   };
 }

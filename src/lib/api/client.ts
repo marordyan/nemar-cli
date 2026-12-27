@@ -34,6 +34,7 @@ import {
 import { getConfig } from "../config.js";
 import { isDebugEnabled, recordHttpExchange } from "../debug-log.js";
 import { printMaintenanceBanner } from "../maintenance-banner.js";
+import { API_URL_SETTING, publicUrlOr } from "../public-url.js";
 import { version } from "../version.js";
 import { ApiError, MaintenanceError, NotAuthenticatedError } from "./errors.js";
 
@@ -237,7 +238,8 @@ export async function request<T>(
   timeoutMs?: number,
 ): Promise<T> {
   const { retryTransient = true, ...options } = requestOptions;
-  const url = `${getApiUrl()}${path}`;
+  const apiBase = getApiUrl();
+  const url = `${apiBase}${path}`;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "X-CLI-Version": version,
@@ -292,6 +294,7 @@ export async function request<T>(
         recordHttpExchange({
           method,
           url,
+          apiBase,
           status: null,
           durationMs: Date.now() - startedAt,
           requestHeaders: headers,
@@ -300,9 +303,13 @@ export async function request<T>(
           attempt,
         });
       }
-      throw new ApiError(0, `Network error: Could not connect to ${getApiUrl()}`, {
-        originalError: fetchError instanceof Error ? fetchError.message : String(fetchError),
-      });
+      throw new ApiError(
+        0,
+        `Network error: Could not connect to ${publicUrlOr(apiBase, apiBase, API_URL_SETTING)}`,
+        {
+          originalError: fetchError instanceof Error ? fetchError.message : String(fetchError),
+        },
+      );
     }
 
     // Read the body as text once (a Response body can only be consumed once)
@@ -323,6 +330,7 @@ export async function request<T>(
         recordHttpExchange({
           method,
           url,
+          apiBase,
           status: response.status,
           durationMs: Date.now() - startedAt,
           requestHeaders: headers,
@@ -351,6 +359,7 @@ export async function request<T>(
       recordHttpExchange({
         method,
         url,
+        apiBase,
         status: response.status,
         durationMs: Date.now() - startedAt,
         requestHeaders: headers,

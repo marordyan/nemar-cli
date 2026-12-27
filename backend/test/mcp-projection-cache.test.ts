@@ -7,15 +7,29 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
+  type ProjectionPayloadSchema,
+  validateProjectionHit,
+} from "../../shared/mcp/projection-cache.js";
+import {
   PROJECTION_CACHE_CONTROL,
   PROJECTION_SCHEMA_VERSION,
   projectionUrl,
   readBinaryProjection,
-  readJsonProjection,
+  readRawJsonProjection,
   writeBinaryProjection,
   writeJsonProjection,
 } from "../src/mcp/projection-cache.js";
+import type { CacheLike } from "../src/routes/zarr-data.js";
 import { InMemoryCache } from "./helpers/cache.js";
+
+/** The Worker's raw read plus the shared validation: what the tools compose. */
+async function readJsonProjection<T>(
+  cache: CacheLike,
+  url: string,
+  schema: ProjectionPayloadSchema<T>,
+) {
+  return validateProjectionHit(await readRawJsonProjection(cache, url), schema, { url });
+}
 
 const ctx = {
   waitUntil: (p: Promise<unknown>) => {

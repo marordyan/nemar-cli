@@ -17,8 +17,7 @@ import { loadLevel0ArrayMetadata } from "../../shared/zarr/array-metadata.js";
 import type { CacheKey, JsonCache } from "../../shared/zarr/interfaces.js";
 import { loadShardFooter } from "../../shared/zarr/shard-footer.js";
 import { shardEntriesToPairs } from "../../shared/zarr/sharding.js";
-import { mcpJsonCache, projectionUrl } from "../src/mcp/projection-cache.js";
-import type { RecordingToolDeps } from "../src/mcp/tool-types.js";
+import { type EdgeCacheDeps, mcpJsonCache, projectionUrl } from "../src/mcp/projection-cache.js";
 import expected from "./fixtures/mcp/nm099500-expected.json";
 import { InMemoryCache } from "./helpers/cache.js";
 import { type FixtureServer, startFixtureServer } from "./helpers/fixture-server.js";
@@ -234,7 +233,7 @@ describe("mcpJsonCache (the Worker adapter)", () => {
         },
         passThroughOnException: () => {},
       },
-    } as unknown as RecordingToolDeps;
+    } as unknown as EdgeCacheDeps;
     return { cache, waited, deps };
   }
 

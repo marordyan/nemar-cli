@@ -24,6 +24,7 @@ import { z } from "zod";
 import type { GapFieldsStayOptional } from "../../shared/contract/profile-gaps.js";
 import { accountKindSchema } from "../../shared/contract/user.js";
 import { dlog } from "./debug-log.js";
+import { publicUrlOr } from "./public-url.js";
 
 export const DEFAULT_API_URL = "https://api.nemar.org";
 
@@ -71,7 +72,7 @@ function normalizeApiUrl(raw: string): string {
     parsed.host = parsed.host.toLowerCase();
     return parsed.toString().replace(/\/+$/, "");
   } catch {
-    console.error(`[nemar] could not parse stored apiUrl ${JSON.stringify(raw)}; leaving as-is`);
+    console.error("[nemar] the saved API URL could not be parsed; leaving as-is");
     return trimmed;
   }
 }
@@ -250,6 +251,9 @@ export interface AccountInfo {
 interface StoreSchema {
   activeAccount?: string;
   accounts?: Record<string, Config>;
+  /** Machine-wide root for downloaded Zarr copies (ADR 0198). Top level on purpose: switching
+   *  accounts never changes where the data lives. */
+  zarrDataRoot?: string;
   // Legacy flat fields (read by migrateConfig, not used at runtime)
   apiKey?: string;
   apiUrl?: string;
@@ -423,6 +427,7 @@ function openStore(dir: string): Conf<StoreSchema> {
       schema: {
         activeAccount: { type: "string" },
         accounts: { type: "object" },
+        zarrDataRoot: { type: "string" },
         apiKey: { type: "string" },
         // Top-level apiUrl is a legacy flat field consumed only by migrateConfig()
         // when converting pre-multi-account configs. No schema default: with one,
@@ -612,7 +617,8 @@ export function migrateApiUrl(): void {
     const { apiUrl: _legacy, ...next } = store;
     try {
       config.store = next as StoreSchema;
-      console.error(`[nemar] removed stale top-level apiUrl from config (was: ${topLevel})`);
+      const was = publicUrlOr(topLevel, topLevel, "the saved API URL");
+      console.error(`[nemar] removed stale top-level apiUrl from config (was: ${was})`);
       changed = false; // single-write path: account rewrites are already in `next`
     } catch (error) {
       // In-memory `accounts` was mutated above; the file write failed so the
@@ -629,6 +635,28 @@ export function migrateApiUrl(): void {
       console.error("API URL migration failed (config file unchanged):", error);
     }
   }
+}
+
+/** The saved Zarr data root (top-level `zarrDataRoot`, not per account), if any. */
+export function getZarrDataRoot(): string | undefined {
+  return getStore().get("zarrDataRoot") as string | undefined;
+}
+
+/** Save the Zarr data root. The caller has already validated and normalized it. */
+export function setZarrDataRoot(dir: string): void {
+  getStore().set("zarrDataRoot", dir);
+}
+
+/**
+ * Empty the store but keep the settings that describe this machine rather than an account
+ * (today only `zarrDataRoot`, ADR 0198): logging out must not change where downloaded Zarr
+ * copies are read from.
+ */
+function clearAccountState(): void {
+  const config = getStore();
+  const dataRoot = config.get("zarrDataRoot") as string | undefined;
+  config.clear();
+  if (dataRoot !== undefined) config.set("zarrDataRoot", dataRoot);
 }
 
 /**
@@ -692,7 +720,7 @@ export function clearConfig(): void {
   const config = getStore();
   const active = getActiveAccountName();
   if (!active) {
-    config.clear();
+    clearAccountState();
     return;
   }
 
@@ -703,15 +731,15 @@ export function clearConfig(): void {
   if (remaining.length > 0) {
     config.store = { ...config.store, accounts, activeAccount: remaining[0] };
   } else {
-    config.clear();
+    clearAccountState();
   }
 }
 
 /**
- * Clear all accounts and reset config entirely
+ * Clear all accounts and reset config, keeping machine settings (`clearAccountState`).
  */
 export function clearAllConfig(): void {
-  getStore().clear();
+  clearAccountState();
 }
 
 /**

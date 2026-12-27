@@ -9,6 +9,7 @@
  * public API.
  */
 
+import { rawContentUrl as rawContentUrlFor } from "../../../../shared/mcp/raw-content-url.js";
 import validatorPin from "../../../../validator-version.json" with { type: "json" };
 
 export const VALIDATOR_VERSION = validatorPin.version;
@@ -44,15 +45,11 @@ export const OPENNEURO_GITHUB_ORG = "OpenNeuroDatasets";
 export const GITHUB_RAW_ORIGIN = "https://raw.githubusercontent.com";
 
 /**
- * `<base>/<org>/<repo>/<ref>/<encoded path>` -- the one raw-content URL
- * builder. `ref` is a tag, branch or commit SHA (or `HEAD`, the default ref).
- * `org` defaults to nemarDatasets, where each dataset's repo is named after
- * its own id, so `repo` is the dataset id; the upstream staleness report passes
- * {@link OPENNEURO_GITHUB_ORG} and an OpenNeuro `ds######` instead.
- *
- * Per-segment `encodeURIComponent` rather than `encodeURI`: a BIDS path
- * segment can contain characters that are legal in a filename and meaningful
- * in a URL.
+ * `<base>/<org>/<repo>/<ref>/<encoded path>`: the shared builder
+ * (`shared/mcp/raw-content-url.ts`) with `org` defaulting to nemarDatasets,
+ * where each dataset's repo is named after its own id, so `repo` is the dataset
+ * id; the upstream staleness report passes {@link OPENNEURO_GITHUB_ORG} and an
+ * OpenNeuro `ds######` instead.
  */
 export function rawContentUrl(
   base: string,
@@ -61,11 +58,7 @@ export function rawContentUrl(
   path: string,
   org: string = ORG_NAME,
 ): string {
-  const encoded = path
-    .split("/")
-    .map((seg) => encodeURIComponent(seg))
-    .join("/");
-  return `${base}/${org}/${repo}/${ref}/${encoded}`;
+  return rawContentUrlFor(base, repo, ref, path, org);
 }
 
 export function errText(e: unknown): string {

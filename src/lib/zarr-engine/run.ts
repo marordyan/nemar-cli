@@ -10,7 +10,14 @@
  * The CLI commands (`nemar zarr read`, `nemar engine status`, `nemar doctor`) start it as
  * `nemar __zarr-engine`, a hidden subcommand, through `client.ts`.
  *
+ * `nemar zarr read` may also hand it a data root, whose downloaded copy is then read where it
+ * covers a recording (ADR 0198). Only that parent sets the two `NEMAR_ZARR_COPY_*` variables, from
+ * the data root it resolved and checked; the engine never reads `NEMAR_ZARR_DATA_ROOT` or the
+ * config itself.
+ *
  * Environment:
+ *   NEMAR_ZARR_COPY_ROOT         the data root to read downloaded copies under (set by `zarr read`)
+ *   NEMAR_ZARR_COPY_ROOT_SOURCE  where that root was set: flag, env or config
  *   NEMAR_ZARR_BASE              where `<id>/zarr/index.json` is read (default: the host of the active account:
  *                                https://zarr.nemar.org for api.nemar.org, https://zarr-test.nemar.org for
  *                                api-test.nemar.org, production for any other API host)
@@ -31,8 +38,9 @@ import pkg from "../../../package.json" with { type: "json" };
 import { type EngineConfig, resolveEngineConfig } from "./engine-config.js";
 import type { FrameSink } from "./frame-stream.js";
 import { EngineConfigError } from "./http.js";
+import { engineCopyFromEnv } from "./local-copy.js";
 import { EngineServer, serve } from "./server.js";
-import { publicSource } from "./source.js";
+import { type PublicSourceOptions, publicSource } from "./source.js";
 
 /** Serve the protocol on `input` and `output` (stdin and stdout) until end of input; resolves
  *  with the exit status. */
@@ -40,6 +48,8 @@ export async function runEngine(
   env: Record<string, string | undefined> = process.env,
   input: AsyncIterable<Uint8Array> = process.stdin,
   output: FrameSink = process.stdout,
+  /** For a test that acts between a copy read and its re-check. */
+  hooks: Pick<PublicSourceOptions, "afterLocalRead"> = {},
 ): Promise<number> {
   let server: EngineServer;
   try {
@@ -48,6 +58,8 @@ export async function runEngine(
       bases: config.bases,
       rangeCacheBytes: config.rangeCacheBytes,
       diskCache: config.diskCache,
+      copy: engineCopyFromEnv(env),
+      ...hooks,
     });
     server = new EngineServer({
       source,

@@ -27,8 +27,8 @@ import {
   searchDatasetsOutputSchema,
 } from "../../shared/contract/mcp";
 import { FACETS } from "../../shared/facets";
+import { indexReadLimitNote } from "../../shared/mcp/index-reader";
 import { MODALITY_VOCABULARY_NOTE } from "../../shared/modality-filter";
-import { indexReadLimitNote } from "../src/mcp/index-reader";
 import { __limits } from "../src/middleware/rateLimit";
 import { createMcpRoutes } from "../src/routes/mcp";
 import type { Bindings } from "../src/types/bindings";

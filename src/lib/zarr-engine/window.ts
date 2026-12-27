@@ -17,6 +17,11 @@
  * the wire dtype: `digital` is the stored int16 with no scale or offset and never passes
  * through float64, and on a little-endian host the payload is that array's bytes, uncopied.
  *
+ * A window read from the downloaded copy is checked against the copy's manifest again before it
+ * leaves (ADR 0198 decision 7): if the flag was cleared, what was read is dropped and the window
+ * is read from the host instead, or, offline, the request fails. The reply's `source` and `notes`
+ * describe the bytes it actually carries.
+ *
  * A failed read maps by the core's `cause` (ADR 0120): `fetch` and `plan` are `upstream_error`,
  * `decode` is `decode_error`. Nothing that failed ever becomes a window.
  */
@@ -27,6 +32,11 @@ import {
   type ReadWindowRequest,
   type RecipeRequest,
 } from "../../../shared/contract/zarr-engine-protocol.js";
+import {
+  CHANGED_COPY_NOTE,
+  CHANGED_COPY_RETRY,
+  COPY_DECODE_ENDING,
+} from "../../../shared/mcp/copy.js";
 import { assembleChannelMajor } from "../../../shared/zarr/assemble.js";
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { readLevel0Window } from "../../../shared/zarr/read.js";
@@ -230,16 +240,37 @@ export async function readWindow(
     startSample,
     endSampleExclusive: startSample + nSamples,
   });
+  const { local } = binding;
+  if (local) {
+    await source.afterLocalRead?.();
+    // Whether the read succeeded or not: nothing of a copy that changed is used.
+    if (!local.stillCovers()) {
+      if (!local.remote) return failure("not_ready", CHANGED_COPY_RETRY);
+      const remote = await local.remote();
+      if (!remote.ok) return remote;
+      return readWindow(
+        source,
+        {
+          ...remote.value,
+          provenance: { source: { kind: "remote" }, notes: [CHANGED_COPY_NOTE] },
+        },
+        request,
+        limits,
+      );
+    }
+  }
   if (!read.ok) {
     // Bytes that do not decode may have come from a cache (a disk entry damaged after it was
     // written, or footer offsets cached from an earlier read): drop what this window read, so
     // the next read fetches it again instead of failing the same way until `cache clear`.
-    if (read.cause === "decode") {
+    // A copy read used none of the source's caches.
+    if (read.cause === "decode" && !local) {
       source.forget?.({ ...binding.cacheKey, dataBase: binding.dataBase }, reads);
     }
+    const fromCopy = read.cause === "decode" && local ? COPY_DECODE_ENDING : "";
     return failure(
       read.cause === "decode" ? "decode_error" : "upstream_error",
-      `reading the ${read.stage} failed: ${read.detail}`,
+      `reading the ${read.stage} failed: ${read.detail}${fromCopy}`,
     );
   }
 
@@ -271,6 +302,7 @@ export async function readWindow(
           end_sample: r.end,
         })),
         payload_bytes: payload.length,
+        ...binding.provenance,
       },
       payload,
     },

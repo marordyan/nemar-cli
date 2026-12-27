@@ -39,6 +39,7 @@ import {
   searchDatasetsOutputSchema,
 } from "../../../../shared/contract/mcp.js";
 import { FACETS } from "../../../../shared/facets.js";
+import type { ToolOutcome } from "../../../../shared/mcp/deps.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../../shared/modality-filter.js";
 import { RangeParseError } from "../../../../shared/range.js";
 import { parseLicenseTierFilter } from "../../lib/license.js";
@@ -61,7 +62,6 @@ import {
   executeDatasetSearch,
 } from "../../services/dataset-search.js";
 import type { Bindings } from "../../types/bindings.js";
-import type { ToolOutcome } from "../tool-types.js";
 
 /** The license + zarr facts `SearchResult` (dataset-search.ts) does not
  *  carry, fetched in one follow-up query keyed by the page's dataset ids. */

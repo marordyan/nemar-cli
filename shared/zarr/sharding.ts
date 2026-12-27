@@ -7,7 +7,7 @@
  * inner chunk (the codec's own `sharding_indexed.configuration.chunk_shape`)
  * `[n_channels, chunk_samples]`, `index_location: "end"`. `shard_samples`/
  * `chunk_samples` are per-STORE properties (read from the specific store's
- * own group entry, `targetGroup.shard_samples` in `backend/src/mcp/tools/read-window.ts` -- never
+ * own group entry, `targetGroup.shard_samples` in `shared/mcp/tools/read-window.ts` -- never
  * hardcoded or assumed constant across a dataset or group name): verified
  * live on nm000329's `sub-1` store `eeg_250hz` group (shard 75000, chunk
  * 1000) and on003392's `sub-06` store `meg_250hz` group (shard 68000, chunk

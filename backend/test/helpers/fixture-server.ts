@@ -40,6 +40,10 @@ export interface FixtureRequestLogEntry {
    *  identical value `path` instead; the two are not the same interface. */
   url: string;
   range: string;
+  /** The request's `If-None-Match`, or "" when it sent none. */
+  ifNoneMatch: string;
+  /** The status the server answered, filled in as it responds. */
+  status: number;
 }
 
 export interface FixtureServer {
@@ -53,6 +57,9 @@ export interface FixtureServer {
   /** Keys in this set answer any `Range` request with a bare `200` + the
    *  full body instead of `206` -- off (empty) by default. */
   ignoreRangeForKeys: Set<string>;
+  /** When true, a request whose `If-None-Match` equals the object's ETag is answered `304`
+   *  with no body, as S3 does. Off by default, so no existing test sees a `304`. */
+  honorIfNoneMatch: boolean;
   stop(): void;
 }
 
@@ -85,6 +92,14 @@ export function startFixtureServer(initialFiles: Record<string, Uint8Array> = {}
   const files = new Map<string, Uint8Array>(Object.entries(initialFiles));
   const requestLog: FixtureRequestLogEntry[] = [];
   const ignoreRangeForKeys = new Set<string>();
+  const handle: FixtureServer = {
+    url: "",
+    files,
+    requestLog,
+    ignoreRangeForKeys,
+    honorIfNoneMatch: false,
+    stop: () => {},
+  };
 
   const server = Bun.serve({
     port: 0,
@@ -92,53 +107,66 @@ export function startFixtureServer(initialFiles: Record<string, Uint8Array> = {}
       const url = new URL(req.url);
       const key = decodeURIComponent(url.pathname.slice(1));
       const range = req.headers.get("range") ?? "";
-      requestLog.push({ method: req.method, url: key, range });
+      const ifNoneMatch = req.headers.get("if-none-match") ?? "";
+      const entry: FixtureRequestLogEntry = {
+        method: req.method,
+        url: key,
+        range,
+        ifNoneMatch,
+        status: 0,
+      };
+      requestLog.push(entry);
+      const response = answer(req, key, range, ifNoneMatch);
+      entry.status = response.status;
+      return response;
+    },
+  });
 
-      const bytes = files.get(key);
-      if (!bytes) return new Response(null, { status: 404 });
-      const isHead = req.method === "HEAD";
-      // A cheap, deterministic stand-in for S3's real ETag -- just enough
-      // for a test to confirm a reader kept "whatever ETag the upstream
-      // sent" rather than fabricating one.
-      const etag = `"fixture-${key.length}-${bytes.length}"`;
+  function answer(req: Request, key: string, range: string, ifNoneMatch: string): Response {
+    const bytes = files.get(key);
+    if (!bytes) return new Response(null, { status: 404 });
+    const isHead = req.method === "HEAD";
+    // A cheap, deterministic stand-in for S3's real ETag -- just enough
+    // for a test to confirm a reader kept "whatever ETag the upstream
+    // sent" rather than fabricating one.
+    const etag = `"fixture-${key.length}-${bytes.length}"`;
 
-      if (range && !ignoreRangeForKeys.has(key)) {
-        const parsed = parseSingleRange(range, bytes.length);
-        if (!parsed) {
-          return new Response(null, {
-            status: 416,
-            headers: { "Content-Range": `bytes */${bytes.length}` },
-          });
-        }
-        const { start, end } = parsed;
-        const slice = bytes.slice(start, end + 1);
-        return new Response(isHead ? null : slice, {
-          status: 206,
-          headers: {
-            "Content-Length": String(slice.length),
-            "Content-Range": `bytes ${start}-${end}/${bytes.length}`,
-            "Content-Type": "application/octet-stream",
-            ETag: etag,
-          },
+    if (handle.honorIfNoneMatch && ifNoneMatch === etag) {
+      return new Response(null, { status: 304, headers: { ETag: etag } });
+    }
+
+    if (range && !ignoreRangeForKeys.has(key)) {
+      const parsed = parseSingleRange(range, bytes.length);
+      if (!parsed) {
+        return new Response(null, {
+          status: 416,
+          headers: { "Content-Range": `bytes */${bytes.length}` },
         });
       }
-
-      return new Response(isHead ? null : bytes, {
-        status: 200,
+      const { start, end } = parsed;
+      const slice = bytes.slice(start, end + 1);
+      return new Response(isHead ? null : slice, {
+        status: 206,
         headers: {
-          "Content-Length": String(bytes.length),
+          "Content-Length": String(slice.length),
+          "Content-Range": `bytes ${start}-${end}/${bytes.length}`,
           "Content-Type": "application/octet-stream",
           ETag: etag,
         },
       });
-    },
-  });
+    }
 
-  return {
-    url: `http://localhost:${server.port}`,
-    files,
-    requestLog,
-    ignoreRangeForKeys,
-    stop: () => server.stop(true),
-  };
+    return new Response(isHead ? null : bytes, {
+      status: 200,
+      headers: {
+        "Content-Length": String(bytes.length),
+        "Content-Type": "application/octet-stream",
+        ETag: etag,
+      },
+    });
+  }
+
+  handle.url = `http://localhost:${server.port}`;
+  handle.stop = () => server.stop(true);
+  return handle;
 }

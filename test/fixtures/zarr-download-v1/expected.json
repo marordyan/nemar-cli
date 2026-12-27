@@ -1,0 +1,2034 @@
+{
+  "complete-and-level0/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-02/eeg/sub-02_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "2658a3dd46ed9e412c27d5b47395e7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "2658a3dd46ed9e412c27d5b47395e7e9",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "613d480dd08ba21823ccbc3a16b803da",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "613d480dd08ba21823ccbc3a16b803da",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "8330183b8f09f18ca9f4fb072d59ffc9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "8330183b8f09f18ca9f4fb072d59ffc9",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.780Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 59,
+        "digest": "f0e61596234f60ca0cda1cb9addc28f7",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "f0e61596234f60ca0cda1cb9addc28f7",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.784Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "bb9cc9d34697ee9585ee47da86cb4c43",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "bb9cc9d34697ee9585ee47da86cb4c43",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.783Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "59ff83e39c7908c0030e9c583b463250",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.789Z",
+        "etag": "59ff83e39c7908c0030e9c583b463250",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.782Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.781Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-03/eeg/sub-03_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "7e45c532621d0b6fbc37156492bdfa8e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "7e45c532621d0b6fbc37156492bdfa8e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "83a606da12e984071d786e9962d92860",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "83a606da12e984071d786e9962d92860",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "934831eb7075b09d756a3f70d4f734d6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "934831eb7075b09d756a3f70d4f734d6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.780Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 65,
+        "digest": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.784Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "5e4855767732793d007b91a11b822c07",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "5e4855767732793d007b91a11b822c07",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.783Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.782Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.781Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-01/eeg/sub-01_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "5e4921f4af415008bcac4bc1efdee7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "5e4921f4af415008bcac4bc1efdee7e9",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "90c7058aa94eab2185b216db44630ef0",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "90c7058aa94eab2185b216db44630ef0",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.780Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 63,
+        "digest": "05292337bc7d0b71ad12995953d39486",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "05292337bc7d0b71ad12995953d39486",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.784Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "e54fd68600336081bf6c97ca1f4796fd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "e54fd68600336081bf6c97ca1f4796fd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.782Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.781Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.781Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.779Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/manifest.json": {
+    "format": "nemar-zarr-download",
+    "format_version": 1,
+    "dataset_id": "nm000001",
+    "version_id": "2026-12-11T110000Z-bbbbbbbbbbbb",
+    "updated_utc": "2026-12-11T11:00:00Z",
+    "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "in_progress",
+    "selection": {
+      "filters": {},
+      "stores": [
+        "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "sub-02/eeg/sub-02_task-a_eeg.zarr"
+      ],
+      "level0_only": false,
+      "parts": [
+        {
+          "filters": {}
+        }
+      ]
+    },
+    "stores": [
+      {
+        "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 13,
+        "bytes": 60560,
+        "state": "in_progress",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 13,
+        "bytes": 60562,
+        "state": "in_progress",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "updated_utc": "2026-12-11T11:00:00Z",
+        "object_count": 13,
+        "bytes": 60556,
+        "state": "in_progress",
+        "level0_complete": true
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-02/eeg/sub-02_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "2a59c54f72eb5bda460a239f01cc3260",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.737Z",
+        "etag": "2a59c54f72eb5bda460a239f01cc3260",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "f34cba154a22c5e06552d9276480b06e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.737Z",
+        "etag": "f34cba154a22c5e06552d9276480b06e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "c102d834f36e5da4525fcfdc81b765cf",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.737Z",
+        "etag": "c102d834f36e5da4525fcfdc81b765cf",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.714Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "4e51f5803fcf86776d6d184966ccd9ee",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.771Z",
+        "etag": "4e51f5803fcf86776d6d184966ccd9ee",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.718Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "d4889add666874adb74d97fe44e9388c",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "d4889add666874adb74d97fe44e9388c",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.719Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.717Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.713Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 57,
+        "digest": "ce351a6a4c6bf5b27e75a34a774caa2e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.738Z",
+        "etag": "ce351a6a4c6bf5b27e75a34a774caa2e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.723Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "94384941b0544815038510b2e6fce04b",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.738Z",
+        "etag": "94384941b0544815038510b2e6fce04b",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.722Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "e1b58cf8da9a7cb69288a26c0c5a4955",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.737Z",
+        "etag": "e1b58cf8da9a7cb69288a26c0c5a4955",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.721Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.720Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.698Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-03/eeg/sub-03_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "7e45c532621d0b6fbc37156492bdfa8e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "7e45c532621d0b6fbc37156492bdfa8e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "83a606da12e984071d786e9962d92860",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "83a606da12e984071d786e9962d92860",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "934831eb7075b09d756a3f70d4f734d6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.773Z",
+        "etag": "934831eb7075b09d756a3f70d4f734d6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.713Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "8bd440f5b252172fdb52f9645e874445",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.775Z",
+        "etag": "8bd440f5b252172fdb52f9645e874445",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.718Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "eb0b011ce7a0e5166ded6120ada84a85",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.775Z",
+        "etag": "eb0b011ce7a0e5166ded6120ada84a85",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.719Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.717Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.713Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 65,
+        "digest": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.723Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "5e4855767732793d007b91a11b822c07",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "5e4855767732793d007b91a11b822c07",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.722Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.774Z",
+        "etag": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.721Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.720Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.698Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-01/eeg/sub-01_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "5e4921f4af415008bcac4bc1efdee7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "5e4921f4af415008bcac4bc1efdee7e9",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "90c7058aa94eab2185b216db44630ef0",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "90c7058aa94eab2185b216db44630ef0",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.734Z",
+        "etag": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.713Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.718Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.736Z",
+        "etag": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.719Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.716Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.712Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 63,
+        "digest": "05292337bc7d0b71ad12995953d39486",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "05292337bc7d0b71ad12995953d39486",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.722Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "e54fd68600336081bf6c97ca1f4796fd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "e54fd68600336081bf6c97ca1f4796fd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.721Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.735Z",
+        "etag": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.721Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.720Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.698Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "complete-and-level0/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/manifest.json": {
+    "format": "nemar-zarr-download",
+    "format_version": 1,
+    "dataset_id": "nm000001",
+    "version_id": "2026-12-10T110000Z-fa8340e0760e",
+    "updated_utc": "2026-12-10T11:00:00Z",
+    "source_commit": "fa8340e0760e5969237e5731f6283461843234f0",
+    "status": "complete",
+    "selection": {
+      "filters": {},
+      "stores": [
+        "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "sub-03/eeg/sub-03_task-a_eeg.zarr"
+      ],
+      "level0_only": false,
+      "parts": [
+        {
+          "filters": {}
+        }
+      ]
+    },
+    "stores": [
+      {
+        "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98261,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98255,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98263,
+        "state": "complete",
+        "level0_complete": true
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-02/eeg/sub-02_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "2658a3dd46ed9e412c27d5b47395e7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.857Z",
+        "etag": "2658a3dd46ed9e412c27d5b47395e7e9",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "613d480dd08ba21823ccbc3a16b803da",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.857Z",
+        "etag": "613d480dd08ba21823ccbc3a16b803da",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "8330183b8f09f18ca9f4fb072d59ffc9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.857Z",
+        "etag": "8330183b8f09f18ca9f4fb072d59ffc9",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.847Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "1a8cc476bd7f698ff7a865e876287036",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.858Z",
+        "etag": "1a8cc476bd7f698ff7a865e876287036",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.848Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "f433c802ec8001f5eabe1a6936ad94a9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.858Z",
+        "etag": "f433c802ec8001f5eabe1a6936ad94a9",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.847Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.846Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 59,
+        "digest": "f0e61596234f60ca0cda1cb9addc28f7",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.858Z",
+        "etag": "f0e61596234f60ca0cda1cb9addc28f7",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.852Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "bb9cc9d34697ee9585ee47da86cb4c43",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.858Z",
+        "etag": "bb9cc9d34697ee9585ee47da86cb4c43",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "59ff83e39c7908c0030e9c583b463250",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.857Z",
+        "etag": "59ff83e39c7908c0030e9c583b463250",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.845Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-03/eeg/sub-03_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "7e45c532621d0b6fbc37156492bdfa8e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.855Z",
+        "etag": "7e45c532621d0b6fbc37156492bdfa8e",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "83a606da12e984071d786e9962d92860",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.855Z",
+        "etag": "83a606da12e984071d786e9962d92860",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "934831eb7075b09d756a3f70d4f734d6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.855Z",
+        "etag": "934831eb7075b09d756a3f70d4f734d6",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.847Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "8bd440f5b252172fdb52f9645e874445",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.856Z",
+        "etag": "8bd440f5b252172fdb52f9645e874445",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.848Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "eb0b011ce7a0e5166ded6120ada84a85",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.856Z",
+        "etag": "eb0b011ce7a0e5166ded6120ada84a85",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.847Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.846Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 65,
+        "digest": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.856Z",
+        "etag": "de5d61e928a9b41bdfc9b9dca3bfb401",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.852Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "5e4855767732793d007b91a11b822c07",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.856Z",
+        "etag": "5e4855767732793d007b91a11b822c07",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.855Z",
+        "etag": "9bfb5e7e2d42fd8b62e96c773bd6dd83",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.844Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/stores/sub-01/eeg/sub-01_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "5e4921f4af415008bcac4bc1efdee7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "5e4921f4af415008bcac4bc1efdee7e9",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "90c7058aa94eab2185b216db44630ef0",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "90c7058aa94eab2185b216db44630ef0",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.846Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.848Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.848Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.847Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.846Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 63,
+        "digest": "05292337bc7d0b71ad12995953d39486",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "05292337bc7d0b71ad12995953d39486",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "e54fd68600336081bf6c97ca1f4796fd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "e54fd68600336081bf6c97ca1f4796fd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.851Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.849Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.844Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Fri, 11 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-11T110000Z-bbbbbbbbbbbb/.nemar/manifest.json": {
+    "format": "nemar-zarr-download",
+    "format_version": 1,
+    "dataset_id": "nm000001",
+    "version_id": "2026-12-11T110000Z-bbbbbbbbbbbb",
+    "updated_utc": "2026-12-11T11:00:00Z",
+    "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "status": "complete",
+    "selection": {
+      "filters": {},
+      "stores": [
+        "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "sub-02/eeg/sub-02_task-a_eeg.zarr"
+      ],
+      "level0_only": false,
+      "parts": [
+        {
+          "filters": {}
+        }
+      ]
+    },
+    "stores": [
+      {
+        "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98261,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98263,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "updated_utc": "2026-12-11T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98257,
+        "state": "complete",
+        "level0_complete": true
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-02/eeg/sub-02_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "2a59c54f72eb5bda460a239f01cc3260",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.814Z",
+        "etag": "2a59c54f72eb5bda460a239f01cc3260",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "f34cba154a22c5e06552d9276480b06e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.814Z",
+        "etag": "f34cba154a22c5e06552d9276480b06e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "c102d834f36e5da4525fcfdc81b765cf",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.814Z",
+        "etag": "c102d834f36e5da4525fcfdc81b765cf",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.795Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "4e51f5803fcf86776d6d184966ccd9ee",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.815Z",
+        "etag": "4e51f5803fcf86776d6d184966ccd9ee",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.797Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "d4889add666874adb74d97fe44e9388c",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.815Z",
+        "etag": "d4889add666874adb74d97fe44e9388c",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.798Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.796Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.794Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 57,
+        "digest": "ce351a6a4c6bf5b27e75a34a774caa2e",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.815Z",
+        "etag": "ce351a6a4c6bf5b27e75a34a774caa2e",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.810Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "94384941b0544815038510b2e6fce04b",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.814Z",
+        "etag": "94384941b0544815038510b2e6fce04b",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.809Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "e1b58cf8da9a7cb69288a26c0c5a4955",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.814Z",
+        "etag": "e1b58cf8da9a7cb69288a26c0c5a4955",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.809Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.808Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.794Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-03/eeg/sub-03_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.795Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.797Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.798Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.796Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.795Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.810Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.809Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.809Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.808Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.794Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/stores/sub-01/eeg/sub-01_task-a_eeg.zarr.json": {
+    "format": "nemar-zarr-download-store",
+    "format_version": 1,
+    "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+    "objects": [
+      {
+        "key": "eeg_250hz/0/c/0/0",
+        "size": 24196,
+        "digest": "5e4921f4af415008bcac4bc1efdee7e9",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "5e4921f4af415008bcac4bc1efdee7e9",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/1",
+        "size": 24196,
+        "digest": "90c7058aa94eab2185b216db44630ef0",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "90c7058aa94eab2185b216db44630ef0",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/c/0/2",
+        "size": 8132,
+        "digest": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "cd9d3c98a98d455c73548fbf9a8692e8",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/0/zarr.json",
+        "size": 1443,
+        "digest": "6943bc08b6446e47344e76588c995bcc",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.795Z",
+        "etag": "6943bc08b6446e47344e76588c995bcc",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/c/0/0/0",
+        "size": 28036,
+        "digest": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "80239a2c8a5e0c621c1f4d4e815be0cd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/1/zarr.json",
+        "size": 1287,
+        "digest": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.797Z",
+        "etag": "d4e94483e1a73c2ceb4bfb1bdf92f2b6",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/c/0/0/0",
+        "size": 7028,
+        "digest": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "a4aa2d5032ef3b2ce188757db34e63ea",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/2/zarr.json",
+        "size": 1284,
+        "digest": "cc26fda153ea65a23ee7273d75c59064",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.797Z",
+        "etag": "cc26fda153ea65a23ee7273d75c59064",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/view/zarr.json",
+        "size": 66,
+        "digest": "457126c0639af2eba0140851c39c1aad",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.796Z",
+        "etag": "457126c0639af2eba0140851c39c1aad",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "eeg_250hz/zarr.json",
+        "size": 113,
+        "digest": "bf4ad92117a55101da9c20fa510cd5ab",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.794Z",
+        "etag": "bf4ad92117a55101da9c20fa510cd5ab",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/c/0",
+        "size": 63,
+        "digest": "05292337bc7d0b71ad12995953d39486",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "05292337bc7d0b71ad12995953d39486",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/code/zarr.json",
+        "size": 615,
+        "digest": "eda211db51cb69123d91e7f7e88aae71",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.810Z",
+        "etag": "eda211db51cb69123d91e7f7e88aae71",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/c/0",
+        "size": 169,
+        "digest": "e54fd68600336081bf6c97ca1f4796fd",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.813Z",
+        "etag": "e54fd68600336081bf6c97ca1f4796fd",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/duration/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.809Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/c/0",
+        "size": 169,
+        "digest": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.812Z",
+        "etag": "dbf2b251abbc26d87d7514a6ff668e5a",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/onset/zarr.json",
+        "size": 619,
+        "digest": "849f8f6cb06f570d241526d8185abaf3",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.808Z",
+        "etag": "849f8f6cb06f570d241526d8185abaf3",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "events/zarr.json",
+        "size": 109,
+        "digest": "4f9d07a971732e47ee3336950e99b923",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.807Z",
+        "etag": "4f9d07a971732e47ee3336950e99b923",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      },
+      {
+        "key": "zarr.json",
+        "size": 117,
+        "digest": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "algorithm": "md5-etag",
+        "mtime": "2026-12-24T21:12:41.794Z",
+        "etag": "2ec2ca9c574a6cbd77e30af7aa4f4a52",
+        "last_modified": "Thu, 10 Dec 2026 12:00:00 GMT"
+      }
+    ]
+  },
+  "superseded/nm000001/zarr/2026-12-10T110000Z-fa8340e0760e/.nemar/manifest.json": {
+    "format": "nemar-zarr-download",
+    "format_version": 1,
+    "dataset_id": "nm000001",
+    "version_id": "2026-12-10T110000Z-fa8340e0760e",
+    "updated_utc": "2026-12-10T11:00:00Z",
+    "source_commit": "fa8340e0760e5969237e5731f6283461843234f0",
+    "status": "in_progress",
+    "superseded_by": "2026-12-11T110000Z-bbbbbbbbbbbb",
+    "selection": {
+      "filters": {},
+      "stores": [
+        "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "sub-03/eeg/sub-03_task-a_eeg.zarr"
+      ],
+      "level0_only": false,
+      "parts": [
+        {
+          "filters": {}
+        }
+      ]
+    },
+    "stores": [
+      {
+        "zarr": "sub-01/eeg/sub-01_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98261,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-02/eeg/sub-02_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 98255,
+        "state": "complete",
+        "level0_complete": true
+      },
+      {
+        "zarr": "sub-03/eeg/sub-03_task-a_eeg.zarr",
+        "updated_utc": "2026-12-10T11:00:00Z",
+        "object_count": 18,
+        "bytes": 6272,
+        "state": "failed"
+      }
+    ]
+  },
+  "lock/nm000001/.nemar/download.lock/owner.json": {
+    "exists": true,
+    "owner": {
+      "token": "38f2d97f-e83a-4789-acee-73becd6bea88",
+      "host": "fixture-host",
+      "machine_id": "00000000000000000000000000000000",
+      "boot_id": "00000000-0000-0000-0000-000000000000",
+      "pid_namespace": "pid:[4026531836]",
+      "pid": 3122142,
+      "start_time": "linux-ticks:58523897",
+      "nemar_version": "0.10.77-dev0",
+      "command": "nemar zarr download nm000001 (hold)",
+      "started_utc": "2026-12-24T21:12:41.880Z"
+    }
+  }
+}

@@ -17,38 +17,28 @@
 
 import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
 import pkg from "../../../package.json" with { type: "json" };
-import {
-  type McpToolName,
-  RECIPE_SANITY_MAX_CHANNELS,
-  SEARCH_DATASETS_MAX_FILTERS,
-} from "../../../shared/contract/mcp.js";
+import { type McpToolName, SEARCH_DATASETS_MAX_FILTERS } from "../../../shared/contract/mcp.js";
 import { FACETS } from "../../../shared/facets.js";
+import type { RecordingToolDeps, ToolOutcome } from "../../../shared/mcp/deps.js";
+import { indexReadLimitNote } from "../../../shared/mcp/index-reader.js";
+import { MCP_MAX_TOOL_INPUT_ELEMENTS } from "../../../shared/mcp/limits.js";
+import { registerRecordingTools } from "../../../shared/mcp/register.js";
 import { MODALITY_VOCABULARY_NOTE } from "../../../shared/modality-filter.js";
 import type { CacheLike } from "../routes/zarr-data.js";
 import { GITHUB_RAW_ORIGIN } from "../services/github/shared.js";
+import { ORG_NAME } from "../services/github/shared.js";
 import { recordMcpToolCall } from "../services/mcp-metrics.js";
 import type { Bindings } from "../types/bindings.js";
-import { type ZarrRoutesLike, indexReadLimitNote } from "./index-reader.js";
+import { d1CatalogSource } from "./catalog-row.js";
+import { type ZarrRoutesLike, zarrRoutesIndexSource } from "./index-reader.js";
+import { edgeProjectionStore } from "./projection-cache.js";
 import {
   describeDatasetInputSchema4,
   describeDatasetOutputSchema4,
-  getEventsInputSchema4,
-  getEventsOutputSchema4,
-  listRecordingsInputSchema4,
-  listRecordingsOutputSchema4,
-  readWindowInputSchema4,
-  readWindowOutputSchema4,
-  renderOverviewInputSchema4,
-  renderOverviewOutputSchema4,
   searchDatasetsInputSchema4,
   searchDatasetsOutputSchema4,
 } from "./schemas.js";
-import type { RecordingToolDeps, ToolOutcome } from "./tool-types.js";
 import { describeDatasetTool } from "./tools/describe-dataset.js";
-import { getEventsTool } from "./tools/get-events.js";
-import { listRecordingsTool } from "./tools/list-recordings.js";
-import { readWindowTool } from "./tools/read-window.js";
-import { renderOverviewTool } from "./tools/render-overview.js";
 import { searchDatasetsTool } from "./tools/search-datasets.js";
 
 /** What `createMcpHandler`'s factory is called with per request (routes/mcp.ts):
@@ -76,9 +66,9 @@ export interface BuildMcpServerDeps {
   rawGithubBase: string;
 }
 
-// The SDK counts array elements and object keys (GHSA-46jr-4wx8-v453).
-// The largest legitimate input is read_window's 4,096 channel indices plus its keys.
-export const MCP_MAX_TOOL_INPUT_ELEMENTS = RECIPE_SANITY_MAX_CHANNELS + 64;
+// The limit is shared with the CLI's local server (shared/mcp/limits.ts); the Worker's tests
+// import it from here.
+export { MCP_MAX_TOOL_INPUT_ELEMENTS };
 
 const INSTRUCTIONS = [
   "NEMAR (Neuroelectromagnetic Data Archive and Tools Resource) archives, describes, and serves",
@@ -204,102 +194,25 @@ export function buildMcpServer(deps: BuildMcpServerDeps): McpServer {
     ),
   );
 
-  // Bundled once per request for the three recording-level tools
-  // (`RecordingToolDeps`, `tool-types.ts`) -- one shape so every tool reads
-  // env/executionCtx/cache/fetch/zarrRoutes/rawGithubBase the same way.
+  // Bundled once per request for the four recording tools
+  // (`RecordingToolDeps`, `shared/mcp/deps.ts`): the Worker's D1 catalog, the
+  // zarr sub-app index read and the edge projection cache behind the shared
+  // interfaces, plus the fetch, the raw-content host and the dataset org.
   const recordingDeps: RecordingToolDeps = {
-    env: deps.env,
-    executionCtx: deps.executionCtx,
-    cache: deps.cache,
+    catalog: d1CatalogSource(deps.env.DB),
+    index: zarrRoutesIndexSource({ zarrRoutes: deps.zarrRoutes }, deps.env, deps.executionCtx),
+    projections: edgeProjectionStore({
+      env: deps.env,
+      executionCtx: deps.executionCtx,
+      cache: deps.cache,
+    }),
     fetch: deps.fetch,
-    zarrRoutes: deps.zarrRoutes,
     rawGithubBase: deps.rawGithubBase,
+    datasetOrg: ORG_NAME,
   };
 
-  server.registerTool(
-    "list_recordings",
-    {
-      title: "List recordings",
-      description:
-        "List a converted dataset's recordings (Zarr stores) with their channel groups. Parses " +
-        "index.json once per (dataset, source_commit) and caches the result -- repeat calls are " +
-        "cheap. A count of 0 is not an error -- an unrecognized modality value simply matches " +
-        "nothing; the response note lists the dataset's actual modality vocabulary when that " +
-        "happens. A dataset that has not finished converting answers a tool error naming its " +
-        "actual zarr_status, never an empty list.",
-      inputSchema: listRecordingsInputSchema4,
-      outputSchema: listRecordingsOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "list_recordings",
-      (args) => args.dataset_id,
-      (args) => listRecordingsTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "get_events",
-    {
-      title: "Get events",
-      description:
-        "Get one recording's BIDS events (onset, duration, trial_type, value, HED, sample_index). " +
-        "Reads events.parquet when the dataset has one (exact sample_index); otherwise falls back " +
-        "to the recording's sibling events.tsv and flags the result estimated. " +
-        "columns_summary lists every column, with its values when it has few, so call with limit 1 first, then " +
-        "narrow with where (rows to keep) and columns (fields to return) to keep the answer small.",
-      inputSchema: getEventsInputSchema4,
-      outputSchema: getEventsOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "get_events",
-      (args) => args.dataset_id,
-      (args) => getEventsTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "render_overview",
-    {
-      title: "Render overview",
-      description:
-        "Render a quick min-max envelope image of one recording's channel group, from the " +
-        "pre-computed view/* pyramid (never level 0). Cheap by construction: kilobytes read, " +
-        "one PNG returned, cached per (dataset, source_commit, recording, group, width_px).",
-      inputSchema: renderOverviewInputSchema4,
-      outputSchema: renderOverviewOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "render_overview",
-      (args) => args.dataset_id,
-      (args) => renderOverviewTool(recordingDeps, args),
-    ),
-  );
-
-  server.registerTool(
-    "read_window",
-    {
-      title: "Read window",
-      description:
-        "Read a window of one recording's actual signal. By default (taste: false) returns a " +
-        "read recipe -- coordinates plus a how-to snippet per lane, and the lanes are not " +
-        "interchangeable: python_zarr for desktop and HPC, python_browser for Python in a " +
-        "browser, zarrita for TypeScript -- with zero signal bytes touched. Pass taste: true (and channels, required) for a small, capped, inline-decoded " +
-        "window of physical values instead: at most 60 s, 64 channels, and 65,536 channel-samples " +
-        "(channels x samples) -- ask for fewer channels or a shorter window, or omit taste, past " +
-        "that. Needs a v3-format-converted dataset; a dataset still on index format v1 answers a " +
-        "typed error (list_recordings and get_events still work on it).",
-      inputSchema: readWindowInputSchema4,
-      outputSchema: readWindowOutputSchema4,
-    },
-    withToolMetrics(
-      deps.env,
-      "read_window",
-      (args) => args.dataset_id,
-      (args) => readWindowTool(recordingDeps, args),
-    ),
+  registerRecordingTools(server, recordingDeps, (toolName, getDatasetId, fn) =>
+    withToolMetrics(deps.env, toolName, getDatasetId, fn),
   );
 
   return server;

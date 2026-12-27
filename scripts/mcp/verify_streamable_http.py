@@ -259,7 +259,7 @@ def check_envelope(payload: dict[str, Any], label: str, *, required: bool) -> No
     `envelope` is `.optional()` on `list_recordings`, `get_events` and
     `render_overview`, because an index carrying no usable 40-hex
     `source_commit` cannot produce one and those tools return a `note` saying so
-    instead (`backend/src/mcp/envelope.ts`). It is required on both
+    instead (`shared/mcp/envelope.ts`). It is required on both
     `read_window` modes. Failing hard everywhere would report "provenance is
     missing" -- the most alarming message this server can emit -- against an old
     index behaving exactly as designed.
@@ -298,7 +298,7 @@ def usable_group(recording: dict[str, Any]) -> dict[str, Any] | None:
     Two requirements, both taken from what the tools themselves demand rather
     than guessed. `render_overview` reads the `view/*` pyramid and NEVER level 0,
     so it declines a group with no pyramid in so many words
-    (`backend/src/mcp/tools/render-overview.ts`) -- hence `n_view_levels`, which
+    (`shared/mcp/tools/render-overview.ts`) -- hence `n_view_levels`, which
     is null or 0 for a v1 group and for a v3 group converted before biosigio
     1.2.6. And a taste needs at least one channel to ask for.
 

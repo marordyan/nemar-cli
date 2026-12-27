@@ -28,6 +28,8 @@ coverage/
 test/.test-configs/
 test/fixtures/**/.git/
 test/fixtures/**/.nemar/
+# Committed fixtures: a copy written by the pre-sync downloader, read by the v1 compatibility test.
+!test/fixtures/zarr-download-v1/**/.nemar/
 test/fixtures/**/.gitattributes
 
 

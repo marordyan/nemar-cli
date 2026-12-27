@@ -72,8 +72,10 @@ describe("nemar engine status", () => {
     expect(r.stderr).toBe("");
     expect(r.stdout).toMatch(/Engine\s+nemar-zarr-engine\/\S+ \(protocol 0\.1\)/);
     expect(r.stdout).toMatch(/Max payload\s+256 MiB/);
-    expect(r.stdout).toMatch(new RegExp(`Zarr host\\s+${standin.url} \\(from NEMAR_ZARR_BASE\\)`));
-    expect(r.stdout).toMatch(new RegExp(`Data plane\\s+${standin.url}/data`));
+    // A custom URL setting is named, never printed.
+    expect(r.stdout).toMatch(/Zarr host\s+NEMAR_ZARR_BASE \(from NEMAR_ZARR_BASE\)/);
+    expect(r.stdout).toMatch(/Data plane\s+NEMAR_ZARR_DATA_PLANE/);
+    expect(r.stdout).not.toContain(standin.url);
     expect(r.stdout).toContain(cacheDir());
     expect(r.stdout).toContain("0 B of 2.0 GiB, 0 entries");
   });
@@ -83,9 +85,10 @@ describe("nemar engine status", () => {
     expect(doc.engine.name).toStartWith("nemar-zarr-engine/");
     expect(doc.engine.protocol).toBe("0.1");
     expect(doc.engine.max_payload_bytes).toBe(256 * 1024 * 1024);
-    expect(doc.zarr_base).toBe(standin.url);
+    expect(doc.zarr_base).toBe("NEMAR_ZARR_BASE");
     expect(doc.zarr_base_source).toBe("env");
-    expect(doc.data_plane).toBe(`${standin.url}/data`);
+    expect(doc.data_plane).toBe("NEMAR_ZARR_DATA_PLANE");
+    expect(JSON.stringify(doc)).not.toContain(standin.url);
     expect(doc.cache).toEqual({
       dir: cacheDir(),
       enabled: true,
@@ -94,6 +97,17 @@ describe("nemar engine status", () => {
       entries: 0,
       limit_bytes: 2 * 1024 * 1024 * 1024,
     });
+  });
+
+  test("a built-in host with a path of one's own is named, not printed", async () => {
+    // Status starts the engine and requests nothing, so this stays off the network.
+    const extra = { NEMAR_ZARR_BASE: "https://zarr.nemar.org/SECRET-PATH" };
+    const text = await nemar(["engine", "status"], extra);
+    const json = await nemar(["engine", "status", "--json"], extra);
+    expect(text.exitCode).toBe(0);
+    expect(json.exitCode).toBe(0);
+    expect(JSON.parse(json.stdout).zarr_base).toBe("NEMAR_ZARR_BASE");
+    for (const r of [text, json]) expect(r.stdout + r.stderr).not.toContain("SECRET-PATH");
   });
 
   test("after a read the cache numbers are what is on disk", async () => {

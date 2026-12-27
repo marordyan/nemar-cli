@@ -30,20 +30,19 @@
 
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { getApiUrl } from "../api/client.js";
+import {
+  API_URL_SETTING,
+  DEFAULT_ZARR_BASE,
+  ZARR_BASE_BY_API_HOST,
+  isBuiltInBase,
+  isUnder,
+  publicUrlOr,
+} from "../public-url.js";
 
 /** Which kind of source an entry or fetcher belongs to. Phase 4 has only `public`. */
 export type SourceKind = "public";
 
-export const DEFAULT_ZARR_BASE = "https://zarr.nemar.org";
-/** The Zarr host that goes with each NEMAR API host. The staging Worker's own name maps like
- *  `api-test.nemar.org`, so a run aimed at it (CI, a dev build) reads staging Zarr and not
- *  production. Any other API host (a self-hosted backend) has no entry and falls back to
- *  {@link DEFAULT_ZARR_BASE}. */
-const ZARR_BASE_BY_API_HOST: Record<string, string> = {
-  "api.nemar.org": DEFAULT_ZARR_BASE,
-  "api-test.nemar.org": "https://zarr-test.nemar.org",
-  "nemar-api-dev.sccn-org.workers.dev": "https://zarr-test.nemar.org",
-};
+export { DEFAULT_ZARR_BASE };
 export const ZARR_BASE_ENV = "NEMAR_ZARR_BASE";
 export const ZARR_DATA_PLANE_ENV = "NEMAR_ZARR_DATA_PLANE";
 /** 256 MiB, the engine's default for both the range cache and `max_payload_bytes`. */
@@ -59,6 +58,10 @@ const MAX_REDIRECTS = 3;
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "[::1]"]);
 
 export type HostCheck = { ok: true; url: URL } | { ok: false; reason: string };
+
+export { API_URL_SETTING };
+/** How a message names the data plane, which follows the API URL unless it is set. */
+export const DATA_PLANE_SETTING = "the data plane (NEMAR_ZARR_DATA_PLANE or the API URL)";
 
 /** Is `value` a plain-`http` base (which {@link checkHost} admits only on loopback)? */
 export function isPlainHttpBase(value: string): boolean {
@@ -76,23 +79,23 @@ export function isHttpsDowngrade(from: string, to: string): boolean {
 }
 
 /** Does `value` name an origin the engine may request: `https`, or `http` to loopback, with
- *  no embedded credentials? */
+ *  no embedded credentials? A refusal's `reason` is printed, so it is a fixed string with
+ *  nothing from `value`: any part of a URL can hold a secret, a mistyped one in an unexpected
+ *  part (an unescaped `/` in a password moves the rest of it into the path). The caller names
+ *  the setting or field to fix. */
 export function checkHost(value: string): HostCheck {
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    return { ok: false, reason: `${value} is not a URL` };
+    return { ok: false, reason: "the value is not a valid URL" };
   }
   if (url.username !== "" || url.password !== "") {
-    return { ok: false, reason: `${url.origin} carries credentials in the URL` };
+    return { ok: false, reason: "the URL carries a user name or password" };
   }
   if (url.protocol === "https:") return { ok: true, url };
   if (url.protocol === "http:" && LOOPBACK_ADDRESSES.has(url.hostname)) return { ok: true, url };
-  return {
-    ok: false,
-    reason: `${url.origin} is not https, and plain http is allowed only to 127.0.0.1 or [::1]`,
-  };
+  return { ok: false, reason: "only https, or http to 127.0.0.1 or [::1], is allowed" };
 }
 
 export class EngineConfigError extends Error {
@@ -165,11 +168,20 @@ const FORBIDDEN_HEADERS = ["authorization", "cookie", "proxy-authorization"];
 /** The underlying `fetch`, injectable for a test that needs a different transport. */
 export type BaseFetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** A URL setting a fetcher reads under, and how a message names it. */
+export interface NamedBase {
+  base: string;
+  label: string;
+}
+
 /**
  * A `Fetcher` for public data. Throws (which the read core reports as a fetch failure) when
  * the URL breaks the host policy or the request carries a credential header.
  */
-export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)): Fetcher {
+export function createPublicFetcher(
+  baseFetch: BaseFetch = (u, i) => fetch(u, i),
+  settings: readonly NamedBase[] = [],
+): Fetcher {
   return async (url, init) => {
     // Normalised through `Headers`, so a plain record, a `Headers` instance and an array of
     // pairs are all inspected, never skipped (`Object.entries` of a `Headers` is empty).
@@ -182,22 +194,46 @@ export function createPublicFetcher(baseFetch: BaseFetch = (u, i) => fetch(u, i)
         headers[name] = value;
       },
     );
+    const method = (init as { method?: string } | undefined)?.method;
+    // A caller that bounds a transfer (the downloader's stall timeout) passes an abort signal.
+    const signal = (init as { signal?: AbortSignal } | undefined)?.signal;
     let target = url;
+    // The setting this request was built from: the longest base that holds the URL, since one
+    // setting may lie under another.
+    const from = settings
+      .filter((s) => isUnder(url, s.base))
+      .sort((a, b) => b.base.length - a.base.length)[0];
     for (let hop = 0; ; hop++) {
       const check = checkHost(target);
-      if (!check.ok) throw new Error(`refused ${target}: ${check.reason}`);
+      if (!check.ok) throw new Error(`refused: ${check.reason}`);
       const response = await baseFetch(target, {
+        // The read core sends only GETs; the MCP host's `events.parquet` reader also sends a
+        // HEAD for the file size, so a method named on the request is kept.
+        ...(method ? { method } : {}),
+        ...(signal ? { signal } : {}),
         headers,
         credentials: "omit",
         redirect: "manual",
       });
       const location = response.headers.get("location");
       if (response.status >= 300 && response.status < 400 && location) {
-        if (hop >= MAX_REDIRECTS) throw new Error(`too many redirects fetching ${url}`);
+        if (hop >= MAX_REDIRECTS) {
+          const shown = publicUrlOr(url, from?.base, from?.label);
+          throw new Error(`too many redirects fetching ${shown}`);
+        }
         await response.arrayBuffer().catch(() => undefined);
         const next = new URL(location, target).toString();
         if (isHttpsDowngrade(target, next)) {
-          throw new Error(`refused redirect from ${target} to ${next}: https to http`);
+          const shown = publicUrlOr(target, from?.base, from?.label);
+          // The server named the target. One that repeats a custom base, over http here, would
+          // repeat its secret.
+          const repeats =
+            from !== undefined &&
+            !isBuiltInBase(from.base) &&
+            isUnder(next.replace(/^http:/, "https:"), new URL(from.base).href);
+          throw new Error(
+            `refused redirect from ${shown} to ${repeats ? from.label : next}: https to http`,
+          );
         }
         target = next;
         continue;
@@ -561,29 +597,31 @@ export async function fetchJsonDocument(
   fetcher: Fetcher,
   url: string,
   maxBytes: number,
+  setting?: NamedBase,
 ): Promise<JsonFetchResult> {
+  const shown = publicUrlOr(url, setting?.base, setting?.label);
   let response: Response;
   try {
     response = await fetcher(url);
   } catch (err) {
     return {
       status: "error",
-      detail: `network error fetching ${url}: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `network error fetching ${shown}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   if (response.status === 404) return { status: "not_found" };
-  if (!response.ok) return { status: "error", detail: `HTTP ${response.status} fetching ${url}` };
+  if (!response.ok) return { status: "error", detail: `HTTP ${response.status} fetching ${shown}` };
   let text: string;
   try {
     const body = await readBodyCapped(response, maxBytes);
     if (body.exceeded) {
-      return { status: "error", detail: `${url} is larger than ${maxBytes} bytes` };
+      return { status: "error", detail: `${shown} is larger than ${maxBytes} bytes` };
     }
     text = new TextDecoder().decode(body.bytes);
   } catch (err) {
     return {
       status: "error",
-      detail: `${url} could not be read: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${shown} could not be read: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
   try {
@@ -591,7 +629,7 @@ export async function fetchJsonDocument(
   } catch (err) {
     return {
       status: "error",
-      detail: `${url} did not parse as JSON: ${err instanceof Error ? err.message : String(err)}`,
+      detail: `${shown} did not parse as JSON: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }

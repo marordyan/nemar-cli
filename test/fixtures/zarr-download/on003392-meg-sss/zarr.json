@@ -1,0 +1,64 @@
+{
+  "attributes": {
+    "biosigio_version": "1.2.14",
+    "format": "biosigio-zarr",
+    "format_version": 2,
+    "source_format": "n/a",
+    "modality_rates": {
+      "EEG": 250,
+      "MEG": 250,
+      "IEEG": 1000,
+      "EMG": 1000
+    },
+    "dtype": "int16",
+    "view_downsample": 4,
+    "view_chunk_columns": 1024,
+    "anti_alias_filter": "scipy.signal.resample_poly (polyphase FIR)",
+    "channel_groups": [
+      "meg_250hz"
+    ],
+    "recording_metadata": {
+      "source_file": "sub-01/meg/sub-01_task-localizer_meg.fif",
+      "number_of_signals": 320,
+      "streamed": true,
+      "channels_tsv_units": {
+        "converted": 0,
+        "relabelled": 0,
+        "kept_importer_unit": 0,
+        "units_column_present": true
+      }
+    },
+    "subject_info_excluded": true,
+    "channels_tsv_units": {
+      "converted": 0,
+      "relabelled": 0,
+      "kept_importer_unit": 0,
+      "units_column_present": true
+    },
+    "created_utc": "2026-12-11T01:54:56.355274+00:00",
+    "note": "Derived serving copy (streamed, bounded-memory conversion). level 0 of each group is the anti-aliased inference signal; view/* are min/max render envelopes (not for inference). BIDS source remains authoritative.",
+    "power_line_frequency": 50,
+    "sss": {
+      "applied": true,
+      "method": "maxwell_filter",
+      "calibration": "sub-01_acq-calibration_meg.dat",
+      "cross_talk": "sub-01_acq-crosstalk_meg.fif",
+      "mne_version": "1.12.1"
+    },
+    "nemar": {
+      "dataset_id": "on003392",
+      "doi": "10.82901/nemar.on003392",
+      "license": "CC0",
+      "citation": "Nicolas Zilber, Philippe Ciuciu, Alexandre Gramfort, Leila Azizi, Virginie van Wassenhove (2026) NeuroSpin hMT+ Localizer DATA (MEG & aMRI) (v1.0.0). NEMAR. https://doi.org/10.82901/nemar.on003392",
+      "source_commit": "fdf3536290b625b69104899b3b89f2584c5e777d",
+      "source_tree": "raw",
+      "derived": true,
+      "hed_version": null,
+      "engine_version": "3",
+      "contract_url": "https://zarr.nemar.org/on003392/zarr/sub-01/meg/sub-01_task-localizer_meg.zarr/",
+      "provenance_fetch_failed": false
+    }
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

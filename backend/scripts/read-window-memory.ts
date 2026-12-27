@@ -3,7 +3,7 @@
  * `read_window` taste-mode memory measurement (epic #1065 phase 4, issue
  * #1296's definition of done, item 3).
  *
- * Drives the REAL tool code (`readWindowTool`, `backend/src/mcp/tools/read-window.ts`)
+ * Drives the REAL tool code (`readWindowTool`, `shared/mcp/tools/read-window.ts`)
  * against the two LIVE datasets named in the phase's verified-geometry facts:
  * nm000329 (63 channels, the smallest live store this phase measured) and
  * on003392's `sub-06` store (320 channels; wide, though not the archive's
@@ -38,9 +38,13 @@
  */
 
 import type { ReadWindowInput, ReadWindowOutput } from "../../shared/contract/mcp.js";
-import type { RecordingToolDeps } from "../src/mcp/tool-types.js";
-import { readWindowTool } from "../src/mcp/tools/read-window.js";
+import type { RecordingToolDeps } from "../../shared/mcp/deps.js";
+import { readWindowTool } from "../../shared/mcp/tools/read-window.js";
+import { d1CatalogSource } from "../src/mcp/catalog-row.js";
+import { zarrRoutesIndexSource } from "../src/mcp/index-reader.js";
+import { edgeProjectionStore } from "../src/mcp/projection-cache.js";
 import { createZarrDataRoutes } from "../src/routes/zarr-data.js";
+import { ORG_NAME } from "../src/services/github/shared.js";
 import type { Bindings } from "../src/types/bindings.js";
 import { InMemoryCache } from "../test/helpers/cache.js";
 import { freshDb, realD1 } from "../test/helpers/d1.js";
@@ -150,12 +154,12 @@ async function measureCase(spec: CaseSpec): Promise<void> {
     AWS_REGION: "us-east-2",
   } as unknown as Bindings;
   const deps: RecordingToolDeps = {
-    env,
-    executionCtx,
-    cache: () => cache,
+    catalog: d1CatalogSource(env.DB),
+    index: zarrRoutesIndexSource({ zarrRoutes }, env, executionCtx),
+    projections: edgeProjectionStore({ env, executionCtx, cache: () => cache }),
     fetch: fetchWithUserAgent,
-    zarrRoutes,
     rawGithubBase: "https://raw.githubusercontent.com",
+    datasetOrg: ORG_NAME,
   };
 
   const input: ReadWindowInput = {

@@ -1613,6 +1613,7 @@ export function createDownloadCommand(): Command {
       ({ command }) => `
 Description:
   Download a BIDS dataset from NEMAR or OpenNeuro.
+  For the Zarr serving copy, see 'nemar zarr download'.
 
   NEMAR datasets (nm/on prefix) use git-annex for efficient data transfer
   with parallel streams and version tracking.

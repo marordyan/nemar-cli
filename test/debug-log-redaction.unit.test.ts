@@ -21,14 +21,19 @@ import { join } from "node:path";
 import { APPROVAL_DISPATCH_TOKEN_HEADER } from "../shared/contract/publication";
 import {
   buildCommandLabel,
+  enableDebug,
+  getRecordedHttpEntries,
   maskEmail,
   pruneLogsDir,
+  recordHttpExchange,
   redactArgv,
   redactBody,
   redactHeaders,
   redactUrl,
+  resetDebugStateForTesting,
   shouldEnableDebug,
 } from "../src/lib/debug-log";
+import { API_URL_SETTING } from "../src/lib/public-url";
 
 describe("redactHeaders", () => {
   test("redacts Authorization, Cookie, X-Api-Key regardless of case", () => {
@@ -374,5 +379,32 @@ describe("pruneLogsDir (#1257 item D10)", () => {
 
   test("a nonexistent directory does not throw", () => {
     expect(() => pruneLogsDir(join(tmpdir(), "nemar-does-not-exist-xyz"), 10)).not.toThrow();
+  });
+});
+
+describe("a transport's message about a custom API base", () => {
+  test.each([
+    "getaddrinfo ENOTFOUND secrethost.invalid",
+    "connect to SECRETHOST.INVALID failed",
+    "cannot open https://secrethost.invalid/api/notices",
+    "cannot open https://SECRETHOST.invalid/api",
+  ])("is recorded without the host or the base: %s", (error) => {
+    resetDebugStateForTesting();
+    enableDebug();
+    try {
+      recordHttpExchange({
+        method: "GET",
+        url: "https://SECRETHOST.invalid/api/notices",
+        apiBase: "https://SECRETHOST.invalid/api",
+        status: null,
+        durationMs: 1,
+        error,
+      });
+      const [entry] = getRecordedHttpEntries();
+      expect(entry?.error).toContain(API_URL_SETTING);
+      expect(JSON.stringify(entry).toLowerCase()).not.toContain("secrethost");
+    } finally {
+      resetDebugStateForTesting();
+    }
   });
 });

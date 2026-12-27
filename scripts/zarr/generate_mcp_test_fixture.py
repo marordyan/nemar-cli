@@ -392,7 +392,7 @@ def build_sharded_level0_fixture() -> None:
 
 
 #: One row past `MAX_EVENTS_PARQUET_ROWS` in
-#: `backend/src/mcp/tools/get-events.ts`, so `get_events` must refuse to read it
+#: `shared/mcp/tools/get-events.ts`, so `get_events` must refuse to read it
 #: whole. Every column is a repeated constant, so dictionary encoding plus zstd
 #: brings 100,001 rows down to about 4.5 KB -- a real over-cap parquet that costs
 #: nothing to commit, rather than a 95 MB one like nm000104's.

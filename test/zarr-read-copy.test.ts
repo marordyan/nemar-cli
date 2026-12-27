@@ -498,6 +498,22 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
     expect(fallback.doc.notes).toEqual([offlineNote(older, root)]);
   });
 
+  test("offline, a recording the newest copy's index lacks is not downloaded", async () => {
+    const absent = "sub-99/eeg/sub-99_task-rest_eeg.edf";
+    const version = versionIn(full);
+    const run = await nemar(args(absent, ["--data-root", full]), { env: offline() });
+    expect(run.exitCode).toBe(1);
+    const said = run.stdout + run.stderr;
+    expect(said).toContain(
+      `Recording "${absent}" of dataset "${ID}" is not downloaded in version ${version}, and the network can't be reached.`,
+    );
+    expect(said).toContain(`nemar zarr download ${ID}`);
+
+    const online = await nemar(args(absent, ["--data-root", full]));
+    expect(online.exitCode).toBe(1);
+    expect(online.stdout + online.stderr).toContain(`recording ${absent} is not in dataset ${ID}`);
+  });
+
   test("offline with no usable version: the transport error, as with no data root", async () => {
     const superseded = scratchCopy(full);
     editManifest(manifestOf(superseded), (doc) => {

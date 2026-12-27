@@ -517,7 +517,14 @@ export async function openRecording(
   const index = offline ? offline.index : (outcome as { index: EngineIndex }).index;
 
   const store = index.stores.find((s) => s.path === recording || s.zarr === recording);
-  if (!store) return fail("not_found", `recording ${recording} is not in dataset ${datasetId}`);
+  if (!store) {
+    return fail(
+      "not_found",
+      offline
+        ? notDownloadedOfflineMessage(`Recording "${recording}"`, datasetId, offline.versionId)
+        : `recording ${recording} is not in dataset ${datasetId}`,
+    );
+  }
 
   const representations = representationsFor(store);
   if (representations.length === 0) {

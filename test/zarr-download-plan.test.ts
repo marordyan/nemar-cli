@@ -1,5 +1,5 @@
 /**
- * The Zarr downloader's plan (epic #20, phase 3.1): which objects a selection asks for. Real
+ * The Zarr downloader's plan: which objects a selection asks for. Real
  * zarr-python stores are read from disk; nothing is fetched.
  */
 

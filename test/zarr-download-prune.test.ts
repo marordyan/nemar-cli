@@ -1,5 +1,5 @@
 /**
- * Gate G3c, `--update --prune` (epic #20, phase 3.3): old versions are kept unless pruned, and
+ * `--update --prune` of a Zarr download: old versions are kept unless pruned, and
  * pruned only when the new version is complete and covers them; the warning counts only what
  * the deletion really frees (files shared by hard link with the new version free nothing); a
  * version is retired in one rename before it is deleted, so it is never left half-deleted; and

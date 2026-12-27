@@ -590,7 +590,7 @@ function updateCommand(
 }
 
 /**
- * Which version this run continues or builds, and with which selection: the rules of plan 3.3.
+ * Which version this run continues or builds, and with which selection (ADR 0198 decision 6).
  * Reads only. Throws {@link ZarrDownloadError} (nothing is written) when resuming is impossible:
  *  1. the live version is not the one in progress (the dataset was re-converted);
  *  4. a manifest is from a newer nemar;
@@ -845,7 +845,8 @@ export async function runZarrDownload(options: ZarrDownloadOptions): Promise<Zar
   try {
     index = await fetchIndex(fetcher, indexUrl, datasetId, zarrBase, retry);
   } catch (err) {
-    // Cases 2 and 3 of plan 3.3: with a download already in the folder, say it was left alone.
+    // Cases 2 and 3 of `decideVersion`'s list: with a download
+    // already in the folder, say it was left alone.
     if (err instanceof ZarrDownloadError && localVersions().length > 0) {
       if (err.kind === "index-not-found") {
         throw new ZarrDownloadError(

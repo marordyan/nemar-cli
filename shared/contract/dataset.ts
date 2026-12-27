@@ -121,7 +121,7 @@ const catalogItemObjectSchema = z
     // manifest entry verified present at its declared size, whole or as a complete
     // chunk set (#1565), 0 = incomplete (the #967 signature), null = not audited yet.
     data_complete: zeroOneNullable.optional(),
-    // Public-row flags the Zarr download reads (epic #20): 1 = a sandbox/test dataset, 1 = one of
+    // Public-row flags the Zarr download reads (ADR 0198): 1 = a sandbox/test dataset, 1 = one of
     // the permanent exemplar fleet (xx0999NN); null or absent = not classified.
     is_sandbox: zeroOneNullable.optional(),
     is_exemplar: zeroOneNullable.optional(),

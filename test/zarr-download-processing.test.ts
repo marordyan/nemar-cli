@@ -1,5 +1,5 @@
 /**
- * Gate G3a, processing while a download runs (epic #20, phase 3.1). The use case the manifest
+ * Processing while a Zarr download runs (ADR 0198 decisions 5 and 6). The use case the manifest
  * exists for: a pipeline starts on the first recordings while the rest is still arriving. A
  * Zarr v3 array reads a missing shard as `fill_value` and not as an error, so the only safe
  * signal is `level0_complete`. A zarr-python process follows the manifest, opens a store only

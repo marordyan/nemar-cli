@@ -1,5 +1,5 @@
 /**
- * Gate G3a, size (epic #20, phase 3.1): what a run reports before it fetches. The bound comes from
+ * The size figures of a Zarr download: what a run reports before it fetches. The bound comes from
  * the codec chain and needs no request beyond the metadata fetches and one HEAD; a sampled estimate
  * is made only when the bound cannot settle the prompt or the space check, from at most 256 HEAD
  * requests whatever the store count, stratified by kind of object and spread across each

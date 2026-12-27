@@ -1,7 +1,7 @@
 /**
- * Capture the "written by the pre-sync CLI" fixtures of the zod 4 compatibility test
- * (phase 5.1), with the real downloader against the S3 stand-in. Run ONCE, against the epic
- * tip before the upstream merge (8bc3007a), where zod 3 parses the contracts.
+ * Capture the "written by the pre-sync CLI" fixtures of the zod 4 compatibility test,
+ * with the real downloader against the S3 stand-in. Run ONCE, while zod 3 still parsed the
+ * contracts.
  *
  * After the capture this script was moved here from `scripts/zarr/capture_download_v1_fixtures.ts`
  * and changed (the lock placeholders below were added). It is kept as a record of how the

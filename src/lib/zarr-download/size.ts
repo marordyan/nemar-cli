@@ -16,8 +16,8 @@
  * chunks, scaled to the stratum's bound; it is never above the bound.
  *
  * The hard-link probe is a hint for planning only: a link can still fail after it passed
- * (link-count limits, quotas, a store directory on another filesystem), which PR 3.3 handles
- * link by link.
+ * (link-count limits, quotas, a store directory on another filesystem), which the downloader
+ * handles link by link.
  */
 
 import { randomUUID } from "node:crypto";

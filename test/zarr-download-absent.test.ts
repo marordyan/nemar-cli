@@ -1,5 +1,5 @@
 /**
- * The `events` group and the absent-fill exceptions of the Zarr downloader (epic #20, phase 3.1).
+ * The `events` group and the absent-fill exceptions of the Zarr downloader (ADR 0198 decision 8).
  *
  * The converter writes with zarr's default `write_empty_chunks=False`, so a chunk or shard that
  * is entirely fill value is never stored and S3 answers 403 for its key. Two COMPATIBILITY

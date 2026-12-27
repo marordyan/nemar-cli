@@ -114,7 +114,7 @@ Processing must later be able to start before a download finishes, so nothing de
    A download of them goes into `<root>/<id>/nemar-derivatives/{folder}/` under the same rules as decision 5, verified by `sha256` against the folder's `derivative.json`, and takes only what the host lists, never a file that is readable by address but not stored.
    `derivatives.nemar.org` and `s3://nemar/{id}/nemar-derivatives/` links join the link allowlist of decision 4, and `selection` gains a derivatives part.
    The download itself already exists upstream as `nemar derivatives get` (temporary file, size and SHA-256 checked against the listing, then rename); the data root's download reuses it with `<root>/<id>/nemar-derivatives/` as its destination rather than writing a second downloader.
-   It is not built: `derivatives.nemar.org` listed nothing while the rest of this decision was built, so the download is left to a follow-up issue (revised 2026-12-26: no flag is named for it here, since the one first named went with decision 4's).
+   It is not built: `derivatives.nemar.org` listed nothing while the rest of this decision was built, so the download of derivatives is deferred and not part of this change (revised 2026-12-26: no flag is named for it here, since the one first named went with decision 4's).
    Building it waits only for a listed derivative to test against; the layout and the manifest fields are fixed now so that it needs no change to them. Reading a `.bzx` through `read_window` or `nemar mcp serve` is not part of this decision.
 
 ### Relation to ADR 0128, ADR 0176 and #2216

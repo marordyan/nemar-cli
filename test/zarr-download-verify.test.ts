@@ -1,5 +1,5 @@
 /**
- * Gate G3c, verification (epic #20, phase 3.3): `--verify-local` and `--verify-remote`. Every
+ * Verification of a Zarr download: `--verify-local` and `--verify-remote`. Every
  * check that finds a problem clears the store's flags and writes the manifest BEFORE the repair
  * is fetched (the stand-in holds the re-fetch so the test can read the manifest meanwhile).
  *

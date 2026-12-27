@@ -69,7 +69,7 @@ describe("parseZarrLink", () => {
     expect(kindOf("https://zarr.nemar.org/nm000104/zarr/%2e%2e/x")).toBe("malformed");
   });
 
-  test("the derivatives host and prefix are reserved and refused until phase 3b", () => {
+  test("the derivatives host and prefix are reserved and refused until built", () => {
     expect(kindOf("https://derivatives.nemar.org/nm000104/x")).toBe("derivatives-not-built");
     expect(kindOf("s3://nemar/nm000104/nemar-derivatives/folder/")).toBe("derivatives-not-built");
     expect(kindOf("https://s3.amazonaws.com/nemar/nm000104/nemar-derivatives/f")).toBe(

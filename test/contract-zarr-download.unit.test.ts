@@ -262,7 +262,7 @@ describe("version id", () => {
   test("committed v3 index", () => {
     expect(zarrVersionId(parseZarrIndex(v3Fixture))).toBe("2026-09-02T000000Z-aaaaaaaaaaaa");
   });
-  test("on004395 index from the plan's example", () => {
+  test("on004395 index with its real update time", () => {
     expect(
       zarrVersionId({
         updated_utc: "2026-11-30T06:51:13Z",
@@ -334,7 +334,7 @@ describe("manifest", () => {
     expect(parseDownloadManifest({ ...manifest, selection }).selection.links).toBeUndefined();
   });
 
-  test("the phase 3 additions are optional and round-trip", () => {
+  test("the optional manifest fields round-trip", () => {
     const full = {
       ...manifest,
       superseded_by: "2026-12-01T000000Z-aaaaaaaaaaaa",

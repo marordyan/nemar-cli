@@ -9,7 +9,7 @@
  *  - `https://s3.us-east-2.amazonaws.com/nemar/<id>/zarr/<rest>` and `s3.amazonaws.com`
  *  - `https://zarr.nemar.org/<id>/zarr/<rest>`
  *
- * NEMAR's derivatives host and prefix are reserved here and refused until phase 3b builds them.
+ * NEMAR's derivatives host and prefix are reserved here and refused until their download is built.
  */
 
 import { DERIVATIVE_HOST } from "./derivative-host.js";

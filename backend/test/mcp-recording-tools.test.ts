@@ -1584,7 +1584,7 @@ describe("list_recordings / get_events (epic #1065 phase 3)", () => {
     });
   });
   // ---------------------------------------------------------------------
-  // Golden (G1): the whole tools/call result and the fixture-server request
+  // Golden: the whole tools/call result and the fixture-server request
   // log for list_recordings, pinned before the read path moves into shared/. Written
   // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
   // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
@@ -1592,7 +1592,7 @@ describe("list_recordings / get_events (epic #1065 phase 3)", () => {
   // does not depend on test order.
   // ---------------------------------------------------------------------
 
-  describe("list_recordings golden (G1)", () => {
+  describe("list_recordings golden", () => {
     const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/list-recordings.json");
 
     // Capture only when asked AND the file is absent: never an overwrite. A
@@ -1665,7 +1665,7 @@ describe("list_recordings / get_events (epic #1065 phase 3)", () => {
   });
 
   // ---------------------------------------------------------------------
-  // Golden (G1): the whole tools/call result and the fixture-server request
+  // Golden: the whole tools/call result and the fixture-server request
   // log for get_events, pinned before the read path moves into shared/. Written
   // once (NEMAR_WRITE_GOLDEN=1, only if absent) on the unmodified code and
   // never overwritten, so it cannot be re-baselined. Every case runs on a fresh
@@ -1673,7 +1673,7 @@ describe("list_recordings / get_events (epic #1065 phase 3)", () => {
   // does not depend on test order.
   // ---------------------------------------------------------------------
 
-  describe("get_events golden (G1)", () => {
+  describe("get_events golden", () => {
     const GOLDEN_PATH = join(import.meta.dir, "fixtures/mcp/goldens/get-events.json");
 
     // Capture only when asked AND the file is absent: never an overwrite. A

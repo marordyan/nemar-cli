@@ -3,7 +3,7 @@
  * under `shared/mcp/` or `shared/zarr/` may import from `backend/` or from a
  * module that exists only in the Worker, because the CLI's local MCP server
  * runs the same files. The tools are exercised against the real Worker host by
- * the `backend/test/mcp-*` suites (and against the real CLI host in phase 2),
+ * the `backend/test/mcp-*` suites (and against the real CLI host),
  * so this guard reads import specifiers only.
  */
 

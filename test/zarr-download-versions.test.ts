@@ -1,5 +1,5 @@
 /**
- * Gate G3c, versions (epic #20, phase 3.3): `runZarrDownload` with a newer `index.json` on the
+ * Versions of a Zarr download: `runZarrDownload` with a newer `index.json` on the
  * real S3 stand-in: stores reused by hard link after a check, `--update` and the selection it
  * keeps, the cases where resuming is impossible, and a version that can never be completed.
  * The stand-in is re-converted the way the converter does it (`reconvert` in the helpers).

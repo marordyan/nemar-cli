@@ -6,7 +6,7 @@
  * terminal is `io.input` (`isTTY` decides whether anything may be asked, as in the rest of the
  * CLI); `io.freeBytes` and `io.zarrBase` are the same injection points the engine has.
  *
- * Size and space, from the engine's {@link SizeReport} (plan 3.2):
+ * Size and space, from the engine's {@link SizeReport}:
  *  - the bound alone settles a run under 50 GB that fits: no report, no question;
  *  - otherwise the report is printed; an estimate plus 10% that does not fit is REFUSED, and
  *    `--yes` does not override it; a maximum that does not fit while the estimate does only

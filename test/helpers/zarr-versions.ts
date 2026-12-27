@@ -1,5 +1,5 @@
 /**
- * Helpers of the version tests (phase 3.3): re-convert the stand-in's dataset the way the
+ * Helpers of the version tests: re-convert the stand-in's dataset the way the
  * converter does (`aws s3 sync --delete`, then a new `index.json`), so a test can have a
  * version V on disk and a live version W on the server.
  */

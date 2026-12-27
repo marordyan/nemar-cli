@@ -1,7 +1,7 @@
 /**
- * Gate G3a, crash safety (epic #20, phase 3.1): whatever kills the downloader, a final path
- * never holds a partial or unverified file, the flags never claim more than is on disk, and the
- * next run finishes the job. Real subprocesses killed with SIGKILL at points of a paced
+ * Crash safety of the Zarr downloader (ADR 0198 decision 5):
+ * whatever kills the downloader, a final path never holds a partial or unverified file, the
+ * flags never claim more than is on disk, and the next run finishes the job. Real subprocesses killed with SIGKILL at points of a paced
  * transfer; a reader in a third process while a download runs; a disk that fills (a file-size
  * limit on the process, which makes a write fail as a full disk does).
  */

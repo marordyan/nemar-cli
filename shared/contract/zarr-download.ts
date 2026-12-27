@@ -1,5 +1,5 @@
 /**
- * Whole-dataset Zarr download contract (epic #20, phase 0): the pure key
+ * Whole-dataset Zarr download contract (ADR 0198): the pure key
  * derivation, the version identifier, and the on-disk download manifest.
  *
  * Anonymous `ListBucket` is denied on the serving bucket, so a downloader

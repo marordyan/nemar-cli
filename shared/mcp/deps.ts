@@ -3,8 +3,8 @@
  * `render_overview`, `read_window`) talk through (ADR 0198 decision 1), so the
  * same tool code runs in the Worker and in the CLI's local MCP server without
  * either host's APIs (D1, the Cache API, `waitUntil`, the MCP hostname) leaking
- * in. The Worker implements these in the Worker's `mcp/` directory; the CLI will in
- * phase 2.
+ * in. The Worker implements these in the Worker's `mcp/` directory; the CLI implements them in
+ * `src/lib/mcp/`.
  *
  * `search_datasets` and `describe_dataset` stay in the Worker; when they move,
  * their reads are added to {@link CatalogSource}.

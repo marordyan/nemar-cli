@@ -7,11 +7,11 @@
  * short word of letters, digits and `. _ -` (at most 32 characters), which is exactly what the
  * migration's CHECK allows.
  *
- * `COMPUTE_TERMS_PUBLISHED` is false until the compute terms are published, which happens when compute
- * opens. While it is false, a request in the exact production
- * environment is refused 503 `terms_unpublished`: nobody can accept terms that do not exist yet. Other
- * environments take requests, so the flow is built and tested before publication. Changing the
- * constant is the owner's act, in a reviewed change.
+ * `COMPUTE_TERMS_PUBLISHED` means "requests are open". The text itself has been public since 2026-11-23
+ * (https://docs.nemar.org/policies/compute-terms/, `Version: 2026-11-23`). While the constant is false, a
+ * request in the exact production environment is refused 503 `terms_unpublished`; other environments
+ * take requests, so the flow is built and tested before compute opens. Opening compute is the owner's
+ * act: one reviewed change sets `COMPUTE_TERMS_VERSION` to the page's `Version:` label and this to true.
  *
  * Re-acceptance when the terms version changes is not designed: an account keeps the version it
  * accepted, and nothing here asks again.

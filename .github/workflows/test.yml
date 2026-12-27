@@ -146,6 +146,10 @@ jobs:
               # The migration prefix check, read by test/migration-prefixes.unit.test.ts
               # (unit-pure); without this entry a change to it alone matched no filter.
               - 'scripts/migration-prefixes.ts'
+              # The backend conformance command, run by test/backend-conformance.unit.test.ts and
+              # backend/test/backend-conformance.test.ts (unit-pure); without this entry a change
+              # to it alone matched no filter but lint's.
+              - 'scripts/backend-conformance.ts'
               # The Neurobagel gatherer, vocabulary generator and golden regenerator
               # (epic #1586) are imported by test/neurobagel-*.test.ts and type-checked
               # with the root tsconfig; a change to them alone must run lint and unit-pure.

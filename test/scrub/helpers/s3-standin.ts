@@ -94,6 +94,8 @@
  *    destination, and `If-Match` on a DeleteObject without a version ("How to prevent object overwrites
  *    with conditional writes" and the DeleteObject reference, read 2026-12-21): 412, or 404 when there is
  *    nothing to match. A refused completion leaves the upload open.
+ *  - With `requireSessionToken`, a temporary key (`ASIA...`) sent without its session token: 403 InvalidAccessKeyId,
+ *    as the real bucket answered on 2026-12-25.
  *  - A bucket policy (`GET` and `PUT /<bucket>?policy`), once a test has set one: a request with no
  *    signature is then answered only where that policy lets anyone read, and 403 otherwise.
  *
@@ -548,6 +550,8 @@ export function startS3Standin(
     region?: string;
     /** Keep and answer checksums as S3 does; see the module comment. */
     modelChecksums?: boolean;
+    /** Refuse a temporary key sent without its session token; see the module comment. */
+    requireSessionToken?: boolean;
     /**
      * Sees each request as it arrives, before anything else: for a test that checks what the
      * client sent (its signature, say), which the log does not keep. It must not read the body.
@@ -725,6 +729,11 @@ export function startS3Standin(
         record({ op, key, status, ...extra });
         return s3Error(f.code, status, `induced ${f.code} (test)`);
       };
+
+      // ---- a temporary key without its token is no key at all ----
+      if (options.requireSessionToken && keyId?.startsWith("ASIA") && sessionToken === null) {
+        return s3Error("InvalidAccessKeyId", 403);
+      }
 
       // ---- the bucket policy, and what it lets a stranger do ----
       if (key === "" && q.has("policy") && policyKept) {

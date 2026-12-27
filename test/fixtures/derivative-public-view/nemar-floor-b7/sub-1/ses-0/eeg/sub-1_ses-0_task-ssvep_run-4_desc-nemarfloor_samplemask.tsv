@@ -1,0 +1,4 @@
+start_sample	stop_sample	label	nemar_reason
+261	520	bad_window	clean_windows
+566	824	bad_window	clean_windows
+17495	17623	bad_window	clean_windows

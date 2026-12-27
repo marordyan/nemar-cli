@@ -29,7 +29,7 @@ No agent runs either on staging, production or Amazon.
    The version stays until the lifecycle rule on `prepublish/` expires it.
    A function that deletes takes the source root by type and refuses any other prefix.
 4. **Who.**
-   A production-only daily job with a heartbeat entry, bounded like the late check, resumable, behind a new owner switch `PREPUBLISH_CLEANUP_ENABLED` that is off and pinned off by a test.
+   A production-only daily job with a heartbeat entry, bounded like the late check, resumable, behind a new owner switch `PREPUBLISH_CLEANUP_ENABLED` that is off and pinned off by a test (on since 0.10.82, ADR 0194, amendment of 2026-12-25).
    With the switch off it counts and reports what it would delete.
    `source_deleted_at` on `dataset_promotions` records the end: a listing of the prefix is empty.
 5. **Ending the grace period early.**

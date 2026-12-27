@@ -69,7 +69,7 @@ export interface PromotedWorld {
 export function startPromotedWorld(): PromotedWorld {
   const origins = mkdtempSync(join(tmpdir(), "nemar-staged-copy-"));
   const db = freshDb();
-  const s3 = startS3Standin({ region: REGION, modelChecksums: true });
+  const s3 = startS3Standin({ region: REGION, modelChecksums: true, requireSessionToken: true });
   s3.setBucketPolicy(buildPublicAccessPolicy(BUCKET, []));
   const git = githubOver(origins);
   const strangers: string[] = [];
@@ -146,7 +146,7 @@ export function startPromotedWorld(): PromotedWorld {
         ENVIRONMENT: "test",
         S3_BUCKET: BUCKET,
         AWS_REGION: REGION,
-        AWS_ACCESS_KEY_ID: "ASIASTANDINONLY00000",
+        AWS_ACCESS_KEY_ID: "AKIASTANDINONLY00000",
         AWS_SECRET_ACCESS_KEY: "standin-secret-never-real",
         S3_ENDPOINT_URL: `${s3.url}/${BUCKET}`,
         GITHUB_ADMIN_PAT: "standin",

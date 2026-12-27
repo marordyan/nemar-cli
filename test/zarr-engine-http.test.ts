@@ -345,7 +345,8 @@ describe("host policy", () => {
   });
 
   test("the bases default to production and refuse a non-loopback http base", () => {
-    expect(resolveBases({}).zarrBase).toBe("https://zarr.nemar.org");
+    // Named, because the nightly run points the default API at staging.
+    expect(resolveBases({}, "https://api.nemar.org").zarrBase).toBe("https://zarr.nemar.org");
     expect(
       resolveBases({
         NEMAR_ZARR_BASE: "http://127.0.0.1:9/",

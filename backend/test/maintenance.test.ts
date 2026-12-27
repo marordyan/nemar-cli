@@ -19,6 +19,8 @@ function buildApp(): Hono<AppEnv> {
   app.delete("/datasets/x", (c) => c.json({ deleted: true }));
   app.options("/datasets", (c) => c.json({ preflight: true }));
   app.post("/admin/approve", (c) => c.json({ approved: true }));
+  app.post("/admin/publish/7/approve", (c) => c.json({ queued: true }));
+  app.get("/admin/publish/requests", (c) => c.json({ requests: [] }));
   app.post("/adminfoo", (c) => c.json({ sneaky: true }));
   app.post("/admin", (c) => c.json({ no_slash: true }));
   app.post("/webhooks/github", (c) => c.json({ received: true }));
@@ -155,6 +157,36 @@ describe("maintenanceMode: read-only", () => {
 // Round 1 of #2041: a job already running on a cluster must be able to hand in its results while the
 // API is read-only. The three launcher callbacks are open by EXACT shape (a real job id, POST); nothing
 // else under /compute/jobs is.
+describe("maintenanceMode and the publication queue (#3310)", () => {
+  const app = buildApp();
+  const approve = (mode: string, override?: string) =>
+    app.fetch(
+      new Request("http://localhost/admin/publish/7/approve", {
+        method: "POST",
+        headers: override === undefined ? {} : { "X-Nemar-Maintenance-Override": override },
+      }),
+      envWith(mode),
+    );
+
+  test("read-only refuses a queue write and says how to act anyway; reads stay open", async () => {
+    const res = await approve("read-only");
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { mode: string; message: string };
+    expect(body.mode).toBe("read-only");
+    expect(body.message).toContain("NEMAR_MAINTENANCE_OVERRIDE=1");
+    expect((await hit(app, "read-only", "/admin/publish/requests")).status).toBe(200);
+  });
+
+  test("only the exact override opens it, only in read-only, and off needs none", async () => {
+    expect((await approve("read-only", "1")).status).toBe(200);
+    for (const value of ["0", "true", ""]) {
+      expect((await approve("read-only", value)).status).toBe(503);
+    }
+    expect((await approve("full", "1")).status).toBe(503);
+    expect((await approve("off")).status).toBe(200);
+  });
+});
+
 describe("maintenanceMode: read-only and the compute launcher's callbacks", () => {
   const app = buildApp();
   const JOB = `job_${"0f".repeat(12)}`;

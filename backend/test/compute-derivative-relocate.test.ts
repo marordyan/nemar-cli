@@ -16,7 +16,15 @@
  * Every case that names a MUTATION is held by that line: remove it and the case fails.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { Miniflare } from "miniflare";
@@ -62,7 +70,10 @@ const PUBLIC_BUCKET = "nemar-dev";
 const DERIVATIVES_BUCKET = "nemar-compute-derivatives";
 const FLOOR_B5 = "1.0.0-b5";
 /** A floor version a case lists as `checked` (the global `NEMAR_SEPARATED_RECIPES`). */
-const CHECKED_VERSION = "1.0.0-b7";
+const CHECKED_VERSION = "1.0.0-test-checked";
+
+// Several cases copy 150 or more files through real stores, which can exceed the 5 s default on a loaded CI runner.
+setDefaultTimeout(60_000);
 
 const ORIGINAL_FETCH = globalThis.fetch;
 let generation = 0;
@@ -719,6 +730,28 @@ describe("what is refused, and changes nothing", () => {
     expect([answer.status, answer.body.code]).toEqual([409, "runner_facts_unseparated"]);
     expect(await rowOf(d.env, d.key)).toMatchObject({ location: `d/${d.key}/` });
     expect(await keysUnder(pub(), d.publicPrefix)).toEqual([]);
+  });
+
+  test("the listing gates a relocation and COMPUTE_PRODUCT_DIRECT does not: with no seam nemar-floor 1.0.0-b7 is refused with the switch on or off, and a listed version moves with it off (MUTATION: list 1.0.0-b7; relocate an unlisted version; refuse while the switch is off)", async () => {
+    // No seam here: the refusal is the contract's own lists'.
+    const unlisted = await legacy({ recordings: 1, recipeVersion: "1.0.0-b7" });
+    for (const direct of ["1", undefined]) {
+      const env = { ...unlisted.env, COMPUTE_PRODUCT_DIRECT: direct } as Bindings;
+      const answer = await relocate(env, unlisted.key);
+      expect([direct, answer.status, answer.body.code]).toEqual([
+        direct,
+        409,
+        "runner_facts_unseparated",
+      ]);
+    }
+    expect(await rowOf(unlisted.env, unlisted.key)).toMatchObject({
+      location: `d/${unlisted.key}/`,
+    });
+    expect(versionsUnder(unlisted)).toEqual([]);
+    const listed = await legacy({ recordings: 1 });
+    const off = { ...listed.env, COMPUTE_PRODUCT_DIRECT: undefined } as Bindings;
+    const moved = await relocate(off, listed.key);
+    expect([moved.status, moved.body.step]).toEqual([200, "switched"]);
   });
 
   test("a checked version whose record holds threads is runner_facts_public, nothing of it stays in S3, and the refusal is audited (MUTATION: skip the runner-fact check; drop the refusal's audit)", async () => {

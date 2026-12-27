@@ -30,7 +30,7 @@ import type { PreviousDenialBy } from "../../../shared/resubmission-note.js";
 import type { AckBatchRequest, AckBatchResponse } from "../../../shared/upstream-ack.js";
 import type { IdentifierScreenView } from "../identifier-screen-display.js";
 import { request } from "./client.js";
-import { ApiError } from "./errors.js";
+import { ApiError, MaintenanceError } from "./errors.js";
 
 // ============================================================================
 // Publication Workflow
@@ -782,6 +782,8 @@ export function stepIndexFor(step: string | undefined, stepsCompleted: string[] 
  */
 export function isRetryablePublishError(err: unknown): boolean {
   if (!(err instanceof ApiError)) return false;
+  // A 503, but it does not pass in seconds: stop at once, and resume after maintenance (#3310).
+  if (err instanceof MaintenanceError) return false;
   if (err.statusCode === 0) return true;
   if (err.statusCode === 429) return true;
   if (err.statusCode >= 500 && err.statusCode < 600) return true;

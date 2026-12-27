@@ -13,6 +13,34 @@ what merged, and this file says what it meant.
 Newest first. Dates are the tag's publication date, UTC. Backfilled from 0.9.16 onward;
 earlier releases are described only by their generated notes.
 
+## 0.10.82 - 2026-12-26
+
+Release 0.10.82 (#1509, #3354, #3355, #3356, #3357, #3358, ADR 0150, ADR 0194, ADR 0196).
+A download from a dataset with many files is answered faster and for far less processing time.
+
+**Downloading files from data.nemar.org.**
+
+- A request for one file no longer reads the version's whole file list.
+  It reads a small index of the list, kept in Cloudflare's cache and built in the background once the list itself is cached, normally from the second request (#3354, ADR 0150).
+  On staging, with a list of 102,535 files, the median processing time of a request went from 428 ms to 4 ms and the median response from 803 ms to 232 ms.
+- The answers are the same, and a private dataset is refused before the index is read.
+  File lists under 256 KB are read as before.
+
+**Storage.**
+
+- The daily job now deletes the staged copy of a dataset 14 days after its publication, each file only once its public counterpart answers for it (`PREPUBLISH_CLEANUP_ENABLED`, turned on by the owner, ADR 0194).
+  The version zips under `archives/` go without one, because a publication never copies them, and a dataset of many thousand files takes weeks.
+  A deleted file can be brought back for 30 days.
+
+**Wording.**
+
+- A dataset that is not public yet is called "pre-published" in the documentation; the CLI, the API and GitHub go on saying "private" (#3358, ADR 0196, [Pre-published datasets](https://docs.nemar.org/platform/pre-published-data/)).
+
+**Deploy note.**
+
+- No migration.
+- To turn the index off without a deploy, set the Worker secret `MANIFEST_PATH_INDEX_DISABLED` to `1`; delete the secret to turn it on again.
+
 ## 0.10.81 - 2026-12-24
 
 Release 0.10.81 (#3338, #3343, #3346, #3347, #3349, ADR 0195).

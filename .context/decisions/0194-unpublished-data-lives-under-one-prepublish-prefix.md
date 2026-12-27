@@ -155,6 +155,9 @@ Compaction has bought time twice and cannot fix this, because the policy still g
   `source_deleted_at` is set when a listing of the staged root was answered and names nothing.
 - **`PREPUBLISH_CLEANUP_ENABLED` is the owner's.**
   Without it the job makes the same checks, writes only its own record, and says what it would delete.
+  **Amendment of 2026-12-25:** the owner turned it on, in production's `[vars]`, with release 0.10.82.
+  The first dataset is due on 2027-01-07, so the job's own count was not waited for.
+  Instead the job's code ran that day against the real bucket for `nm000678`, with only the 14 days left out: it counted 13 files and kept none, deleted the 13, left every public version as it was, and a fresh anonymous clone got its 12 data files; removing the 13 delete markers brought back the same versions.
 - **The early end is a local script**, `scripts/prepublish-purge.ts`, run by the owner, because the Worker may not delete a version.
   It asks the same questions by the same code, but for the 14 days, and one file that nothing answers for refuses the whole run.
   A name with a dot segment that a person has hidden goes too: the delete names its keys in the request's body, where they are not resolved, and takes such a one only when it begins with this dataset's staged root as written and its latest version is a delete marker.

@@ -699,8 +699,12 @@ export function startComputeS3Standin(options: StandinOptions): ComputeS3Standin
       } else {
         checksums.set(slot(bucketName, key), checksum);
       }
+      // Kept and served as S3 does, signed or not.
+      const contentEncoding = req.headers.get("content-encoding") ?? undefined;
       // The Workers overload inferred under Bun includes null even for this unconditional put.
-      const put = (await bucket.put(key, body)) as R2Object;
+      const put = (await bucket.put(key, body, {
+        httpMetadata: { contentEncoding },
+      })) as R2Object;
       return new Response(null, { status: 200, headers: { ETag: `"${put.etag}"` } });
     }
 
@@ -714,6 +718,8 @@ export function startComputeS3Standin(options: StandinOptions): ComputeS3Standin
         "Content-Length": String(head.size),
         ETag: `"${head.etag}"`,
       };
+      const encoding = head.httpMetadata?.contentEncoding;
+      if (encoding !== undefined) headers["Content-Encoding"] = encoding;
       // Checksum mode: the digest S3 verified at upload, only when the object was uploaded with one.
       const checksum = checksumOf(bucketName, key);
       if (req.headers.get("x-amz-checksum-mode") === "ENABLED" && checksum !== null) {

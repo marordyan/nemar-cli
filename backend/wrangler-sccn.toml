@@ -306,8 +306,14 @@ invocation_logs = true
 # Environment variables
 [vars]
 ENVIRONMENT = "production"
-# Owner's switch. Flip only in a reviewed PR that updates its flag test.
-CENTRAL_CHECK_DISPATCH = "0"
+# Owner's switch: the App webhook dispatches every dataset check to the public nemarDatasets/.github (ADR 0182).
+# Turned on by the owner on 2026-12-26. Flip only in a reviewed PR that updates its flag test; once Actions
+# are disabled on dataset repositories, "0" alone does not restore validation (ADR 0182, Rollout and rollback).
+CENTRAL_CHECK_DISPATCH = "1"
+# The daily job deletes the staged copy (`prepublish/<id>/`) of a dataset published 14 days ago (ADR 0194).
+# Turned on by the owner on 2026-12-25, for release 0.10.82; what it deletes can be brought back for 30 days.
+# Production only: the job refuses elsewhere. backend/test/prepublish-switch-flag.test.ts pins this line.
+PREPUBLISH_CLEANUP_ENABLED = "1"
 # The compute buckets' names (epic #2005 phase A3): a binding hides its bucket's name and the S3
 # interface needs it, so each name is a plain variable here and in [env.dev.vars] (variables do not
 # inherit). They are the same names as the bindings' `bucket_name` above, and a test holds the two to
@@ -534,6 +540,10 @@ OPENNEURO_MAINTAINER_EMAIL_ENABLED = "false"
 #                                match the org-level secret on nemarDatasets.
 #                                Required before MANIFEST_VIA_CENTRAL_WORKFLOW
 #                                can be flipped to "true" in any environment.)
+# - MANIFEST_PATH_INDEX_DISABLED  (emergency kill switch for the ETag-keyed manifest path index,
+#                                  ADR 0150, #1509. Set to "1" via `wrangler secret put` to bypass
+#                                  index lookups and background builds without a deploy; delete the
+#                                  secret (or set any other value) to re-enable. Never a [vars] entry.)
 # - OIDC_SECRET           (epic #2014 phase #2016, ADR 0119; encrypts the OpenID Connect provider's private signing keys at rest.
 #                           It MUST differ from ENCRYPTION_KEY and be `nmsso-` followed by the output of `openssl rand -hex 32` (32
 #                           characters or more in all; any other form is treated as unset, ADR 0119 addendum). Without a valid one
@@ -934,8 +944,8 @@ HOST_PREFIXED_SESSION_COOKIE = "1"
 # nemarDatasets/.github writes to s3://nemar (hardcoded), so with
 # S3_BUCKET=nemar-dev it would land manifests in the wrong bucket. Inline
 # generation targets env.S3_BUCKET (nemar-dev) and is fine for the small staging
-# exemplars (the file-count timeout wall does not bite). Phase 5 adds an
-# s3_bucket dispatch param that lets the central workflow follow the bucket.
+# exemplars (the file-count timeout wall does not bite). The workflow ignores the
+# s3_bucket it is sent, so triggerManifestGeneration refuses here (#1451).
 # Redeploy to change.
 MANIFEST_VIA_CENTRAL_WORKFLOW = "false"
 # Auto-import flag (#775). Dev has no cron triggers, so this never runs in dev;

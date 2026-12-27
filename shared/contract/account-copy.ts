@@ -155,7 +155,7 @@ export const ACCOUNT_COPY = {
   "compute_access.suspended.body":
     "Your compute access is paused. Contact support to find out why or to ask for it to be lifted.",
   "compute_access.terms_unpublished.body":
-    "Compute access is not open yet: the compute terms are not published. Please check back later.",
+    "Compute access is not open yet. You can already read the compute terms on the NEMAR documentation site.",
   "compute_access.docs_link": "How compute access works",
 
   // -------------------------------------------------------------------------

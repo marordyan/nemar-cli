@@ -1,10 +1,10 @@
 /**
  * The annex filter in scripts/validator/compare-gating.sh is a copy of the one in the central
- * validation workflow (nemarDatasets/.github, run-bids-validation.yml), and nothing used to check
+ * validation workflow (nemarDatasets/.github, validate-dataset.yml), and nothing used to check
  * the copy (#1866). Three checks now do.
  *
- * This file checks the script against test/fixtures/validation-filter/run-bids-validation.yml, a
- * vendored copy of the deployed workflow (git blob 50a2504c, main of 2026-12-02). The text must
+ * This file checks the script against test/fixtures/validation-filter/validate-dataset.yml, a
+ * vendored copy of the deployed workflow. The text must
  * match line for line: the flags the validator runs with, the pointer-collection step, and the
  * classification jq. validation-filter-drift.integration.test.ts checks that the vendored copy
  * still matches the deployed workflow, and validation-filter-behavior.integration.test.ts runs
@@ -26,7 +26,7 @@ import {
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts/validator/compare-gating.sh");
-const VENDORED = join(ROOT, "test/fixtures/validation-filter/run-bids-validation.yml");
+const VENDORED = join(ROOT, "test/fixtures/validation-filter/validate-dataset.yml");
 
 const scriptText = readFileSync(SCRIPT, "utf-8");
 const vendoredText = readFileSync(VENDORED, "utf-8");

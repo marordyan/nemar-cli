@@ -25,6 +25,7 @@ import {
   percentEncode,
   updateIdentifier,
 } from "../backend/src/services/ezid";
+import { allowLiveHosts } from "./helpers/network-guard";
 
 // Test credentials (public, safe to use)
 const TEST_AUTH: EzidAuth = {
@@ -162,6 +163,11 @@ describe("utility functions", () => {
 });
 
 describe("EZID API (live test shoulder)", () => {
+  allowLiveHosts(
+    ["ezid.cdlib.org"],
+    "Mint, read and delete identifiers on the EZID test shoulder.",
+  );
+
   test("checkStatus returns true", async () => {
     const up = await checkStatus();
     expect(up).toBe(true);

@@ -12,11 +12,11 @@ function switchLocations(value: unknown, path: string[] = []): Array<[string, un
   });
 }
 
-test("only production declares the owner's switch, which ships off", () => {
+test("only production declares the owner's switch, which is on", () => {
   const config = Bun.TOML.parse(
     readFileSync(new URL("../wrangler-sccn.toml", import.meta.url), "utf8"),
   );
-  expect(switchLocations(config)).toEqual([["vars.CENTRAL_CHECK_DISPATCH", "0"]]);
+  expect(switchLocations(config)).toEqual([["vars.CENTRAL_CHECK_DISPATCH", "1"]]);
 });
 
 test("the config walk finds a planted switch under an environment", () => {

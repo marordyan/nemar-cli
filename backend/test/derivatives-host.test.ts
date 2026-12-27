@@ -735,9 +735,26 @@ describe("the gated index", () => {
     expect(html).not.toContain("<script");
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;&amp;&quot;&#39;.tsv");
-    expect(html).toContain("Unreviewed canary");
+    expect(html).toContain("<p><strong>Beta</strong></p>");
     const listing = await (await ask(`/${DS}/`, { headers: browser })).text();
-    expect(listing).toContain("Unreviewed canary");
+    expect(listing).toContain(`${folder}</a> (Beta)`);
+    // Every page says how far results are checked and links the website's support page, this environment's own; no
+    // page calls a result unreviewed (owner decision, 2026-12-26).
+    const root = await (await ask("/", { headers: browser })).text();
+    const staging = await ask("/", {
+      headers: browser,
+      env: { FRONTEND_URL: "https://test.nemar.org" },
+    });
+    for (const text of [root, listing, html]) {
+      expect(text).toContain("checked automatically and spot-checked");
+      expect(text).toContain("not every recording has been looked at by a person");
+      expect(text).toContain('<a href="https://nemar.org/support">send a support ticket</a>');
+      expect(text.toLowerCase()).not.toContain("unreviewed");
+    }
+    expect(await staging.text()).toContain('<a href="https://test.nemar.org/support">');
+    // The machine fields keep their words.
+    const facts = (await (await ask(`/${DS}/${folder}/`)).json()).folder;
+    expect([facts.retention, facts.reviewed]).toEqual(["canary", false]);
     // A plain client, and one that prefers JSON, get JSON.
     for (const accept of ["*/*", "application/json, text/html;q=0.5"]) {
       const json = await ask(`/${DS}/`, { headers: { Accept: accept } });

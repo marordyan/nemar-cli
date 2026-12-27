@@ -1,0 +1,49 @@
+{
+  "drift": {
+    "attenuationDb": 80.0,
+    "function": "eegprep.clean_drifts",
+    "kernelLength": 643,
+    "kernelSha256": "dccad3762121db09630d771a9caf24c62008d1370fedc4428059d9e4254a5fc2",
+    "method": "fft",
+    "transitionHz": [
+      0.25,
+      0.75
+    ],
+    "zeroPhase": true
+  },
+  "lineNoise": {
+    "afterDb": {
+      "50": -3.181,
+      "60": null
+    },
+    "beforeDb": {
+      "50": -3.181,
+      "60": null
+    },
+    "candidatesHz": [
+      50,
+      60
+    ],
+    "class": "no_line",
+    "collateral": null,
+    "detail": null,
+    "dipDbAfter": -2.270664,
+    "dipDbBefore": -2.270664,
+    "excessDbAfter": -3.181,
+    "excessDbBefore": -3.181,
+    "mainsBasis": "notch",
+    "mainsHz": 50,
+    "peakDbAfter": -0.29156,
+    "peakDbBefore": -0.29156,
+    "peakHz": 49.84375,
+    "powerLineHzDeclared": 50.0,
+    "remeasured": false,
+    "rounds": [],
+    "roundsFitted": 0,
+    "roundsKept": 0,
+    "status": "no_line",
+    "zapline": null
+  },
+  "recipe": "nemar-floor",
+  "recipeVersion": "1.0.0-b7"
+}

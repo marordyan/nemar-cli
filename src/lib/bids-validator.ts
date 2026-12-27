@@ -25,7 +25,7 @@ export const VALIDATOR_VERSION = validatorPin.version;
  * @bids/validator defaults to 1,000 rows per TSV, which truncates
  * participants.tsv on large cohorts and causes false PARTICIPANT_ID_MISMATCH (#2952).
  * bids-validator-args-parity.unit.test.ts checks the vendored copy of
- * nemarDatasets/.github's run-bids-validation.yml on every PR, and
+ * nemarDatasets/.github's validate-dataset.yml on every PR, and
  * validation-filter-drift.integration.test.ts (nightly) checks the deployed copy.
  * The workflow keeps literal flags because deployed per-repository shims send a fixed payload,
  * so payload-carried flags would still need a workflow default until the shims are removed

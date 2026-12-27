@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { ApiError } from "../src/lib/api/errors";
+import { ApiError, MaintenanceError } from "../src/lib/api/errors";
 import { isRetryablePublishError } from "../src/lib/api/publish";
+
+test("a maintenance refusal is not retried, although it is a 503 (#3310)", () => {
+  expect(isRetryablePublishError(new MaintenanceError("read-only", "paused", null))).toBe(false);
+});
 
 describe("isRetryablePublishError - retryable transient errors", () => {
   test("retries network drop (statusCode 0)", () => {

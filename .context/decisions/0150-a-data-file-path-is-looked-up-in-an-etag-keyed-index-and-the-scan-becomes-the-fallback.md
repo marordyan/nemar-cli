@@ -102,6 +102,7 @@ So the index is justified by the tail alone, and is built only if the index gate
 - **I14.** Shards and per-path entries hold manifest entries and header fields only: no presigned URL, no HEAD outcome, nothing that depends on the request or on S3's state (the intermittent signed-HEAD 403s found on #2636 are re-asked on every request).
 - **I15.** The dataset, version tag, ETag (quotes included) and path are each `encodeURIComponent`-escaped in every key.
 - **I16.** No edge cache holds the visibility gate's answer: the gate reads D1 on every request, and the layers hold manifest data only, so a dataset turned private is refused before any of them is read.
+  *Note (ADR 0173, amended 2026-12-25):* `loadPublicGate` now caches public answers in `caches.default` for 7 days and purges them by URL when a dataset leaves public; the layers still hold manifest data only and run strictly behind `loadPublicGate`, so a private flip refuses every request once the gate key is purged.
 
 ## Consequences
 
@@ -134,7 +135,7 @@ So the index is justified by the tail alone, and is built only if the index gate
   The decision is complete with the per-path answer cache (#2684, released in 0.10.68).
 - **What operators see in `Server-Timing`.**
   The `manifest` stage's `desc` gains `"index"` (the index answered) and `"answer"` (the per-path cache answered) beside `"memo"`, `"fresh"`, `"revalidated"` and `"rewrite"`.
-  An `index` stage appears whenever a lookup ran, with its duration and a `desc` of an outcome and the Cache API reads it took: `hit` (the index answered), `absent` (the path is not a key, so the scan answered), `none` (no header under this ETag yet), `refused` (a refusal header), or `broken` (a header or shard that was missing or did not parse), as in `desc="hit reads=1"`.
+  An `index` stage appears whenever a lookup ran, with its duration and a `desc` of an outcome and the Cache API reads it took: `hit` (the index answered), `absent` (the path is not a key, so the scan answered), `none` (no header under this ETag yet), `refused` (a refusal header), or `broken` (a shard that was missing, or a header or shard that did not parse or stalled for 1 second), as in `desc="hit reads=1"`.
   A request that handed a build to `waitUntil` adds `build;desc="scheduled"`.
 - **HEAD requests and the directory listing's prior-version comparison use `ResolvePathQuery` too,** so they pass through the same layers: a HEAD for a file can be answered by the index, and the comparison asks for a directory, which the index does not answer (`absent`), so it scans as today; the route change must test both.
 - **What a build costs, and when it pays.**
@@ -192,3 +193,31 @@ CPU figures are process CPU time (`process.cpuUsage` for Bun; for workerd, the w
 - **nemar-api Workers Observability, 2026-12-02, 24 h (measured; query builder, invocation events by `$workers.event.request.url` prefix, `$workers.cpuTimeMs`; logs sampled at 100% until about 15:00 PST and 20% after, so averages, medians and P90 stand and shares are ratios of sums):** `https://data.nemar.org/` 949,550 invocations, mean 76.87 ms, median 24, P90 212, sum 72,989,796 ms; `https://data.nemar.org/nm00` 725,063, mean 64.85, median 21, P90 186, sum 47,018,787 (64.4% of the CPU, computed); `https://data.nemar.org/on00` 215,666, mean 120, median 44, P90 341, sum 25,952,773 (35.6%, computed); `https://data.nemar.org/nm000229/` 44,551, mean 16.52, median 6, P90 46, sum 736,092 (1.0%, computed).
 - **Production, 2026-12-02 (measured):** a `curl -sI` of a production nm000254 file URL read `Server-Timing: gate;dur=34.0, manifest;dur=20.0;desc="fresh"`; the Cloudflare dashboard's Metrics page for the whole nemar-api Worker (Workers & Pages, nemar-api, Metrics, last 24 hours, every request, not data-file 302s alone) read a CPU time median of 23 to 28 ms, P90 164 ms and P99 578 ms; November's billable usage read 7.87 billion CPU milliseconds, about 102 per request (computed), and about 77 million requests is computed from its $20.10 request line at $0.30 per million past the included 10 million.
 - Issue #2635, epic #2633; ADR 0066, ADR 0072 and its 2026-09-28 amendment (#1494), ADR 0095, ADR 0050; `backend/src/services/manifest-scan.ts`, `manifest-queries.ts`, `manifest-source.ts`, `manifest-answer-memo.ts`, `backend/src/routes/data.ts`.
+
+## Amendment 2026-12-25: the path index is built (#1509)
+
+The contiguous-shard path index decided above is now built and wired ahead of the per-path answer cache (`backend/src/services/manifest-path-index.ts`, #1509).
+The 2026-12-03 gate measured only 302 responses above 6 ms (25.9% against the 30% threshold), while 200 responses carried 22,939,197 ms (31.9% of `data.nemar.org` CPU), and git-tracked file GETs answer 200 through the same `ResolvePathQuery` scan that annexed 302s run.
+By 2026-12-25 (release 0.10.81), a client walking 25,000 distinct files of `nm000281` (such as `nemar-py/0.4.0`) missed both the per-isolate memo and the per-path answer cache on every new path and paid a full manifest scan each time: roughly 1,000 ms of production CPU per scan, or about 25,000 s (25 million CPU ms, roughly $0.50 at $0.02 per million CPU ms) per walk (computed).
+The 2026-12-25 brief cited `nm000281` at 58 MB (about 138,000 entries at ~420 bytes per entry, about 270 to 280 shards, computed), while the repository records `nm000281` `v1.0.3` at 42,849,468 bytes (102,532 entries, ~418 bytes per entry, measured in ADR 0072); both sit well inside the 63,123,023-byte, 149,979-entry benchmark manifest (293 shards, measured) and the 600-shard cap.
+
+Three clarifications record how the built index fits the current platform:
+
+- **Gate and `latest` alias (ADR 0173).**
+  Since 2026-12-14, `loadPublicGate` caches public answers in `caches.default` for 7 days and purges them by URL when a dataset leaves public, and `resolveVersionCached` caches `latest` for 60 seconds, replacing I1's `loadPublishedDataset` and `resolveVersion` and I16's per-request D1 read.
+  The index and per-path layers hold manifest data only and run strictly behind `loadPublicGate`, so a private flip refuses every request before touching any manifest or index key once the gate key is purged.
+- **Separate `building` lease and terminal `build-state.json` (`built` and `failed`).**
+  The in-progress `building` lease (`max-age=60`) is stored under its own key (`build-lease.json`), separate from terminal state (`build-state.json`, `max-age=600`), which holds `failed` or `built` (written after storing a positive or refusal `header.json`).
+  Admission reads `build-state.json` first and checks `build-lease.json` only when no terminal state is active, so a late `building` write cannot overwrite `failed` or `built`.
+  If a shard is evicted right after a build, the 10-minute `built` cooldown prevents rebuild thrashing while allowing a `broken` read to heal the index cleanly once the cooldown expires.
+- **Emergency kill switch without a deploy.**
+  Setting the Worker secret `MANIFEST_PATH_INDEX_DISABLED` to `"1"` disables index lookups and background builds without a code deploy; unset or any other value keeps the index on.
+  A `wrangler secret put` publishes a new Worker version, so no isolate with an old per-isolate memo keeps serving after the flip, and every memo entry is keyed by a vouched ETag.
+  It is never set in `[vars]` or `[env.dev.vars]` of `backend/wrangler-sccn.toml`.
+
+Measured receipts on 2026-12-25 from `bun run backend/scripts/bench-manifest-index.ts --workerd` against the production `manifest-path-index.ts` module:
+
+- **Bun scan and build (section 1 and section 2, 63,123,023 bytes, 149,979 entries, measured):** scan 83.075 ms, build without puts 158.420 ms, build/scan 2.03; at 512 entries / 256 KiB, 293 shards, largest shard 194,611 bytes, header 24,442 bytes, header parse 0.008 ms, lookup p50 0.086 ms, lookup mean CPU 0.100 ms.
+- **Local `workerd` (section 5, Miniflare, measured):** 63.1 MB scan 122.500 ms workerd CPU (1.63x Bun's 75.211 ms); 512-entry shard `match`, `text()`, `parseStoredShard` and `lookupInPairs` 0.400 ms workerd CPU (0.448 ms wall); `buildManifestPathIndex` with real puts 600.000 ms workerd CPU against 130.000 ms scan (4.62x, upper bound because Miniflare runs its cache in-process).
+- **End-to-end `dataRoutes` 200-file walk (section 6, 100 git-tracked 200s and 100 annexed 302s over the 63,122,135-byte manifest under Bun, measured):** before (`MANIFEST_PATH_INDEX_DISABLED="1"`) 18,667.909 ms total CPU (93.340 ms/req, `manifest desc {"fresh":200}`); after (kill switch off) 1,163.336 ms total CPU (5.817 ms/req, `manifest desc {"index":200}`, plus 326.935 ms for the one build-trigger request), a 93.77% walk CPU reduction.
+- **Projected 25,000-file walk on `nm000281` in production (computed):** roughly 5 to 108 s manifest CPU (a 99.6% to 99.98% reduction, about 24.9 million CPU ms saved per walk), breaking even after 4 to 10 requests.

@@ -1,0 +1,9 @@
+{
+  "contract": "nemar-backend",
+  "contract_version": "1.0.0",
+  "files": {
+    "README.md": "542b85c9ff8704f12df10a00dcdc1bbd799acb9a9db174bfd316e652f85d2c43",
+    "run.ts": "cb30b74020284ff6843ccd00a0afada14393ddf8f29a84bc58ba173c543173ce",
+    "../backend.ts": "44f4a4ac9044361c383a1af8b61056acaa6f56f9776f48b16a8730988c7a7d37"
+  }
+}

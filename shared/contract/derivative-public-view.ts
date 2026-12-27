@@ -224,7 +224,12 @@ export const GRANDFATHERED_RECIPES: readonly RecipeVersion[] = Object.freeze([
   Object.freeze({ recipe: "nemar-floor", recipe_version: "1.0.0-b5" }),
 ]);
 
-/** The versions that keep every runner fact in the runner file, whose products must pass the check. */
+/**
+ * The versions that keep every runner fact in the runner file, whose products must pass the check.
+ * A version is listed only once a real product of it has passed (`test/fixtures/derivative-public-view/`), and never
+ * for the recipe's name alone. Listing one is enough for an administrator's relocation to move its stored rows into
+ * the public bucket, whatever `COMPUTE_PRODUCT_DIRECT` says (ADR 0175 decision 5). None is listed today.
+ */
 export const SEPARATED_RECIPES: readonly RecipeVersion[] = Object.freeze([]);
 
 export type DirectRule = "as_written" | "checked";

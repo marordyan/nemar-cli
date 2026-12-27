@@ -119,7 +119,7 @@ A failed or refused pair, or a tuple-mismatch hold for that digest, fails the ve
 An incomplete set of results stays pending.
 `release promote --accept` accepts owner-class manifest changes and a verdict other than passed, including an absent canary policy.
 Canary runs store their derivatives as `canary`.
-The public store lists them as unreviewed ([The public derivative host is the Zarr host's twin, and lists only stored derivatives](0178-the-public-derivative-host-is-the-zarr-hosts-twin-and-lists-only-stored-derivatives.md), owner decision 2026-12-15).
+The public store lists them as beta ([The public derivative host is the Zarr host's twin, and lists only stored derivatives](0178-the-public-derivative-host-is-the-zarr-hosts-twin-and-lists-only-stored-derivatives.md), owner decision 2026-12-15; the label was "unreviewed" until the owner's decision of 2026-12-26).
 Production retains them under [In production a stored derivative is kept](0174-in-production-a-stored-derivative-is-kept.md).
 
 The optional `pipelines.revoked` list holds up to 64 image digests.

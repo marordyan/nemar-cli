@@ -43,7 +43,9 @@ In December 2026 parallel downloaders overloaded D1 on the data plane (#2975), s
    Listings come from D1 and the public `derivative.json`, never from an S3 or R2 listing, and the host writes nothing.
    An index answers JSON, or plain HTML with no script when `Accept` prefers it.
 5. **Labels and licenses.**
-   A `canary` derivative is public and listed with `reviewed: false`, labeled "Unreviewed canary" in HTML; every other class is `reviewed: true` (ADR 0174).
+   A `canary` derivative is public and listed with `reviewed: false`, labeled "Beta" in HTML; every other class is `reviewed: true` (ADR 0174).
+   Every HTML page says that results are checked automatically and spot-checked, that not every recording has been looked at by a person, and that a reader who sees something wrong should send a support ticket, with a link to the website's `/support` page.
+   (Amended 2026-12-26 by the owner's decision in ADR 0174's amendment of that date; until then the label was "Unreviewed canary" and the pages had no such sentence.)
    A derivative of a `noderiv` or `unknown` dataset is never listed and never proxied, whatever the bucket holds.
 6. **Caching keeps D1 off the file path.**
    The gate's public answer is kept 60 seconds; the dataset's rows, each folder's description, a small entry of each folder's license and attribution for the listings, each file's size for a ranged read, and a key's dataset 300 seconds; the `/` listing 60 seconds; a refusal is never kept.

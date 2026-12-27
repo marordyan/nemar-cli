@@ -1,0 +1,15 @@
+name	type	status	status_description	nemar_reason
+AF3	EEG	good	n/a	n/a
+F7	EEG	good	n/a	n/a
+F3	EEG	good	n/a	n/a
+FC5	EEG	good	n/a	n/a
+T7	EEG	good	n/a	n/a
+P7	EEG	good	n/a	n/a
+O1	EEG	bad	low correlation with RANSAC estimate or high noise	ransac_correlation_or_noise
+O2	EEG	good	n/a	n/a
+P8	EEG	good	n/a	n/a
+T8	EEG	bad	low correlation with RANSAC estimate or high noise	ransac_correlation_or_noise
+FC6	EEG	good	n/a	n/a
+F4	EEG	good	n/a	n/a
+F8	EEG	good	n/a	n/a
+AF4	EEG	good	n/a	n/a

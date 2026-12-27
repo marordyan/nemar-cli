@@ -259,6 +259,10 @@ describe.skipIf(!ready)("what the download refuses", () => {
       expect(r.result, JSON.stringify(options)).toMatchObject({ code: 1, answered: true });
       expect(r.err.join("\n"), JSON.stringify(options)).toMatch(message);
     }
+    // The OpenNeuro refusal points at the BIDS download, not at a flag that no longer exists.
+    const openNeuro = (await cmd(["ds000248"])).err.join("\n");
+    expect(openNeuro).toContain("Download it with `nemar dataset download`");
+    expect(openNeuro).not.toContain("--zarr");
     expect(rootIsEmpty()).toBe(true);
     expect(h.stand.requestLog).toEqual([]);
   });

@@ -514,6 +514,23 @@ describe.skipIf(!ready)("nemar zarr read over a downloaded copy", () => {
     expect(online.stdout + online.stderr).toContain(`recording ${absent} is not in dataset ${ID}`);
   });
 
+  test("chunks of the copy that do not decode point to repairing the copy", async () => {
+    const root = scratchCopy(full);
+    const file = join(root, ID, "zarr", versionIn(root), `${S1}/${GROUP}/0/c/0/0`);
+    const bytes = Buffer.from(readFileSync(file));
+    // The first chunk's header; the shard's footer, at the end, stays.
+    bytes.fill(0xff, 0, 32);
+    chmodSync(file, 0o644);
+    writeFileSync(file, bytes);
+
+    const run = await nemar(args(R1, ["--data-root", root]));
+    expect(run.exitCode).toBe(1);
+    const said = run.stdout + run.stderr;
+    expect(said).toContain("(from the downloaded copy)");
+    expect(said).toContain(`nemar zarr download ${ID} --verify-local`);
+    expect(said).not.toContain("nemar engine cache clear");
+  });
+
   test("offline with no usable version: the transport error, as with no data root", async () => {
     const superseded = scratchCopy(full);
     editManifest(manifestOf(superseded), (doc) => {

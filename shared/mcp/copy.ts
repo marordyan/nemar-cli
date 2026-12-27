@@ -142,6 +142,10 @@ export const notDownloadedOfflineMessage = (
 ): string =>
   `${what} of dataset "${datasetId}" is not downloaded in version ${versionId}${NOT_DOWNLOADED_OFFLINE_ENDING}`;
 
+/** Ends the engine's `decode_error` for bytes read from a downloaded copy, which `nemar zarr read`
+ *  tells from a remote one by it. */
+export const COPY_DECODE_ENDING = " (from the downloaded copy)";
+
 export const CHANGED_COPY_NOTE =
   "The downloaded copy changed during the read, so this answer uses the remote copy.";
 export const CHANGED_COPY_RETRY = "The downloaded copy changed during the read; try again.";

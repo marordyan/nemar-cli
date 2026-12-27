@@ -32,7 +32,11 @@ import {
   type ReadWindowRequest,
   type RecipeRequest,
 } from "../../../shared/contract/zarr-engine-protocol.js";
-import { CHANGED_COPY_NOTE, CHANGED_COPY_RETRY } from "../../../shared/mcp/copy.js";
+import {
+  CHANGED_COPY_NOTE,
+  CHANGED_COPY_RETRY,
+  COPY_DECODE_ENDING,
+} from "../../../shared/mcp/copy.js";
 import { assembleChannelMajor } from "../../../shared/zarr/assemble.js";
 import type { CacheKey, Fetcher, JsonCache } from "../../../shared/zarr/interfaces.js";
 import { readLevel0Window } from "../../../shared/zarr/read.js";
@@ -263,9 +267,10 @@ export async function readWindow(
     if (read.cause === "decode" && !local) {
       source.forget?.({ ...binding.cacheKey, dataBase: binding.dataBase }, reads);
     }
+    const fromCopy = read.cause === "decode" && local ? COPY_DECODE_ENDING : "";
     return failure(
       read.cause === "decode" ? "decode_error" : "upstream_error",
-      `reading the ${read.stage} failed: ${read.detail}`,
+      `reading the ${read.stage} failed: ${read.detail}${fromCopy}`,
     );
   }
 

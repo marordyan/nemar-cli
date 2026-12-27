@@ -28,7 +28,11 @@ import {
   type ZarrRepresentation,
   isZarrRepresentation,
 } from "../../shared/contract/zarr-engine-protocol.js";
-import { CHANGED_COPY_RETRY, NOT_DOWNLOADED_OFFLINE_ENDING } from "../../shared/mcp/copy.js";
+import {
+  CHANGED_COPY_RETRY,
+  COPY_DECODE_ENDING,
+  NOT_DOWNLOADED_OFFLINE_ENDING,
+} from "../../shared/mcp/copy.js";
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
 import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
 import { markReportedExit, unmarkReportedExit } from "../lib/debug-log.js";
@@ -278,7 +282,14 @@ function failEngine(err: EngineClientError, datasetId: string, json?: boolean): 
     });
     return;
   }
-  const known = ERROR_HINTS[err.code];
+  // Bytes of the downloaded copy are repaired there, not in the engine's cache.
+  const known =
+    err.code === "decode_error" && err.message.endsWith(COPY_DECODE_ENDING)
+      ? {
+          hint: `The downloaded copy's bytes could not be decoded. Run \`nemar zarr download ${datasetId} --verify-local\` to repair the copy; if it fails again, run again with --debug and attach the log to an issue.`,
+          answered: false,
+        }
+      : ERROR_HINTS[err.code];
   const stderrLine = err.stderr.split("\n").filter(Boolean).at(-1);
   const detail =
     (err.code === "exited" || err.code === "protocol") && stderrLine

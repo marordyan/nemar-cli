@@ -145,7 +145,7 @@ const ALLOWED: ReadonlyArray<{ file: string; expression: string; why: string }> 
   {
     file: "src/lib/zarr-download/command.ts",
     expression:
-      "`Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \\`nemar mcp serve\\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`",
+      "`Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \\`nemar zarr read\\`, \\`nemar mcp serve\\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`",
     why: LOCAL_LAYOUT,
   },
   {

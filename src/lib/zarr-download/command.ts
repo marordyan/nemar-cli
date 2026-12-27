@@ -414,11 +414,11 @@ async function chooseRoot(
     const path = outputFolder(options.output);
     const parent = dirname(path);
     say(
-      `Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`,
+      `Warning: -o puts the copy in ${path}, laid out as a dataset folder (${path}/zarr/<version>/). \`nemar zarr read\`, \`nemar mcp serve\` and read_window only use copies inside the data root, so they will not see it unless the data root is set to ${parent}, provided the folder is named after the dataset id (${datasetId}).`,
     );
     if (basename(path) !== datasetId) {
       say(
-        `Note: this folder is not named ${datasetId}; read_window and \`nemar mcp serve\` would only find the copy under a folder named ${datasetId}.`,
+        `Note: this folder is not named ${datasetId}; read_window, \`nemar zarr read\` and \`nemar mcp serve\` would only find the copy under a folder named ${datasetId}.`,
       );
     }
     const choice: RootChoice = { path: parent, datasetDir: path, source: "output" };
@@ -446,7 +446,7 @@ async function chooseRoot(
     }
   } else if (root.source !== "config" && saved !== undefined && savedPath !== root.path) {
     say(
-      `Warning: the saved data root is ${plain(saved)}; read_window and \`nemar mcp serve\` will keep reading that one, not ${root.path}.`,
+      `Warning: the saved data root is ${plain(saved)}; read_window, \`nemar zarr read\` and \`nemar mcp serve\` will keep reading that one, not ${root.path}.`,
     );
   }
   return { path: root.path, source: root.source };

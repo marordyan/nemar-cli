@@ -40,7 +40,7 @@
  */
 
 import { z } from "zod";
-import { readRecipeSchema } from "./mcp.js";
+import { provenanceSourceSchema, readRecipeSchema } from "./mcp.js";
 
 /** The one protocol version v0 speaks. A hello request may name any MAJOR.MINOR; the
  *  engine answers one it does not speak with unsupported_version. */
@@ -263,6 +263,10 @@ export const windowSchema = z
     byte_order: z.literal("little"),
     filled_ranges: z.array(filledRangeSchema),
     payload_bytes: z.number().int().min(0),
+    /** Where this window's bytes came from; absent when no downloaded copy was involved. */
+    source: provenanceSourceSchema.optional(),
+    /** Sentences for the user about that. */
+    notes: z.array(z.string()).optional(),
   })
   .passthrough()
   .refine(

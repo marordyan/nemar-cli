@@ -560,6 +560,23 @@
           },
           "description": "Sample ranges that could not be read: absolute sample indices of the recording (not offsets into the window), end-exclusive, sorted ascending, non-overlapping (adjacent ranges may or may not be merged), each inside [start_sample, start_sample + n_samples) of this window, with start_sample < end_sample. The payload values inside a filled range are the array's fill value (0 for these stores) converted like any other value, so for units \"physical\" they are offset[c], not zero; they are placeholders, never data (ADR 0005). Order, containment and start < end are guaranteed by the engine and are checked by neither schema copy."
         },
+        "source": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["local", "remote"] },
+            "version_id": { "type": "string" },
+            "data_root": { "type": "string" },
+            "data_root_source": { "enum": ["flag", "env", "config"] },
+            "offline": { "type": "boolean" }
+          },
+          "description": "Where this window's bytes came from: the downloaded copy (local, with the version folder read, the data root and where it was set) or the data host (remote). Absent when no downloaded copy was involved."
+        },
+        "notes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sentences for the user about the source of this window."
+        },
         "payload_bytes": {
           "type": "integer",
           "minimum": 0,

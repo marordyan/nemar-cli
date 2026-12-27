@@ -500,7 +500,7 @@ describe.skipIf(!ready)("the data root (decision 4)", () => {
     const r = await cmd([ID], { dataRoot: undefined, output: out, subjects: "sub-01", yes: true });
     expect(r.result.code).toBe(0);
     expect(r.out.join("\n")).toMatch(
-      /this folder is not named nm000001; read_window and `nemar mcp serve` would only find the copy under a folder named nm000001/,
+      /this folder is not named nm000001; read_window, `nemar zarr read` and `nemar mcp serve` would only find the copy under a folder named nm000001/,
     );
     expect(r.result.report?.versionDir).toBe(
       join(out, "zarr", r.result.report?.versionId as string),

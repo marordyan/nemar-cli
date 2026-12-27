@@ -8,6 +8,11 @@
  * (one row per channel), and `--json` prints the window's header, the representation and the
  * path instead of the summary. Values are never printed as text beyond the summary's preview.
  *
+ * With a data root set, the window is read from the downloaded copy where it covers the recording
+ * (ADR 0196 decision 7). This command resolves the root and hands it to the engine; where the
+ * window came from is what the `window` reply says, printed as its `notes` (and `source` in
+ * `--json`).
+ *
  * Every failure is exit 1 with a sentence and a hint (`failMessage`): an engine error code is a
  * dataset or argument problem the user can act on, so it is an answer, not a crash; a dead or
  * silent engine keeps the "attach the log" hint.
@@ -23,6 +28,11 @@ import {
   type ZarrRepresentation,
   isZarrRepresentation,
 } from "../../shared/contract/zarr-engine-protocol.js";
+import {
+  CHANGED_COPY_RETRY,
+  COPY_DECODE_ENDING,
+  NOT_DOWNLOADED_OFFLINE_ENDING,
+} from "../../shared/mcp/copy.js";
 import { checkedDatasetId, failMessage } from "../lib/admin-command.js";
 import { getConfigPath, getZarrDataRoot, setZarrDataRoot } from "../lib/config.js";
 import { markReportedExit, unmarkReportedExit } from "../lib/debug-log.js";
@@ -31,9 +41,11 @@ import { plain } from "../lib/terminal-text.js";
 import {
   DataRootError,
   NEMAR_ZARR_DATA_ROOT_ENV,
+  type ResolvedDataRoot,
   ensureWritableDataRoot,
   normalizeDataRoot,
   resolveDataRoot,
+  resolveReadableDataRoot,
 } from "../lib/zarr-data-root.js";
 import {
   type CommandResult,
@@ -50,6 +62,7 @@ import {
 } from "../lib/zarr-engine/client.js";
 import { CONFIG_HINT, resolveEngineConfig } from "../lib/zarr-engine/engine-config.js";
 import { EngineConfigError } from "../lib/zarr-engine/http.js";
+import { COPY_ROOT_ENV, COPY_ROOT_SOURCE_ENV } from "../lib/zarr-engine/local-copy.js";
 
 export interface ZarrReadOptions {
   start?: string;
@@ -59,6 +72,7 @@ export interface ZarrReadOptions {
   representation?: string;
   out?: string;
   json?: boolean;
+  dataRoot?: string;
 }
 
 /** How many channels and how many values of each the summary previews. */
@@ -212,6 +226,10 @@ function printSummary(
       chalk.dim(`                 Filled ranges are samples the store does not hold; ${filledAs}`),
     );
   }
+  if (window.header.notes?.length) {
+    console.log("");
+    for (const note of window.header.notes) console.log(`  ${plain(note)}`);
+  }
   const rows = previewRows(window);
   console.log(chalk.bold("\nFirst values\n"));
   for (let i = 0; i < Math.min(rows.length, PREVIEW_CHANNELS); i++) {
@@ -249,8 +267,29 @@ export function writeFileAtomic(path: string, bytes: Uint8Array): void {
   }
 }
 
-function failEngine(err: EngineClientError, json?: boolean): void {
-  const known = ERROR_HINTS[err.code];
+function failEngine(err: EngineClientError, datasetId: string, json?: boolean): void {
+  // Offline refusals of the downloaded copy are answers with their own sentence: the hint of
+  // their protocol code would send the user to the wrong place.
+  const notDownloaded =
+    err.code === "not_found" && err.message.endsWith(NOT_DOWNLOADED_OFFLINE_ENDING);
+  if (notDownloaded || err.message === CHANGED_COPY_RETRY) {
+    failMessage(plain(err.message), {
+      json,
+      answered: true,
+      ...(notDownloaded
+        ? { hint: `When the network is back, \`nemar zarr download ${datasetId}\` fetches it.` }
+        : {}),
+    });
+    return;
+  }
+  // Bytes of the downloaded copy are repaired there, not in the engine's cache.
+  const known =
+    err.code === "decode_error" && err.message.endsWith(COPY_DECODE_ENDING)
+      ? {
+          hint: `The downloaded copy's bytes could not be decoded. Run \`nemar zarr download ${datasetId} --verify-local\` to repair the copy; if it fails again, run again with --debug and attach the log to an issue.`,
+          answered: false,
+        }
+      : ERROR_HINTS[err.code];
   const stderrLine = err.stderr.split("\n").filter(Boolean).at(-1);
   const detail =
     (err.code === "exited" || err.code === "protocol") && stderrLine
@@ -327,8 +366,28 @@ export async function zarrReadAction(
     }
     return;
   }
+  // The same rules as `nemar mcp serve`: a root that is set but wrong stops here, so that it is
+  // never read as "no copy".
+  let dataRoot: ResolvedDataRoot | null;
+  try {
+    dataRoot = resolveReadableDataRoot({
+      flag: options.dataRoot,
+      env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
+      config: getZarrDataRoot(),
+    });
+  } catch (err) {
+    if (err instanceof DataRootError) {
+      failMessage(plain(err.message), { json, answered: true });
+    } else {
+      failUnexpected(err, json);
+    }
+    return;
+  }
 
-  const client = EngineClient.start();
+  // Always both, so that nothing inherited can name a data root for the engine.
+  const client = EngineClient.start({
+    env: { [COPY_ROOT_ENV]: dataRoot?.path, [COPY_ROOT_SOURCE_ENV]: dataRoot?.source },
+  });
   try {
     await client.hello();
     const opened = await client.open({
@@ -355,7 +414,13 @@ export async function zarrReadAction(
       (r): r is ZarrRepresentation => isZarrRepresentation(r) && r.id === opened.representation,
     );
     if (json) {
-      const { id: _id, type: _type, ...header } = window.header as Record<string, unknown>;
+      const {
+        id: _id,
+        type: _type,
+        source,
+        notes,
+        ...header
+      } = window.header as Record<string, unknown>;
       await writeJson(
         {
           dataset_id: opened.dataset_id,
@@ -364,6 +429,8 @@ export async function zarrReadAction(
           units,
           window: header,
           out,
+          ...(source === undefined ? {} : { source }),
+          ...(notes === undefined ? {} : { notes }),
         },
         2,
       );
@@ -371,7 +438,7 @@ export async function zarrReadAction(
       printSummary(opened, rep, { startS, durationS, units }, window, out);
     }
   } catch (err) {
-    if (err instanceof EngineClientError) failEngine(err, json);
+    if (err instanceof EngineClientError) failEngine(err, datasetId, json);
     else failUnexpected(err, json);
   } finally {
     await client.close();
@@ -383,6 +450,18 @@ Reads one window of a recording of a public dataset from its Zarr store, through
 Zarr engine. Nothing is downloaded but the chunks the window needs, and they are cached on
 disk, so reading the same window again sends no data request (the dataset's index and records
 are read again each time the engine starts, which is how a re-conversion is noticed).
+
+With a data root set (--data-root, then NEMAR_ZARR_DATA_ROOT, then the root saved with
+\`nemar zarr data-root\`), a copy made by \`nemar zarr download\` is read instead, as
+\`nemar mcp serve\` reads it, and the output says so:
+  - the copy of the live version is read when it holds the recording's level 0; otherwise the
+    window is read remotely and the output says why;
+  - offline (no answer at all, never an error answer), the newest usable copy is read and the
+    output says which checks could not be made; if that version does not hold the recording,
+    the command fails, and older versions are not tried;
+  - one window comes wholly from the copy or wholly from the host. A copy that changed while it
+    was read is not used.
+--json then has "source" and "notes". A data root that is set but wrong stops the command.
 
 The dataset must be public and have a Zarr conversion. The recording is its BIDS path (or the
 store's zarr path). Channels are numbered from 0, in the order of the recording.
@@ -399,6 +478,7 @@ Examples:
   $ nemar zarr read nm000103 sub-01/eeg/sub-01_task-rest_eeg.edf --start 10 --duration 2 --units digital --json
 
 Environment:
+  NEMAR_ZARR_DATA_ROOT          Data root of downloaded copies (--data-root overrides it)
   NEMAR_ZARR_BASE               Zarr host (default: the one for your account's API host)
   NEMAR_ZARR_DATA_PLANE         Data plane's /data mount (default: your API host's origin plus /data)
   NEMAR_ZARR_MAX_PAYLOAD_BYTES  Largest window the engine returns, in bytes (default 256 MiB, at most 1 GiB)
@@ -427,6 +507,10 @@ zarrCommand
     "Write the window to this file as raw little-endian, channel-major values",
   )
   .option("--json", "Print the window's description as JSON instead of a summary")
+  .option(
+    "--data-root <dir>",
+    "Data root of downloaded copies (default: NEMAR_ZARR_DATA_ROOT, then the saved root)",
+  )
   .addHelpText("after", READ_HELP)
   .action(zarrReadAction);
 
@@ -438,8 +522,9 @@ Where downloaded Zarr copies are kept. In order of precedence:
 The variable never changes the saved root; a download given --data-root in a terminal,
 without --yes, offers to save it when none is saved.
 
-Downloads write here, and \`nemar mcp serve\` reads the copies under it. A root that is set but
-wrong (not absolute, missing, not a folder, not readable) stops \`nemar mcp serve\` at startup.
+Downloads write here, and \`nemar zarr read\` and \`nemar mcp serve\` read the copies under it. A
+root that is set but wrong (not absolute, missing, not a folder, not readable) stops
+\`nemar zarr read\` and, at startup, \`nemar mcp serve\`.
 
 Examples:
   $ nemar zarr data-root
@@ -567,8 +652,9 @@ What to download:
   (index.json, the zarr.json files, events.parquet).
 
 Where it goes: <data root>/<id>/zarr/<version>/. With -o, X is the dataset folder itself
-(X/zarr/<version>/), so it cannot be given with --data-root, and \`nemar mcp serve\` sees the copy
-only if X is named after the dataset and its parent is the data root. -o asks first (--yes
+(X/zarr/<version>/), so it cannot be given with --data-root, and \`nemar zarr read\` and
+\`nemar mcp serve\` see the copy only if X is named after the dataset and its parent is the data
+root. -o asks first (--yes
 without a terminal). A --data-root or environment value applies to this run. Only a --data-root
 value can be saved, never the variable's: saving it is offered in a terminal, without --yes, when
 no root is saved yet.

@@ -5,16 +5,25 @@
  * `status` starts the engine and says `hello`, so it proves the engine runs, and reports what the
  * engine would use: its version and protocol, the largest payload it sends, the Zarr host and
  * data plane (and where the Zarr host came from), and the disk cache's directory, size, entries
- * and limit. The cache numbers are read from the directory (lib/zarr-engine/disk-cache.ts); the
- * protocol has no message for them. `cache clear` removes the cache's entries.
+ * and limit; and the data root `zarr read` would read downloaded copies under, or none. The cache
+ * numbers are read from the directory (lib/zarr-engine/disk-cache.ts); the protocol has no message
+ * for them. `cache clear` removes the cache's entries.
  */
 
 import chalk from "chalk";
 import { Command } from "commander";
+import { ROOT_SOURCE_NAMES } from "../../shared/mcp/copy.js";
 import { failMessage } from "../lib/admin-command.js";
+import { getZarrDataRoot } from "../lib/config.js";
 import { writeJson } from "../lib/json-output.js";
 import { publicUrlOr } from "../lib/public-url.js";
 import { plain } from "../lib/terminal-text.js";
+import {
+  DataRootError,
+  NEMAR_ZARR_DATA_ROOT_ENV,
+  type ResolvedDataRoot,
+  resolveReadableDataRoot,
+} from "../lib/zarr-data-root.js";
 import { EngineClient, EngineClientError } from "../lib/zarr-engine/client.js";
 import { DiskCacheRefusal, resolveDiskCache } from "../lib/zarr-engine/disk-cache.js";
 import { CONFIG_HINT, resolveEngineConfig } from "../lib/zarr-engine/engine-config.js";
@@ -69,6 +78,17 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
     return;
   }
   const baseSource = zarrBaseSource();
+  let dataRoot: ResolvedDataRoot | null;
+  try {
+    dataRoot = resolveReadableDataRoot({
+      env: process.env[NEMAR_ZARR_DATA_ROOT_ENV],
+      config: getZarrDataRoot(),
+    });
+  } catch (err) {
+    if (err instanceof DataRootError) failMessage(plain(err.message), { json, answered: true });
+    else failUnexpected(err, json);
+    return;
+  }
 
   const client = EngineClient.start({ timeoutMs: 10_000 });
   try {
@@ -92,6 +112,7 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
           zarr_base: zarrHost,
           zarr_base_source: baseSource,
           data_plane: dataPlane,
+          data_root: dataRoot,
           cache: {
             dir: stats.dir,
             enabled: stats.enabled,
@@ -112,6 +133,10 @@ export async function engineStatusAction(options: EngineOptions = {}): Promise<v
     line("Max payload", formatBytes(hello.max_payload_bytes));
     line("Zarr host", `${zarrHost} (${BASE_SOURCE_TEXT[baseSource]})`);
     line("Data plane", dataPlane);
+    line(
+      "Data root",
+      dataRoot ? `${plain(dataRoot.path)} (from ${ROOT_SOURCE_NAMES[dataRoot.source]})` : "none",
+    );
     line(
       "Cache",
       stats.enabled && stats.refused !== null
@@ -183,8 +208,9 @@ export async function engineCacheClearAction(options: EngineOptions = {}): Promi
 
 const STATUS_HELP = `
 Starts the local Zarr engine and checks that it answers, then reports what it would use: the
-engine's version and protocol, the largest window it sends, the Zarr host and data plane, and
-the disk cache (directory, size, entries, limit).
+engine's version and protocol, the largest window it sends, the Zarr host and data plane, the
+data root of downloaded copies (from NEMAR_ZARR_DATA_ROOT or the saved root, or none), and the
+disk cache (directory, size, entries, limit).
 
 The Zarr host follows your account's API host (zarr.nemar.org for api.nemar.org,
 zarr-test.nemar.org for api-test.nemar.org); NEMAR_ZARR_BASE overrides it.

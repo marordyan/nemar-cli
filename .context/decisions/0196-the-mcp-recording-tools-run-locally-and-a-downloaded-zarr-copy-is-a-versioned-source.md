@@ -92,7 +92,11 @@ Processing must later be able to start before a download finishes, so nothing de
    The server drops a version's cached reads when it sees that version's manifest change. Dropping the cache is best effort, not a guarantee. A changed manifest usually shows a different inode, size or change time on the next request, but a change can go undetected: an invalidate-then-repair writes two manifests of the same size, the second can reuse the first's inode number, and the change time may not differ when both writes fall within the filesystem's timestamp resolution. On NFS, the client's attribute cache can also hide a change for a while. Restarting `nemar mcp serve` always drops the cache.
    Coverage comes from the manifest's store flags, and a request is covered whole or not at all: level-0 reads need the store's `level0_complete`, views need it `complete` in a selection that includes them (`--level0-only` and `--no-data` leave stores `complete` without views), events need `events.parquet` in the folder, and a `failed` or `inconsistent` store covers nothing.
    A `--no-data` copy never sets `level0_complete`, so its `complete` stores serve no signal.
-   `nemar zarr read` (the ADR 0120 engine) does not read the copy.
+   Revised 2026-12-26: `nemar zarr read` (the ADR 0120 engine) reads the copy by the same rules as `nemar mcp serve`, with the same code for the data root (plus its own `--data-root`), the version choice, coverage, the re-check and the wording; this replaces the earlier rule that it did not read the copy.
+   It asks the catalog nothing, so offline it gives the note of an unreachable catalog: neither the public status nor the live version was checked.
+   It reads level 0 only. One window comes wholly from the copy or wholly from the remote path, the copy is used online only for the live version, and offline means no answer to `index.json` at all, when the newest usable version is chosen first and older ones are never tried for a recording it lacks.
+   The re-check runs inside the engine before the window is sent, so nothing of a discarded read is printed or written; online the window is then read remotely, and offline the command fails.
+   The `window` reply says where its bytes came from (`source`, in the shape of the MCP envelope's, and `notes`); protocol v0 gains only these two optional fields.
    Readers take no lock, so after a local read the store's flag is read again, and if it was cleared the result is discarded.
    This is not snapshot consistency: atomic object writes and the flag check do not give one during a concurrent repair, and a flag cleared and set again while a read runs passes the re-check.
    Each file read is whole, either the old one or the repaired one; where strict integrity is needed, do not repair a store (`--verify-local`, `--resume`, `--update`) while it is being read.
@@ -118,7 +122,7 @@ Processing must later be able to start before a download finishes, so nothing de
 Added 2026-12-26.
 
 **Reservation.** `nemar dataset download --zarr` is reserved for the usage accepted upstream.
-ADR 0128 gives it to nemarOrg/nemar-cli#2216: a BIDS file snapshot with each data file swapped for a `.bzx` package and the rate-dependent sidecars rewritten.
+ADR 0128 gives it to nemarOrg/nemar-cli#2216: a BIDS file snapshot with each data file swapped for a `.bzx` package and the rate-dependent sidecar fields rewritten.
 ADR 0176 holds it to the same `.bzx` packing rule as nemar-process's writer: "nemar-process's writer and `nemar dataset download --zarr` (#2216) both use the rule".
 This ADR does not use the flag.
 

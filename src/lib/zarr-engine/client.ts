@@ -6,12 +6,14 @@
  * The child is `[process.execPath, process.argv[1], "__zarr-engine"]`, which is the same CLI
  * entry the user ran, so it works from the source tree (`bun run src/index.ts`) and from
  * `dist/index.js`. One request is in flight at a time, as the engine serves them in order.
+ * `zarr read` also passes the child its data root through {@link ClientOptions.env}.
  * Every call has a timeout; a child that dies or goes silent is an {@link EngineClientError}
  * that carries what it wrote on stderr.
  */
 
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import pkg from "../../../package.json" with { type: "json" };
+import type { ProvenanceSource } from "../../../shared/contract/mcp.js";
 import {
   ENGINE_PROTOCOL_VERSION,
   type EngineErrorCode,
@@ -144,6 +146,8 @@ export interface WindowReply {
     dtype: "float64" | "int16";
     filled_ranges: { start_sample: number; end_sample: number }[];
     payload_bytes: number;
+    source?: ProvenanceSource;
+    notes?: string[];
   } & Record<string, unknown>;
   payload: Uint8Array;
 }

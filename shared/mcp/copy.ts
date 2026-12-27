@@ -94,16 +94,23 @@ export interface DatasetSession {
   ): Promise<ToolOutcome>;
 }
 
-const ROOT_SOURCE_NAMES: Record<CopyDataRootSource, string> = {
+/** How a message names where the data root was set. */
+export const ROOT_SOURCE_NAMES: Record<CopyDataRootSource, string> = {
   flag: "--data-root",
   env: "NEMAR_ZARR_DATA_ROOT",
   config: "config",
 };
 
+// The sentences and the `source` below are shared with `nemar zarr read`, which reads a copy by
+// the same rules (ADR 0196 decision 7): change one here, never at a caller.
+
+/** The part of a version a sentence or a `source` names. */
+type VersionAt = Pick<LocalVersion, "versionId" | "dataRoot" | "dataRootSource">;
+
 const where = (at: { dataRoot: string; dataRootSource: CopyDataRootSource }): string =>
   `data root ${at.dataRoot} (from ${ROOT_SOURCE_NAMES[at.dataRootSource]})`;
 
-function offlineNote(version: LocalVersion, offline: Offline): string {
+export function offlineNote(version: VersionAt, offline: Offline): string {
   const checks =
     offline === "catalog"
       ? "The network could not be reached, so neither the dataset's public status nor the live version could be checked."
@@ -111,7 +118,39 @@ function offlineNote(version: LocalVersion, offline: Offline): string {
   return `Served offline from the downloaded copy, version ${version.versionId}, ${where(version)}. ${checks}`;
 }
 
-const sourceOf = (version: LocalVersion, offline: boolean): ProvenanceSource => ({
+export const readFromCopyNote = (version: VersionAt): string =>
+  `Read from the downloaded copy, version ${version.versionId}, ${where(version)}.`;
+
+export const differentVersionNote = (
+  datasetId: string,
+  stale: Omit<Extract<CopyAnswer, { kind: "stale" }>, "kind">,
+): string =>
+  `The downloaded copy under ${where(stale)} holds a different version (local ${stale.localVersions.join(", ")}, live ${stale.liveVersion}), so nothing was read from it and this answer uses the remote copy. Run \`nemar zarr download ${datasetId} --update\` to read locally, or use the remote recipe (read_window).`;
+
+/** `what` is the subject and its verb, such as `Store x.zarr isn't`. */
+export const notDownloadedYetNote = (what: string, version: VersionAt): string =>
+  `${what} downloaded yet in version ${version.versionId} under ${where(version)}, so this answer uses the remote copy.`;
+
+/** How {@link notDownloadedOfflineMessage} ends. */
+export const NOT_DOWNLOADED_OFFLINE_ENDING = ", and the network can't be reached.";
+
+/** `what` names what was asked for, such as `Recording "x"`. */
+export const notDownloadedOfflineMessage = (
+  what: string,
+  datasetId: string,
+  versionId: string,
+): string =>
+  `${what} of dataset "${datasetId}" is not downloaded in version ${versionId}${NOT_DOWNLOADED_OFFLINE_ENDING}`;
+
+/** Ends the engine's `decode_error` for bytes read from a downloaded copy, which `nemar zarr read`
+ *  tells from a remote one by it. */
+export const COPY_DECODE_ENDING = " (from the downloaded copy)";
+
+export const CHANGED_COPY_NOTE =
+  "The downloaded copy changed during the read, so this answer uses the remote copy.";
+export const CHANGED_COPY_RETRY = "The downloaded copy changed during the read; try again.";
+
+export const sourceOf = (version: VersionAt, offline: boolean): ProvenanceSource => ({
   kind: "local",
   version_id: version.versionId,
   data_root: version.dataRoot,
@@ -260,9 +299,7 @@ export async function withDataset(
     lookup: local ?? remote,
     async read(need, zarr, recording, run) {
       if (stale) {
-        fromRemote(
-          `The downloaded copy under ${where(stale)} holds a different version (local ${stale.localVersions.join(", ")}, live ${stale.liveVersion}), so nothing was read from it and this answer uses the remote copy. Run \`nemar zarr download ${datasetId} --update\` to read locally, or use the remote recipe (read_window).`,
-        );
+        fromRemote(differentVersionNote(datasetId, stale));
         return run(remote, null);
       }
       // Not stale and not offline without a version: `version` is set from here on.
@@ -274,16 +311,14 @@ export async function withDataset(
         if (held.stillCovers(zarr, need)) {
           source = sourceOf(held, offline !== null);
           if (!offline) {
-            lines.push(`Read from the downloaded copy, version ${held.versionId}, ${where(held)}.`);
+            lines.push(readFromCopyNote(held));
           }
           return outcome;
         }
         // A repair cleared the flag while the read ran: what was read is not to be trusted.
         held.discard();
-        if (offline) return toolError("The downloaded copy changed during the read; try again.");
-        fromRemote(
-          "The downloaded copy changed during the read, so this answer uses the remote copy.",
-        );
+        if (offline) return toolError(CHANGED_COPY_RETRY);
+        fromRemote(CHANGED_COPY_NOTE);
         return run(remote, null);
       }
       if (offline) {
@@ -298,9 +333,7 @@ export async function withDataset(
             : need === "views"
               ? `Recording "${recording}" (its overview views)`
               : `Recording "${recording}"`;
-        return toolError(
-          `${what} of dataset "${datasetId}" is not downloaded in version ${held.versionId}, and the network can't be reached.`,
-        );
+        return toolError(notDownloadedOfflineMessage(what, datasetId, held.versionId));
       }
       if (inCopy) {
         const what =
@@ -309,9 +342,7 @@ export async function withDataset(
             : need === "views"
               ? `The overview views of store ${zarr} aren't`
               : `Store ${zarr} isn't`;
-        fromRemote(
-          `${what} downloaded yet in version ${held.versionId} under ${where(held)}, so this answer uses the remote copy.`,
-        );
+        fromRemote(notDownloadedYetNote(what, held));
       } else {
         source = { kind: "remote" };
       }
